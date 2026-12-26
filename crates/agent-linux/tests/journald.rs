@@ -189,11 +189,14 @@ impl Running {
     async fn quiet(&mut self) {
         sleep(Duration::from_millis(600)).await;
         let extra = self.out.try_recv();
-        assert!(extra.is_err(), "unexpected envelope: {extra:?}");
+        let waiting = matches!(extra, Err(mpsc::error::TryRecvError::Empty));
+        assert!(waiting, "not running with nothing to send: {extra:?}");
     }
 
-    async fn stop(self) {
+    async fn stop(mut self) {
         self.shutdown.cancel();
+        // A source held at a full channel would not see it.
+        self.out.close();
         let ended = timeout(Duration::from_secs(10), self.handle)
             .await
             .expect("the source stops within 10 seconds")
@@ -356,6 +359,170 @@ async fn entries_of_an_earlier_boot_are_read_once_each_from_wherever_the_cursor_
         assert_eq!(got, wanted, "resumed from {stored}");
         running.quiet().await;
         running.stop().await;
+    }
+}
+
+/// The start of a `journalctl` whose newest entry is 3. It says which of its three uses this is:
+/// a look for the stored entry, a read of those held or a wait for each new one. `long` prints an
+/// entry longer than the source reads.
+const SCRIPTED: &str = r#"#!/bin/sh
+use=held
+for arg; do
+    case $arg in
+        --version) exit 0 ;;
+        --show-cursor) echo '-- cursor: s=a;i=3'; exit 0 ;;
+        1) use=check ;;
+        -f) use=follow ;;
+    esac
+done
+entry() {
+    echo "{\"__CURSOR\":\"s=a;i=$1\",\"MESSAGE\":\"$1\"}"
+}
+long() {
+    printf '{"__CURSOR":"s=a;i=%s","MESSAGE":"' "$1"
+    head -c 4200000 /dev/zero | tr '\0' x
+    echo '"}'
+}
+"#;
+
+/// What `journalctl` does in each use, and what comes of it.
+struct Scripted {
+    case: &'static str,
+    stored: Option<&'static str>,
+    check: &'static str,
+    held: &'static str,
+    follow: &'static str,
+    /// Each envelope: `at <cursor>` for a position, `gap <reason>`, or an entry's message.
+    sent: &'static [&'static str],
+    /// How the source fails, if it does.
+    fails: Option<&'static str>,
+}
+
+const NOTHING: &str = ":";
+const WAITS: &str = "exec sleep 600";
+
+const SCRIPTS: [Scripted; 9] = [
+    Scripted {
+        case: "start: now begins at the newest entry and leaves it out",
+        stored: None,
+        check: NOTHING,
+        held: r#"case "$*" in *"--cursor=s=a;i=3"*) entry 3; entry 4 ;; *) entry 1 ;; esac"#,
+        follow: WAITS,
+        sent: &["at s=a;i=3", "4"],
+        fails: None,
+    },
+    Scripted {
+        case: "the journal prints the nearest entry to one it no longer holds",
+        stored: Some("s=a;i=1"),
+        check: "entry 2",
+        held: "entry 2",
+        follow: WAITS,
+        sent: &["gap cursor_missing", "2"],
+        fails: None,
+    },
+    Scripted {
+        case: "journalctl can't go to the stored cursor",
+        stored: Some("s=a;i=1"),
+        check: "echo 'Failed to seek to cursor: Invalid argument' >&2; exit 1",
+        held: "entry 2",
+        follow: WAITS,
+        sent: &["gap cursor_missing", "2"],
+        fails: None,
+    },
+    Scripted {
+        case: "a journal that can't be opened is no lost cursor",
+        stored: Some("s=a;i=1"),
+        check: "echo 'No journal files were opened due to insufficient permissions.' >&2; exit 1",
+        held: "entry 2",
+        follow: WAITS,
+        sent: &[],
+        fails: Some("insufficient permissions"),
+    },
+    Scripted {
+        case: "journalctl fails after an entry",
+        stored: Some("oldest"),
+        check: NOTHING,
+        held: "entry 1; exit 3",
+        follow: WAITS,
+        sent: &["1"],
+        fails: Some("journalctl ended with"),
+    },
+    Scripted {
+        case: "journalctl stops waiting for new entries",
+        stored: Some("oldest"),
+        check: NOTHING,
+        held: "entry 1",
+        follow: "exit 0",
+        sent: &["1"],
+        fails: Some("journalctl ended with"),
+    },
+    Scripted {
+        case: "each entry that is too long is a gap",
+        stored: Some("oldest"),
+        check: NOTHING,
+        held: "long 1; entry 2",
+        follow: "entry 2; long 3; entry 4; exec sleep 600",
+        sent: &["gap entry_too_long", "2", "gap entry_too_long", "4"],
+        fails: None,
+    },
+    Scripted {
+        case: "an entry that is too long and printed twice is one gap",
+        stored: Some("oldest"),
+        check: NOTHING,
+        held: "entry 1; long 2",
+        follow: "entry 1; long 2; entry 3; exec sleep 600",
+        sent: &["1", "gap entry_too_long", "3"],
+        fails: None,
+    },
+    Scripted {
+        case: "journald's own notice of missed kernel messages",
+        stored: Some("oldest"),
+        check: NOTHING,
+        held: r#"echo '{"__CURSOR":"s=a;i=1","_TRANSPORT":"driver","MESSAGE_ID":"e9bf28e6e834481bb6f48f548ad13606","MESSAGE":"Missed 5 kernel messages"}'"#,
+        follow: WAITS,
+        sent: &["gap kernel_messages_missed", "Missed 5 kernel messages"],
+        fails: None,
+    },
+];
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_lost_cursor_a_failing_journalctl_and_a_long_entry_each_show_in_what_is_sent() {
+    for script in &SCRIPTS {
+        let dir = tempfile::tempdir().unwrap();
+        let program = dir.path().join("journalctl");
+        let text = format!(
+            "{SCRIPTED}case $use in\ncheck) {} ;;\nheld) {} ;;\nfollow) {} ;;\nesac\n",
+            script.check, script.held, script.follow
+        );
+        std::fs::write(&program, text).unwrap();
+        std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let mut config = config(&["A=1".to_owned()], StartSection::Now);
+        config.program = program.into();
+        let cursors = script.stored.map(|stored| {
+            let cursor = Cursor(Bytes::from_static(stored.as_bytes()));
+            (StreamId("journald:journal".into()), cursor)
+        });
+        let mut running = start(config, cursors.into_iter().collect());
+        let mut sent = Vec::new();
+        for _ in script.sent {
+            let envelope = running.next().await;
+            sent.push(match &envelope.record {
+                None => format!("at {}", String::from_utf8_lossy(&envelope.cursor.0)),
+                Some(record) => record.event["reason"].as_str().map_or_else(
+                    || message(record).to_owned(),
+                    |reason| format!("gap {reason}"),
+                ),
+            });
+        }
+        assert_eq!(sent, script.sent, "{}", script.case);
+        let Some(why) = script.fails else {
+            running.quiet().await;
+            running.stop().await;
+            continue;
+        };
+        let ended = timeout(Duration::from_secs(20), running.handle).await;
+        let error = ended.expect("the source ends").unwrap().unwrap_err();
+        assert!(error.message.contains(why), "{}: {error}", script.case);
     }
 }
 

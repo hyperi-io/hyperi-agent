@@ -334,7 +334,7 @@ matches the record and says otherwise. Cannot contain additional properties.
     - <a id="-defs/SelectionKeyword/oneOf/0"></a>*string*: No services. Must be: `"none"`.
     - <a id="-defs/SelectionKeyword/oneOf/1"></a>*string*: Every catalogue service on this host. Must be: `"all"`.
 - <a id="-defs/ServiceOverride"></a>**`ServiceOverride`** *(object)*: Fixed places for one service, used instead of what discovery reads. Cannot contain additional properties.
-  - <a id="-defs/ServiceOverride/properties/config"></a>**`config`** *(string or null)*: The service's config file, in place of the one its registration names. An absolute path. Default: `null`.
+  - <a id="-defs/ServiceOverride/properties/config"></a>**`config`** *(string or null)*: The service's config file, in place of the one its registration names. An absolute path. Every installed copy is read from it, and a log two copies share is read once. Default: `null`.
   - <a id="-defs/ServiceOverride/properties/filters"></a>**`filters`** *(array or null)*: Filter rules for every source the service has, in place of its definition's. `[]`
 turns the definition's rules off. Default: `null`.
     - <a id="-defs/ServiceOverride/properties/filters/items"></a>**Items**: Refer to *[#/$defs/FilterSection](#-defs/FilterSection)*.

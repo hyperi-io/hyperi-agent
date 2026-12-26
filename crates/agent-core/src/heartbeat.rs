@@ -135,8 +135,7 @@ impl HeartbeatSource {
         self
     }
 
-    /// Reports the client certificate's `not_after` and days left in each heartbeat, and logs
-    /// as it runs out.
+    /// Reports `not_after` and the days left of the client certificate that ends first.
     #[must_use]
     pub fn with_cert_watch(mut self, cert: Arc<CertWatch>) -> Self {
         self.cert = Some(cert);
@@ -160,7 +159,7 @@ impl HeartbeatSource {
         }
     }
 
-    /// Logs a system clock step since the last beat and counts it, and checks the certificate.
+    /// Logs a system clock step since the last beat and counts it.
     fn check_health(&self, clock: &mut ClockWatch) {
         let now = OffsetDateTime::now_utc();
         if let Some(step) = clock.look(monotonic_with_sleep(), now) {
@@ -169,9 +168,6 @@ impl HeartbeatSource {
                 step_secs = step.whole_seconds(),
                 "the system clock stepped by more than 5 minutes since the last heartbeat"
             );
-        }
-        if let Some(cert) = &self.cert {
-            cert.report_daily(now);
         }
     }
 

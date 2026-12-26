@@ -69,6 +69,13 @@ fn debian_clusters(host: &dyn Host) -> Vec<Installed> {
     found
 }
 
+/// Why the clusters' folder can't be listed, when it's there and can't be.
+fn unlisted(host: &dyn Host) -> Option<String> {
+    let root = Path::new(CLUSTERS);
+    let why = host.list_dir(root).err().filter(|_| host.exists(root))?;
+    Some(format!("{CLUSTERS}: {why}"))
+}
+
 /// Each RHEL unit: one `postgresql*.service` per version.
 fn unit_copies(host: &dyn Host) -> Vec<Installed> {
     let mut names: Vec<String> = UNIT_DIRS
@@ -184,9 +191,11 @@ impl Handler for PostgreSql {
             copies = data_folders(host);
         }
         Some(if copies.is_empty() {
-            Err(format!(
-                "no cluster under {CLUSTERS}, no postgresql*.service unit and no data folder in {DATA}"
-            ))
+            Err(unlisted(host).unwrap_or_else(|| {
+                format!(
+                    "no cluster under {CLUSTERS}, no postgresql*.service unit and no data folder in {DATA}"
+                )
+            }))
         } else {
             Ok(copies)
         })
@@ -235,7 +244,8 @@ impl Handler for PostgreSql {
         config: &Path,
     ) -> Result<Logs, String> {
         let mut reader = Reader::new(host);
-        let settings = reader.settings(config, "#", &mut |file, line| classify(file, line));
+        let mut classify = |file: &Path, line: &str| classify(host, file, line);
+        let settings = reader.settings(config, "#", &mut classify);
         let mut values: BTreeMap<String, String> = BTreeMap::new();
         for setting in settings {
             values.insert(setting.name.to_ascii_lowercase(), setting.value);
@@ -251,7 +261,7 @@ impl Handler for PostgreSql {
             .unwrap_or_else(|| dir_of(config))
             .join("postgresql.auto.conf");
         if host.exists(&auto) {
-            for setting in reader.settings(&auto, "#", &mut |file, line| classify(file, line)) {
+            for setting in reader.settings(&auto, "#", &mut classify) {
                 values.insert(setting.name.to_ascii_lowercase(), setting.value);
             }
         }
@@ -260,6 +270,7 @@ impl Handler for PostgreSql {
         let debian = installed.instance.as_deref().and_then(cluster_of);
         resolve_logs(&mut found, &values, config, &units, debian);
         let mut passed = reader.passed;
+        passed.notes.extend(unlisted(host));
         if debian.is_none()
             && let Some(unit) = Unit::read(host, &unit_name(installed))
         {
@@ -269,7 +280,7 @@ impl Handler for PostgreSql {
     }
 }
 
-fn classify(file: &Path, line: &str) -> Item {
+fn classify(host: &dyn Host, file: &Path, line: &str) -> Item {
     let Some((key, value)) = setting(line) else {
         return Item::Skip;
     };
@@ -279,10 +290,14 @@ fn classify(file: &Path, line: &str) -> Item {
             patterns: vec![resolve(dir, &value)],
             required: key.eq_ignore_ascii_case("include"),
         },
-        "include_dir" => Item::Include {
-            patterns: vec![resolve(dir, &value).join("*.conf")],
-            required: true,
-        },
+        "include_dir" => {
+            let folder = resolve(dir, &value);
+            Item::Include {
+                patterns: vec![folder.join("*.conf")],
+                // Debian's config includes a `conf.d` that starts empty.
+                required: !host.exists(&folder),
+            }
+        }
         _ => Item::Setting(key, value),
     }
 }

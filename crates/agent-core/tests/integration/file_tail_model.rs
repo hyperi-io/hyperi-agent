@@ -12,8 +12,8 @@
 //! Every line carries its file, generation and sequence number, so the model can say for any
 //! delivered message whether it was ever written. After each operation the delivered messages
 //! must hold only written lines, never a torn one, with the first delivery of a generation's
-//! lines in write order, and with no repeat until the first restart (a restart may replay what
-//! was not yet acknowledged). At each sync, and at the end, every line the model says must
+//! lines in write order, and with no repeat until the first kill (a start after one may replay
+//! what was not yet acknowledged). At each sync, and at the end, every line the model says must
 //! arrive has arrived.
 //!
 //! Where the agent legitimately loses lines the model says so, in `Model::forgive`: a line not
@@ -115,8 +115,8 @@ struct Model {
     /// The generation the next file of each name takes.
     generations: [u32; FILES.len()],
     bursts: usize,
-    /// A restart may replay lines, so repeats are fine once one has happened.
-    restarted: bool,
+    /// A start after a kill may replay lines, so repeats are fine once one has happened.
+    killed: bool,
 }
 
 fn group_of(name: &str, generation: u32) -> String {
@@ -230,10 +230,10 @@ impl Model {
             let count = counts.entry(message.as_str()).or_default();
             *count += 1;
             if *count > 1 {
-                if self.restarted {
+                if self.killed {
                     continue;
                 }
-                return Err(format!("delivered {message:?} twice with no restart"));
+                return Err(format!("delivered {message:?} twice with no crash"));
             }
             if let Some(&before) = last.get(entry.group.as_str())
                 && entry.seq <= before
@@ -295,6 +295,8 @@ async fn crash(running: Running) {
 }
 
 struct Case {
+    /// Files the agent held open as they were renamed, which it reads to their end.
+    renamed: Vec<String>,
     fixture: Fixture,
     config: FileTailConfig,
     running: Option<Running>,
@@ -353,10 +355,18 @@ impl Case {
                 let Some(group) = self.model.group(file) else {
                     return Ok(());
                 };
-                self.before_leaving(&group, drain).await?;
+                if drain {
+                    self.before_leaving(&group, true).await?;
+                }
                 let path = self.path(FILES[file]);
                 let rotated = self.fixture.log(&format!("{group}.rotated"));
                 until_free("rename", || fs::rename(&path, &rotated)).await?;
+                if handles_on(&rotated).is_some_and(|held| held > 0) {
+                    self.renamed.push(group.clone());
+                } else {
+                    // Closed or not found yet, it can't be read under the name it has now.
+                    self.before_leaving(&group, false).await?;
+                }
                 self.model.leave(file);
                 until_free("create", || File::create(&path)).await?;
                 self.model.create(file);
@@ -403,8 +413,12 @@ impl Case {
                         running.stop().await;
                     }
                 }
-                self.running = Some(self.fixture.start(self.config.clone()));
-                self.model.restarted = true;
+                self.running = Some(self.fixture.start_patient(self.config.clone()));
+                self.model.killed |= kill;
+                // What is unread of a renamed file has no name a new start looks for.
+                for group in std::mem::take(&mut self.renamed) {
+                    self.before_leaving(&group, false).await?;
+                }
                 Ok(())
             }
             Op::Burst { files } => {
@@ -430,6 +444,8 @@ impl Case {
     /// Waits for the agent to close every quiet file. Where the OS does not list handles, a
     /// gap long enough for the idle polls stands in.
     async fn idle(&self) -> Result<(), String> {
+        // A file no look has found yet has no handle either.
+        self.sync().await?;
         let logs: Vec<PathBuf> = fs::read_dir(self.fixture.log(""))
             .map_err(|e| e.to_string())?
             .filter_map(Result::ok)
@@ -466,7 +482,7 @@ impl Case {
     }
 
     async fn run(&mut self, ops: &[Op]) -> Result<(), String> {
-        self.running = Some(self.fixture.start(self.config.clone()));
+        self.running = Some(self.fixture.start_patient(self.config.clone()));
         for (i, op) in ops.iter().enumerate() {
             self.apply(op)
                 .await
@@ -485,6 +501,8 @@ fn config() -> ProptestConfig {
     if std::env::var_os("PROPTEST_CASES").is_none() {
         config.cases = 64;
     }
+    // A lost line is found by waiting for it, so shrinking such a case could take hours.
+    config.max_shrink_time = 120_000;
     config
 }
 
@@ -500,6 +518,7 @@ fn run_case(ops: &[Op]) -> Result<(), String> {
         // A short quiet spell closes a file, so a sequence meets closed files too.
         config.close_after_idle_polls = 3;
         let mut case = Case {
+            renamed: Vec::new(),
             fixture,
             config,
             running: None,

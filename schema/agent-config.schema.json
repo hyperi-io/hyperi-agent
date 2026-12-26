@@ -1752,7 +1752,7 @@
       "type": "object",
       "properties": {
         "config": {
-          "description": "The service's config file, in place of the one its registration names. An absolute path.",
+          "description": "The service's config file, in place of the one its registration names. An absolute path.\nEvery installed copy is read from it, and a log two copies share is read once.",
           "type": [
             "string",
             "null"

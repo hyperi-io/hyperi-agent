@@ -50,16 +50,14 @@ impl Handler for Bind {
         let mut categories: BTreeMap<String, Vec<String>> = BTreeMap::new();
         let mut directory: Option<PathBuf> = None;
         let passed = walk_blocks(host, config, true, &mut |node, context| {
-            if !context.is_empty() {
+            // Each statement in a block, those an `include` in it brings too.
+            let [block] = context else {
                 return;
-            }
-            match node.name.as_str() {
-                "logging" => read_logging(node, &mut channels, &mut categories),
-                "options" => {
-                    let named = node.children.iter().find(|child| child.name == "directory");
-                    if let Some(dir) = named.and_then(|child| child.args.first()) {
-                        directory = Some(PathBuf::from(dir));
-                    }
+            };
+            match (block.as_str(), node.name.as_str()) {
+                ("logging", _) => read_logging(node, &mut channels, &mut categories),
+                ("options", "directory") => {
+                    directory = node.args.first().map(PathBuf::from);
                 }
                 _ => {}
             }
@@ -77,27 +75,26 @@ impl Handler for Bind {
     }
 }
 
+/// Notes what one statement of the `logging` block says.
 fn read_logging(
-    logging: &Node,
+    node: &Node,
     channels: &mut BTreeMap<String, Channel>,
     categories: &mut BTreeMap<String, Vec<String>>,
 ) {
-    for child in &logging.children {
-        let Some(name) = child.args.first() else {
-            continue;
-        };
-        match child.name.as_str() {
-            "channel" => {
-                if let Some(channel) = child.children.iter().find_map(destination) {
-                    channels.insert(name.clone(), channel);
-                }
+    let Some(name) = node.args.first() else {
+        return;
+    };
+    match node.name.as_str() {
+        "channel" => {
+            if let Some(channel) = node.children.iter().find_map(destination) {
+                channels.insert(name.clone(), channel);
             }
-            "category" => {
-                let sent = child.children.iter().map(|c| c.name.clone());
-                categories.entry(name.clone()).or_default().extend(sent);
-            }
-            _ => {}
         }
+        "category" => {
+            let sent = node.children.iter().map(|c| c.name.clone());
+            categories.entry(name.clone()).or_default().extend(sent);
+        }
+        _ => {}
     }
 }
 

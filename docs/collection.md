@@ -31,7 +31,7 @@ Where the macOS endpoint integration's marker, `/var/db/hyperi-audit/installed.s
 
 Each source reads a spool segment once a later one exists or its minute has passed. It skips `.last` and `raw.fifo`. It writes the integration's cursor file, `/var/db/hyperi-audit/cursor/hyperi-agent.<stream>`, with the newest segment it has stored that has a later one after it. The forwarder deletes no segment past that one.
 
-The integration's spool cap still deletes the oldest segments when the spool is full. A deleted segment the agent had listed or part read is a gap record. One deleted while the agent was stopped, and never listed, goes unreported.
+The integration's spool cap still deletes the oldest segments when the spool is full. A deleted segment the agent had listed or part read is a gap record. With the integration at v0.2.2 or later, so are the records it deleted while the agent was stopped, with their number and the first and last segment. The number can be too high by the part of a segment the agent had read. <!-- prose-disable-line DOC-AGE-1 -->
 
 The agent needs the macOS endpoint integration at v0.2.1 or later, which never names a segment below an earlier one, so a clock step leaves the order alone. After a step back the writer can append to the newest segment, which is why the cursor file never names it. The agent reads the new lines from where it stopped. <!-- prose-disable-line DOC-AGE-1 -->
 
@@ -42,6 +42,8 @@ Set the integration's `outputs` to `hyperi-agent` in its config file, the `io.hy
 The `syslog` source runs `log stream` with the integration's predicate. It matches sshd, sudo, su, login and loginwindow, the authorization and directory services, screen sharing, syspolicyd and XProtect. It matches system extensions, installers and software update, the MDM client, TCC, the kernel, managed client and securityd. Each record has `time`, `host` and `key`, and the integration's other fields where the log has them: `process`, `pid`, `uid`, `subsystem`, `category`, `level` and `message`.
 
 After a restart `log show` reads from a second before the last record stored and skips what was sent. The exception is the 50 ms before that record, which can go out twice. A `lossEvent` sends a gap record ahead of it. When the live stream reports one, or more than 8 MB of it waits to be sent, the agent reads on through `log show` from the last record sent. A `unified_log` source's `predicate` replaces the default.
+
+macOS's `log stream` leaves records out for the first seconds after a boot and reports no loss. So for a Mac's first 3 minutes the agent reads through `log show` every 10 seconds, then opens the stream. A record can take 10 seconds longer to arrive in that time.
 
 Both sources drop the records of a root process named `hyperi-agent`, the agent's TLS checks, which log through securityd.
 
@@ -71,7 +73,7 @@ On a local disk the agent lets go of a file when another program opens it, as Wi
 
 Docker hosts and Kubernetes nodes are read only when `discover.services` names them or is `all`. The agent covers what the host itself holds. Application pod logs, labels, events and the cluster-wide view stay with the cluster's own tooling, such as Rancher.
 
-- Docker: the daemon's journal, and each container's json-file log under the `data-root` that `/etc/docker/daemon.json` names, or the snap's own daemon.json for `docker-snap`. Each record has `container_id`, plus `container` and `image` from the container's `config.v2.json`.
+- Docker: the daemon's journal, and each container's json-file log under the `data-root` that dockerd's `--data-root` or `/etc/docker/daemon.json` names, or the snap's own daemon.json for `docker-snap`. Each record has `container_id`, plus `container` and `image` from the container's `config.v2.json`.
 - Kubernetes node: the kubelet, containerd, CRI-O, etcd, k3s and RKE2 logs, and the kube-proxy, CNI, CoreDNS, ingress and control-plane pod logs. Each record has `namespace`, `pod` and `container` from its path.
 - Control plane: the API server audit log, from `--audit-log-path` in the kube-apiserver manifest, or `audit-log-path` in the `kube-apiserver-arg` of k3s and RKE2. RKE2's default, `server/logs/audit.log`, is read too.
 

@@ -4,30 +4,26 @@
 # ///
 # Project:   hyperi-agent
 # File:      scripts/release_assets.py
-# Purpose:   Fetches a release's published installers under the versioned names its GitHub release carries
+# Purpose:   Gives a release's built installers the versioned names its GitHub release carries
 # Language:  Python
 #
 # License:   Apache-2.0
 # Copyright: (c) 2026 HYPERI PTY LIMITED
 #
-# Usage: uv run scripts/release_assets.py <version> <channel> <out dir>
-# Each file is checked against the SHA256SUMS or feed.json published beside it before it is kept.
+# Usage: uv run scripts/release_assets.py <version> <built dir> <out dir>
+"""Copies a release's files out of the run's own artifacts, and writes the notes' Downloads table.
+
+The built dir has a folder for each artifact: linux, macos, windows and policy.
+"""
 
 import argparse
-import hashlib
-import json
+import shutil
 import sys
-import time
-import urllib.request
 import zipfile
 from pathlib import Path
+from typing import NamedTuple
 
-import web
-
-DOWNLOADS = "https://downloads.hyperi.io/hyperi-agent"
 ARCHES = ("x86_64", "aarch64")
-# macOS ships for Apple silicon only.
-MACOS_ARCHES = ("aarch64",)
 DOWNLOADS_HEADING = "## Downloads"
 POLICY_FILES = (
     "admx/hyperi-agent.admx",
@@ -37,97 +33,73 @@ POLICY_FILES = (
 )
 
 
-def fetch(url: str) -> bytes:
-    """Return the body at url as the origin has it now, not as a cache kept it."""
-    if not url.startswith(f"{DOWNLOADS}/"):
-        raise ValueError(f"{url} is not under {DOWNLOADS}")
-    # downloads.hyperi.io answers 403 to urllib's default User-Agent.
-    headers = {"User-Agent": "hyperi-agent-release"}
-    fresh = f"{url}?at={time.time_ns()}"
-    request = urllib.request.Request(fresh, headers=headers)  # noqa: S310
-    return web.retry(request)
+class Asset(NamedTuple):
+    """One file of the GitHub release."""
+
+    built: str
+    """Its path in the built dir."""
+    name: str
+    platform: str | None = None
+    """Its row of the Downloads table, or None for a file the table leaves out."""
+    text: str = ""
 
 
-def published_sums(folder: str) -> dict[str, str]:
-    """Return the published SHA256SUMS in folder as file name to hex digest."""
-    sums = {}
-    for line in fetch(f"{folder}/SHA256SUMS").decode().splitlines():
-        digest, name = line.split(maxsplit=1)
-        sums[name.lstrip("*")] = digest
-    return sums
-
-
-def unix_assets(version: str, base: str) -> dict[str, tuple[str, str]]:
-    """Map each Linux and macOS asset name to its published URL and SHA-256."""
-    linux, macos = f"{base}/linux/v{version}", f"{base}/macos/v{version}"
-    renames = {
-        (linux, "hyperi-agent_amd64.deb"): f"hyperi-agent_{version}_amd64.deb",
-        (linux, "hyperi-agent_arm64.deb"): f"hyperi-agent_{version}_arm64.deb",
-    }
+def assets(version: str) -> list[Asset]:
+    """Return every file of the release but the policy templates, in the table's order."""
+    stem = f"hyperi-agent-{version}"
+    debs = [
+        Asset(
+            f"linux/hyperi-agent_{arch}.deb",
+            f"hyperi-agent_{version}_{arch}.deb",
+            "Debian, Ubuntu",
+            arch,
+        )
+        for arch in ("amd64", "arm64")
+    ]
+    rpms, apks, tarballs, sboms = [], [], [], []
     for arch in ARCHES:
-        renames[(linux, f"hyperi-agent.{arch}.rpm")] = (
-            f"hyperi-agent-{version}.{arch}.rpm"
-        )
-        renames[(linux, f"hyperi-agent_{arch}.apk")] = (
-            f"hyperi-agent-{version}-{arch}.apk"
-        )
-    for os_name, folder, arches in (
-        ("linux", linux, ARCHES),
-        ("macos", macos, MACOS_ARCHES),
-    ):
-        for arch in arches:
-            for ext in ("tar.gz", "cdx.json"):
-                published = f"hyperi-agent-{os_name}-{arch}.{ext}"
-                renames[(folder, published)] = (
-                    f"hyperi-agent-{version}-{os_name}-{arch}.{ext}"
-                )
-    sums = {folder: published_sums(folder) for folder in (linux, macos)}
-    return {
-        asset: (f"{folder}/{name}", sums[folder][name])
-        for (folder, name), asset in renames.items()
-    }
+        rpm = f"linux/hyperi-agent.{arch}.rpm"
+        rpms.append(Asset(rpm, f"{stem}.{arch}.rpm", "RHEL, Fedora, SUSE", arch))
+        apk = f"linux/hyperi-agent_{arch}.apk"
+        apks.append(Asset(apk, f"{stem}-{arch}.apk", "Alpine", arch))
+        tar = f"linux/hyperi-agent-linux-{arch}.tar.gz"
+        tar_name = f"{stem}-linux-{arch}.tar.gz"
+        tarballs.append(Asset(tar, tar_name, "Any Linux distro", arch))
+        sbom = f"linux/hyperi-agent-linux-{arch}.cdx.json"
+        sboms.append(Asset(sbom, f"{stem}-linux-{arch}.cdx.json"))
+    mac = "hyperi-agent-macos-aarch64"
+    mac_name = f"{stem}-macos-aarch64"
+    return [
+        Asset(f"windows/{stem}.msi", f"{stem}.msi", "Windows", f"{stem}.msi"),
+        *debs,
+        *rpms,
+        *apks,
+        *tarballs,
+        # macOS ships for Apple silicon only.
+        Asset(f"macos/{mac}.tar.gz", f"{mac_name}.tar.gz", "macOS", "Apple silicon"),
+        *sboms,
+        Asset(f"macos/{mac}.cdx.json", f"{mac_name}.cdx.json"),
+        Asset(f"windows/{stem}.cdx.json", f"{stem}-windows-x86_64.cdx.json"),
+    ]
+
+
+def templates_name(version: str) -> str:
+    """Return the name of the Group Policy and Jamf templates' zip."""
+    return f"hyperi-agent-{version}-policy-templates.zip"
 
 
 def downloads(version: str) -> str:
     """Return the release notes' Downloads table, which GitHub shows above the folded assets."""
     tag = f"https://github.com/hyperi-io/hyperi-agent/releases/download/v{version}"
-
-    v = version
-    # (platform, [(link text, asset name)])
-    rows = [
-        (
-            "Windows",
-            [(f"hyperi-agent-{v}.msi", f"hyperi-agent-{v}.msi")],
-        ),
-        (
-            "Debian, Ubuntu",
-            [
-                ("amd64", f"hyperi-agent_{v}_amd64.deb"),
-                ("arm64", f"hyperi-agent_{v}_arm64.deb"),
-            ],
-        ),
-        ("RHEL, Fedora, SUSE", [(a, f"hyperi-agent-{v}.{a}.rpm") for a in ARCHES]),
-        ("Alpine", [(a, f"hyperi-agent-{v}-{a}.apk") for a in ARCHES]),
-        (
-            "Any Linux distro",
-            [(a, f"hyperi-agent-{v}-linux-{a}.tar.gz") for a in ARCHES],
-        ),
-        (
-            "macOS",
-            [
-                ("Apple silicon", f"hyperi-agent-{v}-macos-{a}.tar.gz")
-                for a in MACOS_ARCHES
-            ],
-        ),
-        (
-            "Group Policy and Jamf",
-            [("policy templates", f"hyperi-agent-{v}-policy-templates.zip")],
-        ),
+    rows: dict[str, list[str]] = {}
+    for asset in assets(version):
+        if asset.platform:
+            link = f"[{asset.text}]({tag}/{asset.name})"
+            rows.setdefault(asset.platform, []).append(link)
+    rows["Group Policy and Jamf"] = [
+        f"[policy templates]({tag}/{templates_name(version)})"
     ]
-    lines = [
-        f"| {platform} | {', '.join(f'[{text}]({tag}/{name})' for text, name in files)} |"
-        for platform, files in rows
-    ]
+    lines = [f"| {platform} | {', '.join(links)} |" for platform, links in rows.items()]
     guide = "https://github.com/hyperi-io/hyperi-agent/blob/main/docs/install.md"
     return (
         f"{DOWNLOADS_HEADING}\n\n| Platform | File |\n|---|---|\n"
@@ -136,46 +108,36 @@ def downloads(version: str) -> str:
     )
 
 
+def collect(version: str, built: Path, out: Path) -> None:
+    """Copy every file of the release into out, failing on one that isn't in built."""
+    out.mkdir(parents=True, exist_ok=True)
+    for asset in assets(version):
+        shutil.copyfile(built / asset.built, out / asset.name)
+    with zipfile.ZipFile(
+        out / templates_name(version), "w", zipfile.ZIP_DEFLATED
+    ) as archive:
+        for name in POLICY_FILES:
+            archive.write(built / "policy" / name, name)
+
+
 def main() -> int:
-    """Write the release's assets into the out dir, or exit 1 naming the file that failed."""
+    """Write the release's assets into the out dir, or exit 1 naming the file that's missing."""
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("version")
-    parser.add_argument("channel")
+    parser.add_argument("built", type=Path)
     parser.add_argument("out", type=Path)
     parser.add_argument(
         "--notes", type=Path, help="also write the Downloads table here"
     )
     args = parser.parse_args()
-    version: str = args.version
-    if args.notes:
-        args.notes.write_text(downloads(version), encoding="utf-8", newline="\n")
-    base = DOWNLOADS if args.channel == "release" else f"{DOWNLOADS}/{args.channel}"
-    windows = f"{base}/windows/v{version}"
-    args.out.mkdir(parents=True, exist_ok=True)
-
-    msi = f"hyperi-agent-{version}.msi"
-    feed = json.loads(fetch(f"{windows}/feed.json"))
-    if feed["msi"] != msi:
-        print(f"feed.json names {feed['msi']}, not {msi}", file=sys.stderr)
+    try:
+        collect(args.version, args.built, args.out)
+    except FileNotFoundError as error:
+        print(f"{error.filename} is not among the built files", file=sys.stderr)
         return 1
-    assets = unix_assets(version, base)
-    assets[msi] = (f"{windows}/{msi}", feed["sha256"].lower())
-
-    for asset, (url, digest) in assets.items():
-        body = fetch(url)
-        if hashlib.sha256(body).hexdigest() != digest:
-            print(f"{url} does not match its published SHA-256", file=sys.stderr)
-            return 1
-        (args.out / asset).write_bytes(body)
-
-    # The SBOM and the policy templates have no published sum, so they come over as served.
-    sbom = fetch(f"{windows}/hyperi-agent-{version}.cdx.json")
-    (args.out / f"hyperi-agent-{version}-windows-x86_64.cdx.json").write_bytes(sbom)
-    templates = args.out / f"hyperi-agent-{version}-policy-templates.zip"
-    with zipfile.ZipFile(templates, "w", zipfile.ZIP_DEFLATED) as archive:
-        for name in POLICY_FILES:
-            archive.writestr(name, fetch(f"{windows}/policy/{name}"))
-
+    if args.notes:
+        table = downloads(args.version)
+        args.notes.write_text(table, encoding="utf-8", newline="\n")
     for path in sorted(args.out.iterdir()):
         print(path.name)
     return 0

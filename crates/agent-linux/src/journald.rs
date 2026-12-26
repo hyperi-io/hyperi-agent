@@ -43,6 +43,9 @@ use tokio::runtime::Handle;
 use tokio::task::JoinHandle;
 use tokio_util::sync::CancellationToken;
 
+#[doc(hidden)]
+pub mod fuzz;
+
 /// The longest journal entry, as one line of JSON, that is read.
 ///
 /// A longer one is dropped and a gap record sent, so no entry holds more memory than this.

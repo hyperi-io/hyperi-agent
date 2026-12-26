@@ -22,7 +22,7 @@ permissions:
 jobs:
   fuzz:
     runs-on: ${{ fromJSON(vars.HYPERCI_RUNNERS || '{}')[(github.event.pull_request.head.repo.fork || github.event.repository.visibility == 'public') && 'public' || 'private']['linux-x64'].large }}
-    timeout-minutes: 60
+    timeout-minutes: 80
     env:
       CARGO_FUZZ_VERSION: 0.13.2
       CARGO_FUZZ_SHA256: b5b704018b63e0f151c17a057ac53b5111e1db545d1b9f72fee79f08a545931c
@@ -51,13 +51,17 @@ jobs:
       - name: Build the targets
         run: cargo fuzz build --target "$TARGET"
 
-      # Every target runs, so one night's log has every failure.
+      # Every target runs, so one night's log has every failure. The step ends before the job's
+      # own limit, which would cancel the upload of what it found.
       - name: Fuzz each target
+        timeout-minutes: 60
         run: |
           failed=""
           for target in $(cargo fuzz list); do
             mkdir -p "fuzz/corpus/$target"
-            cargo fuzz run --target "$TARGET" "$target" "fuzz/corpus/$target" "fuzz/seeds/$target" -- "-max_total_time=$SECONDS_EACH" || failed="$failed $target"
+            seeds=("fuzz/seeds/$target")
+            if [ "$target" = definition ]; then seeds+=(catalogue/linux catalogue/windows); fi
+            cargo fuzz run --target "$TARGET" "$target" "fuzz/corpus/$target" "${seeds[@]}" -- "-max_total_time=$SECONDS_EACH" || failed="$failed $target"
           done
           if [ -n "$failed" ]; then echo "::error::fuzz targets failed:$failed"; exit 1; fi
 

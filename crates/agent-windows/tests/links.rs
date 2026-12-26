@@ -114,9 +114,16 @@ async fn a_folder_swapped_for_a_junction_after_the_start_and_a_hard_linked_file_
     );
     fs::rename(&logs, dir.path().join("logs.moved")).unwrap();
     junction(&logs, &dir.path().join("outside"));
+    // Once a file made after the swap is read, a listing has seen the junction.
+    write_log(&plain.join("later.log"), "later");
+    assert!(
+        tail.until(Duration::from_secs(10), |got| got.len() == 2)
+            .await,
+        "no listing after the swap"
+    );
 
     assert_eq!(
         tail.stop_after(Duration::from_millis(400)).await,
-        vec!["plain"]
+        vec!["plain", "later"]
     );
 }

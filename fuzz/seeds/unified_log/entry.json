@@ -1,0 +1,1 @@
+{"timestamp":"2026-11-20 13:33:08.811699+1100","eventType":"logEvent","processImagePath":"/usr/libexec/sshd-session","processID":412,"userID":0,"subsystem":"com.openssh.sshd","category":"","messageType":"Default","eventMessage":"Accepted publickey","machTimestamp":1,"threadID":2,"traceID":3}

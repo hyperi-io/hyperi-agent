@@ -224,6 +224,17 @@ fn an_override_replaces_the_config_step_or_the_logs_step() {
         vec!["testsvc-files"],
         "fixed paths are read once, however many copies are installed"
     );
+    let report = discover(&catalogue(), &services, &config_only);
+    assert_eq!(
+        names(&report),
+        vec!["testsvc-a-main"],
+        "and so is one config"
+    );
+    assert!(
+        report.skipped[0].starts_with("testsvc-b: its main log is not read twice: testsvc-a-main"),
+        "{:?}",
+        report.skipped
+    );
 }
 
 #[test]

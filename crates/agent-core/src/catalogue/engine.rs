@@ -20,11 +20,11 @@ use super::conf::{
 };
 use super::definition::{
     ConfigFormat, ConfigLookup, Copies, Definition, EventLog, HostName, InstallCheck, Is, Log,
-    Lookup, OneOrMany, Os, Selector, Skip, Variables,
+    Lookup, OneOrMany, Os, Selector, Skip, UnitFlag, Variables,
 };
 use super::found::{Found, dollar_variable, glob_pattern, percent_variable, whole_segment};
 use super::probe::{OwnedBy, Probe};
-use super::unit::{Unit, unit_file};
+use super::unit::{Unit, enabled, unit_file};
 use crate::config::{
     DateOrderSection, FilterSection, FormatSection, SourceSection, StartSection,
     WindowsEventLogSection,
@@ -178,8 +178,10 @@ impl DefinedService {
                     Step::Missed(format!("{} does not exist", path.display()))
                 }
             }
-            ConfigLookup::UnitArg { unit, flag, file } => {
-                let units: Vec<String> = unit.all().iter().map(|u| fill(u)).collect();
+            ConfigLookup::UnitArg {
+                unit, flag, file, ..
+            } => {
+                let units = enabled(probe, unit.all().iter().map(|u| fill(u)).collect());
                 let flags: Vec<&str> = flag.all().iter().map(String::as_str).collect();
                 let mut installed = false;
                 let mut refused: Vec<String> = Vec::new();
@@ -194,6 +196,10 @@ impl DefinedService {
                             Some(leaf) => path.join(fill(leaf)),
                             None => path,
                         };
+                        // A service that runs with no config is read without this one too.
+                        if self.defaults(|_| true) {
+                            return Step::Found(path);
+                        }
                         return named(path, format!("unit {name}"));
                     }
                 }
@@ -252,26 +258,87 @@ impl DefinedService {
         }
     }
 
-    /// Each unit file or drop-in a step 2 lookup reads that fails the file trust check.
+    /// Whether the config may be missing at a path that `fits`.
+    fn defaults(&self, fits: impl Fn(&str) -> bool) -> bool {
+        let mut lookups = self.definition.config.iter();
+        lookups.any(|lookup| matches!(lookup, ConfigLookup::OptionalFile(path) if fits(path)))
+    }
+
+    /// Each unit file or drop-in a lookup reads that fails the file trust check.
     fn unit_refusals(&self, probe: &dyn Probe, copy: Option<&str>) -> Vec<String> {
-        let fill = |name: &String| fill_copy(name, copy);
+        let def = &self.definition;
+        let mut names: Vec<String> = Vec::new();
+        for lookup in &def.config {
+            match lookup {
+                ConfigLookup::UnitArg { unit, .. } => names.extend_from_slice(unit.all()),
+                ConfigLookup::UnitEnv { unit, .. } => names.push(unit.clone()),
+                _ => {}
+            }
+        }
+        let of_logs = def.logs.iter().flat_map(|log| {
+            let tests = log.when.iter().chain(&log.when_any);
+            log.each.iter().chain(tests)
+        });
+        let lookups = def.values.values().chain(of_logs);
+        for from in lookups.filter_map(|lookup| lookup.unit_arg.as_ref()) {
+            names.extend_from_slice(from.unit.all());
+        }
         let mut refused: Vec<String> = Vec::new();
-        for lookup in &self.definition.config {
-            let names: Vec<String> = match lookup {
-                ConfigLookup::UnitArg { unit, .. } => unit.all().iter().map(fill).collect(),
-                ConfigLookup::UnitEnv { unit, .. } => vec![fill(unit)],
-                _ => continue,
-            };
-            for name in names {
-                let read = Unit::read(probe, &name);
-                for why in read.into_iter().flat_map(|read| read.refused) {
-                    if !refused.contains(&why) {
-                        refused.push(why);
-                    }
+        for name in names {
+            let read = Unit::read(probe, &fill_copy(&name, copy));
+            for why in read.into_iter().flat_map(|read| read.refused) {
+                if !refused.contains(&why) {
+                    refused.push(why);
                 }
             }
         }
         refused
+    }
+
+    /// The files to parse for `config`: each one the flag names, when `config` is the first of
+    /// them and the lookup reads `every` use, else `config` alone.
+    fn config_files(
+        &self,
+        probe: &dyn Probe,
+        reader: &mut Reader<'_>,
+        config: &Path,
+        copy: Option<&str>,
+    ) -> Vec<PathBuf> {
+        let named = self.definition.config.iter().find_map(|lookup| {
+            let ConfigLookup::UnitArg {
+                unit,
+                flag,
+                every: Some(glob),
+                ..
+            } = lookup
+            else {
+                return None;
+            };
+            let flags: Vec<&str> = flag.all().iter().map(String::as_str).collect();
+            let units = unit.all().iter().map(|name| fill_copy(name, copy));
+            let paths = enabled(probe, units.collect())
+                .into_iter()
+                .filter_map(|name| Unit::read(probe, &name))
+                .map(|unit| unit.args_after(&flags))
+                .find(|paths| paths.first().is_some_and(|path| Path::new(path) == config))?;
+            Some((paths, glob))
+        });
+        let Some((paths, glob)) = named else {
+            return vec![config.to_path_buf()];
+        };
+        let mut files = Vec::new();
+        for path in paths.iter().map(Path::new) {
+            if !path.is_absolute() {
+                let note = format!("config {} not read: it is relative", path.display());
+                reader.passed.notes.push(note);
+            } else if probe.list_dir(path).is_ok() {
+                let folder = PathBuf::from(escape_glob(&path.display().to_string()));
+                files.extend(reader.expand_all(&[folder.join(glob)]));
+            } else {
+                files.push(path.to_path_buf());
+            }
+        }
+        files
     }
 
     /// The systemd units step 1 names that this host has.
@@ -426,6 +493,7 @@ impl DefinedService {
         let units = self.units();
         let mut found = Found::default();
         let mut work: Vec<(usize, usize, Option<Read>)> = Vec::new();
+        let mut unread: Vec<(&str, String)> = Vec::new();
         for (i, log) in self.definition.logs.iter().enumerate() {
             if let Some(why) = scope
                 .unmet(&log.when)
@@ -438,13 +506,19 @@ impl DefinedService {
                 None => work.push((usize::MAX, i, None)),
                 Some(each) => match scope.read(each) {
                     Ok(values) => work.extend(values.into_iter().map(|(at, v)| (at, i, Some(v)))),
-                    Err(why) => found.pass(format!("{} log not read: {why}", log.part)),
+                    Err(why) => unread.push((log.part.as_str(), why)),
                 },
             }
         }
         work.sort_by_key(|(at, i, _)| (*at, *i));
         for (_, i, value) in work {
             scope.emit(&mut found, &self.definition.logs[i], value, &units);
+        }
+        for (part, why) in unread {
+            // The refused config is named already, and this part is read without it.
+            if !(scope.partial && found.has(part)) {
+                found.pass(format!("{part} log not read: {why}"));
+            }
         }
         let mut logs = found.done(probe, passed)?;
         for source in &mut logs.sources {
@@ -645,6 +719,11 @@ impl Scope<'_> {
             }
             format @ (ConfigFormat::Xml | ConfigFormat::Json | ConfigFormat::Yaml) => {
                 if !probe.exists(self.config) {
+                    let own = self.config.to_string_lossy();
+                    if !self.service.defaults(|path| path == own) {
+                        let note = format!("config {own} not read: it does not exist");
+                        reader.passed.notes.push(note);
+                    }
                     if format == ConfigFormat::Yaml {
                         self.entries = drop_ins(probe, &mut reader, self.config, Vec::new());
                     }
@@ -679,10 +758,18 @@ impl Scope<'_> {
                 }
             }
             ConfigFormat::Keyvalue => {
-                let mut depth = 0;
-                reader.settings(self.config, "#", &mut |file, line| {
-                    classify(dir_of(file), line, false, &mut depth)
-                })
+                let copy = self.copy.as_deref();
+                let mut settings = Vec::new();
+                let files = self
+                    .service
+                    .config_files(probe, &mut reader, self.config, copy);
+                for file in files {
+                    let mut depth = 0;
+                    settings.extend(reader.settings(&file, "#", &mut |file, line| {
+                        classify(dir_of(file), line, false, &mut depth)
+                    }));
+                }
+                settings
             }
             ConfigFormat::Ini => reader.settings(self.config, "#;", &mut |file, line| {
                 classify(dir_of(file), line, true, &mut 0)
@@ -710,6 +797,7 @@ impl Scope<'_> {
                     || c.first()
                         .is_some_and(|f| sections.iter().any(|s| fold(s) == fold(f)))
             }),
+            Selector::UnitArg(from) => self.unit_args(from),
             Selector::Registry(name) => {
                 let key = self.key_of(lookup)?;
                 one(self.probe.string(&key, name))
@@ -761,6 +849,10 @@ impl Scope<'_> {
         {
             raw.push((usize::MAX, value));
         }
+        // An empty value unsets those before it too.
+        if lookup.empty_is_unset && raw.last().is_some_and(|(_, text)| text.trim().is_empty()) {
+            raw.clear();
+        }
         if raw.is_empty()
             && !(self.partial
                 && matches!(selector, Selector::Directive(..) | Selector::Setting(..)))
@@ -776,6 +868,19 @@ impl Scope<'_> {
         }
         raw.into_iter()
             .map(|(at, text)| Ok((at, self.finish(lookup, &text)?)))
+            .collect()
+    }
+
+    /// Each argument of `from`'s flag in the units this host has.
+    fn unit_args(&self, from: &UnitFlag) -> Vec<(usize, String)> {
+        let flags: Vec<&str> = from.flag.all().iter().map(String::as_str).collect();
+        let copy = self.copy.as_deref();
+        let units = from.unit.all().iter().map(|name| fill_copy(name, copy));
+        enabled(self.probe, units.collect())
+            .into_iter()
+            .filter_map(|name| Unit::read(self.probe, &name))
+            .flat_map(|unit| unit.args_after(&flags))
+            .map(|arg| (usize::MAX, arg))
             .collect()
     }
 
@@ -1260,7 +1365,7 @@ fn classify(dir: &Path, line: &str, ini: bool, depth: &mut usize) -> Item {
         required,
     };
     if ini {
-        if let Some(name) = line.strip_prefix('[').and_then(|l| l.strip_suffix(']')) {
+        if let Some((name, _)) = line.strip_prefix('[').and_then(|l| l.split_once(']')) {
             return Item::Section(name.trim().to_owned());
         }
         if let Some(rest) = line.strip_prefix("!includedir ") {
@@ -1276,12 +1381,16 @@ fn classify(dir: &Path, line: &str, ini: bool, depth: &mut usize) -> Item {
         {
             return include(&file, true);
         }
-    } else if line.ends_with('{') {
-        *depth += 1;
-        return Item::Skip;
-    } else if line == "}" {
-        *depth = depth.saturating_sub(1);
-        return Item::Skip;
+    } else {
+        let code = without_comment(line);
+        if code.ends_with('{') {
+            *depth += 1;
+            return Item::Skip;
+        }
+        if code == "}" {
+            *depth = depth.saturating_sub(1);
+            return Item::Skip;
+        }
     }
     if let Some(rest) = line.strip_prefix("!include_try ") {
         return include(rest, false);
@@ -1309,14 +1418,32 @@ fn classify(dir: &Path, line: &str, ini: bool, depth: &mut usize) -> Item {
     }
 }
 
+/// `line` up to a `#` that follows white space, outside a quoted value.
+fn without_comment(line: &str) -> &str {
+    let mut last = ' ';
+    let mut quoted_to = 0;
+    for (at, c) in line.char_indices() {
+        if at < quoted_to {
+            continue;
+        }
+        let starts = last.is_whitespace() || last == '=';
+        match c {
+            '#' if at > 0 && last.is_whitespace() => return line[..at].trim_end(),
+            // An apostrophe inside a word, or one that never closes, quotes nothing.
+            '"' | '\'' if starts && let Some(end) = line[at + 1..].find(c) => {
+                quoted_to = at + end + 2;
+            }
+            _ => {}
+        }
+        last = c;
+    }
+    line
+}
+
 /// An `ini` setting: a `#` comment after a space dropped, a `loose-` prefix dropped, and a name with
 /// no value a flag.
 fn ini_setting(line: &str) -> Item {
-    let line = [" #", "\t#"]
-        .iter()
-        .filter_map(|comment| line.find(comment))
-        .min()
-        .map_or(line, |at| &line[..at]);
+    let line = without_comment(line);
     let (name, value) = name_value(line).unwrap_or_else(|| (line.trim().to_owned(), String::new()));
     let plain = ["loose-", "loose_"]
         .iter()

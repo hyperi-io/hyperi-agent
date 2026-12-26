@@ -184,7 +184,7 @@ fn validate_and_services_print_nothing_to_stderr_on_a_good_config() {
 }
 
 #[test]
-fn the_agent_supplies_its_app_environment_so_validate_prints_no_notice_at_warn() {
+fn the_log_settings_of_the_environment_are_read_and_a_wrong_format_is_named() {
     let dir = tempfile::tempdir().unwrap();
     let config = write_config(dir.path(), &file_source(dir.path()));
     let output = Command::new(env!("CARGO_BIN_EXE_hyperi-agent"))
@@ -198,6 +198,24 @@ fn the_agent_supplies_its_app_environment_so_validate_prints_no_notice_at_warn()
     let stderr = String::from_utf8_lossy(&output.stderr);
     assert!(output.status.success(), "{stderr}");
     assert!(!stderr.contains("none of APP_ENV"), "{stderr}");
+
+    for (format, warned) in [
+        ("yaml", true),
+        ("json", false),
+        (" text ", false),
+        ("", false),
+    ] {
+        let output = Command::new(env!("CARGO_BIN_EXE_hyperi-agent"))
+            .args(["validate", "--config", config.as_str()])
+            .env_remove("LOG_LEVEL")
+            .env_remove("RUST_LOG")
+            .env("LOG_FORMAT", format)
+            .output()
+            .unwrap();
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        let said = stderr.contains("LOG_FORMAT is ignored");
+        assert_eq!(said, warned, "`{format}`: {stderr}");
+    }
 }
 
 #[test]
@@ -1434,7 +1452,9 @@ impl Agent {
             .stdout(Stdio::null())
             .stderr(fs::File::create(&log).unwrap());
         if dir.join("notify").exists() {
-            command.env("NOTIFY_SOCKET", dir.join("notify"));
+            command
+                .env("NOTIFY_SOCKET", dir.join("notify"))
+                .env("WATCHDOG_USEC", "3600000000");
         }
         Self {
             child: command.spawn().unwrap(),
@@ -1528,7 +1548,7 @@ fn sighup_restarts_the_pipeline_from_its_cursors_and_loses_nothing() {
         while let Ok(n) = notify.recv(&mut buf) {
             told.push(String::from_utf8_lossy(&buf[..n]).into_owned());
         }
-        assert_eq!(told, ["READY=1", "RELOADING=1", "READY=1"]);
+        assert_eq!(told, ["READY=1", "WATCHDOG=1", "RELOADING=1", "READY=1"]);
     }
 }
 
@@ -1568,6 +1588,12 @@ fn sighup_with_a_refused_config_keeps_running_and_says_why() {
     write_reload_config(dir, "  max_events: 9\n");
     agent.hup();
     assert!(wait_until(WAIT, || reloads(dir) == 1), "{}", agent.logged());
+
+    let moved = reload_config_text(dir, "").replace("/state'", "/state2'");
+    fs::write(dir.join("agent.yaml"), moved).unwrap();
+    agent.hup();
+    let said = || agent.logged().contains("state_dir changed");
+    assert!(wait_until(WAIT, said), "{}", agent.logged());
 }
 
 /// A reload that changes only `log.level` restarts nothing, and the level holds: at `error` the

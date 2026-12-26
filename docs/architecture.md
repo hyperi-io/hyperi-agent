@@ -5,7 +5,7 @@ hyperi-agent tails a host's logs and masks the secrets and personal data in them
 ![L3 Components -- hyperi-agent](architecture.svg#gh-light-mode-only)
 ![L3 Components -- hyperi-agent](architecture-dark.svg#gh-dark-mode-only)
 
-*Figure 1. L3 Components -- hyperi-agent. Dashed boxes are external, and the dashed arrow is the error path.* Up: top of hyperi-agent. Source: [architecture.mmd](architecture.mmd).
+*Figure 1. L3 Components -- hyperi-agent. The pipeline alone writes the cursor store and the reject file.* Up: top of hyperi-agent. Source: [architecture.mmd](architecture.mmd).
 
 hyperi-agent is the last resort below agentless and platform-native collection, for what neither reaches.
 

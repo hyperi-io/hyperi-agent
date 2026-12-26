@@ -378,15 +378,15 @@ mod tests {
 
     #[test]
     fn auth_is_the_first_existing_log_by_exact_name() {
-        let dir = std::env::temp_dir().join(format!("agent-linux-auth-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        let dir = dir.path();
         let path = |name: &str| dir.join(name).display().to_string();
         let (debian, secure, other) = (path("auth.log"), path("secure"), path("other"));
         for file in [&debian, &secure, &other] {
             std::fs::write(file, "").unwrap();
         }
 
-        let found = detect_auth(&["/no/such/auth.log", &debian, &other], &dir);
+        let found = detect_auth(&["/no/such/auth.log", &debian, &other], dir);
         let SourceSection::File(file) = &found[0].section else {
             panic!("a file beats the journal")
         };
@@ -399,7 +399,7 @@ mod tests {
         // What the journal is read for beside each file, and whether only while it goes unwritten.
         let beside = |file: &str| -> Vec<(String, String, bool)> {
             assert_eq!(detect_auth(&[file], Path::new("/no/such/journal")).len(), 1);
-            let found = detect_auth(&[file], &dir);
+            let found = detect_auth(&[file], dir);
             let journals = found[1..].iter().map(|d| match &d.section {
                 SourceSection::Journald(j) => {
                     let waits = j.in_place_of.as_deref();
@@ -422,7 +422,7 @@ mod tests {
         );
 
         let none = ["/no/such/auth.log", "/no/such/secure"];
-        let found = detect_auth(&none, &dir);
+        let found = detect_auth(&none, dir);
         assert_eq!(found.len(), 1);
         let SourceSection::Journald(journal) = &found[0].section else {
             panic!("no auth file, so the journal")
@@ -434,7 +434,6 @@ mod tests {
         );
 
         assert!(detect_auth(&none, Path::new("/no/such/journal")).is_empty());
-        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]
@@ -473,8 +472,8 @@ mod tests {
 
     #[test]
     fn each_level_picks_its_sources_from_what_the_host_has() {
-        let dir = std::env::temp_dir().join(format!("agent-linux-defaults-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        let dir = dir.path();
         let path = |name: &str| dir.join(name).display().to_string();
         for name in ["auth.log", "audit.log", "syslog", "dpkg.log", "journal"] {
             std::fs::write(dir.join(name), "").unwrap();
@@ -521,6 +520,14 @@ mod tests {
             (
                 &absent,
                 &syslog,
+                &journal,
+                Level::Medium,
+                vec!["auth", "auth-journal", "system", "packages"],
+                &notice,
+            ),
+            (
+                &absent,
+                &syslog,
                 &absent,
                 Level::Medium,
                 vec!["auth", "system", "packages"],
@@ -552,8 +559,25 @@ mod tests {
                 ),
                 "{level} {audit} {syslog} {journal}"
             );
+            for section in found.iter().map(|d| &d.section) {
+                match section {
+                    SourceSection::File(file) => {
+                        let left_out: &[&str] = match file.name.as_str() {
+                            "auth" => &[CRON_ROOT_SESSION],
+                            "system" => &[OWN_LINES],
+                            _ => &[],
+                        };
+                        assert_eq!(file.exclude, left_out, "{}", file.name);
+                    }
+                    SourceSection::Journald(journal) if journal.name == "system" => {
+                        let filters = format!("{:?}", journal.filters);
+                        let read_by_audit = Path::new(audit).exists();
+                        assert_eq!(filters.contains("_TRANSPORT"), read_by_audit, "{audit}");
+                    }
+                    _ => {}
+                }
+            }
         }
-        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]
@@ -610,6 +634,11 @@ mod tests {
             (
                 &system,
                 serde_json::json!({"SYSLOG_FACILITY": "10", "MESSAGE": "sudo: session opened"}),
+                false,
+            ),
+            (
+                &system,
+                serde_json::json!({"SYSLOG_FACILITY": "4", "MESSAGE": "New session 1 of user alice."}),
                 false,
             ),
             (

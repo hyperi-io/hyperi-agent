@@ -121,6 +121,12 @@ async fn include_and_exclude_patterns_pick_the_lines_and_dropped_lines_still_mov
     );
     let running = fixture.start(tail.clone());
     assert!(eventually(WAIT, || fixture.delivered().len() >= 2).await);
+    let end = fs::metadata(&log).unwrap().len();
+    assert!(
+        eventually(WAIT, || fixture.stored_offsets() == [end]).await,
+        "the cursor stopped short of the dropped line: {:?}",
+        fixture.stored_offsets()
+    );
     running.stop().await;
     assert_eq!(fixture.delivered(), vec!["keep-1", "keep-2"]);
 

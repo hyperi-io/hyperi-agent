@@ -199,9 +199,10 @@ async fn a_warning_raised_while_the_sink_is_down_arrives_when_it_is_back_and_not
             "a delivery failure was sent as a record: {message}"
         );
     }
+    // A warning raised by a delivery would be sent, and would raise the next.
     assert!(
-        own.iter().all(|(kind, _)| kind != "sink_recovered"),
-        "recovery is information, not a warning: {own:?}"
+        own.iter().all(|(kind, _)| kind == "sink_failing"),
+        "only the sink-down warning is sent: {own:?}"
     );
     let settled = sink.stored();
     tokio::time::sleep(Duration::from_millis(300)).await;

@@ -6,7 +6,7 @@
 # Copyright: (c) 2026 HYPERI PTY LIMITED
 #
 # A single-node Rancher runs as a Docker container, so its log is among these. The container
-# logs are under data-root, /var/lib/docker unless daemon.json moves it.
+# logs are under data-root, /var/lib/docker unless daemon.json or dockerd's --data-root moves it.
 
 id: docker
 name: Docker
@@ -18,10 +18,24 @@ config:
   - optional_file: /etc/docker/daemon.json
 format: json
 values:
-  root: { setting: data-root, default: /var/lib/docker }
+  data_root_setting: { setting: data-root, empty_is_unset: true, default: /var/lib/docker }
+  root:
+    unit_arg: { unit: docker.service, flag: --data-root }
+    empty_is_unset: true
+    default: '{data_root_setting}'
+  log_driver_setting: { setting: log-driver, empty_is_unset: true, default: json-file }
+  log_driver:
+    unit_arg: { unit: docker.service, flag: --log-driver }
+    empty_is_unset: true
+    default: '{log_driver_setting}'
 logs:
   - part: journal
     journal: true
   - part: containers
     file: '{root}/containers/*/*-json.log'
     fields: docker-json
+  - part: containers
+    each: { value: log_driver }
+    rules:
+      - { match: [json-file, journald], skip: true }
+      - { skip: "writes no file the agent can read: only a container set to json-file is read" }

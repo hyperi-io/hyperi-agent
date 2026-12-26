@@ -60,6 +60,10 @@ fn past_the_limit_a_forwarded_event_is_from_an_unknown_forwarder_in_every_reader
         })
         .collect();
     assert_eq!(named.len(), MAX_HOSTS);
+    assert!(
+        !named.contains("unknown-forwarder"),
+        "a host under the limit has no name"
+    );
     assert_unknown(&forwarded("one-more", &mut first), "one-more");
 
     // A restarted source makes new stamps over the same ones kept.

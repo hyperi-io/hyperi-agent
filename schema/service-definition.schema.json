@@ -178,6 +178,14 @@
             "unit_arg": {
               "type": "object",
               "properties": {
+                "every": {
+                  "description": "With `format: keyvalue`: read the file each use of the flag names, in order, and in a\nfolder those this glob names, such as `*.cfg`. Left out, only the first use is read.",
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "default": null
+                },
                 "file": {
                   "description": "A file name under the folder the flag names.",
                   "type": [
@@ -965,7 +973,7 @@
       ]
     },
     "Lookup": {
-      "description": "A selector, what is done with what it reads, and in a `when`, the test.\n\nExactly one selector is given: `directive`, `setting`, `registry`, `registry_matching`,\n`registry_dword`, `env`, `const`, `path`, `value` or `host`. `value` is for `each`, `when` and\n`when_any`, and its default and transforms go on the named value. A `setting` name matches without regard to case, `-`, `_` and spaces,\nand a `section` name without regard to case.",
+      "description": "A selector, what is done with what it reads, and in a `when`, the test.\n\nExactly one selector is given: `directive`, `setting`, `unit_arg`, `registry`,\n`registry_matching`, `registry_dword`, `env`, `const`, `path`, `value` or `host`. `value` is for `each`, `when` and\n`when_any`, and its default and transforms go on the named value. A `setting` name matches without regard to case, `-`, `_` and spaces,\nand a `section` name without regard to case.",
       "type": "object",
       "properties": {
         "const": {
@@ -1006,6 +1014,11 @@
         },
         "documented": {
           "description": "With `directive` or `setting`: used when the config sets none, the default the config\ndocuments in its comments. A `TAG: <name>` heading, then `Default:`, then a line of the\nname and its value, as `squid.conf` writes them.",
+          "type": "boolean",
+          "default": false
+        },
+        "empty_is_unset": {
+          "description": "Take an empty value as none read, so `default` is used.",
           "type": "boolean",
           "default": false
         },
@@ -1157,6 +1170,17 @@
           "items": {
             "type": "string"
           }
+        },
+        "unit_arg": {
+          "description": "Each argument a flag has in the start command of the service's systemd units.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/UnitFlag"
+            },
+            {
+              "type": "null"
+            }
+          ]
         },
         "value": {
           "description": "A named value.",
@@ -1374,6 +1398,25 @@
           "description": "Say why, after the value.",
           "type": "string"
         }
+      ]
+    },
+    "UnitFlag": {
+      "description": "A flag in the `ExecStart` of a service's systemd units.",
+      "type": "object",
+      "properties": {
+        "flag": {
+          "description": "Such as `--data-dir`, or several of one meaning.",
+          "$ref": "#/$defs/OneOrMany"
+        },
+        "unit": {
+          "description": "The unit, or several, each read where this host has it.",
+          "$ref": "#/$defs/OneOrMany"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "unit",
+        "flag"
       ]
     },
     "Variables": {

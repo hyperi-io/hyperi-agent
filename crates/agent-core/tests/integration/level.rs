@@ -23,6 +23,8 @@ use tokio::task::JoinHandle;
 use tokio::time::Instant;
 use tokio_util::sync::CancellationToken;
 
+use crate::common::WAIT;
+
 const STREAM: &str = "fake:default";
 
 /// One record every `every`, each cursor the record's number, resuming after its cursor.
@@ -256,7 +258,9 @@ async fn a_level_whose_sources_cannot_be_built_keeps_the_level_running() {
 }
 
 /// Sends the stored cursor of `STREAM` once its owner has stored one, as a cursor file writer does.
-struct StoredWatcher;
+///
+/// Notifies each time it looks.
+struct StoredWatcher(Arc<tokio::sync::Notify>);
 
 impl Source for StoredWatcher {
     fn name(&self) -> &'static str {
@@ -268,12 +272,14 @@ impl Source for StoredWatcher {
     }
 
     fn spawn(&self, ctx: SourceCtx) -> JoinHandle<Result<(), SourceError>> {
+        let looked = Arc::clone(&self.0);
         tokio::spawn(async move {
             let stream = StreamId(STREAM.into());
             let seen = loop {
                 if let Some(cursor) = ctx.stored.get(&stream) {
                     break cursor;
                 }
+                looked.notify_one();
                 tokio::select! {
                     () = ctx.shutdown.cancelled() => return Ok(()),
                     () = tokio::time::sleep(Duration::from_millis(10)) => {}
@@ -296,9 +302,11 @@ impl Source for StoredWatcher {
 async fn a_source_a_level_starts_sees_what_the_pipeline_stores_after_it_started() {
     let collection = CollectionSection::default();
     let control = LevelControl::new(&collection, Selection::ByLevel);
-    let watcher = || -> Arc<dyn Source> { Arc::new(StoredWatcher) };
-    let build: BuildLevel = Arc::new(move |_| Ok(vec![watcher()]));
-    let source = LeveledSource::new(Arc::clone(&control), build, vec![watcher()]);
+    let looked = Arc::new(tokio::sync::Notify::new());
+    let watcher: Arc<dyn Source> = Arc::new(StoredWatcher(Arc::clone(&looked)));
+    let again = Arc::clone(&watcher);
+    let build: BuildLevel = Arc::new(move |_| Ok(vec![Arc::clone(&again)]));
+    let source = LeveledSource::new(Arc::clone(&control), build, vec![watcher]);
     let stored = Arc::new(std::sync::Mutex::new(Cursors::default()));
     let shutdown = CancellationToken::new();
     let (tx, mut rx) = mpsc::channel::<Envelope>(16);
@@ -310,12 +318,15 @@ async fn a_source_a_level_starts_sees_what_the_pipeline_stores_after_it_started(
         start_no: 1,
         registry: std::sync::Arc::default(),
     });
+    tokio::time::timeout(WAIT, looked.notified())
+        .await
+        .expect("the inner source never looked for its cursor");
     let cursor = Cursor(Bytes::from_static(b"stored"));
     stored
         .lock()
         .unwrap()
         .insert(StreamId(STREAM.into()), cursor.clone());
-    let seen = tokio::time::timeout(Duration::from_secs(10), rx.recv())
+    let seen = tokio::time::timeout(WAIT, rx.recv())
         .await
         .expect("the inner source never saw the stored cursor")
         .unwrap();

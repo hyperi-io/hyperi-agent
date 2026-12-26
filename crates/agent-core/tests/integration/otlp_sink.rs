@@ -36,7 +36,7 @@ use prost::Message as _;
 use tokio::time::Instant;
 
 use crate::common::{
-    Fixture, agent, append, eventually, host, lines, pipeline_config, whole_lines,
+    Fixture, WAIT, agent, append, eventually, host, lines, pipeline_config, whole_lines,
 };
 
 /// What the collector answers an export with.
@@ -459,8 +459,8 @@ async fn a_cursor_moves_only_after_the_collector_takes_the_records() {
         let gate = Arc::clone(&up);
         let collector = Collector::start(
             protocol,
-            Arc::new(move |_| {
-                if gate.load(Ordering::SeqCst) {
+            Arc::new(move |request| {
+                if gate.load(Ordering::SeqCst) || file_messages(request).is_empty() {
                     Answer::Accept
                 } else {
                     Answer::Busy
@@ -476,8 +476,12 @@ async fn a_cursor_moves_only_after_the_collector_takes_the_records() {
         );
 
         assert!(
-            eventually(Duration::from_secs(5), || !collector.seen().is_empty()).await,
-            "{protocol:?}: nothing was sent"
+            eventually(WAIT, || {
+                let seen = collector.seen();
+                seen.iter().any(|s| !file_messages(&s.request).is_empty())
+            })
+            .await,
+            "{protocol:?}: no batch of lines was sent"
         );
         tokio::time::sleep(Duration::from_millis(300)).await;
         assert!(collector.taken_messages().is_empty(), "{protocol:?}");
@@ -488,10 +492,7 @@ async fn a_cursor_moves_only_after_the_collector_takes_the_records() {
         );
 
         up.store(true, Ordering::SeqCst);
-        let arrived = eventually(Duration::from_secs(10), || {
-            collector.taken_messages().len() >= 20
-        })
-        .await;
+        let arrived = eventually(WAIT, || collector.taken_messages().len() >= 20).await;
         // Each request as its file record count, `+` when taken, to tell no send from a refusal.
         let requests: Vec<String> = collector
             .seen()
@@ -552,8 +553,7 @@ async fn a_refused_record_is_narrowed_out_and_goes_to_the_reject_file() {
             );
 
             assert!(
-                eventually(Duration::from_secs(15), || collector.taken_messages().len()
-                    >= 30
+                eventually(WAIT, || collector.taken_messages().len() >= 30
                     && rejected(&fixture).len() >= 2)
                 .await,
                 "{protocol:?} partial={partial_success}: taken {}, rejected {:?}",
@@ -596,26 +596,82 @@ async fn a_forwarded_record_names_its_own_host() {
     );
 }
 
-/// A gRPC collector over TLS for `localhost`, asking for a client certificate that `client_pem`
-/// holds when given one, and its certificate as PEM.
-async fn tls_collector(client_pem: Option<&str>) -> (String, Log, String) {
+/// Connections over TLS, one that fails its handshake left out.
+struct TlsListener(tokio::net::TcpListener, tokio_rustls::TlsAcceptor);
+
+impl axum::serve::Listener for TlsListener {
+    type Io = tokio_rustls::server::TlsStream<tokio::net::TcpStream>;
+    type Addr = std::net::SocketAddr;
+
+    async fn accept(&mut self) -> (Self::Io, Self::Addr) {
+        loop {
+            let (stream, address) = self.0.accept().await.unwrap();
+            if let Ok(stream) = self.1.accept(stream).await {
+                return (stream, address);
+            }
+        }
+    }
+
+    fn local_addr(&self) -> std::io::Result<Self::Addr> {
+        self.0.local_addr()
+    }
+}
+
+/// `listener` over TLS with the certificate `issued`, asking for the client certificate `client`.
+fn over_tls(
+    listener: tokio::net::TcpListener,
+    issued: &rcgen::CertifiedKey<rcgen::KeyPair>,
+    client: &rcgen::Certificate,
+) -> TlsListener {
+    use tokio_rustls::rustls::pki_types::{PrivateKeyDer, PrivatePkcs8KeyDer};
+    use tokio_rustls::rustls::server::WebPkiClientVerifier;
+    use tokio_rustls::rustls::{RootCertStore, ServerConfig, crypto::aws_lc_rs};
+
+    let provider = Arc::new(aws_lc_rs::default_provider());
+    let mut roots = RootCertStore::empty();
+    roots.add(client.der().clone()).unwrap();
+    let clients =
+        WebPkiClientVerifier::builder_with_provider(Arc::new(roots), Arc::clone(&provider));
+    let key = PrivateKeyDer::from(PrivatePkcs8KeyDer::from(issued.signing_key.serialize_der()));
+    let config = ServerConfig::builder_with_provider(provider)
+        .with_safe_default_protocol_versions()
+        .unwrap()
+        .with_client_cert_verifier(clients.build().unwrap())
+        .with_single_cert(vec![issued.cert.der().clone()], key)
+        .unwrap();
+    TlsListener(listener, tokio_rustls::TlsAcceptor::from(Arc::new(config)))
+}
+
+/// A collector over TLS for `localhost`, asking for the client certificate `client`, and its own
+/// certificate as PEM.
+async fn tls_collector(
+    protocol: OtlpProtocol,
+    client: &rcgen::Certificate,
+) -> (String, Log, String) {
     use tonic::transport::{Certificate, Identity, Server, ServerTlsConfig};
 
     let issued = crate::common::self_signed(vec!["localhost".to_owned()]);
     let cert_pem = issued.cert.pem();
-    let mut tls = ServerTlsConfig::new().identity(Identity::from_pem(
-        &cert_pem,
-        issued.signing_key.serialize_pem(),
-    ));
-    if let Some(client) = client_pem {
-        tls = tls.client_ca_root(Certificate::from_pem(client));
-    }
     let log = Log::default();
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let url = format!(
         "https://localhost:{}",
         listener.local_addr().unwrap().port()
     );
+    if protocol == OtlpProtocol::Http {
+        let app = Router::new()
+            .route("/v1/logs", post(http_export))
+            .with_state((accept_all(), Arc::clone(&log)));
+        let listener = over_tls(listener, &issued, client);
+        tokio::spawn(async move { axum::serve(listener, app).await });
+        return (url, log, cert_pem);
+    }
+    let tls = ServerTlsConfig::new()
+        .identity(Identity::from_pem(
+            &cert_pem,
+            issued.signing_key.serialize_pem(),
+        ))
+        .client_ca_root(Certificate::from_pem(client.pem()));
     let service = LogsServiceServer::new(Grpc {
         rule: accept_all(),
         log: Arc::clone(&log),
@@ -642,43 +698,54 @@ fn write_private(dir: &Path, name: &str, text: &str) -> std::path::PathBuf {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_collector_over_tls_is_trusted_by_its_ca_file_and_asked_for_the_client_identity() {
     let client = crate::common::self_signed(vec!["client".to_owned()]);
-    let client_cert = client.cert.pem();
-    let (url, log, ca_pem) = tls_collector(Some(&client_cert)).await;
+    let other = crate::common::self_signed(vec!["localhost".to_owned()]);
     let dir = tempfile::tempdir().unwrap();
-    let ca = write_private(dir.path(), "ca.pem", &ca_pem);
     let identity = write_private(
         dir.path(),
         "client.pem",
-        &format!("{client_cert}{}", client.signing_key.serialize_pem()),
+        &format!(
+            "{}{}",
+            client.cert.pem(),
+            client.signing_key.serialize_pem()
+        ),
     );
-    let other = crate::common::self_signed(vec!["localhost".to_owned()]);
     let wrong_ca = write_private(dir.path(), "wrong.pem", &other.cert.pem());
+    for protocol in PROTOCOLS {
+        let (url, log, ca_pem) = tls_collector(protocol, &client.cert).await;
+        let ca = write_private(dir.path(), "ca.pem", &ca_pem);
+        let sink_with = |tls: TlsSettings| {
+            let mut c = config(&url, protocol);
+            c.tls = tls;
+            OtlpSink::new(&c, &host(), &agent()).unwrap()
+        };
+        let trusting = TlsSettings {
+            extra_ca: vec![ca],
+            exclusive: true,
+            client_identity: Some(identity.clone()),
+            ..TlsSettings::default()
+        };
+        let answer = sink_with(trusting.clone())
+            .deliver(&[record(0)], soon())
+            .await;
+        assert_eq!(answer, Delivery::Delivered, "{protocol:?}");
+        assert_eq!(log.lock().unwrap().len(), 1, "{protocol:?}");
 
-    let sink_with = |tls: TlsSettings| {
-        let mut c = config(&url, OtlpProtocol::Grpc);
-        c.tls = tls;
-        OtlpSink::new(&c, &host(), &agent()).unwrap()
-    };
-    let trusting = TlsSettings {
-        extra_ca: vec![ca],
-        exclusive: true,
-        client_identity: Some(identity),
-        ..TlsSettings::default()
-    };
-    let answer = sink_with(trusting.clone())
-        .deliver(&[record(0)], soon())
-        .await;
-    assert_eq!(answer, Delivery::Delivered);
-    assert_eq!(log.lock().unwrap().len(), 1);
+        let anonymous = TlsSettings {
+            client_identity: None,
+            ..trusting.clone()
+        };
+        let answer = sink_with(anonymous).deliver(&[record(0)], soon()).await;
+        assert_ne!(answer, Delivery::Delivered, "{protocol:?}: no identity");
 
-    let distrusting = TlsSettings {
-        extra_ca: vec![wrong_ca],
-        ..trusting
-    };
-    let answer = sink_with(distrusting).deliver(&[record(0)], soon()).await;
-    assert!(
-        matches!(answer, Delivery::Hold { .. }),
-        "a certificate the CA file does not vouch for: {answer:?}"
-    );
-    assert_eq!(log.lock().unwrap().len(), 1);
+        let distrusting = TlsSettings {
+            extra_ca: vec![wrong_ca.clone()],
+            ..trusting
+        };
+        let answer = sink_with(distrusting).deliver(&[record(0)], soon()).await;
+        assert!(
+            matches!(answer, Delivery::Hold { .. }),
+            "{protocol:?}: a certificate the CA file does not vouch for: {answer:?}"
+        );
+        assert_eq!(log.lock().unwrap().len(), 1, "{protocol:?}");
+    }
 }

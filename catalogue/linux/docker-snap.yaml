@@ -16,10 +16,19 @@ config:
   - optional_file: /var/snap/docker/current/config/daemon.json
 format: json
 values:
-  root: { setting: data-root, default: /var/snap/docker/common/var-lib-docker }
+  root:
+    setting: data-root
+    empty_is_unset: true
+    default: /var/snap/docker/common/var-lib-docker
+  log_driver: { setting: log-driver, empty_is_unset: true, default: json-file }
 logs:
   - part: journal
     journal: true
   - part: containers
     file: '{root}/containers/*/*-json.log'
     fields: docker-json
+  - part: containers
+    each: { value: log_driver }
+    rules:
+      - { match: [json-file, journald], skip: true }
+      - { skip: "writes no file the agent can read: only a container set to json-file is read" }

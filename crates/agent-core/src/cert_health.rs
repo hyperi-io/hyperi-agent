@@ -14,13 +14,15 @@
 //! the window to a TLS failure that is about validity.
 
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use time::format_description::well_known::Rfc3339;
-use time::{Date, Duration, OffsetDateTime};
+use time::{Duration, OffsetDateTime};
 use tokio::time::Instant;
 use tokio_rustls::rustls::pki_types::CertificateDer;
 use tokio_rustls::rustls::pki_types::pem::PemObject;
+use tokio_util::sync::CancellationToken;
 use x509_parser::parse_x509_certificate;
 
 use crate::record::Record;
@@ -33,6 +35,8 @@ const WARN_DAYS: i64 = 30;
 const ERROR_DAYS: i64 = 7;
 /// A system clock jump past this, beyond the monotonic elapsed time, counts as a clock step.
 const STEP_SECS: i64 = 300;
+/// How often the agent looks whether a new day has begun.
+const LOOK_EVERY: std::time::Duration = std::time::Duration::from_hours(1);
 
 /// The dates a certificate is valid between.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -99,27 +103,19 @@ fn expiry_message(window: CertWindow, now: OffsetDateTime) -> Option<(bool, Stri
     }
 }
 
-#[derive(Debug, Default)]
-struct WatchState {
-    last_report: Option<Date>,
-    /// Whether the log has said that the file holds another certificate.
-    replaced: bool,
-}
-
-/// The client certificate the sink loaded, and the file it came from.
+/// A client certificate the agent loaded, and the file it came from.
 #[derive(Debug)]
-pub struct CertWatch {
+struct Loaded {
     path: PathBuf,
-    /// The certificate in use, which is the file's as the sink was built.
-    loaded: Option<(CertificateDer<'static>, CertWindow)>,
-    state: Mutex<WatchState>,
+    /// The certificate in use, which is the file's as the agent read its config.
+    cert: Option<(CertificateDer<'static>, CertWindow)>,
+    /// Whether the log has said that the file holds another certificate.
+    replaced: AtomicBool,
 }
 
-impl CertWatch {
-    /// Watches the certificate in `path`, reading it now, as the sink that uses it is built.
-    #[must_use]
-    pub fn new(path: PathBuf) -> Self {
-        let loaded = leaf(&path)
+impl Loaded {
+    fn new(path: PathBuf) -> Self {
+        let cert = leaf(&path)
             .and_then(|der| CertWindow::from_der(&der).map(|window| (der, window)))
             .inspect_err(
                 |e| tracing::warn!(error = %e, "cannot read the client certificate's dates"),
@@ -127,55 +123,95 @@ impl CertWatch {
             .ok();
         Self {
             path,
-            loaded,
-            state: Mutex::default(),
+            cert,
+            replaced: AtomicBool::new(false),
         }
-    }
-
-    /// The window of the certificate in use.
-    #[must_use]
-    pub fn window(&self) -> Option<CertWindow> {
-        self.loaded.as_ref().map(|(_, window)| *window)
     }
 
     /// Whether the file holds another certificate than the one in use. True once.
     fn newly_replaced(&self) -> bool {
-        let Some((loaded, _)) = &self.loaded else {
+        let Some((loaded, _)) = &self.cert else {
             return false;
         };
-        let differs = leaf(&self.path)
+        leaf(&self.path)
             .inspect_err(|e| tracing::warn!(error = %e, "cannot read the client certificate"))
-            .is_ok_and(|der| der != *loaded);
-        differs
-            && self
-                .state
-                .lock()
-                .is_ok_and(|mut s| !std::mem::replace(&mut s.replaced, true))
+            .is_ok_and(|der| der != *loaded)
+            && !self.replaced.swap(true, Ordering::Relaxed)
     }
 
-    /// Once per UTC day: logs a warning within 30 days of the certificate's end and an error
-    /// within 7 days or after it, and says once that the file holds another.
-    pub fn report_daily(&self, now: OffsetDateTime) {
-        let due = self.state.lock().is_ok_and(|mut s| {
-            let due = s.last_report != Some(now.date());
-            s.last_report = Some(now.date());
-            due
-        });
-        if !due {
-            return;
-        }
-        if self.newly_replaced() {
-            tracing::warn!(path = %self.path.display(), "the client certificate file has changed, and the agent still uses the one it loaded: reload the agent to use the new one");
-        }
-        let Some(window) = self.window() else { return };
-        match expiry_message(window, now) {
-            Some((true, message)) => tracing::error!(path = %self.path.display(), "{message}"),
-            Some((false, message)) => tracing::warn!(path = %self.path.display(), "{message}"),
+    /// Logs how long the certificate in use has left, then whether its file holds another. The
+    /// file can be on a disk that hangs, so it is read last and off the async workers.
+    async fn report(self: &Arc<Self>, now: OffsetDateTime) {
+        let path = self.path.display();
+        let window = self.cert.as_ref().map(|(_, window)| *window);
+        match window.and_then(|window| expiry_message(window, now)) {
+            Some((true, message)) => tracing::error!(%path, "{message}"),
+            Some((false, message)) => tracing::warn!(%path, "{message}"),
             None => {}
         }
+        let cert = Arc::clone(self);
+        match tokio::task::spawn_blocking(move || cert.newly_replaced()).await {
+            Ok(true) => {
+                tracing::warn!(%path, "the client certificate file has changed, and the agent still uses the one it loaded: reload the agent to use the new one");
+            }
+            Ok(false) => {}
+            Err(e) => tracing::warn!(%path, error = %e, "the client certificate check failed"),
+        }
+    }
+}
+
+/// The client certificates the agent loaded: its sink's, or each route's.
+#[derive(Debug)]
+pub struct CertWatch {
+    certs: Vec<Arc<Loaded>>,
+}
+
+impl CertWatch {
+    /// Watches the certificate in each of `paths`, reading them now, as what uses them is built.
+    #[must_use]
+    pub fn new(paths: Vec<PathBuf>) -> Self {
+        Self {
+            certs: paths
+                .into_iter()
+                .map(|path| Arc::new(Loaded::new(path)))
+                .collect(),
+        }
     }
 
-    /// The heartbeat fields for the certificate: `not_after` and `days_left`.
+    /// The window of the certificate in use that ends first.
+    #[must_use]
+    pub fn window(&self) -> Option<CertWindow> {
+        let loaded = self.certs.iter().filter_map(|one| one.cert.as_ref());
+        loaded
+            .map(|(_, window)| *window)
+            .min_by_key(|window| window.not_after)
+    }
+
+    /// The window of the certificate in use, when there is one certificate alone.
+    fn only_window(&self) -> Option<CertWindow> {
+        self.window().filter(|_| self.certs.len() == 1)
+    }
+
+    /// Logs on each certificate now and once each UTC day until `stop`: a warning within 30 days
+    /// of its end, an error within 7 days or after it, and once that its file holds another.
+    pub fn spawn(&self, stop: &CancellationToken) {
+        for cert in &self.certs {
+            let cert = Arc::clone(cert);
+            tokio::spawn(stop.clone().run_until_cancelled_owned(async move {
+                let mut hourly = tokio::time::interval(LOOK_EVERY);
+                let mut last = None;
+                loop {
+                    hourly.tick().await;
+                    let now = OffsetDateTime::now_utc();
+                    if last.replace(now.date()) != Some(now.date()) {
+                        cert.report(now).await;
+                    }
+                }
+            }));
+        }
+    }
+
+    /// The heartbeat fields for the certificate that ends first: `not_after` and `days_left`.
     #[must_use]
     pub fn fields(&self, now: OffsetDateTime) -> Option<serde_json::Value> {
         let window = self.window()?;
@@ -234,7 +270,8 @@ impl ExplainTls {
     }
 
     fn explain(&self, reason: String) -> String {
-        let window = self.watch.as_ref().and_then(|w| w.window());
+        // With several, nothing here says which one the failure is about.
+        let window = self.watch.as_ref().and_then(|w| w.only_window());
         explain_tls_failure(&reason, window.as_ref(), OffsetDateTime::now_utc()).unwrap_or(reason)
     }
 }
@@ -562,55 +599,102 @@ mod tests {
         );
     }
 
+    /// A certificate file only its owner can read, as the agent wants one.
+    fn write_pem(path: &Path, not_after: i64) {
+        std::fs::write(path, pem_valid(at(0), at(not_after))).unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = std::fs::Permissions::from_mode(0o600);
+            std::fs::set_permissions(path, mode).unwrap();
+        }
+    }
+
     #[test]
     fn a_replaced_file_leaves_the_loaded_certificates_dates_and_is_said_once() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("id.pem");
-        let write = |not_after: i64| {
-            std::fs::write(&path, pem_valid(at(0), at(not_after))).unwrap();
-            #[cfg(unix)]
-            {
-                use std::os::unix::fs::PermissionsExt;
-                let mode = std::fs::Permissions::from_mode(0o600);
-                std::fs::set_permissions(&path, mode).unwrap();
-            }
-        };
-        write(1_800_000_000);
-        let watch = CertWatch::new(path.clone());
-        assert!(!watch.newly_replaced(), "the file as it was loaded");
+        write_pem(&path, 1_800_000_000);
+        let cert = Loaded::new(path.clone());
+        assert!(!cert.newly_replaced(), "the file as it was loaded");
 
-        write(1_900_000_000);
-        assert!(watch.newly_replaced());
-        assert!(!watch.newly_replaced(), "said again");
-        watch.report_daily(at(1_700_000_000));
-        assert_eq!(watch.window().unwrap().not_after, at(1_800_000_000));
+        write_pem(&path, 1_900_000_000);
+        assert!(cert.newly_replaced());
+        assert!(!cert.newly_replaced(), "said again");
 
         std::fs::remove_file(&path).unwrap();
-        watch.report_daily(at(1_700_086_400));
-        assert!(watch.window().is_some(), "the one in use is still in use");
+        assert!(!cert.newly_replaced());
+        assert_eq!(cert.cert.unwrap().1.not_after, at(1_800_000_000));
+    }
+
+    #[tokio::test]
+    async fn each_certificate_is_reported_until_the_watch_is_stopped() {
+        let dir = tempfile::tempdir().unwrap();
+        let now = OffsetDateTime::now_utc().unix_timestamp();
+        let [ending, ended] = ["ending.pem", "ended.pem"].map(|name| dir.path().join(name));
+        write_pem(&ending, now + 20 * 86_400 + 3_600);
+        write_pem(&ended, now - 86_400);
+        let watch = CertWatch::new(vec![ending, ended]);
+
+        let log = Captured::default();
+        let writer = log.clone();
+        let _logging = tracing::subscriber::set_default(
+            tracing_subscriber::fmt()
+                .with_writer(move || writer.clone())
+                .finish(),
+        );
+        let stop = CancellationToken::new();
+        watch.spawn(&stop);
+        let both = async {
+            while !(log.has("20 days left") && log.has("certificate expired at")) {
+                tokio::time::sleep(Std::from_millis(10)).await;
+            }
+        };
+        let came = tokio::time::timeout(Std::from_mins(1), both).await;
+        assert!(came.is_ok(), "{log:?}");
+        assert!(
+            watch.only_window().is_none(),
+            "which of the two failed isn't known"
+        );
+        stop.cancel();
+        let alone = dir.path().join("ending.pem");
+        assert!(CertWatch::new(vec![alone]).only_window().is_some());
+    }
+
+    /// What was logged.
+    #[derive(Debug, Clone, Default)]
+    struct Captured(Arc<std::sync::Mutex<Vec<u8>>>);
+
+    impl Captured {
+        fn has(&self, text: &str) -> bool {
+            String::from_utf8_lossy(&self.0.lock().unwrap()).contains(text)
+        }
+    }
+
+    impl std::io::Write for Captured {
+        fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+            self.0.lock().unwrap().extend_from_slice(bytes);
+            Ok(bytes.len())
+        }
+
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
     }
 
     #[test]
-    fn the_watch_reports_the_days_left_in_the_heartbeat_fields() {
+    fn the_heartbeat_fields_are_of_the_certificate_that_ends_first() {
+        let dir = tempfile::tempdir().unwrap();
         let now = at(1_800_000_000);
-        let watch = CertWatch {
-            path: PathBuf::from("/nonexistent/id.pem"),
-            loaded: Some((
-                CertificateDer::from(Vec::new()),
-                CertWindow {
-                    not_before: at(0),
-                    not_after: at(1_800_000_000 + 20 * 86_400 + 3_600),
-                },
-            )),
-            state: Mutex::default(),
-        };
+        let ends = |days: i64| 1_800_000_000 + days * 86_400 + 3_600;
+        let [first, second] = ["a.pem", "b.pem"].map(|name| dir.path().join(name));
+        write_pem(&first, ends(90));
+        write_pem(&second, ends(20));
+        let none = PathBuf::from("/nonexistent/id.pem");
+        let watch = CertWatch::new(vec![none.clone(), first, second]);
         let fields = watch.fields(now).unwrap();
         assert_eq!(fields["days_left"], 20);
-        assert_eq!(
-            fields["not_after"],
-            stamp(at(1_800_000_000 + 20 * 86_400 + 3_600))
-        );
-        let unread = CertWatch::new(PathBuf::from("/nonexistent/id.pem"));
-        assert!(unread.fields(now).is_none());
+        assert_eq!(fields["not_after"], stamp(at(ends(20))));
+        assert!(CertWatch::new(vec![none]).fields(now).is_none());
     }
 }

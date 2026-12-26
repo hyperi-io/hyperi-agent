@@ -20,7 +20,7 @@ On Unix the config, CA bundles, client key, `password_file`, `token_file` and `s
 
 ## Reporting
 
-- `pipeline.heartbeat_secs`: how often the agent reports its counts, when it last delivered, how old its oldest unsent record is, its client certificate's expiry and any clock step. It lists each source's records read, dropped, errors, gaps, last error and queue depth. It also reports the bytes held in deleted files the agent still has open, and the SHA-256 of the config and the binary, which the start record has too. 0 turns it off.
+- `pipeline.heartbeat_secs`: how often the agent reports its counts, when it last delivered, how old its oldest unsent record is, when the first of its client certificates expires and any clock step. It lists each source's records read, dropped, errors, gaps, last error and queue depth. It also reports the bytes held in deleted files the agent still has open, and the SHA-256 of the config and the binary, which the start record has too. 0 turns it off.
 - On Windows the heartbeat also says whether command lines in event 4688 and script block logging (4104) are on, as `audit`. The agent never changes the audit policy, and `validate --explain` run as an administrator prints the audit subcategories the default selection needs.
 - `pipeline.sink_failing_secs`: how long the sink may keep failing before the agent warns, in the Windows Application log and as a record once the sink is back. Defaults to 300, 0 turns it off. The event ids are in [events.md](events.md).
 - `metrics.enabled` and `metrics.otlp`: metrics are off until `enabled: true` or a `metrics.otlp` collector turns them on. `enabled: false` always turns them off, and an OTLP sink alone sends none.
@@ -34,6 +34,6 @@ On Unix the config, CA bundles, client key, `password_file`, `token_file` and `s
 
 A config change applies on a reload: `systemctl reload hyperi-agent` or `kill -HUP` on Linux and macOS, `sc.exe control HyperIAgent paramchange` on Windows. A config the agent rejects leaves it running on the one it has, and the log says why. At start it falls back to the last config that started. A misspelt key in the file is an error, and so is the retired `tls` section.
 
-A start, and `validate`, warn of a setting that loads but can't work: a relative path, a file sink inside its own source, a proxy that isn't a URL, a route filter that doesn't compile and, with no config file, a misspelt section set by policy or the environment. Over a file that section is an error.
+A start, and `validate`, warn of a setting that loads but can't work: a relative path, a file sink inside its own source, a `state_dir` below a file, a proxy that isn't a URL or that carries an `http://` endpoint, a route's `pin` its sink isn't held to, a failover endpoint on another port, a route filter that doesn't compile and, with no config file, a misspelt section set by policy or the environment. Over a file that section is an error.
 
 `log.level` (`error`, `warn`, `info` by default, `debug` or `trace`) applies without a restart. `LOG_LEVEL`, or a `RUST_LOG` that names a level alone, overrides it from the environment.

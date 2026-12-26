@@ -7,7 +7,8 @@
 // Copyright: (c) 2026 HYPERI PTY LIMITED
 
 //! Every file in `fuzz/seeds/<target>` goes through the entry point its cargo-fuzz target calls.
-//! An input that once crashed a parser is kept there as a seed.
+//! An input that once crashed a parser is kept there as a seed. The definitions the agent ships
+//! are seeds of `definition` where they are, in `catalogue/`.
 
 use std::fs;
 use std::panic::catch_unwind;
@@ -30,10 +31,14 @@ const TARGETS: &[(&str, Entry)] = &[
     ("tls_answer", fuzz::tls_answer),
 ];
 
-fn seeds(target: &str) -> Vec<(String, Vec<u8>)> {
+/// The targets of the other crates, each replayed by a test of its own.
+const ELSEWHERE: &[&str] = &["event", "journal", "spool", "unified_log"];
+
+/// The files of the repo's folder `dir`.
+fn files(dir: &str) -> Vec<(String, Vec<u8>)> {
     let dir = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../../fuzz/seeds")
-        .join(target);
+        .join("../..")
+        .join(dir);
     let found: Vec<_> = fs::read_dir(&dir)
         .unwrap_or_else(|e| panic!("{}: {e}", dir.display()))
         .map(|entry| {
@@ -44,7 +49,16 @@ fn seeds(target: &str) -> Vec<(String, Vec<u8>)> {
             )
         })
         .collect();
-    assert!(!found.is_empty(), "{target} has no seeds");
+    assert!(!found.is_empty(), "{} is empty", dir.display());
+    found
+}
+
+fn seeds(target: &str) -> Vec<(String, Vec<u8>)> {
+    let mut found = files(&format!("fuzz/seeds/{target}"));
+    if target == "definition" {
+        found.extend(files("catalogue/linux"));
+        found.extend(files("catalogue/windows"));
+    }
     found
 }
 
@@ -62,4 +76,17 @@ fn every_seed_passes_its_fuzz_target() {
         failed.is_empty(),
         "seeds that fail their target: {failed:?}"
     );
+}
+
+#[test]
+fn every_fuzz_target_has_its_seeds_replayed() {
+    let mut targets: Vec<String> = files("fuzz/fuzz_targets")
+        .into_iter()
+        .map(|(name, _)| name.trim_end_matches(".rs").to_owned())
+        .collect();
+    let here = TARGETS.iter().map(|(name, _)| *name);
+    let mut replayed: Vec<&str> = here.chain(ELSEWHERE.iter().copied()).collect();
+    targets.sort_unstable();
+    replayed.sort_unstable();
+    assert_eq!(targets, replayed);
 }

@@ -12,11 +12,14 @@
 
 use std::path::{Component, Path};
 
+use serde_json::Value;
+
 pub use crate::file_tail::fuzz::{container, dns, fields, lines, position};
 
 use crate::catalogue::conf::{
-    MAX_BLOCK_DEPTH, Node, Unset, documented_default, fold, has_extension, logical_lines,
-    name_value, natural_key, parse_blocks, resolve, substitute, unquote, words, xml_settings,
+    MAX_BLOCK_DEPTH, Node, Unset, documented_default, fold, has_extension, json_settings,
+    logical_lines, name_value, natural_key, parse_blocks, resolve, substitute, unquote, words,
+    xml_settings, yaml_settings,
 };
 use crate::checks::live::{Answer, read_answer};
 use crate::config::AgentConfig;
@@ -25,8 +28,12 @@ use crate::cursor::{from_hex, parse_file, to_hex};
 /// The bytes of the cursor store's file.
 pub fn cursor_file(data: &[u8]) {
     if let Some(Ok(cursors)) = parse_file(data) {
-        for (_, cursor, _) in cursors {
-            assert_eq!(from_hex(&to_hex(&cursor.0)).as_deref(), Some(&cursor.0[..]));
+        let written: Vec<Value> = serde_json::from_slice(data).unwrap_or_default();
+        assert_eq!(written.len(), cursors.len());
+        for ((_, cursor, _), entry) in cursors.iter().zip(&written) {
+            let hex = entry["cursor_hex"].as_str().unwrap_or_default();
+            assert!(hex.eq_ignore_ascii_case(&to_hex(&cursor.0)));
+            assert_eq!(from_hex(hex).as_deref(), Some(&cursor.0[..]));
         }
     }
 }
@@ -77,6 +84,8 @@ pub fn conf(data: &[u8]) {
         assert!(depth(&nodes) <= MAX_BLOCK_DEPTH + 1);
     }
     let _ = xml_settings(&text);
+    let _ = json_settings(&text);
+    let _ = yaml_settings(&text, "service.yaml");
 
     for line in logical_lines(&text, "#;") {
         assert!(!line.is_empty() && line == line.trim());
@@ -89,7 +98,8 @@ pub fn conf(data: &[u8]) {
         let _ = natural_key(&line);
         assert!(!fold(&line).contains([' ', '-', '_']));
         let _ = has_extension(&line, "conf");
-        let known = |name: &str| name.len().is_multiple_of(2).then(|| name.to_owned());
+        let is_known = |name: &str| !name.is_empty() && name.len().is_multiple_of(2);
+        let known = |name: &str| is_known(name).then(|| name.to_owned());
         for unset in [Unset::Keep, Unset::Empty, Unset::Fail] {
             let _ = substitute(&line, &known, unset);
         }
@@ -99,8 +109,15 @@ pub fn conf(data: &[u8]) {
                 .all(|c| !matches!(c, Component::ParentDir | Component::CurDir))
         );
     }
-    let tag = text.split_whitespace().next().unwrap_or_default();
-    let _ = documented_default(&text, tag);
+    let tag_of = |line: &str| -> Option<String> {
+        let tag = line.trim_start_matches('#').trim().strip_prefix("TAG:")?;
+        Some(tag.trim().to_owned())
+    };
+    for tag in text.lines().filter_map(tag_of).take(8) {
+        if let Some(default) = documented_default(&text, &tag) {
+            assert!(default == default.trim() && text.contains(&default));
+        }
+    }
 }
 
 /// How many levels of blocks `nodes` holds.
@@ -110,4 +127,35 @@ fn depth(nodes: &[Node]) -> usize {
         .map(|node| 1 + depth(&node.children))
         .max()
         .unwrap_or(0)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_config_seed_named_for_a_check_gets_as_far_as_that_check() {
+        for (seed, text, problem) in [
+            (
+                "bad_regex",
+                include_str!("../../../fuzz/seeds/config/bad_regex.yaml"),
+                "exclude",
+            ),
+            (
+                "duplicate_names",
+                include_str!("../../../fuzz/seeds/config/duplicate_names.yaml"),
+                "used twice",
+            ),
+        ] {
+            let profile = scalo::yaml::Profile::Config;
+            let read = scalo::yaml::from_str_reporting::<AgentConfig>(text, "agent.yaml", profile);
+            let refused = read
+                .unwrap()
+                .value
+                .validate("agent.yaml")
+                .unwrap_err()
+                .to_string();
+            assert!(refused.contains(problem), "{seed}: {refused}");
+        }
+    }
 }

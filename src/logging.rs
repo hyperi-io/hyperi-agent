@@ -46,9 +46,14 @@ fn named_level(log_level: Option<&str>, rust_log: Option<&str>) -> Option<Result
 ///
 /// Returns an error when a log is already started.
 pub fn init(default: Level) -> Result<()> {
-    let format = std::env::var("LOG_FORMAT")
+    let asked = std::env::var("LOG_FORMAT")
         .ok()
-        .and_then(|text| text.parse::<LogFormat>().ok())
+        .map(|text| text.trim().to_owned())
+        .filter(|text| !text.is_empty())
+        .map(|text| text.parse::<LogFormat>().map_err(|_| text));
+    let format = asked
+        .clone()
+        .and_then(Result::ok)
         .unwrap_or_default()
         .resolve();
     let named = env_level();
@@ -65,6 +70,9 @@ pub fn init(default: Level) -> Result<()> {
     setup_with_layers(options, vec![own_events]).context("the log is already started")?;
     if let Some(Err(e)) = named {
         tracing::warn!(error = %e, "the environment's log level is ignored");
+    }
+    if let Some(Err(text)) = asked {
+        tracing::warn!(given = %text, "LOG_FORMAT is ignored: give `json`, `text` or `auto`");
     }
     Ok(())
 }
