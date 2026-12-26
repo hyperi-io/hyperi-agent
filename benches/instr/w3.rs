@@ -11,11 +11,12 @@
 //! - `mask_b64`: one mask rule on the message instead, an A/B against `drop_b64`.
 //! - `label_b64`: the built-in ATT&CK rules instead, which find nothing in these lines.
 //! - `label_sudo_b64`: the same rules on lines rewritten as sudo's, every one labelled.
+//! - `label_site_b64`: the built-in rules and 100 of a site's own, which find nothing either.
 
 use std::sync::Arc;
 
 use agent_core::attack::Labeller;
-use agent_core::config::{FilterActionSection, FilterSection};
+use agent_core::config::{AttackRuleSection, FilterActionSection, FilterSection};
 use agent_core::filter::RecordFilter;
 use agent_core::record::Record;
 use bench_harness::{Arm, BatchIteration};
@@ -30,8 +31,24 @@ fn filter(rule: &FilterSection) -> BatchIteration {
     judge(filter, records(), digest)
 }
 
-fn label(batch: Vec<Record>) -> BatchIteration {
-    let labeller = Arc::new(Labeller::new(&[], false).expect("the built-in rules load"));
+/// 100 rules of a site's own, half on a field's whole value and half on text in the message.
+fn site_rules() -> Vec<AttackRuleSection> {
+    (0..50)
+        .flat_map(|n| {
+            [
+                format!(r#"event.level == "level{n}""#),
+                format!(r#"event.message.contains("tool-{n} ")"#),
+            ]
+        })
+        .map(|expression| AttackRuleSection {
+            expression,
+            techniques: vec!["T1053.003".into()],
+        })
+        .collect()
+}
+
+fn label(batch: Vec<Record>, rules: &[AttackRuleSection]) -> BatchIteration {
+    let labeller = Arc::new(Labeller::new(rules, false).expect("the rules load"));
     let filter = RecordFilter::with_labels(&[], false, Arc::new(|| {}), None, Some(labeller));
     judge(filter.expect("the filter builds"), batch, labelled)
 }
@@ -95,7 +112,12 @@ pub fn arms() -> Vec<Arm> {
                 ..FilterSection::drop(r#"source.name == "logs""#)
             })
         }),
-        arm("W3", "label_b64", MESSAGES, || label(records())),
-        arm("W3", "label_sudo_b64", LABELLED, || label(sudo_records())),
+        arm("W3", "label_b64", MESSAGES, || label(records(), &[])),
+        arm("W3", "label_sudo_b64", LABELLED, || {
+            label(sudo_records(), &[])
+        }),
+        arm("W3", "label_site_b64", MESSAGES, || {
+            label(records(), &site_rules())
+        }),
     ]
 }

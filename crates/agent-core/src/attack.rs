@@ -17,6 +17,7 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::{Arc, LazyLock};
 
+use scalo::grippo::expr::ProgramSet;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
@@ -198,18 +199,67 @@ struct SiteRule {
     ids: Vec<&'static str>,
 }
 
+/// A site's own rules. A set reads the record once for all of its rules, and looks a field compared
+/// with whole values up once however many rules compare it.
+#[derive(Default)]
+struct SiteRules {
+    set: Option<ProgramSet>,
+    /// The ids of each rule in `set`.
+    set_ids: Vec<Vec<&'static str>>,
+    /// The rules a set can't answer, run one at a time.
+    alone: Vec<SiteRule>,
+}
+
+impl SiteRules {
+    fn new(rules: Vec<SiteRule>) -> Self {
+        let texts: Vec<&str> = rules.iter().filter_map(|r| r.when.joins_set()).collect();
+        let set = (texts.len() > 1)
+            .then(|| crate::filter::set(&texts))
+            .flatten();
+        let (joined, alone): (Vec<_>, Vec<_>) = rules
+            .into_iter()
+            .partition(|rule| set.is_some() && rule.when.joins_set().is_some());
+        Self {
+            set,
+            set_ids: joined.into_iter().map(|rule| rule.ids).collect(),
+            alone,
+        }
+    }
+
+    const fn len(&self) -> usize {
+        self.set_ids.len() + self.alone.len()
+    }
+
+    /// Adds the ids of the rules that match the record in `json`.
+    fn find(&self, json: &[u8], hits: &mut Vec<usize>, found: &mut Found) {
+        if let Some(set) = &self.set {
+            set.matching(json, hits);
+            for &hit in &*hits {
+                found.all(&self.set_ids[hit]);
+            }
+        }
+        for rule in &self.alone {
+            if rule.when.matches(json) {
+                found.all(&rule.ids);
+            }
+        }
+    }
+}
+
 /// Finds the techniques a record is relevant to.
 pub struct Labeller {
     windows: HashMap<u64, Vec<WindowsEvent>>,
     programs: HashMap<&'static str, Vec<LinuxEvent>>,
     audit_keys: HashMap<&'static str, Vec<&'static str>>,
-    rules: Vec<SiteRule>,
+    rules: SiteRules,
 }
 
 /// What a filter reuses from one record to the next for its labels.
 #[derive(Default)]
 pub(crate) struct Labels {
     found: Found,
+    /// The site rules that matched, by position.
+    hits: Vec<usize>,
     /// Labels by their technique ids, so events with the same ones share an allocation.
     kept: HashMap<Vec<&'static str>, Arc<Threat>>,
 }
@@ -278,7 +328,7 @@ impl Labeller {
             windows,
             programs,
             audit_keys,
-            rules,
+            rules: SiteRules::new(rules),
         })
     }
 
@@ -290,16 +340,12 @@ impl Labeller {
         labels: &mut Labels,
         json: &mut Vec<u8>,
     ) -> Option<Arc<Threat>> {
-        let Labels { found, kept } = labels;
+        let Labels { found, hits, kept } = labels;
         found.0.clear();
         // A site's rules come first, as a log line can fill the limit.
-        if !self.rules.is_empty() {
+        if self.rules.len() > 0 {
             if crate::filter::write_json(record, json) {
-                for rule in &self.rules {
-                    if rule.when.matches(json) {
-                        found.all(&rule.ids);
-                    }
-                }
+                self.rules.find(json, hits, found);
             } else {
                 json.clear();
             }
@@ -907,6 +953,53 @@ mod tests {
         ] {
             let entry = json!({ "SYSLOG_IDENTIFIER": program, "MESSAGE": "x COMMAND=y" });
             assert_eq!(ids(&own, &from("journald", entry)), want, "{program}");
+        }
+        // One set of rules answers as each rule does alone, a regex and one only cel runs included.
+        let rules = [
+            (r#"event.program == "doas""#, "T1548"),
+            (r#"event.program == "cron""#, "T1053.003"),
+            (r#"event.message.contains("tool-7 ")"#, "T1059"),
+            (r#"event.program != "doas""#, "T1078"),
+            ("!has(event.nothing.here)", "T1021.004"),
+            (r#"event.message.matches("tool-[0-9]+ ")"#, "T1105"),
+            (r#"event.program + "x" == "doasx""#, "T1136.001"),
+        ];
+        let build = |rules: &[(&str, &str)]| {
+            let rules: Vec<AttackRuleSection> = rules
+                .iter()
+                .map(|&(expression, id)| AttackRuleSection {
+                    expression: expression.to_owned(),
+                    techniques: vec![id.to_owned()],
+                })
+                .collect();
+            Labeller::new(&rules, true).unwrap()
+        };
+        let together = build(&rules);
+        assert!(together.rules.set.is_some());
+        assert_eq!(together.rules.alone.len(), 1);
+        // Past the fields one set reads, each rule runs alone.
+        let fields: Vec<String> = (0..70).map(|n| format!("event.f{n} == \"x\"")).collect();
+        let wide: Vec<(&str, &str)> = fields.iter().map(|f| (f.as_str(), "T1059")).collect();
+        let wide = build(&wide);
+        assert!(wide.rules.set.is_none());
+        for event in [
+            json!({ "program": "doas", "message": "tool-7 ran" }),
+            json!({ "program": "cron", "message": "tool-9 ran on a host", "nothing": { "here": 1 } }),
+            json!({ "program": 7, "message": null }),
+            json!({ "message": "tool-7" }),
+            json!({ "f69": "x" }),
+        ] {
+            let record = from("site", event.clone());
+            let mut want: Vec<String> = rules
+                .iter()
+                .flat_map(|rule| ids(&build(&[*rule]), &record))
+                .collect();
+            want.sort_unstable();
+            want.dedup();
+            let mut got = ids(&together, &record);
+            got.sort_unstable();
+            assert_eq!(got, want, "{event}");
+            assert_eq!(ids(&wide, &record).len(), usize::from(event["f69"] == "x"));
         }
         for (rule, want) in [
             (("true", &[][..]), "needs at least one id"),

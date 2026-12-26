@@ -19,11 +19,12 @@ use std::slice;
 use std::sync::{Arc, Mutex, PoisonError};
 
 use regex::Regex;
+use scalo::grippo::expr::{Options, ProgramSet};
 use scalo::grippo::scrub::{Report, ScrubScratch, Scrubber};
 use scalo::transport::filter::compiled::CompiledFilter;
 use scalo::transport::filter::{
-    FilterAction, FilterDirection, FilterDisposition, FilterRule, TransportFilterEngine,
-    TransportFilterTierConfig,
+    CelOnError, FilterAction, FilterDirection, FilterDisposition, FilterRule,
+    TransportFilterEngine, TransportFilterTierConfig,
 };
 use serde_json::Value;
 use tokio::sync::mpsc;
@@ -90,6 +91,30 @@ impl When {
     pub(crate) fn matches(&self, json: &[u8]) -> bool {
         self.0.evaluate(json).is_some()
     }
+
+    /// The expression, when a [`set`] of them can answer it.
+    pub(crate) fn joins_set(&self) -> Option<&str> {
+        match &self.0 {
+            CompiledFilter::Lowered {
+                expression_text,
+                on_error: CelOnError::Pass,
+                ..
+            } => Some(expression_text),
+            _ => None,
+        }
+    }
+}
+
+/// One read of a record that answers every expression in `texts`, each from [`When::joins_set`].
+/// `None` past the 64 fields a set can read.
+pub(crate) fn set(texts: &[&str]) -> Option<ProgramSet> {
+    // As scalo lowers one alone, whose tier check has already allowed a regex.
+    let options = Options::default()
+        .with_root_presence(true)
+        .with_missing_parent_false(true)
+        .with_allow_regex(true);
+    let set = ProgramSet::compile(texts, &options).ok()?;
+    set.refused().is_empty().then_some(set)
 }
 
 /// What a filter scrubs with.
