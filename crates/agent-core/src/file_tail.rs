@@ -733,15 +733,26 @@ impl Tracked {
 
     /// The cursor for `offset`, with the head, the tail check and the field names in force.
     fn cursor(&self, offset: u64) -> Cursor {
-        encode_position(&Position {
+        encode_position(&self.position(offset, self.tail(offset)))
+    }
+
+    /// Where reading got to in a file that has since been rewritten, whose bytes no longer give
+    /// the tail check.
+    fn last_position(&self) -> Position {
+        let (offset, tail) = self.mark;
+        self.position(offset, tail)
+    }
+
+    fn position(&self, offset: u64, tail: Head) -> Position {
+        Position {
             offset,
             head: Some(self.head),
-            tail: Some(self.tail(offset)),
+            tail: Some(tail),
             rewrites: self.rewrites,
             // An offset before this one is at or before the long line, which is read again.
             skipping: self.skipping && offset == self.consumed,
             names: self.names.clone(),
-        })
+        }
     }
 
     /// The check of the bytes just before `offset`. A read that fails gives the empty check,
@@ -928,9 +939,6 @@ struct Tail {
     /// they held then is history, as it is in the files it read: up to the size here, or all of it
     /// where that isn't known.
     left_out: HashMap<PathBuf, Option<u64>>,
-    /// Fingerprinted streams whose file was emptied or rewritten, with its index. The lines the
-    /// stream has read may live on in a copy of the file, but not in the file itself.
-    refilled: HashMap<StreamId, String>,
     /// Whether the last listing stopped at the entry limit.
     capped: bool,
     /// Streams whose last read failed, with why and how often in a row.
@@ -1108,7 +1116,6 @@ impl Tail {
             unopened: HashMap::new(),
             unlisted: HashMap::new(),
             left_out: HashMap::new(),
-            refilled: HashMap::new(),
             capped: false,
             failing: HashMap::new(),
             binary: HashSet::new(),
@@ -1480,10 +1487,18 @@ impl Tail {
                     continue;
                 }
                 // Nor would the lines of a file refilled to the same length.
-                if matches!(head_check(tracked), Ok(HeadCheck::Rewritten)) {
-                    tracked.grew_at = Instant::now();
-                    self.follow_rewrite(&stream)?;
-                    continue;
+                match head_check(tracked) {
+                    Ok(HeadCheck::Same) => {}
+                    Ok(HeadCheck::Rewritten) => {
+                        tracked.grew_at = Instant::now();
+                        self.follow_rewrite(&stream)?;
+                        continue;
+                    }
+                    Err(e) => {
+                        tracing::debug!(path = %tracked.path.display(), error = %e, "head check failed; keeping the file open");
+                        tracked.grew_at = Instant::now();
+                        continue;
+                    }
                 }
                 tracing::debug!(path = %tracked.path.display(), "file went quiet; closing it until it changes");
                 let shut = Shut {
@@ -1771,7 +1786,7 @@ impl Tail {
             return Some((shared, Some(Opened { file, index })));
         };
         // A second file with the same head is keyed by its own index too, so both are read.
-        let own = StreamId(format!("{}fp-{hash}-{id}", self.prefix));
+        let own = self.stream_of_file(&shared, id);
         if self.tracked.contains_key(&own) || self.ctx.cursors.contains_key(&own) {
             return Some((own, Some(Opened { file, index })));
         }
@@ -1792,6 +1807,14 @@ impl Tail {
             .0
             .strip_prefix(&self.prefix)
             .is_some_and(|rest| rest.starts_with("fp-"))
+    }
+
+    /// The stream of the file `index` alone, among those that share the fingerprint in `stream`.
+    fn stream_of_file(&self, stream: &StreamId, index: &str) -> StreamId {
+        let rest = stream.0.strip_prefix(&self.prefix).unwrap_or(&stream.0);
+        let hash = rest.strip_prefix("fp-").unwrap_or(rest);
+        let hash = hash.split_once('-').map_or(hash, |(hash, _)| hash);
+        StreamId(format!("{}fp-{hash}-{index}", self.prefix))
     }
 
     /// Starts reading a file. [`Start::Now`] leaves out its `history`.
@@ -1815,11 +1838,7 @@ impl Tail {
             return Ok(());
         }
         self.take_moved(&stream, path, &mut file, size, moved)?;
-        let mut stored = self.ctx.cursors.get(&stream).and_then(decode_position);
-        let is_refilled = index.is_some() && self.refilled.get(&stream) == index.as_ref();
-        if is_refilled {
-            stored = stored.map(Position::refilled);
-        }
+        let stored = self.ctx.cursors.get(&stream).and_then(decode_position);
         let from_end = history != History::Nothing
             && self.config.start == Start::Now
             && !self.listed.is_some_and(|l| l.is_new(&meta));
@@ -1940,9 +1959,6 @@ impl Tail {
             self.send_cursor(stream.clone(), None, cursor)?;
         }
         self.missing.remove(&stream);
-        if is_refilled {
-            self.refilled.remove(&stream);
-        }
         let mut tracked = Tracked {
             index,
             path: PathBuf::new(),
@@ -2123,20 +2139,25 @@ impl Tail {
         let path = tracked.path.display().to_string();
         let lost_after = tracked.consumed;
         let rewrites = tracked.rewrites;
-        let old = tracked.cursor(lost_after);
+        let old = tracked.last_position();
         let index = tracked.index.clone();
         tracing::warn!(%path, reason, "file was rewritten; reading from the start");
         let gap = self.gap_record(stream, &path, reason, (lost_after, rewrites));
         if self.is_fingerprinted(stream) {
-            // A copy of the file goes on from here, and `clean_removed` drops the stream when
-            // there is none.
-            self.send_cursor(stream.clone(), Some(gap), old.clone())?;
-            if let Some(index) = index {
-                self.refilled.insert(stream.clone(), index);
-            }
             self.untrack(stream);
-            self.ctx.cursors.insert(stream.clone(), old);
-            return Ok(());
+            let again = encode_position(&old.clone().refilled());
+            let own = index.map(|index| self.stream_of_file(stream, &index));
+            // A copy of the file goes on from the old position, under the stream they share, and
+            // `clean_removed` drops that stream when there is none.
+            if let Some(own) = own.filter(|own| own != stream) {
+                self.ctx.cursors.insert(own.clone(), again.clone());
+                self.send_cursor(own, None, again)?;
+                let old = encode_position(&old);
+                self.ctx.cursors.insert(stream.clone(), old.clone());
+                return self.send_cursor(stream.clone(), Some(gap), old);
+            }
+            self.ctx.cursors.insert(stream.clone(), again.clone());
+            return self.send_cursor(stream.clone(), Some(gap), again);
         }
         let Some(tracked) = self.tracked.get_mut(stream) else {
             return Ok(());
@@ -2170,7 +2191,6 @@ impl Tail {
                 tracing::info!(%stream, "file gone too long; dropping its position");
                 self.ctx.cursors.remove(&stream);
                 self.missing.remove(&stream);
-                self.refilled.remove(&stream);
                 self.send_cursor(stream, None, Cursor::forget())?;
             }
         }
@@ -5308,6 +5328,129 @@ mod tests {
         fs::write(dir.path().join("b.log"), first + "the last\n").unwrap();
         fs::write(&path, "").unwrap();
         assert_eq!(read(&mut tail), ["the last"], "only what had not been read");
+    }
+
+    /// A tail over `folder` by fingerprint, started from `cursors`.
+    fn fingerprint_tail(folder: &Path, cursors: &Cursors) -> (Tail, mpsc::Receiver<Envelope>) {
+        let (mut tail, sent) = tail_over(folder);
+        let mut config = (*tail.config).clone();
+        config.identity = Identity::Fingerprint;
+        tail.config = Arc::new(config);
+        tail.ctx.cursors = cursors.clone();
+        (tail, sent)
+    }
+
+    /// Scans and reads twice, then does as [`store`] does.
+    fn read_twice(
+        tail: &mut Tail,
+        sent: &mut mpsc::Receiver<Envelope>,
+        cursors: &mut Cursors,
+    ) -> Vec<String> {
+        for _ in 0..2 {
+            assert!(tail.scan().is_ok());
+            assert!(tail.read_all().is_ok());
+        }
+        store(sent, cursors)
+    }
+
+    /// Stores the cursors sent in `cursors`, and gives the lines sent.
+    fn store(sent: &mut mpsc::Receiver<Envelope>, cursors: &mut Cursors) -> Vec<String> {
+        let mut lines = Vec::new();
+        for envelope in std::iter::from_fn(|| sent.try_recv().ok()) {
+            if envelope.cursor.is_forget() {
+                cursors.remove(&envelope.stream);
+            } else {
+                cursors.insert(envelope.stream, envelope.cursor);
+            }
+            let event = envelope.record.map(|record| record.event);
+            let line = event.as_ref().and_then(|event| event["message"].as_str());
+            if let Some(line) = line.filter(|line| line.starts_with("the ")) {
+                lines.push(line.to_owned());
+            }
+        }
+        lines
+    }
+
+    #[test]
+    fn a_refilled_file_is_read_whole_after_a_restart() {
+        let filled = "the first\n".repeat(200);
+        for is_opened_first in [false, true] {
+            let dir = tempfile::tempdir().unwrap();
+            let path = dir.path().join("a.log");
+            fs::write(&path, &filled).unwrap();
+            let mut cursors = Cursors::new();
+            let (mut tail, mut sent) = fingerprint_tail(dir.path(), &cursors);
+            assert_eq!(read_twice(&mut tail, &mut sent, &mut cursors).len(), 200);
+
+            fs::write(&path, "").unwrap();
+            assert_eq!(read_twice(&mut tail, &mut sent, &mut cursors).len(), 0);
+            fs::write(&path, &filled).unwrap();
+            if is_opened_first {
+                assert!(tail.scan().is_ok());
+                assert_eq!(tail.tracked.len(), 1);
+                assert_eq!(store(&mut sent, &mut cursors).len(), 0);
+            }
+            drop(tail);
+            for want in [200, 0] {
+                let (mut tail, mut sent) = fingerprint_tail(dir.path(), &cursors);
+                let read = read_twice(&mut tail, &mut sent, &mut cursors);
+                assert_eq!(read.len(), want, "opened first: {is_opened_first}");
+            }
+        }
+    }
+
+    #[test]
+    fn only_a_true_copy_goes_on_from_a_file_emptied_after_a_restart() {
+        let first = "the first\n".repeat(200);
+        let copy = first.clone() + "the last\n";
+        let other = "the first\n".repeat(110) + &"the other\n".repeat(200);
+        for (holds, want) in [(copy, 1), (other, 310)] {
+            let dir = tempfile::tempdir().unwrap();
+            let path = dir.path().join("a.log");
+            fs::write(&path, &first).unwrap();
+            let mut cursors = Cursors::new();
+            for want in [200, 0] {
+                let (mut tail, mut sent) = fingerprint_tail(dir.path(), &cursors);
+                let read = read_twice(&mut tail, &mut sent, &mut cursors);
+                assert_eq!(read.len(), want);
+                if want == 0 {
+                    fs::write(&path, "").unwrap();
+                    assert_eq!(read_twice(&mut tail, &mut sent, &mut cursors).len(), 0);
+                }
+            }
+
+            fs::write(dir.path().join("b.log"), holds).unwrap();
+            let (mut tail, mut sent) = fingerprint_tail(dir.path(), &cursors);
+            let read = read_twice(&mut tail, &mut sent, &mut cursors);
+            assert_eq!(read.len(), want);
+        }
+    }
+
+    #[test]
+    fn a_file_refilled_to_the_same_length_is_read_before_it_is_closed() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("a.log");
+        fs::write(&path, "the first\n").unwrap();
+        let (mut tail, mut sent) = tail_over(dir.path());
+        let mut cursors = Cursors::new();
+        assert!(tail.scan().is_ok());
+        assert!(tail.read_all().is_ok());
+        assert_eq!(store(&mut sent, &mut cursors), ["the first"]);
+
+        fs::write(&path, "the other\n").unwrap();
+        let close_after = Duration::from_secs(5);
+        let mut config = (*tail.config).clone();
+        config.poll = Duration::from_millis(50);
+        config.close_after_idle_polls = 100;
+        tail.config = Arc::new(config);
+        for tracked in tail.tracked.values_mut() {
+            tracked.grew_at = tracked.grew_at.checked_sub(close_after).unwrap();
+        }
+        // No listing: the look before the file is closed is the one to see it.
+        for _ in 0..2 {
+            assert!(tail.read_all().is_ok());
+        }
+        assert_eq!(store(&mut sent, &mut cursors), ["the other"]);
     }
 
     #[test]
