@@ -408,7 +408,7 @@ mod tests {
             "{:?}",
             programs.found
         );
-        assert!(programs.found.values().any(Result::is_ok));
+        assert!((programs.found.values().flatten()).any(|version| version != "unknown"));
     }
 
     #[test]

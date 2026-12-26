@@ -307,8 +307,9 @@ fn a_test_that_did_not_run_to_its_end_says_so_and_never_that_a_version_was_refus
             "TLSv1.1 TLSv1.3 TLSv1.0",
         ),
     ] {
-        // Windows takes about 2 s to say nothing listens on a port, as long as a connection may.
-        let is_slow = cfg!(windows) && doors.contains(&nothing_there);
+        // Windows takes about 2 s to say nothing listens on a port, as long as a connection may,
+        // and macOS never says so of a port that is held.
+        let is_slow = cfg!(any(windows, target_os = "macos")) && doors.contains(&nothing_there);
         let doors: Vec<Door> = doors.into_iter().map(door).collect();
         let told = told(&read, &doors, limit(why));
         assert!(

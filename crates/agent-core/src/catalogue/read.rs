@@ -388,7 +388,8 @@ mod tests {
     fn a_file_only_the_agent_may_read_is_not_one_a_service_may_name() {
         use std::os::unix::fs::{MetadataExt, PermissionsExt};
 
-        let dir = tempfile::tempdir().unwrap();
+        // The default on macOS is in a folder no other account can pass.
+        let dir = tempfile::tempdir_in("/tmp").unwrap();
         let file = dir.path().join("agent.token");
         fs::write(&file, "text").unwrap();
         // The test's own account and group stand for root and the agent's group.
