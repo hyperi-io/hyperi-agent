@@ -5939,6 +5939,58 @@
         "os-apple": {
           "by": "os",
           "rows": {
+            "13.7.4": {
+              "build": "22H420",
+              "measured": "2026-12-26",
+              "where": "a macOS VM on Apple silicon",
+              "how": "/usr/bin/nscurl https://localhost:PORT/, its first ClientHello",
+              "versions": [
+                "TLSv1.3",
+                "TLSv1.2",
+                "TLSv1.1",
+                "TLSv1.0"
+              ],
+              "ciphers": [
+                "TLS_AES_128_GCM_SHA256",
+                "TLS_AES_256_GCM_SHA384",
+                "TLS_CHACHA20_POLY1305_SHA256",
+                "TLS_ECDHE_ECDSA_WITH_AES_256_GCM_SHA384",
+                "TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256",
+                "TLS_ECDHE_ECDSA_WITH_CHACHA20_POLY1305_SHA256",
+                "TLS_ECDHE_RSA_WITH_AES_256_GCM_SHA384",
+                "TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256",
+                "TLS_ECDHE_RSA_WITH_CHACHA20_POLY1305_SHA256",
+                "TLS_ECDHE_ECDSA_WITH_AES_256_CBC_SHA",
+                "TLS_ECDHE_ECDSA_WITH_AES_128_CBC_SHA",
+                "TLS_ECDHE_RSA_WITH_AES_256_CBC_SHA",
+                "TLS_ECDHE_RSA_WITH_AES_128_CBC_SHA",
+                "TLS_RSA_WITH_AES_256_GCM_SHA384",
+                "TLS_RSA_WITH_AES_128_GCM_SHA256",
+                "TLS_RSA_WITH_AES_256_CBC_SHA",
+                "TLS_RSA_WITH_AES_128_CBC_SHA",
+                "TLS_ECDHE_ECDSA_WITH_3DES_EDE_CBC_SHA",
+                "TLS_ECDHE_RSA_WITH_3DES_EDE_CBC_SHA",
+                "TLS_RSA_WITH_3DES_EDE_CBC_SHA"
+              ],
+              "groups": [
+                "x25519",
+                "secp256r1",
+                "secp384r1",
+                "secp521r1"
+              ],
+              "signatures": [
+                "ecdsa_secp256r1_sha256",
+                "rsa_pss_rsae_sha256",
+                "rsa_pkcs1_sha256",
+                "ecdsa_secp384r1_sha384",
+                "ecdsa_sha1",
+                "rsa_pss_rsae_sha384",
+                "rsa_pkcs1_sha384",
+                "rsa_pss_rsae_sha512",
+                "rsa_pkcs1_sha512",
+                "rsa_pkcs1_sha1"
+              ]
+            },
             "15.8.3": {
               "build": "24H241",
               "measured": "2026-12-25",
@@ -5973,6 +6025,56 @@
                 "TLS_RSA_WITH_3DES_EDE_CBC_SHA"
               ],
               "groups": [
+                "x25519",
+                "secp256r1",
+                "secp384r1",
+                "secp521r1"
+              ],
+              "signatures": [
+                "ecdsa_secp256r1_sha256",
+                "rsa_pss_rsae_sha256",
+                "rsa_pkcs1_sha256",
+                "ecdsa_secp384r1_sha384",
+                "rsa_pss_rsae_sha384",
+                "rsa_pkcs1_sha384",
+                "rsa_pss_rsae_sha512",
+                "rsa_pkcs1_sha512",
+                "rsa_pkcs1_sha1"
+              ]
+            },
+            "26.6.2": {
+              "build": "25G83",
+              "measured": "2026-12-26",
+              "where": "a macOS VM on Apple silicon",
+              "how": "/usr/bin/nscurl https://localhost:PORT/, its first ClientHello",
+              "versions": [
+                "TLSv1.3",
+                "TLSv1.2"
+              ],
+              "ciphers": [
+                "TLS_AES_256_GCM_SHA384",
+                "TLS_CHACHA20_POLY1305_SHA256",
+                "TLS_AES_128_GCM_SHA256",
+                "TLS_ECDHE_ECDSA_WITH_AES_256_GCM_SHA384",
+                "TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256",
+                "TLS_ECDHE_ECDSA_WITH_CHACHA20_POLY1305_SHA256",
+                "TLS_ECDHE_RSA_WITH_AES_256_GCM_SHA384",
+                "TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256",
+                "TLS_ECDHE_RSA_WITH_CHACHA20_POLY1305_SHA256",
+                "TLS_ECDHE_ECDSA_WITH_AES_256_CBC_SHA",
+                "TLS_ECDHE_ECDSA_WITH_AES_128_CBC_SHA",
+                "TLS_ECDHE_RSA_WITH_AES_256_CBC_SHA",
+                "TLS_ECDHE_RSA_WITH_AES_128_CBC_SHA",
+                "TLS_RSA_WITH_AES_256_GCM_SHA384",
+                "TLS_RSA_WITH_AES_128_GCM_SHA256",
+                "TLS_RSA_WITH_AES_256_CBC_SHA",
+                "TLS_RSA_WITH_AES_128_CBC_SHA",
+                "TLS_ECDHE_ECDSA_WITH_3DES_EDE_CBC_SHA",
+                "TLS_ECDHE_RSA_WITH_3DES_EDE_CBC_SHA",
+                "TLS_RSA_WITH_3DES_EDE_CBC_SHA"
+              ],
+              "groups": [
+                "X25519MLKEM768",
                 "x25519",
                 "secp256r1",
                 "secp384r1",
@@ -6089,6 +6191,56 @@
                 "rsa_pkcs1_sha512",
                 "rsa_pkcs1_sha1"
               ]
+            },
+            "27.3": {
+              "build": "26C62",
+              "measured": "2026-12-26",
+              "where": "a macOS VM on Apple silicon",
+              "how": "/usr/bin/nscurl https://localhost:PORT/, its first ClientHello",
+              "versions": [
+                "TLSv1.3",
+                "TLSv1.2"
+              ],
+              "ciphers": [
+                "TLS_AES_256_GCM_SHA384",
+                "TLS_CHACHA20_POLY1305_SHA256",
+                "TLS_AES_128_GCM_SHA256",
+                "TLS_ECDHE_ECDSA_WITH_AES_256_GCM_SHA384",
+                "TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256",
+                "TLS_ECDHE_ECDSA_WITH_CHACHA20_POLY1305_SHA256",
+                "TLS_ECDHE_RSA_WITH_AES_256_GCM_SHA384",
+                "TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256",
+                "TLS_ECDHE_RSA_WITH_CHACHA20_POLY1305_SHA256",
+                "TLS_ECDHE_ECDSA_WITH_AES_256_CBC_SHA",
+                "TLS_ECDHE_ECDSA_WITH_AES_128_CBC_SHA",
+                "TLS_ECDHE_RSA_WITH_AES_256_CBC_SHA",
+                "TLS_ECDHE_RSA_WITH_AES_128_CBC_SHA",
+                "TLS_RSA_WITH_AES_256_GCM_SHA384",
+                "TLS_RSA_WITH_AES_128_GCM_SHA256",
+                "TLS_RSA_WITH_AES_256_CBC_SHA",
+                "TLS_RSA_WITH_AES_128_CBC_SHA",
+                "TLS_ECDHE_ECDSA_WITH_3DES_EDE_CBC_SHA",
+                "TLS_ECDHE_RSA_WITH_3DES_EDE_CBC_SHA",
+                "TLS_RSA_WITH_3DES_EDE_CBC_SHA"
+              ],
+              "groups": [
+                "X25519MLKEM768",
+                "x25519",
+                "secp256r1",
+                "secp384r1",
+                "secp521r1"
+              ],
+              "signatures": [
+                "ecdsa_secp256r1_sha256",
+                "rsa_pss_rsae_sha256",
+                "rsa_pkcs1_sha256",
+                "ecdsa_secp384r1_sha384",
+                "rsa_pss_rsae_sha384",
+                "rsa_pkcs1_sha384",
+                "rsa_pss_rsae_sha512",
+                "rsa_pkcs1_sha512",
+                "rsa_pkcs1_sha1"
+              ]
             }
           }
         },
@@ -6096,9 +6248,9 @@
           "by": "library",
           "rows": {
             "3.3.6": {
-              "build": "24H241, 25G342 and 26B131",
-              "measured": "2026-12-25",
-              "where": "macOS 15.8.3 and 26.7.3 on GitHub's runners, 27.2.1 on an Apple silicon Mac",
+              "build": "22H420, 24H241, 25G83, 25G342, 26B131 and 26C62",
+              "measured": "2026-12-26",
+              "where": "macOS 15.8.3 and 26.7.3 on GitHub's runners, 27.2.1 on an Apple silicon Mac, 13.7.4, 26.6.2 and 27.3 in VMs",
               "how": "/usr/bin/openssl s_client -connect 127.0.0.1:PORT -servername localhost",
               "versions": [
                 "TLSv1.3",
