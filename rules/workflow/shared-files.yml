@@ -150,8 +150,9 @@ jobs:
           git config user.name "hypersec-ci-bot[bot]"
           git config user.email "246025198+hypersec-ci-bot[bot]@users.noreply.github.com"
           gh auth setup-git
-          for new in "$RUNNER_TEMP"/new/shared-*; do
-            [ -d "$new" ] || continue
+          # The download has a folder for each artifact, but none for a single one.
+          for new in "$RUNNER_TEMP"/new "$RUNNER_TEMP"/new/shared-*; do
+            [ -f "$new/patch" ] || continue
             branch="$(cat "$new/branch")"
             title="$(cat "$new/title")"
             # A fork can use the same branch name.
