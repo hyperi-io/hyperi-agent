@@ -29,6 +29,12 @@ fn icacls(path: &Path, args: &[&str]) {
     assert!(status.success(), "icacls {args:?}: {status}");
 }
 
+/// The account the test runs as, by name.
+fn whoami() -> String {
+    let output = Command::new("whoami.exe").output().unwrap();
+    String::from_utf8_lossy(&output.stdout).trim().to_owned()
+}
+
 #[test]
 fn a_file_another_account_can_change_or_a_secret_it_can_read_is_refused() {
     let dir = tempfile::tempdir().unwrap();
@@ -64,6 +70,18 @@ fn a_file_another_account_can_change_or_a_secret_it_can_read_is_refused() {
         }
         icacls(target, &["/remove:g", USERS]);
     }
+    // An owner can give itself any right, whatever the ACL says now.
+    let me = whoami();
+    for target in [&*file, dir.path()] {
+        icacls(target, &["/setowner", USERS]);
+        for readers in [Readers::Anyone, Readers::OwnerOnly] {
+            let why = check(&file, readers).unwrap_err();
+            assert!(why.contains("S-1-5-32-545"), "{readers:?}: {why}");
+        }
+        icacls(target, &["/setowner", &me]);
+    }
+    check(&file, Readers::OwnerOnly).unwrap();
+
     // OWNER RIGHTS stands for the owner, who is trusted here.
     icacls(&file, &["/grant", "*S-1-3-4:(M)"]);
     check(&file, Readers::OwnerOnly).unwrap();

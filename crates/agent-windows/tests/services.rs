@@ -516,7 +516,7 @@ fn sql_server_every_instance_gets_its_errorlog_from_its_startup_parameters() {
 #[test]
 fn sql_server_startup_argument_cases() {
     type Args<'a> = &'a [(&'a str, &'a str)];
-    let cases: [(Args<'_>, &[&str]); 7] = [
+    let cases: [(Args<'_>, &[&str]); 8] = [
         (
             &[
                 ("SQLArg0", "-dC:\\m.mdf"),
@@ -530,6 +530,10 @@ fn sql_server_startup_argument_cases() {
             &[r"D:\two", r"D:\ten"],
         ),
         (&[("sqlarg1", r"-eD:\lower")], &[r"D:\lower"]),
+        (
+            &[("SQLArg1", r"-e%SystemRoot%\sql\ERRORLOG")],
+            &[r"C:\Windows\sql\ERRORLOG"],
+        ),
         (
             &[("SQLArg1", r"-e\\server\share\ERRORLOG")],
             &[r"\\server\share\ERRORLOG"],
@@ -712,6 +716,10 @@ fn nps_reads_the_accounting_folder_from_ias_xml_or_its_default() {
             r"C:\Windows\System32\LogFiles\IN*.log",
         ),
         ("<Root/>", r"C:\Windows\System32\LogFiles\IN*.log"),
+        (
+            r"<Root><Log_File_Directory>%SystemRoot%\nps</Log_File_Directory></Root>",
+            r"C:\Windows\nps\IN*.log",
+        ),
     ];
     for (xml, want) in cases {
         let service = defined("nps", &host(xml).machine());
@@ -768,6 +776,33 @@ fn exchange_reads_its_install_folder_and_keeps_the_log_folders_that_exist() {
         assert_eq!(files_of(&logs[0]).exclude, ["^#"]);
         assert_eq!(files_of(&logs[1]).paths, [format!(r"{receive}\RECV*.LOG")]);
     }
+
+    let logs = format!(r"{root}\TransportRoles\Logs");
+    let whole = base(root)
+        .folder(&format!(r"{logs}\Hub\Connectivity"))
+        .folder(&format!(r"{logs}\Hub\ProtocolLog\SmtpSend"))
+        .folder(&format!(r"{logs}\FrontEnd\ProtocolLog\SmtpReceive"));
+    let found = resolve(defined("exchange", &whole.machine()).as_ref()).unwrap();
+    let got: Vec<(&str, &str)> = found[0]
+        .2
+        .iter()
+        .map(|log| (log.part.as_str(), files_of(log).paths[0].as_str()))
+        .collect();
+    let want = [
+        ("messagetracking", r"MessageTracking\MSGTRK*.LOG"),
+        ("connectivity", r"Hub\Connectivity\CONNECTLOG*.LOG"),
+        ("smtp-receive", r"Hub\ProtocolLog\SmtpReceive\RECV*.LOG"),
+        ("smtp-send", r"Hub\ProtocolLog\SmtpSend\SEND*.LOG"),
+        (
+            "frontend-receive",
+            r"FrontEnd\ProtocolLog\SmtpReceive\RECV*.LOG",
+        ),
+    ]
+    .map(|(part, file)| (part, format!(r"{logs}\{file}")));
+    assert_eq!(
+        got,
+        want.each_ref().map(|(part, file)| (*part, file.as_str()))
+    );
 
     let by_environment = Host::new()
         .text(
@@ -1092,6 +1127,34 @@ fn each_dns_profile_keeps_the_legs_it_names() {
         update.event,
         json!({"dns": {"type": "query", "op_code": "UPDATE"}})
     );
+
+    // Every field the default keeps, beside some it leaves out.
+    let kept = json!({
+        "dns": {
+            "type": "query",
+            "op_code": "QUERY",
+            "question": {"name": "example.com", "type": "A"},
+            "response_code": "NOERROR",
+        },
+        "network": {"transport": "udp"},
+        "source": {"ip": "10.0.0.5"},
+        "destination": {"ip": "10.0.0.1"},
+        "parse_error": "bad date",
+    });
+    let mut packet = dns_record("inbound", "query");
+    packet.event = kept.clone();
+    packet.event["network"]["direction"] = json!("inbound");
+    packet.event["dns"]["id"] = json!("0a1b");
+    packet.event["message"] = json!("the line");
+    assert!(filter.apply(&mut packet));
+    assert_eq!(packet.event, kept);
+
+    // A line that isn't a packet has no type, so no rule touches it.
+    let mut unread = dns_record("inbound", "query");
+    unread.event = json!({"message": "a line", "parse_error": "bad address"});
+    let as_read = unread.event.clone();
+    assert!(filter.apply(&mut unread));
+    assert_eq!(unread.event, as_read);
 }
 
 #[test]

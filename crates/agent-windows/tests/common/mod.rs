@@ -111,6 +111,8 @@ impl Tail {
     pub async fn stop_after(mut self, wait: Duration) -> Vec<String> {
         self.until(wait, |_| false).await;
         self.shutdown.cancel();
+        // Records sent as it stops count too, and a full channel would hold the stop up.
+        self.until(Duration::from_secs(30), |_| false).await;
         self.task.await.unwrap().unwrap();
         self.messages
     }
