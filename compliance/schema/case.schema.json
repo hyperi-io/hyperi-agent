@@ -6,6 +6,8 @@
   "additionalProperties": false,
   "required": ["about", "set", "now", "boot", "interval_secs", "scan_uid", "checker_hash", "product", "device", "facts"],
   "anyOf": [{ "required": ["profile"] }, { "required": ["checks"] }, { "required": ["untrusted"] }],
+  "not": { "required": ["profile", "checks"] },
+  "dependentRequired": { "checks": ["checks_hash"] },
   "properties": {
     "about": { "type": "string" },
     "set": { "type": "string" },

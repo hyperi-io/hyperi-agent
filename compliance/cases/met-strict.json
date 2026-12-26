@@ -499,35 +499,35 @@
       "nginx/tls.versions": {
         "status_id": 1,
         "status_code": "met",
-        "seen": "3dd6a544a9a0b91bf3ec13854f0884935cf8804a984491694a5b72e4887493d3",
+        "seen": "39b3e05eb4c97ad61858a0f2d2dba9d20076651f86b70be58321d42795fda094",
         "name": "nginx",
         "kind": "service"
       },
       "nginx/tls.ciphers": {
         "status_id": 1,
         "status_code": "met",
-        "seen": "d78ddaaf3dc196390a0ed386b08abd8b4c9e6f2359870782155df90f0996948b",
+        "seen": "8217afb5ed139cd1bdddce28ce4fd7fb34d363c74560bdd452ee0bcd5eac759d",
         "name": "nginx",
         "kind": "service"
       },
       "nginx/tls.groups": {
         "status_id": 1,
         "status_code": "met",
-        "seen": "2040d66500ae5296206799fac6d270f5549458d9c2c0e8e7cd4a592db6b18c49",
+        "seen": "ffd973795ea289a077b3fea37b57b9ccaaf118906fd40fb37da73df465a5f68d",
         "name": "nginx",
         "kind": "service"
       },
       "nginx/tls.signatures": {
         "status_id": 1,
         "status_code": "met",
-        "seen": "68eda50ebb110a1c88fccc231344faa594f895a45653154103db72d3026e7158",
+        "seen": "39b76edc2adb27e2af6eb75d50ec58b589029c380f918d842fd73ae9ea2b2f2e",
         "name": "nginx",
         "kind": "service"
       },
       "nginx/tls.certificate": {
         "status_id": 1,
         "status_code": "met",
-        "seen": "630867b747e0330a678a030f3d91266303cca7273b758dfce2de4f2154141f57",
+        "seen": "558ce88f739d6209d0b0196bf7aee70faaa858ca27eaf6221a4d489b78dbc00c",
         "name": "nginx",
         "kind": "service"
       }

@@ -1,5 +1,5 @@
 {
-  "about": "PG_VERSION has to be a file, or the folder holds no data.",
+  "about": "PG_VERSION has to be a file, or nothing shows whether the folder holds data.",
   "service": "postgresql",
   "version": "16",
   "package": "postgresql-16",
@@ -35,27 +35,27 @@
     {
       "check": "tls.versions",
       "method": "config",
-      "unreadable": "not_found"
+      "unreadable": "error"
     },
     {
       "check": "tls.ciphers",
       "method": "config",
-      "unreadable": "not_found"
+      "unreadable": "error"
     },
     {
       "check": "tls.groups",
       "method": "config",
-      "unreadable": "not_found"
+      "unreadable": "error"
     },
     {
       "check": "tls.signatures",
       "method": "config",
-      "unreadable": "not_found"
+      "unreadable": "error"
     },
     {
       "check": "tls.certificate",
       "method": "config",
-      "unreadable": "not_found"
+      "unreadable": "error"
     }
   ]
 }

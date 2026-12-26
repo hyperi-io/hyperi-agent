@@ -53,6 +53,8 @@ const MAX_WORDS: usize = 1024;
 /// The check whose values say which cipher suites count.
 const VERSIONS_CHECK: &str = "tls.versions";
 const CIPHERS_CHECK: &str = "tls.ciphers";
+/// Ends the address of a listener for datagrams.
+const DATAGRAM: &str = " udp";
 /// The checks whose values can be names that only TLS 1.3 uses.
 pub(super) const TLS13_NAMES: [&str; 2] = ["tls.groups", "tls.signatures"];
 /// The target of the library that services use.
@@ -247,6 +249,8 @@ struct Part {
     skip: Vec<char>,
     #[serde(default)]
     drop: Vec<String>,
+    #[serde(default)]
+    blank: bool,
     unless: Option<String>,
     suites: Option<Suites>,
     #[serde(default)]
@@ -286,6 +290,8 @@ enum Suites {
 #[serde(deny_unknown_fields)]
 struct Bound {
     key: Keys,
+    #[serde(default)]
+    blank: bool,
     default: Vec<Row>,
 }
 
@@ -520,6 +526,8 @@ pub struct Reading {
 /// One block that is judged alone, as its settings and those round it.
 struct Block {
     levels: Vec<Level>,
+    /// It takes datagrams alone, which QUIC sends and with TLS 1.3 only.
+    is_datagram: bool,
     /// The levels its settings of the listener's checks come from: its own, or a default block's.
     shared: Vec<Vec<Level>>,
 }
@@ -700,6 +708,7 @@ impl Service {
     }
 
     /// Each address this host has where the config at `config` turns TLS on, in its order.
+    /// PostgreSQL has one port with TLS or without, so it counts with TLS off too.
     pub(super) fn doors(
         &self,
         shared: &Shared,
@@ -723,8 +732,17 @@ impl Service {
             is_whole: tree.faults.is_empty(),
             folder: tree.folder.clone(),
         };
+        let (mut blocks, _) = reader.blocks(&tree);
+        if blocks.is_empty() && self.live.as_ref().is_some_and(|live| live.postgresql) {
+            let levels = tree.blocks(self.each.as_deref()).into_iter();
+            blocks.extend(levels.map(|levels| Block {
+                levels,
+                is_datagram: false,
+                shared: Vec::new(),
+            }));
+        }
         let mut out: Vec<Door> = Vec::new();
-        for block in reader.blocks(&tree).0 {
+        for block in blocks {
             for door in reader.doors(&block, own) {
                 if out.len() == MAX_ADDRESSES {
                     return out;
@@ -756,8 +774,15 @@ impl Service {
             || self.data_folder(files, config),
         );
         let settings = tree.top(self.each.as_deref());
+        // The last use of a key alone counts in PostgreSQL's format.
+        let most = if self.syntax == Syntax::KeyValue {
+            1
+        } else {
+            usize::MAX
+        };
         let is_odd = |when: &When| {
-            let mut said = (settings.iter()).filter_map(|given| when.key.value(given));
+            let said = (settings.iter().rev()).filter_map(|given| when.key.value(given));
+            let mut said = said.take(most);
             let knows = |word: &String| is_one_of(word, &when.is) || is_one_of(word, &when.is_off);
             !when.is_off.is_empty() && said.any(|words| !words.iter().all(knows))
         };
@@ -933,6 +958,7 @@ impl Reader<'_> {
             }
             out.push(Block {
                 levels: levels.clone(),
+                is_datagram: !secured.is_empty() && secured.iter().all(|at| at.ends_with(DATAGRAM)),
                 shared,
             });
         }
@@ -941,6 +967,7 @@ impl Reader<'_> {
         if service.syntax == Syntax::Apache && self.is_said_on(&main) {
             out.push(Block {
                 shared: vec![main.clone()],
+                is_datagram: false,
                 levels: main,
             });
         }
@@ -971,7 +998,11 @@ impl Reader<'_> {
             let is_secure = self.turns_on(words);
             let has = |list: &[String]| words.iter().any(|word| list.contains(word));
             let is_default = has(&listener.default);
-            let over = if has(&listener.datagram) { " udp" } else { "" };
+            let over = if has(&listener.datagram) {
+                DATAGRAM
+            } else {
+                ""
+            };
             out.extend(addresses.into_iter().map(|address| At {
                 address: address + over,
                 is_secure,
@@ -1000,7 +1031,8 @@ impl Reader<'_> {
         };
         let places = |uses: Vec<Vec<String>>| {
             let words = uses.concat();
-            let words = words.iter().flat_map(|word| word.split([',', ' ']));
+            let words = words.iter().flat_map(|word| word.split([',', ' ', '\t']));
+            let words = words.filter(|word| !word.is_empty());
             let words = words.flat_map(each_port).take(MAX_ADDRESSES);
             words.filter_map(|word| place(&word)).collect::<Vec<_>>()
         };
@@ -1165,6 +1197,10 @@ impl Reader<'_> {
                     })
                     .map(|part| self.pieces(check, part, levels))
                     .collect();
+                if block.is_datagram && check == VERSIONS_CHECK {
+                    let all = pieces.iter_mut().flatten();
+                    all.for_each(|piece| self.keep_tls13(piece));
+                }
                 if TLS13_NAMES.contains(&check.as_str()) && !uses.tls13 {
                     pieces
                         .iter_mut()
@@ -1185,6 +1221,17 @@ impl Reader<'_> {
                     out.add_row(check, row);
                 }
             }
+        }
+    }
+
+    /// Drops every version but TLS 1.3 where that is one of them.
+    fn keep_tls13(&self, piece: &mut Piece) {
+        let is_it = |value: &String| {
+            let named = self.openssl().find(Axis::Versions, value);
+            named.is_some_and(|named| named == "TLSv1.3")
+        };
+        if piece.values.iter().any(is_it) {
+            piece.values.retain(is_it);
         }
     }
 
@@ -1232,10 +1279,13 @@ impl Reader<'_> {
             tls13: false,
         };
         for levels in self.levels_for(VERSIONS_CHECK, block) {
-            for piece in parts
+            for mut piece in parts
                 .iter()
                 .flat_map(|part| self.pieces(VERSIONS_CHECK, part, levels))
             {
+                if block.is_datagram {
+                    self.keep_tls13(&mut piece);
+                }
                 if !piece.faults.is_empty() {
                     return both;
                 }
@@ -1270,6 +1320,9 @@ impl Reader<'_> {
     }
 
     fn lists(&self, check: &str, part: &Part, levels: &[Level]) -> Vec<Piece> {
+        if !part.blank && is_blank(&part.key, levels) {
+            return vec![Piece::fault(Unreadable::Error, true)];
+        }
         (self.values_of(levels, part).into_iter())
             .map(|value| match value {
                 Candidate::Words(words) => self.list(check, part, &words.join(" ")),
@@ -1287,6 +1340,26 @@ impl Reader<'_> {
     fn list(&self, check: &str, part: &Part, text: &str) -> Piece {
         let split: &str = part.split.as_deref().unwrap_or(" ");
         let mut piece = Piece::set(Vec::new());
+        let axis = match check {
+            "tls.groups" => Some(Axis::Groups),
+            "tls.signatures" => Some(Axis::Signatures),
+            _ => None,
+        };
+        if let Some(axis) = axis.filter(|_| !is_one_of(text, &part.library)) {
+            if text.split([':', '/']).nth(MAX_VALUES).is_some() {
+                return Piece::fault(Unreadable::TooLarge, true);
+            }
+            return match self.openssl().offered(axis, text) {
+                Err(why) => Piece::fault(why, true),
+                Ok(given) => {
+                    piece.values = given.values;
+                    if !given.is_whole || given.is_unsure || piece.values.is_empty() {
+                        piece.note(Unreadable::Error);
+                    }
+                    piece
+                }
+            };
+        }
         // What `!` takes out can't come back.
         let mut banned: Vec<&str> = Vec::new();
         let is_cipher_string = check == CIPHERS_CHECK && part.skip.contains(&'!');
@@ -1310,6 +1383,12 @@ impl Reader<'_> {
                 continue;
             }
             let mut more = Piece::set(vec![word.to_owned()]);
+            let is_library = is_one_of(word, &part.library);
+            let is_tls13 = check == CIPHERS_CHECK && matches!(part.suites, Some(Suites::Tls13));
+            if is_tls13 && !is_library && !self.openssl().is_tls13_word(word) {
+                piece.note(Unreadable::Error);
+                continue;
+            }
             if is_cipher_string {
                 match self.openssl().takes(word) {
                     Some(true) => {}
@@ -1317,7 +1396,7 @@ impl Reader<'_> {
                     None => piece.note(Unreadable::Error),
                 }
             }
-            if is_one_of(word, &part.library) {
+            if is_library {
                 let is_known = self.is_on_one_of(&part.library_on);
                 let own = is_known.then(|| self.library(check, part.suites));
                 more.values = own.flatten().unwrap_or_default();
@@ -1446,6 +1525,9 @@ impl Reader<'_> {
     fn ranges(&self, check: &str, part: &Part, levels: &[Level]) -> Vec<Piece> {
         let ends = |bound: Option<&Bound>| -> Vec<Piece> {
             bound.map_or_default(|bound| {
+                if !bound.blank && is_blank(&bound.key, levels) {
+                    return vec![Piece::fault(Unreadable::Error, true)];
+                }
                 (self.candidates(levels, &bound.key.0, None).into_iter())
                     .map(|value| match value {
                         Candidate::Unset => self.default(check, &bound.default, None),
@@ -1471,6 +1553,9 @@ impl Reader<'_> {
 
     /// The key of each certificate, or why it can't be told.
     fn certificates(&self, check: &str, part: &Part, levels: &[Level]) -> Piece {
+        if is_blank(&part.key, levels) {
+            return Piece::fault(Unreadable::Error, true);
+        }
         let given = if part.repeat {
             let outer = if self.service.syntax == Syntax::Apache {
                 Outer::ByPlace
@@ -1605,14 +1690,28 @@ fn stars<'a>(pattern: &str, path: &'a str) -> Option<Vec<&'a str>> {
     Some(out)
 }
 
+/// Most certificates of its own that `mod_ssl` puts in the place of one round it, one more than
+/// its `CERTKEYS_IDX_MAX`.
+const MAX_REPLACED: usize = 3;
+
 /// What a block's own uses of a setting leave of those round it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Outer {
     /// None of them.
     Replaced,
-    /// All but the first ones, each of its own taking the place of one. `mod_ssl` does so with
-    /// certificates (`modssl_ctx_cfg_merge_certkeys_array`).
+    /// All but the first ones, each of its own up to [`MAX_REPLACED`] taking the place of one.
+    /// `mod_ssl` does so with certificates (`modssl_ctx_cfg_merge_certkeys_array`).
     ByPlace,
+}
+
+/// Whether the last use of one of `keys` gives it an empty value.
+fn is_blank(keys: &Keys, levels: &[Level]) -> bool {
+    let given = levels.iter().flat_map(|level| level.iter());
+    let given = given.filter_map(|given| keys.0.iter().find_map(|key| key.value(given)));
+    let mut given = given.rev();
+    given
+        .next()
+        .is_some_and(|words| words.iter().all(String::is_empty))
 }
 
 /// Every value of a setting whose uses all count, the innermost level's first. Those in blocks that
@@ -1630,7 +1729,10 @@ fn every(levels: &[Level], keys: &[Key], outer: Outer) -> Vec<Candidate> {
             }
             sure += usize::from(given.standing == Standing::Holds);
         }
-        taken = taken.max(sure);
+        taken = taken.max(match outer {
+            Outer::Replaced => sure,
+            Outer::ByPlace => sure.min(MAX_REPLACED),
+        });
         if taken > 0 && outer == Outer::Replaced {
             break;
         }

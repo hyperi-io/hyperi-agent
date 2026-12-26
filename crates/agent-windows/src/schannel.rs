@@ -195,7 +195,7 @@ fn is_on(
     match version {
         "TLSv1.3" | "TLSv1.2" | "SSLv2" => Ok(has(version, build)),
         "TLSv1.1" | "TLSv1.0" if build <= HAD_1_0 => Ok(true),
-        "SSLv3" if build >= SSL_3_OFF => Ok(false),
+        "SSLv3" => Ok(build < SSL_3_OFF),
         _ => Err(Unreadable::NotSet),
     }
 }
@@ -293,17 +293,9 @@ mod tests {
             ("14393", vec![], vec![on("TLSv1.2 TLSv1.1 TLSv1.0")]),
             ("20348", vec![], vec![on("TLSv1.3 TLSv1.2 TLSv1.1 TLSv1.0")]),
             ("26300", vec![], vec![on("TLSv1.3 TLSv1.2 TLSv1.1 TLSv1.0")]),
-            (
-                "29000",
-                vec![],
-                vec![on("TLSv1.3 TLSv1.2"), not_set.clone()],
-            ),
+            ("29000", vec![], vec![on("TLSv1.3 TLSv1.2"), not_set]),
             // SSL 3.0 is on in the releases before 1607.
-            (
-                "10586",
-                vec![],
-                vec![on("TLSv1.2 TLSv1.1 TLSv1.0"), not_set],
-            ),
+            ("10586", vec![], vec![on("TLSv1.2 TLSv1.1 TLSv1.0 SSLv3")]),
             ("none", vec![], vec![error.clone()]),
             // TLS 1.3 turned on says nothing without the build.
             (

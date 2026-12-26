@@ -834,7 +834,6 @@ struct Current {
     log: LogLevel,
     /// The file the config was read from, whose control the checks look at.
     read_from: Option<PathBuf>,
-    has_checks: bool,
     /// What the sampler runs under, which a reload that changes it restarts with the pipeline.
     metrics: MetricsSection,
     /// The sink's `type`, which labels the agent's delivery series.
@@ -871,10 +870,6 @@ impl Current {
             fingerprint,
             log: setup.config.log.level,
             read_from: setup.read_from.clone(),
-            has_checks: {
-                let checks = &setup.config.checks;
-                checks.tls.enabled || checks.has_site_checks()
-            },
             metrics: setup.config.metrics.clone(),
             transport: setup.config.sink.kind(),
             destination: None,
@@ -913,7 +908,7 @@ impl Current {
     fn only_the_log_differs(&self, next: &Self) -> bool {
         self.fingerprint.is_some()
             && self.fingerprint == next.fingerprint
-            && (!self.has_checks || self.read_from == next.read_from)
+            && self.read_from == next.read_from
             && self.log != next.log
     }
 }

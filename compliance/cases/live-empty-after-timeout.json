@@ -1,5 +1,5 @@
 {
-  "about": "A test that ended and saw nothing says more than one that ran out of time.",
+  "about": "One address took nothing and one ran out of time, so nothing shows that the config is true.",
   "set": "tls",
   "now": "2026-12-28T02:00:00Z",
   "boot": "boot-1",
@@ -127,7 +127,7 @@
         "outside": "",
         "until": "",
         "method": "config",
-        "live": "agrees"
+        "live": "failed"
       }
     },
     {
@@ -197,7 +197,7 @@
       "nginx/tls.versions": {
         "status_id": 1,
         "status_code": "met",
-        "seen": "3dd6a544a9a0b91bf3ec13854f0884935cf8804a984491694a5b72e4887493d3",
+        "seen": "39b3e05eb4c97ad61858a0f2d2dba9d20076651f86b70be58321d42795fda094",
         "name": "nginx",
         "kind": "service"
       }

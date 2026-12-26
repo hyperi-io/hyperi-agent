@@ -17,7 +17,7 @@ use std::ptr;
 
 use agent_core::catalogue::{read_for_check, read_public};
 use agent_core::checks::facts::{Fact, Unreadable};
-use agent_core::checks::site::{self, Installed, SiteHost, config_file, file_property};
+use agent_core::checks::site::{self, Installed, SiteHost, config_file, file_property, is_listed};
 use agent_core::checks::{Check, FileProperty, ServiceAspect, ServiceProperty};
 use agent_core::secret::{Distrust, Untrusted};
 
@@ -49,7 +49,8 @@ impl SiteHost for MacHost {
     fn config(&self, path: &Path) -> Result<Vec<u8>, Unreadable> {
         let bytes = config_file(path)?;
         unshared(path)?;
-        if is_hidden(path).map_err(|_| Unreadable::Error)? {
+        let is_ours = path.canonicalize().is_ok_and(|real| is_listed(&real));
+        if !is_ours && is_hidden(path).map_err(|_| Unreadable::Error)? {
             return Err(Unreadable::PermissionDenied);
         }
         Ok(bytes)
@@ -65,15 +66,13 @@ impl SiteHost for MacHost {
             return Err(Unreadable::Error);
         }
         let daemons = self.daemons.get_or_init(Daemons::read);
-        let is_off = daemons
-            .as_ref()
-            .map_err(|why| *why)?
-            .is_off(&service.name)?;
+        let daemons = daemons.as_ref().map_err(|why| *why)?;
         let switched = match list(Path::new(SWITCHED)) {
             Err(Unreadable::NotFound) => None,
             switched => switched?.flag(&service.name)?,
         };
-        Ok(!switched.unwrap_or(is_off))
+        let is_off = daemons.is_off_with(&service.name, switched)?;
+        Ok(!is_off)
     }
 
     fn package_versions(&self, names: &[&str]) -> Result<BTreeMap<String, Installed>, Unreadable> {
@@ -127,8 +126,9 @@ impl Daemons {
     }
 
     /// Adds what is in the file `name`, which is often the label and not always, as in
-    /// `ssh.plist`. The first to have a label keeps it. `label_of` gives the label of a file that
-    /// isn't trusted.
+    /// `ssh.plist`. The first to have a label keeps it, unless that one can't be told and this one
+    /// is on, as launchd starts it whatever the other says. `label_of` gives the label of a file
+    /// that isn't trusted.
     fn add(
         &mut self,
         name: &str,
@@ -151,7 +151,19 @@ impl Daemons {
                 (label, Err(why))
             }
         };
-        self.found.entry(label).or_insert(is_off);
+        let held = self.found.entry(label).or_insert(is_off);
+        if held.is_err() && is_off == Ok(false) {
+            *held = is_off;
+        }
+    }
+
+    /// Whether the daemon `label` is off, given what the list of those turned on or off since
+    /// says of it.
+    fn is_off_with(&self, label: &str, switched: Option<bool>) -> Result<bool, Unreadable> {
+        match switched {
+            Some(is_off) if self.found.contains_key(label) => Ok(is_off),
+            _ => self.is_off(label),
+        }
     }
 
     /// Whether the list of the daemon `label` turns it off.
@@ -392,12 +404,21 @@ mod tests {
         daemons.add("a.shut", Err(Unreadable::Untrusted), || None);
         daemons.add("a.shut", labelled("a.shut", ""), || None);
         for (label, expected) in [
-            ("a.shut", Err(Unreadable::Untrusted)),
+            ("a.shut", Ok(false)),
             ("a.none", Err(Unreadable::Untrusted)),
             ("a.sshd", Err(Unreadable::Untrusted)),
             ("a.on", Ok(false)),
         ] {
             assert_eq!(daemons.is_off(label), expected, "{label}");
+        }
+        // One turned on or off since is that, whatever other lists weren't read.
+        for (label, switched, expected) in [
+            ("a.sshd", Some(false), Ok(false)),
+            ("a.on", Some(true), Ok(true)),
+            ("a.on", None, Ok(false)),
+            ("a.none", Some(false), Err(Unreadable::Untrusted)),
+        ] {
+            assert_eq!(daemons.is_off_with(label, switched), expected, "{label}");
         }
     }
 

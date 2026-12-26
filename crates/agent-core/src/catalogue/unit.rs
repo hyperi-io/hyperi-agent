@@ -10,12 +10,14 @@
 //!
 //! The unit's `ExecStart` names the config the daemon is started with, and its `Environment`
 //! settings fill in the `$VAR` references in it. Drop-ins under `/etc/systemd/system/<unit>.d`
-//! are read after the unit. An `EnvironmentFile` is not read.
+//! are read after the unit. An `EnvironmentFile` is read only when a caller asks.
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
-use super::conf::{Unset, has_extension, logical_lines, refusal, substitute, words};
+use super::conf::{
+    Unset, has_extension, has_wildcard, logical_lines, name_value, refusal, substitute, words,
+};
 use super::found::dollar_variable;
 use super::probe::{Probe, Unread};
 
@@ -55,6 +57,8 @@ pub struct Unit {
     pub exec_start: Vec<String>,
     /// Every `Environment` setting, later ones replacing earlier.
     pub env: BTreeMap<String, String>,
+    /// Each `EnvironmentFile` as written, in order.
+    env_files: Vec<String>,
     /// Each unit file or drop-in not read, and why.
     pub refused: Vec<String>,
 }
@@ -67,12 +71,39 @@ impl Unit {
         let mut unit = Self::default();
         unit.apply_file(host, &main);
         let drop_in = Path::new(DROP_IN_ROOT).join(format!("{name}.d"));
-        for file in host.list_dir(&drop_in).unwrap_or_default() {
+        let files = host.list_dir(&drop_in).unwrap_or_else(|why| {
+            if host.exists(&drop_in) {
+                unit.refused.push(format!("{}: {why}", drop_in.display()));
+            }
+            Vec::new()
+        });
+        for file in files {
             if has_extension(&file, "conf") {
                 unit.apply_file(host, &drop_in.join(file));
             }
         }
         Some(unit)
+    }
+
+    /// Adds what each `EnvironmentFile` sets, which wins over `Environment`.
+    ///
+    /// # Errors
+    ///
+    /// Names the file that was not read.
+    pub fn add_env_files(&mut self, host: &dyn Probe) -> Result<(), String> {
+        for file in std::mem::take(&mut self.env_files) {
+            let path = Path::new(file.trim_start_matches('-'));
+            if file.starts_with('-') && !has_wildcard(&file) && !host.exists(path) {
+                continue;
+            }
+            let text = host
+                .read_text(path)
+                .map_err(|why| format!("{}: {why}", path.display()))?;
+            let set = logical_lines(&text, "#;");
+            self.env
+                .extend(set.iter().filter_map(|line| name_value(line)));
+        }
+        Ok(())
     }
 
     fn apply_file(&mut self, host: &dyn Probe, path: &Path) {
@@ -103,6 +134,8 @@ impl Unit {
                     let command = value.trim_start_matches(['-', '@', '+', '!', ':']);
                     self.exec_start = words(command);
                 }
+                "EnvironmentFile" if value.is_empty() => self.env_files.clear(),
+                "EnvironmentFile" => self.env_files.push(value.to_owned()),
                 "Environment" if value.is_empty() => self.env.clear(),
                 "Environment" => {
                     for pair in words(value) {

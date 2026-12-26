@@ -9,6 +9,7 @@
 //! What one fact comes to against a profile's axis or a check's wanted value.
 
 use std::cmp::Reverse;
+use std::fmt::Write as _;
 
 use time::Date;
 
@@ -71,8 +72,8 @@ pub(super) struct Verdict {
     pub until: String,
     /// What the live test said of the config.
     pub live: &'static str,
-    /// Every value found, by every fact on the target and check.
-    pub values: Vec<String>,
+    /// A line for each thing found, by every fact on the target and check.
+    pub lines: String,
 }
 
 impl Verdict {
@@ -87,14 +88,29 @@ impl Verdict {
     }
 
     fn unreadable(why: Unreadable, wanted: String) -> Self {
-        Self {
+        let mut verdict = Self {
             grade: Grade::Unknown,
             code: why.code(),
             detail: why.says().to_owned(),
             wanted,
-            values: vec![why.code().to_owned()],
             ..Self::default()
+        };
+        verdict.note("unread", [why.code()]);
+        verdict
+    }
+
+    /// Adds a line of `word` for each of `texts`, with its length in bytes before it so that no two
+    /// lists read the same.
+    fn note<T: AsRef<str>>(&mut self, word: &str, texts: impl IntoIterator<Item = T>) {
+        for text in texts {
+            let text = text.as_ref();
+            let _ = writeln!(self.lines, "{word} {}:{text}", text.len());
         }
+    }
+
+    /// All that one fact came to, its own code first.
+    pub(super) fn told(&self) -> String {
+        format!("code {}:{}\n{}", self.code.len(), self.code, self.lines)
     }
 
     /// How bad it is beside another on the same target and check: a value that is not set is the
@@ -104,11 +120,9 @@ impl Verdict {
         (self.grade, is_known, Reverse(&self.until))
     }
 
-    /// The hash of every value found, as a list in a record can be cut. Each has its length in
-    /// bytes before it, so no two lists read the same.
+    /// The hash of all that was found, as a list in a record can be cut.
     pub(super) fn seen(&self) -> String {
-        let each = self.values.iter().map(|v| format!("{}:{v}\n", v.len()));
-        text_hash(&each.collect::<String>())
+        text_hash(&self.lines)
     }
 
     /// The record's message about the check `title` on `target`.
@@ -155,6 +169,8 @@ pub(super) struct Tested {
     pub seen: Option<Vec<String>>,
     /// Whether one of them didn't end, so what it would have taken isn't known.
     pub is_partial: bool,
+    /// Every value the config has, in any of its blocks.
+    pub listed: Vec<String>,
 }
 
 /// Judges one TLS fact, with the live test of it where there was one. With `is_part` another fact
@@ -184,7 +200,8 @@ pub(super) fn judge_axis(
     let seen = live.and_then(|live| live.seen.as_ref());
     let tested = seen.is_some();
     let seen = seen.map_or_default(|seen| names.canonical(axis, seen));
-    let extra = seen.iter().filter(|name| !values.contains(name));
+    let listed = live.map_or_default(|live| names.canonical(axis, &live.listed));
+    let extra = (seen.iter()).filter(|name| !values.contains(name) && !listed.contains(name));
     let extra: Vec<String> = extra.cloned().collect();
     // Each of these is asked for, so one the config has and the server didn't take was refused.
     let is_refused =
@@ -198,6 +215,8 @@ pub(super) fn judge_axis(
         (None, ..) => "",
         (Some(_), false, _) => "failed",
         (_, _, false) => "only",
+        // What one address does says nothing of the one that didn't answer.
+        _ if extra.is_empty() && is_partial => "failed",
         _ if extra.is_empty() && refused.is_empty() => "agrees",
         _ => "differs",
     };
@@ -259,14 +278,14 @@ pub(super) fn judge_axis(
     let (absent, later): (Vec<_>, Vec<_>) = (limits.require.iter().filter(needed))
         .partition(|(_, day)| day.is_none_or(|day| today >= day));
     let absent: Vec<String> = absent.into_iter().map(|(name, _)| name.clone()).collect();
-    verdict.values = values;
-    verdict.values.extend(extra);
-    let both = sort(&verdict.values);
-    verdict.outside = joined(&[&both.refused[..], &both.expired].concat(), MAX_TEXT);
-    // Why nothing was read is part of what the next scan's is compared with.
-    verdict
-        .values
-        .extend(read.err().map(|why| why.code().to_owned()));
+    let both = sort(&[&values[..], &extra].concat());
+    let outside = [&both.refused[..], &both.expired].concat();
+    verdict.outside = joined(&outside, MAX_TEXT);
+    verdict.note("value", &values);
+    verdict.note("live", &extra);
+    verdict.note("refused", refused);
+    verdict.note("outside", &outside);
+    verdict.note("missing", &absent);
 
     if !(both.refused.is_empty() && both.expired.is_empty() && absent.is_empty()) {
         let mut parts: Vec<String> = [
@@ -383,7 +402,8 @@ pub(super) fn judge_value(fact: &Fact, check: &Check) -> Verdict {
         Want::AtLeast(least) => is_version(value) && numbers(value) < numbers(least),
         Want::Present(_) | Want::Profile(_) => false,
     });
-    let outside = distinct(outside.map(shown));
+    let failing: Vec<&String> = outside.collect();
+    let outside = distinct(failing.iter().copied().map(shown));
     let wrong = match check.want {
         Want::Present(wanted) => values.is_empty() == wanted,
         _ => !outside.is_empty(),
@@ -398,9 +418,10 @@ pub(super) fn judge_value(fact: &Fact, check: &Check) -> Verdict {
         grade: Grade::Pass,
         code: "met",
         found: joined(&said, MAX_TEXT),
-        values,
         ..Verdict::default()
     };
+    verdict.note("value", &values);
+    verdict.note("outside", failing);
     if wrong {
         verdict.grade = Grade::Fail;
         verdict.code = "not_allowed";

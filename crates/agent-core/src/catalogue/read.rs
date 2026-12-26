@@ -67,7 +67,7 @@ pub fn read_for_check(path: &Path, owners: &[String]) -> Result<Vec<u8>, Unreada
 #[cfg(unix)]
 const ROOT: u32 = 0;
 
-/// Every group the accounts `names` are in, but root's own.
+/// Every group the accounts `names` are in by `/etc/group`, but root's own.
 #[cfg(unix)]
 fn gids_of(names: &[String]) -> Vec<u32> {
     let accounts = names.iter().filter(|name| *name != "root");
@@ -75,7 +75,10 @@ fn gids_of(names: &[String]) -> Vec<u32> {
     let own: Vec<_> = accounts
         .map(|account| (account.name, account.gid))
         .collect();
-    let text = std::fs::read_to_string("/etc/group").unwrap_or_default();
+    let text = std::fs::read("/etc/group")
+        .inspect_err(|e| tracing::debug!("/etc/group was not read: {e}"))
+        .unwrap_or_default();
+    let text = String::from_utf8_lossy(&text);
     let listed = text.lines().filter_map(|line| {
         let mut fields = line.split(':');
         let gid = fields.nth(2)?.parse().ok()?;
@@ -100,7 +103,10 @@ fn shared(path: &Path, owner: u32, gids: &[u32]) -> Trust {
         let about = std::fs::metadata(part).map_err(|e| e.to_string())?;
         let by_group =
             || about.mode() & group != 0 && !has_acl(part) && gids.contains(&about.gid());
-        if about.uid() == owner && about.mode() & others == 0 && !by_group() {
+        // For the members of its group that group's right counts, and never everyone's.
+        let is_group_barred = about.mode() & group == 0 && gids.contains(&about.gid());
+        let is_barred = is_group_barred || about.mode() & others == 0;
+        if about.uid() == owner && is_barred && !by_group() {
             return Err("can't be read by the service's own account".to_owned());
         }
     }
@@ -417,12 +423,12 @@ mod tests {
             std::os::unix::fs::chown(path, None, Some(group)).unwrap();
         }
         let owner = file.metadata().unwrap().uid();
-        // (folder, mode, whether every account can read it, whether the file's group can).
+        // (folder, mode, whether every other account can read it, whether the file's group can).
         for (folder, mode, by_all, by_group) in [
             (0o755, 0o600, false, false),
             (0o755, 0o640, false, true),
             (0o755, 0o644, true, true),
-            (0o755, 0o604, true, true),
+            (0o755, 0o604, true, false),
             (0o700, 0o644, false, false),
             (0o710, 0o644, false, true),
             (0o710, 0o600, false, false),

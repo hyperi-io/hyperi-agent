@@ -25,7 +25,8 @@ const CLASSES: &[(&str, &[&str])] = &[
     ("EXPORT", &["_EXPORT_"]),
     ("EXPORT40", &["_EXPORT_"]),
     ("SSLv2", &[]),
-    ("LOW", &["_DES_"]),
+    // Those for export have DES40 or 40 in their name, and are not in it.
+    ("LOW", &["_WITH_DES_CBC_SHA_", "_WITH_DES_CBC_MD5_"]),
     (
         "MEDIUM",
         &["_RC4_128_", "_SEED_", "_IDEA_", "_3DES_", "_CCM_8_"],
@@ -65,8 +66,8 @@ const CLASSES: &[(&str, &[&str])] = &[
     ("SRP", &["_SRP_"]),
     ("kSRP", &["_SRP_"]),
     ("KRB5", &["_KRB5_"]),
-    ("DSS", &["_DSS_"]),
-    ("aDSS", &["_DSS_"]),
+    ("DSS", &["_DHE_DSS_", "_SHA_DSS_"]),
+    ("aDSS", &["_DHE_DSS_", "_SHA_DSS_"]),
     ("ECDSA", &["_ECDHE_ECDSA_"]),
     ("aECDSA", &["_ECDHE_ECDSA_"]),
     ("aRSA", &["_TLS_RSA_", "_DHE_RSA_", "_ECDHE_RSA_"]),
@@ -92,6 +93,18 @@ const SINCE: [(&str, &str, &str); 3] = [
 ];
 /// The first OpenSSL that takes a suite by its IANA name in a cipher list.
 const IANA_NAMES: &str = "3.2.0";
+/// The parts of a name that put a suite among those 1.1.0 took out: export, single DES, Kerberos,
+/// and Diffie-Hellman with a fixed key.
+const GONE: [&str; 7] = [
+    "_EXPORT_",
+    "_WITH_DES_CBC_",
+    "TLS_KRB5_",
+    "TLS_DH_RSA_",
+    "TLS_DH_DSS_",
+    "TLS_ECDH_RSA_",
+    "TLS_ECDH_ECDSA_",
+];
+const GONE_SINCE: &str = "1.1.0";
 
 /// What a list comes to.
 #[derive(Debug, Default, PartialEq, Eq)]
@@ -149,7 +162,11 @@ impl OpenSsl<'_> {
     /// each letter for letter. None where that isn't known.
     fn is_taken(self, word: &str, named: &str) -> Option<bool> {
         if self.names.is_openssl(word) {
-            Some(true)
+            if GONE.iter().any(|part| named.contains(part)) {
+                self.is_since(GONE_SINCE).map(|is_gone| !is_gone)
+            } else {
+                Some(true)
+            }
         } else if word == named {
             self.is_since(IANA_NAMES)
         } else {
@@ -172,9 +189,10 @@ impl OpenSsl<'_> {
     /// Whether `word`, a suite, a class or several with a `+`, takes in the suite `name`, or None
     /// where that isn't known. OpenSSL passes over a word it doesn't have.
     fn stands_for(self, word: &str, name: &str) -> Option<bool> {
-        // A keyword such as HIGH stays, as the judge never passes it.
+        // A keyword such as HIGH stays, as the judge never passes it. OpenSSL knows DEFAULT at the
+        // start of a list alone, so nothing takes that out.
         let Some(suite) = self.suite(name) else {
-            return Some(word == name);
+            return Some(word == name && word != "DEFAULT");
         };
         if let Some(named) = self.suite(word) {
             return if named == suite {
@@ -242,18 +260,22 @@ impl OpenSsl<'_> {
         given
     }
 
+    /// Whether a `Ciphersuites` can take `word`.
+    pub(super) fn is_tls13_word(self, word: &str) -> bool {
+        let is_name = |b: u8| b.is_ascii_uppercase() || b.is_ascii_digit() || b == b'_';
+        word.bytes().all(is_name) && self.suite(word).is_none_or(|named| named == word)
+    }
+
     /// The suites of a `Ciphersuites`, for TLS 1.3. It takes IANA names alone, with no operators,
     /// and versions differ on what a word that isn't one does to the others.
     #[must_use]
     pub fn cipher_suites(self, list: &str) -> Given {
-        let is_name = |b: u8| b.is_ascii_uppercase() || b.is_ascii_digit() || b == b'_';
         let words = list
             .split(':')
             .map(str::trim)
             .filter(|word| !word.is_empty());
-        let (values, others): (Vec<_>, Vec<_>) = words.map(str::to_owned).partition(|word| {
-            word.bytes().all(is_name) && self.suite(word).is_none_or(|named| named == *word)
-        });
+        let (values, others): (Vec<_>, Vec<_>) =
+            (words.map(str::to_owned)).partition(|word| self.is_tls13_word(word));
         Given {
             values,
             is_whole: true,
@@ -300,11 +322,6 @@ impl OpenSsl<'_> {
                 held.eq_ignore_ascii_case(name)
                     || (named.is_some() && self.find(axis, held) == named)
             };
-            if marks.contains('-') {
-                given.values.retain(|held| !is_it(held));
-                given.is_whole &= named.is_some();
-                continue;
-            }
             let is_optional = marks.contains('?');
             if named
                 .as_ref()
@@ -316,8 +333,13 @@ impl OpenSsl<'_> {
                 given.is_whole &= takes_optional == Some(true);
                 continue;
             }
-            // From 3.5 on a group that is there twice is passed over.
-            if is_groups && is_new_enough != Some(true) && given.values.iter().any(is_it) {
+            if marks.contains('-') {
+                given.values.retain(|held| !is_it(held));
+                given.is_whole &= named.is_some();
+                continue;
+            }
+            // From 3.3 on a name that is there twice is passed over.
+            if takes_optional != Some(true) && given.values.iter().any(is_it) {
                 return Err(Unreadable::Error);
             }
             // A provider can lack a new one, as one for FIPS does, and a `?` passes over it.
@@ -330,17 +352,21 @@ impl OpenSsl<'_> {
     }
 
     /// Whether the library has the spelling `name` of the group or signature `named`. Other
-    /// programs have more of them, and OpenSSL's own took a while to agree on case.
+    /// programs have more of them, and OpenSSL takes its own in any case from 3.5 alone.
     fn has(self, axis: Axis, name: &str, named: &str) -> bool {
         let is_before_3 = self.is_since("3.0") == Some(false);
+        let is_any_case = self.is_since("3.5") == Some(true);
+        let is_it =
+            |text: &str, one: &str| text == one || is_any_case && text.eq_ignore_ascii_case(one);
         if is_new(name) && self.is_since("3.5") == Some(false) {
             return false;
         }
         if axis == Axis::Signatures {
-            return name == named
+            return is_it(name, named)
                 || name.split_once('+').is_some_and(|(kind, hash)| {
-                    ["RSA", "RSA-PSS", "PSS", "DSA", "ECDSA"].contains(&kind)
-                        && hash.starts_with("SHA")
+                    let mut kinds = ["RSA", "RSA-PSS", "PSS", "DSA", "ECDSA"].iter();
+                    kinds.any(|one| is_it(kind, one))
+                        && hash.get(..3).is_some_and(|start| is_it(start, "SHA"))
                 });
         }
         if is_before_3 {
@@ -349,9 +375,11 @@ impl OpenSsl<'_> {
                 return false;
             }
         }
-        name == named
-            || ["P-", "K-", "B-"].iter().any(|kind| name.starts_with(kind))
-            || ["prime256v1", "prime192v1", "X25519", "X448"].contains(&name)
+        let mut others = ["prime256v1", "prime192v1", "X25519", "X448"].iter();
+        let is_nist = |start: &str| ["P-", "K-", "B-"].iter().any(|kind| is_it(start, kind));
+        is_it(name, named)
+            || name.get(..2).is_some_and(is_nist)
+            || others.any(|one| is_it(name, one))
     }
 }
 

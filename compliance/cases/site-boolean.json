@@ -189,7 +189,7 @@
       "tls-required/site.tls-required": {
         "status_id": 1,
         "status_code": "met",
-        "seen": "0c8ec7c86dd2a945fa332d28bbfc91452dadf11d973c2802ca977395edf458ab",
+        "seen": "8f1615edfb844123df1fb9ccc62f93632cf5b9b8fc1ad21c64b05e29ca4910c1",
         "name": "cache",
         "kind": "site"
       }

@@ -59,6 +59,7 @@ checks:
           - { from: "12", values: [TLSv1] }
       max:
         key: ssl_max_protocol_version
+        blank: true
         default:
           - { from: "12", values: [TLSv1.3] }
   tls.ciphers:
@@ -71,6 +72,7 @@ checks:
       default:
         - { values: [HIGH, MEDIUM] }
     - key: ssl_tls13_ciphers
+      blank: true
       split: ":"
       suites: tls13
       default:

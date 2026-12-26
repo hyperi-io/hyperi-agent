@@ -14,7 +14,7 @@ use agent_core::checks::facts::Unreadable;
 use windows_registry::{Key, LOCAL_MACHINE, Type, Value};
 use windows_sys::Win32::Foundation::{ERROR_FILE_NOT_FOUND, ERROR_MORE_DATA};
 use windows_sys::Win32::System::Registry::{
-    KEY_READ, REG_OPTION_OPEN_LINK, RegOpenKeyExW, RegQueryValueExW,
+    KEY_READ, REG_LINK, REG_OPTION_OPEN_LINK, RegOpenKeyExW, RegQueryValueExW,
 };
 
 use crate::acl::check_key;
@@ -30,8 +30,11 @@ pub const UNINSTALL: [&str; 2] = [
     r"SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall",
     r"SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall",
 ];
-/// The value that makes a key a link.
+/// The value that makes a key a link, and how it names `HKEY_LOCAL_MACHINE`.
 const LINK_TARGET: &str = "SymbolicLinkValue";
+const MACHINE: &str = r"\REGISTRY\MACHINE\";
+/// Most links followed, each in the target of the one before.
+const MAX_LINKS: usize = 8;
 const TERMINAL_SERVER: &str = r"SYSTEM\CurrentControlSet\Control\Terminal Server";
 const VERSION: &str = r"SOFTWARE\Microsoft\Windows NT\CurrentVersion";
 const LOCAL_SSL: &str = r"SYSTEM\CurrentControlSet\Control\Cryptography\Configuration\Local\SSL";
@@ -102,6 +105,41 @@ pub fn value(path: &str, name: &str) -> Result<Option<Data>, Unreadable> {
 /// The value `name` of `key`, from [`open`], or None where it is not there. Its type and content
 /// come from one read.
 pub fn value_in(key: &Key, name: &str) -> Result<Option<Data>, Unreadable> {
+    let Some((kind, bytes)) = raw_value(key, name)? else {
+        return Ok(None);
+    };
+    let is_text = !matches!(Type::from(kind), Type::U32 | Type::U64);
+    if is_text && !bytes.len().is_multiple_of(2) {
+        return Err(Unreadable::Error);
+    }
+    let mut value = Value::from(&*bytes);
+    let kind = Type::from(kind);
+    value.set_ty(kind);
+    let data = match kind {
+        Type::U32 => u32::try_from(value).map(Data::Number),
+        Type::U64 => u64::try_from(value).map(Data::Long),
+        Type::String | Type::ExpandString => String::try_from(value).map(Data::Text),
+        Type::MultiString => Vec::try_from(value).map(Data::Texts),
+        Type::Bytes | Type::Other(_) => return Err(Unreadable::Error),
+    };
+    match data {
+        // A program that takes the text to its first NUL sees less of it.
+        Ok(Data::Text(text)) if text.contains('\0') => Err(Unreadable::Error),
+        Ok(Data::Texts(_)) if !is_one_list(&bytes) => Err(Unreadable::Error),
+        data => data.map(Some).map_err(|_| Unreadable::Error),
+    }
+}
+
+/// Whether nothing but NULs follows the empty text that ends a list, as some programs read on.
+fn is_one_list(bytes: &[u8]) -> bool {
+    let (units, _) = bytes.as_chunks::<2>();
+    let texts = units.split(|unit| *unit == [0, 0]);
+    let after = texts.skip_while(|text| !text.is_empty());
+    after.flatten().next().is_none()
+}
+
+/// The type and the bytes of the value `name` of `key`, or None where it is not there.
+fn raw_value(key: &Key, name: &str) -> Result<Option<(u32, Vec<u8>)>, Unreadable> {
     let name: Vec<u16> = name.encode_utf16().chain(Some(0)).collect();
     let mut bytes = vec![0; MAX_VALUE as usize];
     let (mut kind, mut length) = (0, MAX_VALUE);
@@ -124,25 +162,7 @@ pub fn value_in(key: &Key, name: &str) -> Result<Option<Data>, Unreadable> {
         status => return Err(reason(result(status))),
     }
     bytes.truncate(length as usize);
-    let is_text = !matches!(Type::from(kind), Type::U32 | Type::U64);
-    if is_text && bytes.len() % 2 != 0 {
-        return Err(Unreadable::Error);
-    }
-    let mut value = Value::from(&*bytes);
-    let kind = Type::from(kind);
-    value.set_ty(kind);
-    let data = match kind {
-        Type::U32 => u32::try_from(value).map(Data::Number),
-        Type::U64 => u64::try_from(value).map(Data::Long),
-        Type::String | Type::ExpandString => String::try_from(value).map(Data::Text),
-        Type::MultiString => Vec::try_from(value).map(Data::Texts),
-        Type::Bytes | Type::Other(_) => return Err(Unreadable::Error),
-    };
-    match data {
-        // A program that takes the text to its first NUL sees less of it.
-        Ok(Data::Text(text)) if text.contains('\0') => Err(Unreadable::Error),
-        data => data.map(Some).map_err(|_| Unreadable::Error),
-    }
+    Ok(Some((kind, bytes)))
 }
 
 type Opened = Result<Option<Key>, Unreadable>;
@@ -155,28 +175,34 @@ pub fn open(path: &str) -> Opened {
 
 /// The key at `path`, which the account `also` gives for a key may write beside administrators.
 fn open_with(path: &str, also: impl Fn(&str) -> Option<&'static str>) -> Opened {
+    let (at, key) = nearest(path, MAX_LINKS)?.ok_or(Unreadable::NotFound)?;
+    let values_alone = is_program(at) && at == path;
+    check_key(key.as_raw(), at, also(at), values_alone).map_err(|e| untrusted(&e))?;
+    Ok((at == path).then_some(key))
+}
+
+/// The key at `path`, or the nearest above it that is there, and its path. Up to `links` links are
+/// followed.
+fn nearest(path: &str, links: usize) -> Result<Option<(&str, Key)>, Unreadable> {
     let mut found: Option<(&str, Key)> = None;
     let ends = path.match_indices('\\').map(|(end, _)| end);
     for end in ends.chain([path.len()]) {
         let at = &path[..end];
         let next = match &found {
-            None => below(LOCAL_MACHINE, "", at),
-            Some((parent, key)) => below(key, parent, at),
+            None => below(LOCAL_MACHINE, "", at, links),
+            Some((parent, key)) => below(key, parent, at, links),
         };
         match next? {
             Some(key) => found = Some((at, key)),
             None => break,
         }
     }
-    let (at, key) = found.ok_or(Unreadable::NotFound)?;
-    let values_alone = is_program(at) && at == path;
-    check_key(key.as_raw(), at, also(at), values_alone).map_err(|e| untrusted(&e))?;
-    Ok((at == path).then_some(key))
+    Ok(found)
 }
 
 /// The key at `path`, directly below `parent` at `parent_path`. A link is followed only where
 /// administrators alone can change it and `parent`, as whoever does picks the key it leads to.
-fn below(parent: &Key, parent_path: &str, path: &str) -> Opened {
+fn below(parent: &Key, parent_path: &str, path: &str, links: usize) -> Opened {
     let name = path.rsplit_once('\\').map_or(path, |(_, name)| name);
     let key = match open_itself(parent, name) {
         Err(MISSING) => return Ok(None),
@@ -191,10 +217,30 @@ fn below(parent: &Key, parent_path: &str, path: &str) -> Opened {
     for (key, at) in [(parent, parent_path), (&key, path)] {
         check_key(key.as_raw(), at, None, false).map_err(|e| untrusted(&e))?;
     }
-    match parent.open(name) {
-        Err(e) if e.code().0 == MISSING => Ok(None),
-        key => key.map(Some).map_err(|e| reason(e.code().0)),
+    let target = link_target(&key)?;
+    let links = links.checked_sub(1).ok_or(Unreadable::Error)?;
+    let (at, key) = nearest(&target, links)?.ok_or(Unreadable::NotFound)?;
+    if at == target {
+        return Ok(Some(key));
     }
+    // Whoever can write there could make the key the link leads to.
+    check_key(key.as_raw(), at, None, false).map_err(|e| untrusted(&e))?;
+    Ok(None)
+}
+
+/// The path of the key a link leads to, which has to be under `HKEY_LOCAL_MACHINE`.
+fn link_target(link: &Key) -> Result<String, Unreadable> {
+    let (kind, bytes) = raw_value(link, LINK_TARGET)?.ok_or(Unreadable::Error)?;
+    let (units, []) = bytes.as_chunks::<2>() else {
+        return Err(Unreadable::Error);
+    };
+    let units: Vec<u16> = units.iter().map(|unit| u16::from_le_bytes(*unit)).collect();
+    let target = String::from_utf16(&units).map_err(|_| Unreadable::Error)?;
+    let start = target.get(..MACHINE.len()).unwrap_or_default();
+    if kind != REG_LINK || !start.eq_ignore_ascii_case(MACHINE) || target.contains('\0') {
+        return Err(Unreadable::Error);
+    }
+    Ok(target[MACHINE.len()..].to_owned())
 }
 
 fn untrusted(why: &str) -> Unreadable {
@@ -401,6 +447,21 @@ mod tests {
     }
 
     #[test]
+    fn a_link_is_followed_by_what_it_says() {
+        let system = LOCAL_MACHINE.open("SYSTEM").unwrap();
+        let link = open_itself(&system, "CurrentControlSet").unwrap();
+        let target = link_target(&link).unwrap();
+        assert!(
+            target.to_uppercase().starts_with(r"SYSTEM\CONTROLSET0"),
+            "{target}"
+        );
+        let path = r"SYSTEM\CurrentControlSet\Control";
+        assert!(open(path).unwrap().is_some());
+        assert_eq!(nearest(path, 0).err(), Some(Unreadable::Error));
+        assert_eq!(link_target(&system).err(), Some(Unreadable::Error));
+    }
+
+    #[test]
     fn everyone_may_make_a_link_in_a_programs_own_key_alone() {
         for (path, expected) in [
             (format!(r"{}\{{1}}", UNINSTALL[0]), true),
@@ -479,22 +540,38 @@ mod tests {
     }
 
     #[test]
+    fn a_list_with_more_after_its_end_is_not_one() {
+        for (list, is_one) in [
+            ("on\0off\0\0", true),
+            ("on\0", true),
+            ("on", true),
+            ("", true),
+            ("\0\0\0", true),
+            ("on\0\0off\0\0", false),
+            ("\0on\0\0", false),
+        ] {
+            let bytes: Vec<u8> = list.encode_utf16().flat_map(u16::to_le_bytes).collect();
+            assert_eq!(is_one_list(&bytes), is_one, "{list:?}");
+        }
+    }
+
+    #[test]
     fn a_link_is_followed_only_from_a_key_administrators_alone_can_change() {
         // Windows makes both links: this one at each boot, and the user's when the profile loads.
         let system = LOCAL_MACHINE.open("SYSTEM").unwrap();
         assert!(is_link(&open_itself(&system, "CurrentControlSet").unwrap()));
         assert!(!is_link(&open_itself(LOCAL_MACHINE, "SYSTEM").unwrap()));
-        let set = below(&system, "SYSTEM", r"SYSTEM\CurrentControlSet");
+        let set = below(&system, "SYSTEM", r"SYSTEM\CurrentControlSet", MAX_LINKS);
         assert!(!is_link(&set.unwrap().unwrap()));
 
         let own = CURRENT_USER.open("Software").unwrap();
         assert!(is_link(&open_itself(&own, "Classes").unwrap()));
-        let classes = below(&own, "Software", r"Software\Classes");
+        let classes = below(&own, "Software", r"Software\Classes", MAX_LINKS);
         assert_eq!(classes.err(), Some(Unreadable::Untrusted));
 
         // A program's key is never a link, whoever made it.
         let program = format!(r"{}\CurrentControlSet", UNINSTALL[0]);
-        let linked = below(&system, "SYSTEM", &program);
+        let linked = below(&system, "SYSTEM", &program, MAX_LINKS);
         assert_eq!(linked.err(), Some(Unreadable::Untrusted));
     }
 }

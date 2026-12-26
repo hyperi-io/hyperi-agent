@@ -232,7 +232,11 @@ fn a_check_has_a_live_fact_for_one_list_of_known_names_or_a_version_no_list_has(
             ],
             vec!["tls.versions TLSv1.3", "tls.versions !error"],
         ),
-        (vec![with("tls.versions", Found::Off)], vec![]),
+        // The config was turned off and the service still runs with the one before.
+        (
+            vec![with("tls.versions", Found::Off)],
+            vec!["tls.versions TLSv1.3", "tls.versions !error"],
+        ),
         (vec![fact("tls.signatures", &["ed25519"])], vec![]),
     ] {
         assert_eq!(told(&read, &[door(at)], SERVICE), wanted, "{read:?}");
@@ -332,7 +336,13 @@ fn postgresql_is_asked_for_tls_first() {
             is_postgresql: true,
             ..door(at)
         };
-        assert_eq!(told(&read, &[door], SERVICE), [wanted]);
+        assert_eq!(told(&read, std::slice::from_ref(&door), SERVICE), [wanted]);
+        let is_off = [Fact {
+            found: Found::Off,
+            ..fact("tls.versions", &[])
+        }];
+        let told = told(&is_off, &[door], SERVICE);
+        assert_eq!(!told.is_empty(), at == on, "{told:?}");
     }
 }
 
@@ -463,6 +473,8 @@ fn a_config_says_where_its_tls_listeners_are() {
             &["[::1]:5433 "],
         ),
         ("postgresql", "ssl = on\nlisten_addresses = ''", &[]),
+        ("postgresql", "ssl = off\nport = 5433", &["127.0.0.1:5433 "]),
+        ("nginx", "http { server { listen 80; } }", &[]),
     ] {
         assert_eq!(at(service, text), wanted, "{service}");
     }

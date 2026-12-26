@@ -145,9 +145,10 @@ fn text(
 }
 
 /// Gives `each` the fields of a stanza that `keys` names, in their order, and says whether there
-/// was one. A blank line ends one.
+/// was one. A blank line ends one. dpkg takes a name in any case, and apk's differ by it.
 fn stanzas<const N: usize>(
     mut text: impl BufRead,
+    kind: Kind,
     keys: [&str; N],
     mut each: impl FnMut([&str; N]) -> Result<(), Unreadable>,
 ) -> Result<bool, Unreadable> {
@@ -176,8 +177,13 @@ fn stanzas<const N: usize>(
         }
         is_open = true;
         for (key, value) in keys.iter().zip(&mut held) {
-            let given = line.strip_prefix(key.as_bytes());
-            if let Some(given) = given.and_then(|rest| rest.strip_prefix(b":")) {
+            let split = line.split_at_checked(key.len());
+            let is_same = |name: &[u8]| {
+                name == key.as_bytes()
+                    || (kind == Kind::Dpkg && name.eq_ignore_ascii_case(key.as_bytes()))
+            };
+            let given = split.filter(|(name, _)| is_same(name));
+            if let Some(given) = given.and_then(|(_, rest)| rest.strip_prefix(b":")) {
                 // Two packages with no blank line between them read as one.
                 if value.is_some() {
                     return Err(Unreadable::Error);
@@ -189,7 +195,8 @@ fn stanzas<const N: usize>(
 }
 
 fn dpkg(text: impl BufRead, names: &[&str], add: &mut Add<'_>) -> Result<bool, Unreadable> {
-    stanzas(text, ["Package", "Status", "Version"], |stanza| {
+    let keys = ["Package", "Status", "Version"];
+    stanzas(text, Kind::Dpkg, keys, |stanza| {
         let [name, status, version] = stanza;
         // The states are dpkg(1)'s. A package has its files on the disk from `unpacked` on,
         // whether its setup ended or not.
@@ -216,7 +223,7 @@ fn dpkg(text: impl BufRead, names: &[&str], add: &mut Add<'_>) -> Result<bool, U
 }
 
 fn apk(text: impl BufRead, add: &mut Add<'_>) -> Result<bool, Unreadable> {
-    stanzas(text, ["P", "V"], |[name, version]| {
+    stanzas(text, Kind::Apk, ["P", "V"], |[name, version]| {
         if name.is_empty() || version.is_empty() {
             return Err(Unreadable::Error);
         }

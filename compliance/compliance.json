@@ -6743,6 +6743,7 @@
             },
             "max": {
               "key": "ssl_max_protocol_version",
+              "blank": true,
               "default": [
                 {
                   "from": "12",
@@ -6782,6 +6783,7 @@
           },
           {
             "key": "ssl_tls13_ciphers",
+            "blank": true,
             "split": ":",
             "suites": "tls13",
             "default": [

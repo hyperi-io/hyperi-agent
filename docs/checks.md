@@ -43,7 +43,7 @@ The agent doesn't read the rpm database of EL 8, so most of what nginx and Apach
 `live: true` also asks each running nginx, Apache and PostgreSQL what it accepts, to show that it does what its config says. It's off by default.
 
 - It sends the first message of a TLS connection, reads the answer and closes. No handshake is finished and no key is used.
-- It asks for TLS 1.0 to 1.3, the cipher suites of 1.2 and 1.3 and the key exchange groups of 1.3. Signature algorithms and certificates aren't tested. Nor is a list with a word such as `HIGH` in it, a service whose server blocks have different lists or a mail server's STARTTLS.
+- It asks for TLS 1.0 to 1.3, the cipher suites of 1.2 and 1.3 and the key exchange groups of 1.3. Signature algorithms and certificates aren't tested. Nor is a list with a word such as `HIGH` in it or a mail server's STARTTLS. Where server blocks have different lists, a version that none of them has still counts.
 - It connects to loopback, or to an address of the host's own that the config names. It never connects to another host.
 - `check.live` says whether the service `agrees` with its config or `differs`. A test that can't run says `failed` and changes no result.
 - A service that does what its config says gets up to 7 connections an address at each scan: one for each TLS version, and up to 3 more for its lists. Any other gets up to 16. The first 4 addresses are tested.
@@ -68,12 +68,12 @@ checks:
           - { name: secp256r1, date: "2027-06-30" }
 ```
 
-- `allow` passes. `until` passes with a warning up to and including its date in UTC, then fails. A name in neither fails, and one that `names.yaml` and the profile's own `names` don't have is `unrecognized`.
+- `allow` passes. `until` passes with a warning up to and including its date in UTC, then fails. A name in neither fails, and one that `names.yaml` and the profile's own `names` don't have is `unrecognized`. An RSA key of any size has a name.
 - `require` has to be there, and passes with no need to be in `allow`. With `{ name: MLKEM1024, from: "2032-01-01" }` its absence is a warning before that date.
-- With `extends`, `versions`, `ciphers`, `groups`, `signatures` and `certificates` add to the built-in's lists. `replace: true` in one takes the built-in's place.
+- With `extends`, `versions`, `ciphers`, `groups`, `signatures` and `certificates` add to the built-in's lists, and what they say of a name wins. `replace: true` in one takes the built-in's place.
 - Quote `version` and each date, so YAML reads them as text.
 - `RSA-3072` under `certificates` takes an RSA key of 3,072 bits or more.
-- An algorithm said twice in one list, by any of its spellings, is a mistake.
+- An algorithm said twice in one list, or in both `allow` and `until`, by any of its spellings, is a mistake.
 
 The names are in [`names.yaml`](../compliance/names.yaml), with the other spellings each has. Every key is in [the profile schema](../compliance/schema/profile.schema.json).
 

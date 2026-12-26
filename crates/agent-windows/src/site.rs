@@ -204,7 +204,7 @@ impl Programs {
             }
         };
         let copies = self.found.entry(name).or_default();
-        copies.unread = copies.unread.or(version.as_ref().err().copied());
+        copies.unread = copies.unread.or_else(|| version.as_ref().err().copied());
         copies.versions.push(match version {
             Ok(Some(Data::Text(version))) if !version.is_empty() => version,
             _ => "unknown".to_owned(),
@@ -398,7 +398,8 @@ mod tests {
             }
         }
         let programs = Programs::read().unwrap();
-        assert!(programs.copies("HyperI none").versions.is_empty());
+        let none = programs.copies("HyperI none");
+        assert_eq!(none.versions, Vec::<String>::new());
         assert!(
             names.iter().all(|name| programs.found.contains_key(name)),
             "{:?}",

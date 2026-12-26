@@ -128,7 +128,7 @@ pub fn check_admin_only(path: &Path) -> Result<(), Untrusted> {
 ///
 /// As [`check`].
 pub(crate) fn check_way_to(path: &Path) -> Result<(), Untrusted> {
-    check_way(&folders_above(path))
+    path.parent().map_or(Ok(()), check_way_through)
 }
 
 /// [`check_way_to`] with `path` itself followed too, where it is a link.
@@ -137,36 +137,13 @@ pub(crate) fn check_way_to(path: &Path) -> Result<(), Untrusted> {
 ///
 /// As [`check`].
 pub(crate) fn check_way_through(path: &Path) -> Result<(), Untrusted> {
-    let mut parts = vec![path.to_path_buf()];
-    parts.append(&mut folders_above(path));
-    check_way(&parts)
-}
-
-/// Whether an administrator alone can repoint each link among `parts`, the nearest to a file
-/// first, and each one on the way it leads. None is on a share.
-fn check_way(parts: &[PathBuf]) -> Result<(), Untrusted> {
     let trusted = |sid: &str| is_trusted(sid, SYSTEM, None);
     let local = |path: &Path| {
         let is_shared = is_on_share(path, drive_type);
         let shared = || writable(format!("{}: is on a share", path.display()));
         (!is_shared).then_some(()).ok_or_else(shared)
     };
-    let Some(nearest) = parts.first() else {
-        return Ok(());
-    };
-    local(nearest)?;
-    if !check_links(parts, &trusted)? {
-        return Ok(());
-    }
-    let mut folders = parts.iter();
-    let there = folders.find(|part| std::fs::symlink_metadata(part).is_ok());
-    let check = |at: &Path| {
-        local(at)?;
-        let mut parts = vec![at.to_path_buf()];
-        parts.append(&mut folders_above(at));
-        check_links(&parts, &trusted).map(|_| ())
-    };
-    there.map_or(Ok(()), |there| follow(there, check).map(|_| ()))
+    check_links(path, &trusted, local).map(|_| ())
 }
 
 /// Whether `path` is on a share, by its name or by a letter whose drive type `drive_type` gives.
@@ -244,7 +221,8 @@ fn check_trusting(
     let path = &std::path::absolute(path)
         .map_err(|e| format!("{}: has no full path: {e}", path.display()))?;
     let mut folders = folders_above(path);
-    let linked = check_links(&folders, trusted)?;
+    let folder = path.parent();
+    let linked = folder.map_or(Ok(false), |folder| check_links(folder, trusted, |_| Ok(())))?;
     let named = std::fs::symlink_metadata(path)
         .map_err(|e| format!("{}: cannot be examined: {e}", path.display()))?;
     if named.file_type().is_symlink() {
@@ -279,24 +257,62 @@ const fn writable(detail: String) -> Untrusted {
     }
 }
 
-/// Whether any of `folders`, the nearest to a file first, is a link, each of which `trusted`
-/// accounts alone can repoint. It goes from the root down to the first that isn't there, because
-/// looking through a link to a share signs in to that share.
-fn check_links(folders: &[PathBuf], trusted: &dyn Fn(&str) -> bool) -> Result<bool, Untrusted> {
-    let mut linked = false;
-    for folder in folders.iter().rev() {
-        let about = match std::fs::symlink_metadata(folder) {
-            Err(e) if e.kind() == ErrorKind::NotFound => break,
-            about => about.map_err(|e| format!("{}: cannot be examined: {e}", folder.display()))?,
-        };
-        if about.file_type().is_symlink() {
-            linked = true;
-            Descriptor::of_link(folder)?
-                .refuse(CHANGES_LINK, trusted, "repoint")
-                .map_err(|e| writable(format!("{}: a link, and {e}", folder.display())))?;
+/// Why the way along a path's links ended early.
+enum Ended {
+    /// The next part isn't there.
+    Missing,
+    Refused(Untrusted),
+}
+
+impl From<std::io::Error> for Ended {
+    fn from(error: std::io::Error) -> Self {
+        match error.kind() {
+            ErrorKind::NotFound => Self::Missing,
+            _ => Self::Refused(error.into()),
         }
     }
-    Ok(linked)
+}
+
+/// Whether there is a link on the way to `path`, each of which `trusted` accounts alone can
+/// repoint, up to the first part that isn't there. `place` is asked of each path on the way.
+///
+/// A link is checked before anything looks through it, because looking through one to a share
+/// signs in to that share.
+fn check_links(
+    path: &Path,
+    trusted: &dyn Fn(&str) -> bool,
+    place: impl Fn(&Path) -> Result<(), Untrusted>,
+) -> Result<bool, Untrusted> {
+    let mut linked = false;
+    let check = |at: &Path| {
+        place(at)
+            .and_then(|()| check_link(at, trusted))
+            .map(|found| linked |= found)
+            .map_err(Ended::Refused)
+    };
+    match follow(path, check) {
+        Err(Ended::Refused(why)) => Err(why),
+        Ok(_) | Err(Ended::Missing) => Ok(linked),
+    }
+}
+
+/// Whether `path` or a folder above it is a link, the one nearest the root checked.
+fn check_link(path: &Path, trusted: &dyn Fn(&str) -> bool) -> Result<bool, Untrusted> {
+    let mut parts = folders_above(path);
+    parts.insert(0, path.to_path_buf());
+    for part in parts.iter().rev() {
+        let about = match std::fs::symlink_metadata(part) {
+            Err(e) if e.kind() == ErrorKind::NotFound => break,
+            about => about.map_err(|e| format!("{}: cannot be examined: {e}", part.display()))?,
+        };
+        if about.file_type().is_symlink() {
+            Descriptor::of_link(part)?
+                .refuse(CHANGES_LINK, trusted, "repoint")
+                .map_err(|e| writable(format!("{}: a link, and {e}", part.display())))?;
+            return Ok(true);
+        }
+    }
+    Ok(false)
 }
 
 fn folders_above(path: &Path) -> Vec<PathBuf> {

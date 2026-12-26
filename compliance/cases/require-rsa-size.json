@@ -182,7 +182,7 @@
       "nginx/tls.certificate": {
         "status_id": 1,
         "status_code": "met",
-        "seen": "c1c72c712f7a53975c27cc7585871c35af013e5e7417ccdf4e8f8edabe0a30b8",
+        "seen": "c6467c7e8ad236549647124e6e29995441ef125d2e19a3c34f325b33ef6978bb",
         "name": "nginx",
         "kind": "service"
       }

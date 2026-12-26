@@ -67,32 +67,40 @@ impl Limits {
 
     /// What the axis says of `name` on the day `today`.
     pub(super) fn rule(&self, name: &str, today: Date) -> Ruling {
-        if matching(name, self.allow.iter()).is_some() {
-            return Ruling::Allowed;
-        }
-        let Some(entry) = matching(name, self.until.iter().map(|(n, _)| n)) else {
+        let Some(entry) = self.entry(name) else {
             return Ruling::Refused;
         };
         match self.until.iter().find(|(n, _)| n == entry) {
+            None => Ruling::Allowed,
             Some((_, day)) if today <= *day => Ruling::Until(*day),
-            _ => Ruling::Expired,
+            Some(_) => Ruling::Expired,
         }
+    }
+
+    /// The entry that says what `name` gets, for an RSA key the one nearest its size.
+    fn entry(&self, name: &str) -> Option<&str> {
+        let dated = self.until.iter().map(|(dated, _)| dated);
+        matching(name, self.allow.iter().chain(dated))
     }
 
     /// This axis with each name it requires accepted too.
     fn whole(mut self) -> Self {
         for (name, _) in &self.require {
             // The date of a smaller RSA key is no date for the size it requires.
-            let is_dated = self.until.iter().any(|(dated, _)| dated == name);
-            if !is_dated && matching(name, self.allow.iter()).is_none() {
+            let is_held = self.entry(name).is_some_and(|entry| {
+                entry == name || self.allow.iter().any(|allowed| allowed == entry)
+            });
+            if !is_held {
                 self.allow.push(name.clone());
             }
         }
         self
     }
 
-    /// This axis with `more` added, a name now allowed losing its end date.
+    /// This axis with `more` added, whose word on a name wins.
     fn with(mut self, more: Self) -> Self {
+        let is_dated = |name: &String| more.until.iter().any(|(dated, _)| dated == name);
+        self.allow.retain(|name| !is_dated(name));
         for name in more.allow {
             if !self.allow.contains(&name) {
                 self.allow.push(name);
@@ -334,10 +342,14 @@ fn part<T: DeserializeOwned, U>(
 
 /// Whether a profile's own names for one axis keep to the schema, and each spelling is of one
 /// name. A word such as `AES128` or `ECDHE+AESGCM` is a class of cipher suites in OpenSSL, and each
-/// suite's name has a dash or an underscore.
+/// suite's name has a dash or an underscore. `TLSv1.2` is one too, however it's spelled.
 fn own_names_hold(axis: Axis, rows: &BTreeMap<String, Object<Spellings>>) -> bool {
-    let is_suite = |name: &String| name.contains(['-', '_']) && !name.contains('+');
-    let is_one = |name: &String| axis != Axis::Ciphers || is_suite(name);
+    let is_suite = |name: &String| {
+        name.contains(['-', '_']) && !name.contains('+') && !norm(name).starts_with("tlsv")
+    };
+    // An RSA key's size is no other algorithm's name, as any larger one passes for it.
+    let is_one =
+        |name: &String| rsa_bits(name).is_none() && (axis != Axis::Ciphers || is_suite(name));
     let hex = |b: u8| b.is_ascii_digit() || matches!(b, b'A'..=b'F');
     let mut taken = HashSet::new();
     let mut is_free = |name: &String, row: &Spellings| {

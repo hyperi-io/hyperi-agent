@@ -141,14 +141,16 @@ impl ChecksSource {
         self.loaded_loose.is_some()
     }
 
-    /// How long until the results of a set are due again in full, where that is still to come.
-    fn until_full(&self, cursors: &Cursors) -> Option<Duration> {
+    /// How long until the results of a set are due again in full, none where that came while the
+    /// scan begun at `begun` ran.
+    fn until_full(&self, cursors: &Cursors, begun: OffsetDateTime) -> Option<Duration> {
         let now = (self.clock)();
         let sets = [Set::Tls, Set::Site].into_iter();
         let states = sets.filter_map(|set| State::from_cursors(set, cursors, now));
-        let left =
-            states.filter_map(|state| Duration::try_from(state.full + FULL_EVERY - now).ok());
-        left.filter(|left| !left.is_zero()).min()
+        let due = states.map(|state| state.full + FULL_EVERY);
+        // One that was due before it is of a set that couldn't be judged.
+        let due = due.filter(|due| *due > begun).min()?;
+        Some(Duration::try_from(due - now).unwrap_or_default())
     }
 
     fn is_on(&self, set: Set) -> bool {
@@ -227,6 +229,7 @@ impl Source for ChecksSource {
                     Arc::new(made.map_err(failed)?)
                 };
                 runner = Some(Arc::clone(&ready));
+                let begun = (me.clock)();
                 let scan = in_time(me.limit, &ready, registry.checking(), cursors.clone());
                 let scanned = tokio::select! {
                     () = shutdown.cancelled() => return Ok(()),
@@ -242,7 +245,7 @@ impl Source for ChecksSource {
                         ready.unfinished(&mut cursors, &why)
                     }
                 };
-                if let Some(left) = me.until_full(&cursors) {
+                if let Some(left) = me.until_full(&cursors, begun) {
                     next = next.min(Instant::now() + left.max(GAP));
                 }
                 for (stream, record, cursor) in sent {

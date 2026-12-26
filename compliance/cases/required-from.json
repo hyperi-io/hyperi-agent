@@ -281,14 +281,14 @@
       "nginx/tls.groups": {
         "status_id": 3,
         "status_code": "missing",
-        "seen": "14afb3cf4f4b5a8080ee388fd9013c5544203c022f27e75edffd58b13b137511",
+        "seen": "b4d1b6f104471581109da33edd9d589f07c24fb893634b31f7c44497c87ac794",
         "name": "nginx",
         "kind": "service"
       },
       "nginx/tls.signatures": {
         "status_id": 2,
         "status_code": "allowed_until",
-        "seen": "defe557553840253f34db0da940e144eac7184e8921b349cd5f726a5d39a67fc",
+        "seen": "30a240afccb1cf9c2be160569a2f5717c64ecc99949f3cfea5fae67b8ed48059",
         "name": "nginx",
         "kind": "service"
       }

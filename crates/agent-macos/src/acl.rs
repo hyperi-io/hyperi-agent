@@ -178,6 +178,21 @@ mod tests {
             let status = Command::new("/bin/chmod").arg("-N").arg(at).status();
             assert!(status.unwrap().success(), "{entry}");
         }
+        // A `..` after a link is the parent of the folder that link leads to.
+        let deep = dir.path().join("releases/5");
+        std::fs::create_dir_all(&deep).unwrap();
+        std::os::unix::fs::symlink("releases/5", dir.path().join("current")).unwrap();
+        let live = dir.path().join("live.conf");
+        std::os::unix::fs::symlink("current/../policy.conf", &live).unwrap();
+        let policy = dir.path().join("releases/policy.conf");
+        std::fs::write(&policy, "x").unwrap();
+        check_entries(&live).unwrap();
+        let status = Command::new("/bin/chmod")
+            .args(["+a", "nobody allow write"])
+            .arg(&policy)
+            .status();
+        assert!(status.unwrap().success());
+        check_entries(&live).unwrap_err();
         check_entries(&dir.path().join("missing")).unwrap_err();
         check_admin_only(Path::new("/usr/bin/openssl")).unwrap();
         assert_eq!(check_admin_only(&file).unwrap_err().why, Distrust::Writable);

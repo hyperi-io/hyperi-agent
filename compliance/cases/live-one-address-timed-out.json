@@ -1,5 +1,5 @@
 {
-  "about": "One address answered and one ran out of time, so no version counts as refused.",
+  "about": "One address answered and one ran out of time, so no version counts as refused and the test as failed.",
   "set": "tls",
   "now": "2026-12-28T02:00:00Z",
   "boot": "boot-1",
@@ -138,7 +138,7 @@
         "outside": "",
         "until": "",
         "method": "config",
-        "live": "agrees"
+        "live": "failed"
       }
     },
     {
@@ -208,7 +208,7 @@
       "nginx/tls.versions": {
         "status_id": 1,
         "status_code": "met",
-        "seen": "5a27fab2dd72ab93fbc76421263f297ee78682ba38014c12ac528292040fa9a1",
+        "seen": "00e033ef157c6471b6908f452055b1f13b54748b022297ad1381b5fd8a3e35e3",
         "name": "nginx",
         "kind": "service"
       }

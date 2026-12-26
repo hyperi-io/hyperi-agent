@@ -266,12 +266,17 @@ pub fn shell_setting(text: &str, name: &str) -> Result<Option<String>, Unsure> {
     let mut set = None;
     for line in shell_lines(text).ok_or(Unsure)? {
         let words = words(&line);
-        let settings = words.strip_prefix(["export".to_owned()].as_slice());
-        for word in settings.unwrap_or(&words) {
-            // `A=1 program` sets it for that program alone, and `if` or `&&` only at times.
-            let (named, value) = word.split_once('=').ok_or(Unsure)?;
-            let is_name = named.chars().all(|c| c.is_ascii_alphanumeric() || c == '_');
-            if !is_name && named.strip_suffix('+').is_none_or(|own| own == name) {
+        let exported = words.strip_prefix(["export".to_owned()].as_slice());
+        let is_name = |text: &str| text.chars().all(|c| c.is_ascii_alphanumeric() || c == '_');
+        for word in exported.unwrap_or(&words) {
+            let Some((named, value)) = word.split_once('=') else {
+                // `export A` leaves `A` as it was. `A=1 program` sets it for that program alone.
+                if exported.is_some() && is_name(word) {
+                    continue;
+                }
+                return Err(Unsure);
+            };
+            if !is_name(named) && named.strip_suffix('+').is_none_or(|own| own == name) {
                 return Err(Unsure);
             }
             if named == name {
@@ -287,7 +292,7 @@ pub fn shell_setting(text: &str, name: &str) -> Result<Option<String>, Unsure> {
 pub struct Unsure;
 
 /// The commands of a file of shell settings, with no comment or escaped line end. None where a
-/// quote is never closed.
+/// quote is never closed, or an operator such as `&&` makes more of a command than its words.
 fn shell_lines(text: &str) -> Option<Vec<String>> {
     let (mut lines, mut line) = (Vec::new(), String::new());
     let mut quote: Option<char> = None;
@@ -307,6 +312,7 @@ fn shell_lines(text: &str) -> Option<Vec<String>> {
                 while chars.next_if(|c| *c != '\n').is_some() {}
             }
             (None, '\n' | ';') => lines.push(std::mem::take(&mut line)),
+            (None, '&' | '|' | '(' | ')' | '<' | '>' | '`') => return None,
             (None, _) => {
                 quote = matches!(c, '"' | '\'').then_some(c);
                 line.push(c);
@@ -757,7 +763,7 @@ impl From<&str> for BadBlocks {
 }
 
 fn blocks(text: &str, c_comments: bool, is_strict: bool) -> Result<Vec<Node>, BadBlocks> {
-    let tokens = tokenize(text, c_comments)?;
+    let tokens = tokenize(text, c_comments, is_strict)?;
     let mut at = 0;
     let nodes = block(&tokens, &mut at, 0, is_strict)?;
     if at < tokens.len() {
@@ -766,7 +772,7 @@ fn blocks(text: &str, c_comments: bool, is_strict: bool) -> Result<Vec<Node>, Ba
     Ok(nodes)
 }
 
-fn tokenize(text: &str, c_comments: bool) -> Result<Vec<Token>, String> {
+fn tokenize(text: &str, c_comments: bool, is_strict: bool) -> Result<Vec<Token>, String> {
     let chars: Vec<char> = text.chars().collect();
     let mut tokens = Vec::new();
     let mut i = 0;
@@ -801,6 +807,10 @@ fn tokenize(text: &str, c_comments: bool) -> Result<Vec<Token>, String> {
             }
             _ => {
                 let (word, end) = word_at(&chars, i, c_comments)?;
+                let is_quoted = matches!(c, '"' | '\'');
+                if is_strict && is_quoted && !is_quote_ended(&chars, i, end) {
+                    return Err("a quote has text right after it".into());
+                }
                 tokens.push(Token::Word(word));
                 i = end;
             }
@@ -875,6 +885,28 @@ fn skip_line(chars: &[char], from: usize) -> usize {
         .map_or(chars.len(), |n| from + n)
 }
 
+/// Whether the word at `from..end`, which a quote opens, ends with that quote. nginx refuses
+/// anything after it but a `)`, as an `if` has.
+fn is_quote_ended(chars: &[char], from: usize, end: usize) -> bool {
+    let mut at = from + 1;
+    while at < end && chars[at] != chars[from] {
+        at += if chars[at] == '\\' { 2 } else { 1 };
+    }
+    at + 1 == end || chars.get(at + 1) == Some(&')')
+}
+
+/// Adds what a backslash before `next` stands for. nginx keeps one that escapes nothing.
+fn push_escaped(word: &mut String, next: char, bind: bool) {
+    match next {
+        't' if !bind => word.push('\t'),
+        'r' if !bind => word.push('\r'),
+        'n' if !bind => word.push('\n'),
+        '"' | '\'' | '\\' => word.push(next),
+        _ if bind => word.push(next),
+        _ => word.extend(['\\', next]),
+    }
+}
+
 /// The word starting at `from` and where it ends. A `${name}` stays inside the word.
 fn word_at(chars: &[char], from: usize, bind: bool) -> Result<(String, usize), String> {
     let mut word = String::new();
@@ -888,7 +920,7 @@ fn word_at(chars: &[char], from: usize, bind: bool) -> Result<(String, usize), S
                     match chars.get(i) {
                         None => return Err(format!("a {c} quote never ends")),
                         Some('\\') if i + 1 < chars.len() => {
-                            word.push(chars[i + 1]);
+                            push_escaped(&mut word, chars[i + 1], bind);
                             i += 2;
                         }
                         Some(q) if *q == c => break,
@@ -905,7 +937,7 @@ fn word_at(chars: &[char], from: usize, bind: bool) -> Result<(String, usize), S
                 i += 2;
             }
             '\\' if i + 1 < chars.len() => {
-                word.push(chars[i + 1]);
+                push_escaped(&mut word, chars[i + 1], bind);
                 i += 2;
             }
             c if c.is_whitespace() || matches!(c, ';' | '{') || (bind && c == '}') => break,
@@ -1481,9 +1513,17 @@ mod tests {
             ("a 'b;c';", "b;c"),
             ("a x${b}/c;", "x${b}/c"),
             ("a ${b; access_log /v/x;", "${b"),
+            (r"a \[x\]\;y;", r"\[x\]\;y"),
+            ("a \"b\");", "b)"),
+            (r#"a "b\"c\t\d";"#, "b\"c\t\\d"),
         ] {
-            let nodes = parse_blocks(text, false).unwrap();
-            assert_eq!(nodes[0].args, [want], "{text}");
+            for nodes in [parse_blocks(text, false), parse_whole_blocks(text)] {
+                assert_eq!(nodes.unwrap()[0].args, [want], "{text}");
+            }
+        }
+        for text in ["a \"b\"c;", "a 'b'\"c\";", r#"a "b\""c;"#] {
+            parse_whole_blocks(text).unwrap_err();
+            parse_blocks(text, false).unwrap();
         }
         let bind = parse_blocks("a { b x};", true).unwrap();
         assert_eq!(bind[0].children[0].args, ["x"]);
@@ -1599,6 +1639,11 @@ mod tests {
             ("A=1\nA+=2\n", Err(Unsure)),
             ("A=1\ntest -n x && A=2\n", Err(Unsure)),
             ("A=1\n[ -f /x ]&&A=2\n", Err(Unsure)),
+            ("A=1\nB=1&&A=2\n", Err(Unsure)),
+            ("A=1\nB=$(echo A=2)\n", Err(Unsure)),
+            ("A='1 & 2'\nexport A\n", Ok(Some("1 & 2"))),
+            ("A=1\nexport -n A\n", Err(Unsure)),
+            ("A=1\nA\n", Err(Unsure)),
             ("A=0\nif test -f /x; then\n  A=1\nfi\n", Err(Unsure)),
             ("A=1\nunset A\n", Err(Unsure)),
             ("A=1 program\n", Err(Unsure)),

@@ -138,12 +138,15 @@ impl Files for HostFiles {
     }
 }
 
+/// A path and the accounts that may own it, as one service can read what another can't.
+type Asked = (PathBuf, Vec<String>);
+
 /// The files of a host with each text read once, so all that is told of one config is of the
 /// same text, and with nothing read after `ends`.
 pub(super) struct Snapshot<'a> {
     files: &'a dyn Files,
     ends: Instant,
-    texts: RefCell<BTreeMap<PathBuf, Result<String, Unreadable>>>,
+    texts: RefCell<BTreeMap<Asked, Result<String, Unreadable>>>,
 }
 
 impl<'a> Snapshot<'a> {
@@ -163,13 +166,14 @@ impl Files for Snapshot<'_> {
     }
 
     fn text(&self, path: &Path, owners: &[String]) -> Result<String, Unreadable> {
-        if let Some(held) = self.texts.borrow().get(path) {
+        let key = (path.to_path_buf(), owners.to_vec());
+        if let Some(held) = self.texts.borrow().get(&key) {
             return held.clone();
         }
         self.in_time()?;
         let text = self.files.text(path, owners);
         let mut texts = self.texts.borrow_mut();
-        texts.insert(path.to_path_buf(), text.clone());
+        texts.insert(key, text.clone());
         text
     }
 
@@ -258,6 +262,9 @@ impl Tree {
             unsure: 0,
             idle: 0,
             unloaded: 0,
+            loaded: 0,
+            mod_ssl: ModSsl::Unknown,
+            is_refused: false,
             depth: 0,
             folders: 0,
             chain: Vec::new(),
@@ -298,6 +305,9 @@ impl Tree {
         }
         if let Some(last) = last {
             nodes.extend(reader.file(syntax, last, Missing::IsFine));
+        }
+        if reader.is_refused {
+            nodes.clear();
         }
         let undone = reader.undone;
         let defined = (reader.defines.into_keys())
@@ -453,6 +463,15 @@ enum Missing {
     IsFine,
 }
 
+/// Whether a line of Apache's config has loaded `mod_ssl`, which may be built in as well.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ModSsl {
+    Unknown,
+    /// No line has, and a block for it has a TLS setting that Apache skips if a later one does.
+    Asked,
+    Loaded,
+}
+
 struct Reader<'a> {
     files: &'a dyn Files,
     owners: &'a [String],
@@ -470,6 +489,11 @@ struct Reader<'a> {
     idle: usize,
     /// How many of those are for an Apache without `mod_ssl`.
     unloaded: usize,
+    /// How many blocks for an Apache with `mod_ssl` are round the line being read.
+    loaded: usize,
+    mod_ssl: ModSsl,
+    /// PostgreSQL takes nothing from any file where one has a line it can't read.
+    is_refused: bool,
     /// How many blocks of any kind are round it.
     depth: usize,
     /// How many folders are being read, each in the one before.
@@ -602,17 +626,29 @@ impl Reader<'_> {
     }
 
     fn apache(&mut self, text: &str) -> Vec<Node> {
-        let round = (self.unsure, self.idle, self.unloaded, self.depth);
+        let round = [
+            self.unsure,
+            self.idle,
+            self.unloaded,
+            self.loaded,
+            self.depth,
+        ];
         let out = self.apache_lines(text);
-        (self.unsure, self.idle, self.unloaded, self.depth) = round;
+        [
+            self.unsure,
+            self.idle,
+            self.unloaded,
+            self.loaded,
+            self.depth,
+        ] = round;
         // Nothing is left of the whole file, wherever in it the reason is.
         out.unwrap_or_else(|why| self.nothing(why))
     }
 
     fn apache_lines(&mut self, text: &str) -> Result<Vec<Node>, Unreadable> {
-        // The blocks that are open, the innermost last, each with what it adds to `unsure`, `idle`
-        // and `unloaded`.
-        let mut open: Vec<(Node, [usize; 3])> = Vec::new();
+        // The blocks that are open, the innermost last, each with what it adds to `unsure`, `idle`,
+        // `unloaded` and `loaded`.
+        let mut open: Vec<(Node, [usize; 4])> = Vec::new();
         let mut out = Vec::new();
         // Apache joins lines before it looks for a comment, so a comment can go on as well.
         let text = text.replace("\\\r\n", "").replace("\\\n", "");
@@ -622,10 +658,11 @@ impl Reader<'_> {
                 let name = tag.trim_end_matches('>').trim();
                 let is_it = |one: &(Node, _)| one.0.name.eq_ignore_ascii_case(name);
                 let (block, added) = open.pop().filter(is_it).ok_or(Unreadable::Error)?;
-                let [unsure, idle, unloaded] = added;
+                let [unsure, idle, unloaded, loaded] = added;
                 self.unsure -= unsure;
                 self.idle -= idle;
                 self.unloaded -= unloaded;
+                self.loaded -= loaded;
                 self.depth -= 1;
                 vec![block]
             } else {
@@ -642,10 +679,13 @@ impl Reader<'_> {
                     let idle = usize::from(self.is_idle(&node));
                     let is_for_modules = node.name.eq_ignore_ascii_case("ifmodule");
                     let unloaded = idle * usize::from(is_for_modules);
+                    let is_for_it = node.args.first().is_some_and(|test| is_mod_ssl(test));
+                    let loaded = usize::from(is_for_modules && is_for_it);
                     self.unsure += unsure;
                     self.idle += idle;
                     self.unloaded += unloaded;
-                    open.push((node, [unsure, idle, unloaded]));
+                    self.loaded += loaded;
+                    open.push((node, [unsure, idle, unloaded, loaded]));
                     continue;
                 }
                 self.apache_statement(node)
@@ -689,14 +729,28 @@ impl Reader<'_> {
         let Some(first) = node.args.first() else {
             return vec![node];
         };
-        match node.name.to_ascii_lowercase().as_str() {
+        let name = node.name.to_ascii_lowercase();
+        // Stock configs have `SSLRandomSeed` in such a block before the module's line.
+        let is_tls = name.starts_with("ssl") && name != "sslrandomseed";
+        if is_tls && self.loaded > 0 && self.idle == 0 && self.mod_ssl == ModSsl::Unknown {
+            self.mod_ssl = ModSsl::Asked;
+        }
+        match name.as_str() {
             "include" => return self.apache_include(first, Missing::IsFault),
             "includeoptional" => return self.apache_include(first, Missing::IsFine),
             // A block for an Apache without the module applies until a line in it loads that.
-            "loadmodule" if self.unloaded > 0 && is_mod_ssl(first) => {
+            "loadmodule"
+                if self.unloaded > 0 && self.idle == self.unloaded && is_mod_ssl(first) =>
+            {
                 self.faults.push(Unreadable::Error);
             }
             _ if self.idle > 0 => {}
+            "loadmodule" if is_mod_ssl(first) => {
+                if self.mod_ssl == ModSsl::Asked {
+                    self.fault(Unreadable::Error);
+                }
+                self.mod_ssl = ModSsl::Loaded;
+            }
             "serverroot" => {
                 if self.unsure > 0 && self.root != Path::new(first) {
                     self.fault(Unreadable::Error);
@@ -758,8 +812,10 @@ impl Reader<'_> {
             let (name, value) = match setting(line) {
                 Ok(Some(setting)) => setting,
                 Ok(None) => continue,
-                // PostgreSQL takes nothing from a file with a line it can't read.
-                Err(why) => return self.nothing(why),
+                Err(why) => {
+                    self.is_refused = true;
+                    return self.nothing(why);
+                }
             };
             let path = joined(folder, &value);
             let path = path.and_then(|path| {
@@ -797,8 +853,11 @@ impl Reader<'_> {
         };
         let mut out = Vec::new();
         for path in (names.iter().filter(is_conf)).map(|name| folder.join(name)) {
-            // PostgreSQL passes over a folder whatever it's called.
-            if !matches!(self.files.list(&path), Ok(Some(_))) {
+            // PostgreSQL passes over a folder whatever it's called and however much is in it.
+            if !matches!(
+                self.files.list(&path),
+                Ok(Some(_)) | Err(Unreadable::TooLarge)
+            ) {
                 out.extend(self.file(Syntax::KeyValue, &path, Missing::IsFault));
             }
         }
@@ -918,7 +977,8 @@ fn is_bare(value: &str) -> bool {
 ///
 /// # Errors
 ///
-/// A folder that is there and can't be listed, or more matches than the cap.
+/// A folder that is there and can't be listed, more matches than the cap, or a pattern with an
+/// escape in it.
 pub(super) fn expand(files: &dyn Files, pattern: &Path) -> Result<Vec<PathBuf>, Unreadable> {
     let mut found = vec![PathBuf::new()];
     let mut is_wild = false;
@@ -942,6 +1002,10 @@ pub(super) fn expand(files: &dyn Files, pattern: &Path) -> Result<Vec<PathBuf>, 
         }
         // Past the first wildcard a plain name has to be there too.
         is_wild = true;
+        // The matcher knows no escape and would take `\[` for the start of a set.
+        if segment.contains('\\') {
+            return Err(Unreadable::Error);
+        }
         // glob(3) and Apache take `[^` for `[!`.
         let segment = segment.replace("[^", "[!");
         let wanted = glob::Pattern::new(&segment).map_err(|_| Unreadable::Error)?;

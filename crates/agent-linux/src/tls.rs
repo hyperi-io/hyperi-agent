@@ -137,8 +137,8 @@ impl Rows<'_> {
 /// The facts on each of the two libraries that is installed or has a config.
 pub fn os_facts(shared: &Shared, versions: Versions) -> Vec<Fact> {
     let os_targets = &shared.os_targets;
-    // Naming an owner leaves out a file that root and the agent alone can read, such as a key an
-    // include names. No other account's program could use a config like that.
+    // Naming an owner leaves out a file that not every account can read. The programs of the
+    // others run without that config, so it isn't the host's.
     let read = |path: &Path| read_for_check(path, &["root".to_owned()]);
     let rows = Rows {
         defaults: &shared.defaults,

@@ -21,7 +21,7 @@
         "properties": {
           "status_id": { "enum": [0, 1, 2, 3, 99] },
           "status_code": { "type": "string", "pattern": "^[a-z_]{1,32}$" },
-          "seen": { "description": "SHA-256 of every value found, one a line, with an empty line between two facts.", "type": "string", "pattern": "^[0-9a-f]{64}$" },
+          "seen": { "description": "SHA-256 of a line for each thing found, by every fact on the target and check in order. A line is one of the words below, a space, the text's length in UTF-8 bytes, a colon, the text and a newline. For each fact they are, in this order: `code`, its own status code. `unread`, why its config wasn't read. `value`, each value of the config. `live`, each name only the live test saw. `refused`, each version of the config the live test was refused. `outside`, each of those that fails. `missing`, each required name that isn't there. A name is as a record spells it, and none of the texts is cut.", "type": "string", "pattern": "^[0-9a-f]{64}$" },
           "name": { "type": "string", "pattern": "^[ -~]{0,256}$" },
           "kind": { "enum": ["os", "service", "site"] }
         }

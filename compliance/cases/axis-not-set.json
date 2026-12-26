@@ -179,7 +179,7 @@
       "nginx/tls.ciphers": {
         "status_id": 99,
         "status_code": "not_in_profile",
-        "seen": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "seen": "e749d64f5c63739e6b8cf94b202873f60a72b2d87e068c4d68a7d991d5ee4e5b",
         "name": "nginx",
         "kind": "service"
       }

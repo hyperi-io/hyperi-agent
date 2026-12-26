@@ -267,14 +267,14 @@
       "nginx/tls.groups": {
         "status_id": 3,
         "status_code": "not_allowed",
-        "seen": "14afb3cf4f4b5a8080ee388fd9013c5544203c022f27e75edffd58b13b137511",
+        "seen": "477bc79153710d1a82151e4a344a817547a03b9c5669ffb68b4aa7e9ceff7b3e",
         "name": "nginx",
         "kind": "service"
       },
       "httpd/tls.groups": {
         "status_id": 1,
         "status_code": "met",
-        "seen": "1a2a8f3b24fa968dddb740aab46e485d4993c8f6a530ecadc9924121e84f006a",
+        "seen": "38fdf2043037fc6cd19fd7236931ab00f1db76d4dd44ec0c8567b1af9e0c69b4",
         "name": "httpd",
         "kind": "service"
       }

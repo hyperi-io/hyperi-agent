@@ -235,7 +235,8 @@ fn facts_of(check: &Check, method: Method, default: Option<&String>, given: Give
         (None, _) => vec![fact(method, Found::Values(given.values))],
         (Some(why), _) => {
             let values = (!given.values.is_empty()).then_some(Found::Values(given.values));
-            let found = values.into_iter().chain([Found::Unreadable(why)]);
+            // The first of two unknowns counts, and why it wasn't read says the most.
+            let found = std::iter::once(Found::Unreadable(why)).chain(values);
             found.map(|found| fact(method, found)).collect()
         }
     }
@@ -402,6 +403,19 @@ fn tree_setting(tree: &Value, setting: &Setting) -> Given {
     given
 }
 
+/// What a shell makes of `line`, which a `;` outside quotes ends a part of.
+fn statements(line: &str) -> impl Iterator<Item = &str> {
+    let mut quote = None;
+    line.split(move |c| {
+        match quote {
+            Some(open) if c == open => quote = None,
+            None if matches!(c, '\'' | '"') => quote = Some(c),
+            _ => {}
+        }
+        c == ';' && quote.is_none()
+    })
+}
+
 /// The folders a check may look in, with nothing else read through them.
 struct Folders<'a>(&'a dyn SiteHost);
 
@@ -458,11 +472,15 @@ impl Lines<'_> {
             let is_part = std::mem::replace(&mut carried, line.ends_with('\\')) || carried;
             let indent = whole.len() - whole.trim_start().len();
             if self.format != Format::Words && ours.is_some_and(|ours| indent > ours) {
-                // Postfix and Python's configparser add such a line to the value above it.
+                // Postfix and Python's configparser add such a line to the value above it, and git
+                // reads it as any other.
                 self.unsure();
-                continue;
+                if !line.contains('=') && !line.starts_with('[') {
+                    continue;
+                }
+            } else {
+                ours = None;
             }
-            ours = None;
             if self.format == Format::Ini
                 && let Some(header) = line.strip_prefix('[')
             {
@@ -497,8 +515,12 @@ impl Lines<'_> {
                 ours = Some(indent);
                 let (value, has_comment) = without_comment(value, self.format);
                 // Only some programs end a value at a comment, and a shell ends one at a `;`.
-                let is_cut = has_comment || value.contains(" ;");
-                if is_part || (is_cut && self.format != Format::Words) {
+                let is_cut = match self.format {
+                    Format::Words => false,
+                    Format::KeyValue => has_comment || statements(value).nth(1).is_some(),
+                    _ => has_comment,
+                };
+                if is_part || is_cut {
                     self.unsure();
                 }
                 self.given.push(unquote(value));
@@ -508,11 +530,17 @@ impl Lines<'_> {
         }
     }
 
-    /// Whether some programs take `line` to set the key, as `key:value` or `export key=value`.
+    /// Whether some programs take `line` to set the key, as `key:value`, `export key=value` or
+    /// `other=1; key=value`.
     fn may_set(&self, line: &str, name: &str, is_key: impl Fn(&str) -> bool) -> bool {
         let before = line.split_once(':').map_or("", |(before, _)| before.trim());
         let last = name.split_whitespace().next_back().unwrap_or_default();
-        self.format != Format::Words && (is_key(before) || (line.contains('=') && is_key(last)))
+        let sets = |part: &str| (part.split_once('=')).is_some_and(|(name, _)| is_key(name.trim()));
+        // Some programs take a line that starts with a `;` as a comment.
+        let has_more = self.format == Format::KeyValue && !line.starts_with(';');
+        let is_later = || has_more && statements(line).skip(1).any(sets);
+        self.format != Format::Words
+            && (is_key(before) || (line.contains('=') && is_key(last)) || is_later())
     }
 
     const fn unsure(&mut self) {
@@ -673,7 +701,7 @@ fn first_word(line: &str) -> (&str, &str) {
 }
 
 #[cfg(unix)]
-pub use unix::{config_file, file_property};
+pub use unix::{config_file, file_property, is_listed};
 
 #[cfg(unix)]
 mod unix {
@@ -693,6 +721,12 @@ mod unix {
         "/private/etc/ssh/sshd_config.d",
     ];
 
+    /// Whether the file `real` is one a check may read though other users can't.
+    #[must_use]
+    pub fn is_listed(real: &Path) -> bool {
+        LISTED.iter().any(|listed| real.starts_with(listed))
+    }
+
     /// [`super::SiteHost::config`] on a system with Unix modes.
     ///
     /// # Errors
@@ -700,8 +734,7 @@ mod unix {
     /// Why the file was not read.
     pub fn config_file(path: &Path) -> Result<Vec<u8>, Unreadable> {
         let real = path.canonicalize().map_err(|e| reason(&e))?;
-        let is_listed = LISTED.iter().any(|listed| real.starts_with(listed));
-        if !is_listed && !every_user_reads(&real)? {
+        if !is_listed(&real) && !every_user_reads(&real)? {
             return Err(Unreadable::PermissionDenied);
         }
         read_for_check(path, &[])

@@ -202,31 +202,34 @@ pub fn follow<E: From<std::io::Error>>(
     mut check: impl FnMut(&Path) -> Result<(), E>,
 ) -> Result<PathBuf, E> {
     let mut at = std::path::absolute(path)?;
-    for _ in 0..MAX_LINKS {
+    'link: for _ in 0..MAX_LINKS {
         check(&at)?;
-        let mut link = None;
-        for part in at.ancestors().collect::<Vec<_>>().into_iter().rev() {
-            if std::fs::symlink_metadata(part)?.file_type().is_symlink() {
-                link = Some(part);
-                break;
-            }
-        }
-        let Some(link) = link else {
-            return Ok(at);
-        };
-        let rest = at.strip_prefix(link).unwrap_or_else(|_| Path::new(""));
-        // No folder above the first link is one, so a `..` in it is the folder's own parent.
-        let mut next = link.parent().unwrap_or(link).to_path_buf();
-        for part in std::fs::read_link(link)?.join(rest).components() {
+        // No link is in here, so a `..` after it is the folder's own parent.
+        let mut there = PathBuf::new();
+        let mut rest = at.components();
+        while let Some(part) = rest.next() {
             match part {
                 Component::ParentDir => {
-                    next.pop();
+                    there.pop();
+                    continue;
                 }
-                Component::CurDir => {}
-                part => next.push(part),
+                Component::CurDir => continue,
+                part => there.push(part),
+            }
+            // `C:` on its own is the folder a program is in on that drive.
+            if matches!(part, Component::Prefix(_)) {
+                continue;
+            }
+            if std::fs::symlink_metadata(&there)?.file_type().is_symlink() {
+                let target = std::fs::read_link(&there)?;
+                there.pop();
+                there.push(target);
+                there.extend(rest);
+                at = there;
+                continue 'link;
             }
         }
-        at = next;
+        return Ok(there);
     }
     Err(std::io::Error::other("more links than are followed").into())
 }
@@ -423,6 +426,32 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         fs::set_permissions(dir.path(), fs::Permissions::from_mode(0o700)).unwrap();
         dir
+    }
+
+    #[test]
+    fn a_parent_after_a_link_is_that_of_the_folder_it_leads_to() {
+        let dir = private_dir();
+        let root = dir.path().canonicalize().unwrap();
+        fs::create_dir_all(root.join("releases/5")).unwrap();
+        fs::write(root.join("releases/policy"), "x").unwrap();
+        fs::write(root.join("policy"), "x").unwrap();
+        symlink("releases/5", root.join("current")).unwrap();
+        symlink("./current/../policy", root.join("live")).unwrap();
+        symlink(root.join("live"), root.join("far")).unwrap();
+        symlink("loop", root.join("loop")).unwrap();
+        for name in ["live", "far", "current/../policy", "policy"] {
+            let path = root.join(name);
+            let mut seen = Vec::new();
+            let led = follow(&path, |at| {
+                seen.push(at.to_string_lossy().ends_with('/'));
+                std::io::Result::Ok(())
+            });
+            assert_eq!(led.unwrap(), path.canonicalize().unwrap(), "{name}");
+            assert!(!seen.is_empty() && !seen.contains(&true), "{name}");
+        }
+        for name in ["loop", "none"] {
+            follow(&root.join(name), |_| std::io::Result::Ok(())).unwrap_err();
+        }
     }
 
     #[test]

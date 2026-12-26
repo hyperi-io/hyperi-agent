@@ -140,8 +140,9 @@
       "type": "object",
       "additionalProperties": false,
       "required": ["key", "default"],
-      "properties": { "key": { "$ref": "#/$defs/keys" }, "default": { "$ref": "#/$defs/default" } }
+      "properties": { "key": { "$ref": "#/$defs/keys" }, "blank": { "$ref": "#/$defs/blank" }, "default": { "$ref": "#/$defs/default" } }
     },
+    "blank": { "description": "An empty value is the same as none. Left out, it is an error.", "type": "boolean" },
     "part": {
       "type": "object",
       "additionalProperties": false,
@@ -169,6 +170,7 @@
         "library_on": { "description": "The distributions whose library knows that name, each an ID or one of ID_LIKE in /etc/os-release. On any other it is not_set. Left out, all do.", "$ref": "#/$defs/words" },
         "relative_to": { "description": "The setting that names the folder of a relative path. With none, or none set, it is the config's own.", "$ref": "#/$defs/key" },
         "curve_in": { "description": "The setting whose first file, a certificate, sets the one group where it holds EC PARAMETERS. With none set, the check is then an error in place of the default.", "$ref": "#/$defs/key" },
+        "blank": { "$ref": "#/$defs/blank" },
         "default": { "$ref": "#/$defs/default" }
       }
     }

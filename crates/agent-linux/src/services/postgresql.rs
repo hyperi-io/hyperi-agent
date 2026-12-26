@@ -240,14 +240,18 @@ impl Handler for PostgreSql {
             return Some(Ok(conf));
         }
         let unit_name = unit_name(installed);
-        let Some(unit) = Unit::read(host, &unit_name) else {
+        let Some(mut unit) = Unit::read(host, &unit_name) else {
             let version = alpine_version(host, installed).filter(|_| *self == Self::ForChecks);
             let gone = || Err(format!("unit {unit_name} is gone"));
             return Some(version.map_or_else(gone, |version| alpine_config(host, version)));
         };
         // The part that wasn't read may name another data folder.
-        if *self == Self::ForChecks && !unit.refused.is_empty() {
-            return Some(Err(unit.refused.join("; ")));
+        if *self == Self::ForChecks {
+            let failed = unit.add_env_files(host).err();
+            unit.refused.extend(failed);
+            if !unit.refused.is_empty() {
+                return Some(Err(unit.refused.join("; ")));
+            }
         }
         let named = unit
             .path_after(&["-D"])

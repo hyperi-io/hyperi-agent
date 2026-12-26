@@ -104,7 +104,8 @@ impl Heard {
 
 /// The live facts beside `read`, the facts of the config of one copy of a service that listens at
 /// `doors`. Suites and groups need a config whose lists are all of known names, and what the
-/// service takes that none of them has is told. Versions are told whatever the config says.
+/// service takes that none of them has is told. Versions are told whatever the config says, even
+/// that TLS is off, as the service may run with an older one.
 pub(super) fn facts(
     shared: &Shared,
     read: &[Fact],
@@ -129,8 +130,7 @@ pub(super) fn facts(
         is_there.then(values)
     };
     let config = [VERSIONS, CIPHERS, GROUPS].map(listed);
-    let is_on = of(VERSIONS.1).any(|fact| fact.found != Found::Off);
-    if !is_on && config.iter().all(Option::is_none) {
+    if of(VERSIONS.1).next().is_none() && config.iter().all(Option::is_none) {
         return Vec::new();
     }
     let offer = Offer::new(&shared.names);

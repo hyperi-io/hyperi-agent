@@ -32,7 +32,19 @@ impl Held {
         let is_key = path.extension().is_some_and(|end| end == "key");
         let path = path.to_str().unwrap().replace('\\', "/");
         assert!(!is_key, "a private key was opened: {path}");
-        let file = self.0.get(&path).ok_or(Unreadable::NotFound)?;
+        let is_folder = || {
+            self.0
+                .keys()
+                .any(|one| one.starts_with(&format!("{path}/")))
+        };
+        let missing = || {
+            if is_folder() {
+                Unreadable::Error
+            } else {
+                Unreadable::NotFound
+            }
+        };
+        let file = self.0.get(&path).ok_or_else(missing)?;
         // The host's reader takes no more of a file.
         let whole = |text: String| {
             let is_small = text.len() <= 4 << 20;
@@ -51,6 +63,8 @@ impl Held {
             };
         }
         if let Some(size) = file["fill"].as_u64() {
+            // A byte past the limit says as much as the rest.
+            let size = size.min((4 << 20) + 1);
             return whole("#".repeat(usize::try_from(size).unwrap()));
         }
         let why = [
@@ -167,7 +181,7 @@ fn the_reader_gives_the_facts_of_every_config_case() {
             wrong.push(format!("{name}\n  gives {given:#?}\n  wants {wanted:#?}"));
         }
     }
-    assert_eq!(count, 77, "a case was added or lost");
+    assert_eq!(count, 91, "a case was added or lost");
     assert!(
         wrong.is_empty(),
         "{} of {count} differ:\n{}",

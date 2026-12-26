@@ -255,7 +255,7 @@ impl Scan<'_> {
     }
 
     /// Each target and check once, in the order found, with its worst fact and the verdict on it,
-    /// which has the values of them all.
+    /// which has the lines of them all.
     fn worst<'f>(
         &self,
         names: &Index,
@@ -276,6 +276,12 @@ impl Scan<'_> {
                         .extend(more.iter().cloned());
                 }
                 _ => held.is_partial = true,
+            }
+        }
+        for fact in &read {
+            if let Some(held) = tested.get_mut(&key(fact)) {
+                held.listed
+                    .extend(values_of(fact).unwrap_or_default().iter().cloned());
             }
         }
         // Each side of each library or service with a part that wasn't read.
@@ -303,19 +309,17 @@ impl Scan<'_> {
             } else {
                 judge_value(fact, check)
             };
+            verdict.lines = verdict.told();
             let place = *places.entry(key(fact)).or_insert(worst.len());
             let Some(held) = worst.get_mut(place) else {
                 worst.push((fact, check, verdict));
                 continue;
             };
-            let mut values = std::mem::take(&mut held.2.values);
-            // An empty line apart, so a value that moves from one fact to the other is a change.
-            values.push(String::new());
-            values.append(&mut verdict.values);
+            let lines = std::mem::take(&mut held.2.lines) + &verdict.lines;
             if verdict.rank() > held.2.rank() {
                 *held = (fact, check, verdict);
             }
-            held.2.values = values;
+            held.2.lines = lines;
         }
         worst
     }

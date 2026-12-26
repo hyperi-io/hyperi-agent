@@ -1276,6 +1276,33 @@ fn postgresql_rhel_finds_the_config_through_the_units_pgdata() {
     let why = checked_postgresql(&host).config_of(&copy).unwrap_err();
     assert!(why.contains(&drop_in("postgresql-16")), "{why}");
 
+    // An environment file wins over the unit's own setting.
+    for (line, set, expected) in [
+        ("/etc/sysconfig/pg", Some("PGDATA='/real'\n"), Some("/real")),
+        ("-/etc/sysconfig/pg", Some("# PGDATA=/x\n"), Some("/old")),
+        ("-/etc/sysconfig/pg", None, Some("/old")),
+        ("/etc/sysconfig/pg", None, None),
+        ("-/etc/sysconfig/*", None, None),
+    ] {
+        let unit = format!(
+            "[Service]\nEnvironmentFile={line}\nEnvironment=PGDATA=/old\nExecStart=/usr/bin/postgres -D ${{PGDATA}}\n"
+        );
+        let host = Fs::default()
+            .unit("postgresql.service", &unit)
+            .file("/old/postgresql.conf", PG_RHEL)
+            .file("/real/postgresql.conf", PG_RHEL);
+        let host = match set {
+            Some(set) => host.file("/etc/sysconfig/pg", set),
+            None => host,
+        };
+        let host = host.host();
+        let service = checked_postgresql(&host);
+        let copy = service.installed().unwrap().remove(0);
+        let config = service.config_of(&copy).ok();
+        let expected = expected.map(|dir| Path::new(dir).join("postgresql.conf"));
+        assert_eq!(config, expected, "{line} {set:?}");
+    }
+
     let host = Fs::default()
         .unit("postgresql.service", "[Service]\nExecStart=/bin/true\n")
         .file(&format!("{}/y", drop_in("postgresql")), "")

@@ -272,12 +272,33 @@ fn a_list_has_what_the_hosts_own_openssl_takes_from_it() {
                 "X25519 P-384,-",
             ],
         ),
-        ("Groups", "p-384", [UNKNOWN; 4]),
+        ("Groups", "p-384", [UNKNOWN, UNKNOWN, "p-384", UNKNOWN]),
+        (
+            "Groups",
+            "?p-384:P-521",
+            ["P-521,-", "P-521", "p-384 P-521", "P-521,-"],
+        ),
         ("Groups", "**P-384:P-521", [UNKNOWN; 4]),
+        ("Groups", "P-384:P-521:-CurveP384", [UNKNOWN; 4]),
+        (
+            "Groups",
+            "P-384:P-521:?-CurveP384",
+            [UNKNOWN, UNKNOWN, "P-384 P-521", "P-384 P-521,-"],
+        ),
+        (
+            "SignatureAlgorithms",
+            "ECDSA+SHA384:ecdsa_secp384r1_sha384",
+            [
+                UNKNOWN,
+                "ECDSA+SHA384 ecdsa_secp384r1_sha384",
+                "ECDSA+SHA384 ecdsa_secp384r1_sha384",
+                UNKNOWN,
+            ],
+        ),
         (
             "Groups",
             "secp384r1:P-384",
-            [UNKNOWN, UNKNOWN, "secp384r1 P-384", UNKNOWN],
+            [UNKNOWN, "secp384r1 P-384", "secp384r1 P-384", UNKNOWN],
         ),
         (
             "Ciphersuites",
