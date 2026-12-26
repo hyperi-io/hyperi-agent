@@ -18,14 +18,14 @@
       "additionalProperties": {
         "oneOf": [
           { "type": "string" },
+          { "$ref": "#/$defs/only", "required": ["denied"], "properties": { "denied": { "description": "The reader has no permission.", "const": true } } },
+          { "$ref": "#/$defs/only", "required": ["writable"], "properties": { "writable": { "description": "An account that is not an administrator can change it.", "const": true } } },
+          { "$ref": "#/$defs/only", "required": ["fill"], "properties": { "fill": { "description": "A comment this many bytes long.", "type": "integer", "minimum": 1 } } },
           {
             "type": "object",
             "additionalProperties": false,
-            "oneOf": [{ "required": ["denied"] }, { "required": ["writable"] }, { "required": ["fill"] }, { "required": ["owner", "text"] }],
+            "required": ["owner", "text"],
             "properties": {
-              "denied": { "description": "The reader has no permission.", "const": true },
-              "writable": { "description": "An account that is not an administrator can change it.", "const": true },
-              "fill": { "description": "A comment this many bytes long.", "type": "integer", "minimum": 1 },
               "owner": { "description": "The account that owns it, when it isn't root.", "type": "string" },
               "text": { "type": "string" }
             }
@@ -72,5 +72,8 @@
         }
       }
     }
+  },
+  "$defs": {
+    "only": { "description": "One key says what is wrong with the file.", "type": "object", "minProperties": 1, "maxProperties": 1 }
   }
 }

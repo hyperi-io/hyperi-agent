@@ -12,8 +12,8 @@ use std::collections::BTreeMap;
 
 use serde::Deserialize;
 
-use super::Axis;
 use super::facts::{Fact, Found, Kind, Method, Target, TargetId, Unreadable};
+use super::{Axis, Version};
 
 /// What an OS target is checked on, each with its check.
 pub const OS_CHECKS: [(Axis, &str); 4] = [
@@ -103,18 +103,26 @@ impl Defaults {
         let row = rows.iter().find(|row| {
             row.os.iter().any(|id| id == os)
                 && starts_with(of_os, &row.version)
-                && starts_with(of_library, &row.library)
+                && starts_with(plain(of_library), plain(&row.library))
                 && is_same(&row.config)
         });
         row.map(|found| &found.row)
     }
 }
 
-/// Whether `version` starts with the numbers of `row`, as 9.9 does with 9. A letter at the end
-/// of either is left out, as in 1.1.1k.
+/// A library's version without the letter of a patch, as in 1.1.1k.
+fn plain(version: &str) -> &str {
+    version.trim_end_matches(|c: char| c.is_ascii_alphabetic())
+}
+
+/// The version of a library, whose patches can have a letter.
+pub(super) fn library_version(text: &str) -> Option<Version> {
+    Version::new(plain(text))
+}
+
+/// Whether `version` starts with the numbers of `row`, as 9.9 does with 9.
 fn starts_with(version: &str, row: &str) -> bool {
     let numbers = |text: &str| {
-        let text = text.trim_end_matches(|c: char| c.is_ascii_alphabetic());
         let numbers = text.split('.').map(|part| part.parse::<u32>().ok());
         numbers.collect::<Option<Vec<_>>>()
     };
@@ -179,6 +187,7 @@ mod tests {
             ("debian", "9.9", "3.5.10", &[], None),
             ("ubuntu", "24.04", "1.1.1w", &[], Some("old")),
             ("ubuntu", "24.10", "1.1.1w", &[], None),
+            ("ubuntu", "24.04beta", "1.1.1w", &[], None),
         ] {
             let found = defaults.host_row(&openssl, os, version, library, |row| row == config);
             let group = found.map(|row| row.groups[0].as_str());

@@ -79,6 +79,7 @@ pub trait SiteHost {
     fn service(&self, service: &ServiceProperty) -> Result<bool, Unreadable>;
 
     /// The installed versions of each package in `names`, less those that are not installed.
+    /// One whose version can't be told is `unknown`.
     ///
     /// # Errors
     ///
@@ -585,7 +586,13 @@ mod unix {
     use crate::checks::spec::FileAspect;
 
     /// Configs a check can read though not every local user can.
+    #[cfg(not(target_os = "macos"))]
     const LISTED: [&str; 2] = ["/etc/ssh/sshd_config", "/etc/ssh/sshd_config.d"];
+    #[cfg(target_os = "macos")]
+    const LISTED: [&str; 2] = [
+        "/private/etc/ssh/sshd_config",
+        "/private/etc/ssh/sshd_config.d",
+    ];
 
     /// [`super::SiteHost::config`] on a system with Unix modes.
     ///

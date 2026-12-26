@@ -44,7 +44,7 @@ checks:
   tls.ciphers:
     - key: ssl_ciphers
       over: [ssl_conf_command CipherString]
-      split: ":, "
+      split: ":,; "
       skip: ["!", "+", "-", "@"]
       suites: tls12
       library: [PROFILE=SYSTEM]

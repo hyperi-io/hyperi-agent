@@ -621,7 +621,10 @@ def judge_value(fact: Doc, check: Doc) -> Verdict:
         wrong = bool(outside)
     else:
         listed = {folded(word(entry)) for entry in as_list(wanted)}
-        outside = [v for v in values if (folded(v) in listed) == (kind == "none_of")]
+        if kind == "one_of":
+            outside = [v for v in values if folded(v) not in listed and v not in odd]
+        else:
+            outside = [v for v in values if folded(v) in listed]
         wrong = bool(outside)
     said = list(dict.fromkeys(shown(value, check) for value in values)) or ["absent"]
     verdict = Verdict(PASS, "met", found=joined(said), wanted=asked)

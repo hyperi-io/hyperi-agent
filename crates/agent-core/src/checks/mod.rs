@@ -127,7 +127,7 @@ impl Shared {
             }
             // The names give OpenSSL's versions alone. GnuTLS takes ffdhe in any version of TLS.
             let version = (fact.target.id.as_str() == service::OPENSSL)
-                .then(|| Version::new(&fact.target.version))
+                .then(|| defaults::library_version(&fact.target.version))
                 .flatten();
             if let Found::Values(values) = &mut fact.found {
                 values.retain(|name| self.names.is_in_tls12(name, version.as_ref()));

@@ -1,12 +1,12 @@
 {
-  "about": "The config is over 4 MiB, and none of it is judged.",
+  "about": "The config is a byte over 4 MiB, and none of it is judged.",
   "service": "nginx",
   "version": "1.24.0",
   "package": "nginx",
   "config": "/etc/nginx/nginx.conf",
   "files": {
     "/etc/nginx/nginx.conf": {
-      "fill": 5000000
+      "fill": 4194305
     }
   },
   "library": {

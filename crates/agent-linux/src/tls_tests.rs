@@ -313,6 +313,28 @@ fn a_list_has_what_the_hosts_own_openssl_takes_from_it() {
 }
 
 #[test]
+fn files_that_differ_leave_a_value_unsure_in_every_order() {
+    let texts = ["x = 1", "x = 2", "x = 1\nx = 2", "y = 1\nx = 2"];
+    let read = |path: &Path| Ok(texts[path.to_str().unwrap().parse::<usize>().unwrap()].into());
+    for (files, x) in [
+        ([0, 1, 2], UNSURE),
+        ([0, 2, 1], UNSURE),
+        ([1, 0, 2], UNSURE),
+        ([1, 2, 0], UNSURE),
+        ([2, 0, 1], UNSURE),
+        ([2, 1, 0], UNSURE),
+        ([1, 2, 3], "2"),
+        ([3, 2, 1], "2"),
+    ] {
+        let mut conf = Conf::default();
+        conf.section = Some(conf.number("default"));
+        let paths = files.map(|n| PathBuf::from(n.to_string()));
+        conf.add_folder(&paths, &read).unwrap();
+        assert_eq!(conf.lines[&(0, "x".to_owned())].1, x, "{files:?}");
+    }
+}
+
+#[test]
 fn a_folder_counts_where_the_order_of_its_files_does_not() {
     const UNKNOWN: &str = "Unreadable(Error)";
     let main = format!("{CHAIN}[sys]\nMinProtocol = TLSv1.3\n.include DIR/d\n[z]\nx = 1\n");

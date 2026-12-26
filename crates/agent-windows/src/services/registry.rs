@@ -12,6 +12,7 @@ use std::path::Path;
 
 use agent_core::catalogue::{Unread, read_config};
 use agent_core::file_tail::decode_text;
+use agent_core::secret::check_trusted_path;
 use windows_registry::{Key, LOCAL_MACHINE, USERS};
 
 use super::Machine;
@@ -41,6 +42,10 @@ impl Machine for RegistryMachine {
     /// change the file or a folder above it, so a config another account can write cannot
     /// steer discovery.
     fn read_text(&self, path: &Path) -> Result<String, Unread> {
+        // A file that is both unreadable and open to others is told as the second.
+        if path.is_file() {
+            check_trusted_path(path).map_err(|e| Unread::Untrusted(e.to_string()))?;
+        }
         read_config(path, None).map(|bytes| decode_text(&bytes))
     }
 

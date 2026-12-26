@@ -9,6 +9,8 @@
 //! macOS host facts, default paths, network signals, and the sources that read
 //! the macOS endpoint integration's spool or the unified log.
 
+#[cfg(target_os = "macos")]
+mod acl;
 pub mod audit_spool;
 #[cfg(target_os = "macos")]
 mod host;
@@ -125,6 +127,11 @@ impl Platform for MacosPlatform {
 
     fn labels_file(&self) -> Option<PathBuf> {
         Some(PathBuf::from(LABELS_FILE))
+    }
+
+    #[cfg(target_os = "macos")]
+    fn check_admin_only(&self, path: &Path) -> Result<(), agent_core::secret::Untrusted> {
+        acl::check_admin_only(path)
     }
 
     fn detect_sources(&self, _host: &HostFacts, _collection: &CollectionSection) -> Vec<Detected> {

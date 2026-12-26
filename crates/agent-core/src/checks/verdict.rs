@@ -359,8 +359,9 @@ pub(super) fn judge_value(fact: &Fact, check: &Check) -> Verdict {
             _ => NOT_SHOWN.to_owned(),
         }
     };
+    let is_package = matches!(check.read, Some(Read::Package(_)));
     let outside = values.iter().filter(|value| match &check.want {
-        Want::OneOf(_) => !is_listed(value),
+        Want::OneOf(_) => !is_listed(value) && (is_version(value) || !is_package),
         Want::NoneOf(_) => is_listed(value),
         Want::AtLeast(least) => is_version(value) && numbers(value) < numbers(least),
         Want::Present(_) | Want::Profile(_) => false,
@@ -370,8 +371,7 @@ pub(super) fn judge_value(fact: &Fact, check: &Check) -> Verdict {
         Want::Present(wanted) => values.is_empty() == wanted,
         _ => !outside.is_empty(),
     };
-    let is_versions = matches!(check.want, Want::AtLeast(_))
-        || (matches!(check.read, Some(Read::Package(_))) && !is_present);
+    let is_versions = matches!(check.want, Want::AtLeast(_)) || (is_package && !is_present);
     let odd = is_versions && !values.iter().all(|v| is_version(v));
     let mut said = distinct(values.iter().map(shown));
     if said.is_empty() {

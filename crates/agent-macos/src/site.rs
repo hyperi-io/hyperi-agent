@@ -9,15 +9,19 @@
 //! What a site's own checks read on macOS: launchd's property lists, the installer's receipts
 //! and a file's modes.
 
+use std::cell::OnceCell;
 use std::collections::BTreeMap;
 use std::ffi::{CStr, CString, c_char, c_void};
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::ptr;
 
 use agent_core::catalogue::read_for_check;
 use agent_core::checks::facts::{Fact, Unreadable};
 use agent_core::checks::site::{self, SiteHost, config_file, file_property};
 use agent_core::checks::{Check, FileProperty, ServiceAspect, ServiceProperty};
+use agent_core::secret::{Distrust, Untrusted};
+
+use crate::acl::check_entries;
 
 /// The folders launchd starts daemons from.
 const DAEMONS: [&str; 2] = ["/Library/LaunchDaemons", "/System/Library/LaunchDaemons"];
@@ -28,14 +32,24 @@ const RECEIPTS: &str = "/private/var/db/receipts";
 
 /// The facts on each of a site's `checks`.
 pub fn site_facts(checks: &[Check]) -> Vec<Fact> {
-    site::site_facts(checks, &MacHost)
+    let host = MacHost::default();
+    // One at a time, so a package that can't be told leaves the other checks their answers.
+    let each = checks.iter().map(std::slice::from_ref);
+    each.flat_map(|check| site::site_facts(check, &host))
+        .collect()
 }
 
-struct MacHost;
+/// What one scan reads.
+#[derive(Default)]
+struct MacHost {
+    daemons: OnceCell<Result<Daemons, Unreadable>>,
+}
 
 impl SiteHost for MacHost {
     fn config(&self, path: &Path) -> Result<Vec<u8>, Unreadable> {
-        config_file(path)
+        let bytes = config_file(path)?;
+        unshared(path)?;
+        Ok(bytes)
     }
 
     fn file(&self, file: &FileProperty) -> Result<String, Unreadable> {
@@ -47,64 +61,108 @@ impl SiteHost for MacHost {
         if service.property == ServiceAspect::Running {
             return Err(Unreadable::Error);
         }
-        let daemon = daemon(&service.name)?.ok_or(Unreadable::NotFound)?;
+        let daemons = self.daemons.get_or_init(Daemons::read);
+        let is_off = daemons
+            .as_ref()
+            .map_err(|why| *why)?
+            .is_off(&service.name)?;
         let switched = match list(Path::new(SWITCHED)) {
             Err(Unreadable::NotFound) => None,
-            switched => switched?.flag(&service.name),
+            switched => switched?.flag(&service.name)?,
         };
-        let is_off = switched.or_else(|| daemon.flag("Disabled"));
-        Ok(!is_off.unwrap_or(false))
+        Ok(!switched.unwrap_or(is_off))
     }
 
     fn package_versions(
         &self,
         names: &[&str],
     ) -> Result<BTreeMap<String, Vec<String>>, Unreadable> {
-        package_versions(names)
-    }
-}
-
-/// The version of each package in `names`, by the identifier its installer gave it.
-///
-/// # Errors
-///
-/// Why a receipt was not read.
-pub fn package_versions(names: &[&str]) -> Result<BTreeMap<String, Vec<String>>, Unreadable> {
-    let mut found = BTreeMap::new();
-    for name in names {
-        match list(&Path::new(RECEIPTS).join(format!("{name}.plist"))) {
-            Ok(receipt) => {
-                let version = receipt.text("PackageVersion").unwrap_or_default();
+        let mut found = BTreeMap::new();
+        for name in names {
+            if let Some(version) = version_of(Path::new(RECEIPTS), name)? {
                 found.insert((*name).to_owned(), vec![version]);
             }
-            Err(Unreadable::NotFound) => {}
-            Err(why) => return Err(why),
         }
+        Ok(found)
     }
-    Ok(found)
 }
 
-/// The property list of the daemon `label`. Its file is often named something else, as
-/// `ssh.plist` is.
-fn daemon(label: &str) -> Result<Option<List>, Unreadable> {
-    for folder in DAEMONS {
-        let entries = Path::new(folder).read_dir();
-        let entries = entries.map_err(|_| Unreadable::PermissionDenied)?;
-        let paths = entries.filter_map(|entry| Some(entry.ok()?.path()));
-        let is_list = |path: &PathBuf| path.extension().is_some_and(|kind| kind == "plist");
-        for path in paths.filter(is_list) {
-            // One list that is broken says nothing of the others.
-            let Ok(daemon) = list(&path) else { continue };
-            if daemon.text("Label").as_deref() == Some(label) {
-                return Ok(Some(daemon));
+/// The version of the package `name`, by the identifier its installer gave it, or None where the
+/// folder `receipts` is there and has none for it.
+fn version_of(receipts: &Path, name: &str) -> Result<Option<String>, Unreadable> {
+    match list(&receipts.join(format!("{name}.plist"))) {
+        Ok(receipt) => Ok(Some(receipt.version())),
+        Err(Unreadable::NotFound) if receipts.is_dir() => Ok(None),
+        Err(why) => Err(why),
+    }
+}
+
+/// The daemons launchd can start.
+#[derive(Default)]
+struct Daemons {
+    /// Whether each one's own list turns it off, by its label.
+    found: BTreeMap<String, Result<bool, Unreadable>>,
+    /// Why one that could have any label was not read.
+    unread: Option<Unreadable>,
+}
+
+impl Daemons {
+    fn read() -> Result<Self, Unreadable> {
+        let mut daemons = Self::default();
+        for folder in DAEMONS {
+            let entries = Path::new(folder).read_dir();
+            for entry in entries.map_err(|_| Unreadable::PermissionDenied)? {
+                let path = entry.map_err(|_| Unreadable::Error)?.path();
+                if path.extension().is_some_and(|kind| kind == "plist") {
+                    let name = path.file_stem().unwrap_or_default().to_string_lossy();
+                    daemons.add(&name, list(&path));
+                }
             }
         }
+        Ok(daemons)
     }
-    Ok(None)
+
+    /// Adds what is in the file `name`, which is often the label and not always, as in
+    /// `ssh.plist`. The first to have a label keeps it.
+    fn add(&mut self, name: &str, list: Result<List, Unreadable>) {
+        let (label, is_off) = match list {
+            Ok(list) => {
+                let Some(label) = list.text("Label") else {
+                    return;
+                };
+                let is_off = list.flag("Disabled");
+                (label, is_off.map(|is_off| is_off.unwrap_or(false)))
+            }
+            Err(why) => {
+                self.unread = Some(why);
+                (name.to_owned(), Err(why))
+            }
+        };
+        self.found.entry(label).or_insert(is_off);
+    }
+
+    /// Whether the list of the daemon `label` turns it off.
+    fn is_off(&self, label: &str) -> Result<bool, Unreadable> {
+        let missing = Err(self.unread.unwrap_or(Unreadable::NotFound));
+        self.found.get(label).copied().unwrap_or(missing)
+    }
 }
 
 fn list(path: &Path) -> Result<List, Unreadable> {
-    List::parse(&read_for_check(path, &[])?).ok_or(Unreadable::Error)
+    let bytes = read_for_check(path, &[])?;
+    unshared(path)?;
+    List::parse(&bytes).ok_or(Unreadable::Error)
+}
+
+/// Whether no ACL lets another account change the file at `path`.
+fn unshared(path: &Path) -> Result<(), Unreadable> {
+    check_entries(path).map_err(|Untrusted { why, detail }| {
+        tracing::debug!("a check did not use this file: {detail}");
+        match why {
+            Distrust::Unread => Unreadable::Error,
+            _ => Unreadable::Untrusted,
+        }
+    })
 }
 
 type Object = *const c_void;
@@ -169,8 +227,8 @@ impl List {
         }
     }
 
-    /// The value of `key` where it is of the type `kind`. The list owns it.
-    fn get(&self, key: &str, kind: usize) -> Option<Object> {
+    /// The value of `key`, which the list owns.
+    fn get(&self, key: &str) -> Option<Object> {
         let key = CString::new(key).ok()?;
         #[allow(unsafe_code)]
         // SAFETY: the list is a live dictionary, and the key made here is released once.
@@ -181,25 +239,37 @@ impl List {
             }
             let value = CFDictionaryGetValue(self.0, key);
             CFRelease(key);
-            (!value.is_null() && CFGetTypeID(value) == kind).then_some(value)
+            (!value.is_null()).then_some(value)
         }
     }
 
-    fn flag(&self, key: &str) -> Option<bool> {
+    /// The boolean `key`, or None where it is not there.
+    fn flag(&self, key: &str) -> Result<Option<bool>, Unreadable> {
+        let Some(flag) = self.get(key) else {
+            return Ok(None);
+        };
         #[allow(unsafe_code)]
-        // SAFETY: the call takes nothing.
-        let flag = self.get(key, unsafe { CFBooleanGetTypeID() })?;
-        #[allow(unsafe_code)]
-        // SAFETY: the value is a boolean the list keeps alive.
-        let flag = unsafe { CFBooleanGetValue(flag) };
-        Some(flag != 0)
+        // SAFETY: the list keeps the value alive, and it is read as a boolean only where it is one.
+        let flag = unsafe {
+            (CFGetTypeID(flag) == CFBooleanGetTypeID()).then(|| CFBooleanGetValue(flag) != 0)
+        };
+        flag.map(Some).ok_or(Unreadable::Error)
+    }
+
+    /// `PackageVersion`, or `unknown` where it has none.
+    fn version(&self) -> String {
+        let version = self.text("PackageVersion");
+        version
+            .filter(|version| !version.is_empty())
+            .unwrap_or_else(|| "unknown".to_owned())
     }
 
     fn text(&self, key: &str) -> Option<String> {
         let mut buffer = [0_u8; 512];
         #[allow(unsafe_code)]
-        // SAFETY: the call takes nothing.
-        let text = self.get(key, unsafe { CFStringGetTypeID() })?;
+        // SAFETY: the list keeps the value alive.
+        let is_text = |value: &Object| unsafe { CFGetTypeID(*value) == CFStringGetTypeID() };
+        let text = self.get(key).filter(is_text)?;
         #[allow(unsafe_code)]
         // SAFETY: the value is a string the list keeps alive, and the buffer is written to its
         // own length at most.
@@ -220,8 +290,12 @@ mod tests {
             </dict></plist>"#;
         let list = List::parse(text).unwrap();
         assert_eq!(list.text("Label").as_deref(), Some("a.b"));
-        assert_eq!(list.flag("Disabled"), Some(true));
-        assert_eq!((list.text("n"), list.flag("Label")), (None, None));
+        assert_eq!(list.flag("Disabled"), Ok(Some(true)));
+        assert_eq!(list.flag("none"), Ok(None));
+        for wrong in ["Label", "n"] {
+            assert_eq!(list.flag(wrong), Err(Unreadable::Error), "{wrong}");
+        }
+        assert_eq!(list.text("n"), None);
         for bad in [&b"<plist><array/></plist>"[..], b"x", b""] {
             assert!(List::parse(bad).is_none());
         }
@@ -231,14 +305,98 @@ mod tests {
     fn a_daemon_is_found_by_its_label() {
         let tell = |name: &str, property| {
             let name = name.to_owned();
-            MacHost.service(&ServiceProperty { name, property })
+            MacHost::default().service(&ServiceProperty { name, property })
         };
         // The label of ssh.plist, on or off as the Mac has it.
         tell("com.openssh.sshd", ServiceAspect::Enabled).unwrap();
-        let missing = tell("io.hyperi.none", ServiceAspect::Enabled);
-        assert_eq!(missing, Err(Unreadable::NotFound));
+        // Another reason than not found where some daemon's list on this Mac can't be read.
+        tell("io.hyperi.none", ServiceAspect::Enabled).unwrap_err();
         let running = tell("com.openssh.sshd", ServiceAspect::Running);
         assert_eq!(running, Err(Unreadable::Error));
-        assert_eq!(package_versions(&["io.hyperi.none"]), Ok(BTreeMap::new()));
+    }
+
+    fn with(entries: &str) -> List {
+        let text = format!("<plist version=\"1.0\"><dict>{entries}</dict></plist>");
+        List::parse(text.as_bytes()).unwrap()
+    }
+
+    #[test]
+    fn a_daemon_that_cannot_be_told_is_unknown_and_the_others_are_not() {
+        let labelled = |label: &str, rest: &str| {
+            Ok(with(&format!(
+                "<key>Label</key><string>{label}</string>{rest}"
+            )))
+        };
+        let mut daemons = Daemons::default();
+        for (name, list) in [
+            ("ssh", labelled("a.sshd", "<key>Disabled</key><true/>")),
+            ("a.on", labelled("a.on", "")),
+            (
+                "a.odd",
+                labelled("a.odd", "<key>Disabled</key><string>true</string>"),
+            ),
+            ("nameless", Ok(with(""))),
+            // The same label again, as in the second folder.
+            ("a.sshd", labelled("a.sshd", "")),
+        ] {
+            daemons.add(name, list);
+        }
+        for (label, expected) in [
+            ("a.sshd", Ok(true)),
+            ("a.on", Ok(false)),
+            ("a.odd", Err(Unreadable::Error)),
+            ("nameless", Err(Unreadable::NotFound)),
+        ] {
+            assert_eq!(daemons.is_off(label), expected, "{label}");
+        }
+        // A list that wasn't read has the label its file is named by, and could have any other.
+        daemons.add("a.shut", Err(Unreadable::Untrusted));
+        daemons.add("a.shut", labelled("a.shut", ""));
+        for (label, expected) in [
+            ("a.shut", Err(Unreadable::Untrusted)),
+            ("a.none", Err(Unreadable::Untrusted)),
+            ("a.on", Ok(false)),
+        ] {
+            assert_eq!(daemons.is_off(label), expected, "{label}");
+        }
+    }
+
+    #[test]
+    fn a_package_has_a_version_or_unknown_and_an_absent_one_has_none() {
+        for (version, expected) in [
+            (
+                "<string>26.2.0.1.1770628492</string>",
+                "26.2.0.1.1770628492",
+            ),
+            ("<string>0.5-218</string>", "0.5-218"),
+            ("<string></string>", "unknown"),
+            ("<integer>1</integer>", "unknown"),
+        ] {
+            let receipt = with(&format!("<key>PackageVersion</key>{version}"));
+            assert_eq!(receipt.version(), expected, "{version}");
+        }
+        assert_eq!(with("").version(), "unknown");
+
+        let dir = tempfile::tempdir().unwrap();
+        assert_eq!(version_of(dir.path(), "a.none"), Ok(None));
+        let missing = dir.path().join("missing");
+        assert_eq!(version_of(&missing, "a"), Err(Unreadable::NotFound));
+        // The test's own account can change it.
+        std::fs::write(dir.path().join("a.plist"), "").unwrap();
+        assert_eq!(version_of(dir.path(), "a"), Err(Unreadable::Untrusted));
+
+        // Apple's own receipts are trusted.
+        let names = Path::new(RECEIPTS).read_dir().unwrap();
+        let names = names.filter_map(|entry| {
+            let name = entry.unwrap().file_name().into_string().ok()?;
+            name.strip_suffix(".plist").map(str::to_owned)
+        });
+        let told: Vec<_> = names
+            .map(|name| version_of(Path::new(RECEIPTS), &name))
+            .collect();
+        assert!(
+            told.is_empty() || told.iter().any(Result::is_ok),
+            "{told:?}"
+        );
     }
 }

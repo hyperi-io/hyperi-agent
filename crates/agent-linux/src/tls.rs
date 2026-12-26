@@ -517,6 +517,8 @@ struct Conf {
     at: usize,
     /// Where the values of the folder being read start, then those of its file being read.
     folder: Option<[usize; 2]>,
+    /// What earlier files of the folder gave each value the file being read sets too.
+    earlier: BTreeMap<(usize, String), String>,
     files: usize,
     bytes: usize,
 }
@@ -594,16 +596,13 @@ impl Conf {
         Ok(())
     }
 
-    /// Sets `key`. The last of two values is the one in use, at its own place in the order. Two
-    /// files of one folder that differ on it leave it unsure, as OpenSSL reads them in the order
-    /// the disk has them.
-    fn set(&mut self, key: (usize, String), mut value: &str) {
+    /// Sets `key`. The last of two values is the one in use, at its own place in the order.
+    fn set(&mut self, key: (usize, String), value: &str) {
         if let Some([folder, file]) = self.folder
             && let Some((at, held)) = self.lines.get(&key)
-            && *at >= folder
-            && (held == UNSURE || (*at < file && held != value))
+            && (folder..file).contains(at)
         {
-            value = UNSURE;
+            self.earlier.insert(key.clone(), held.clone());
         }
         self.lines.insert(key, (self.at, value.to_owned()));
         self.at += 1;
@@ -627,13 +626,26 @@ impl Conf {
         let mut files = paths.map_err(|e| reason(&e))?;
         let is_kind = |kind: &OsStr| ["cnf", "conf"].iter().any(|k| kind.eq_ignore_ascii_case(k));
         files.retain(|file| file.extension().is_some_and(is_kind));
+        self.add_folder(&files, read)
+    }
+
+    /// Adds the `files` of one folder. Two that end with different values for a key leave it
+    /// unsure, as OpenSSL reads them in the order the disk has them.
+    fn add_folder(&mut self, files: &[PathBuf], read: Reader<'_>) -> Result<(), Unreadable> {
         let (start, folder) = (self.section, self.at);
         let mut is_moved = false;
-        for file in &files {
+        for file in files {
             self.section = start;
             self.folder = Some([folder, self.at]);
             self.add_included(file, read)?;
             is_moved |= self.section != start;
+            for (key, held) in std::mem::take(&mut self.earlier) {
+                if let Some((_, value)) = self.lines.get_mut(&key)
+                    && *value != held
+                {
+                    UNSURE.clone_into(value);
+                }
+            }
         }
         self.folder = None;
         if files.len() > 1 && is_moved {

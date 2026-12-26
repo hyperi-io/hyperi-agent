@@ -14,12 +14,15 @@ name: PostgreSQL
 # Debian's postgresql and openSUSE's postgresql-server are empty packages with a version of their
 # own, so the numbered ones come first.
 packages:
+  - postgresql19-server
   - postgresql18-server
   - postgresql17-server
   - postgresql16-server
   - postgresql15-server
   - postgresql14-server
+  - postgresql13-server
   - postgresql-server
+  - postgresql-19
   - postgresql-18
   - postgresql-17
   - postgresql-16
@@ -58,7 +61,7 @@ checks:
           - { from: "12", values: [TLSv1.3] }
   tls.ciphers:
     - key: ssl_ciphers
-      split: ":, "
+      split: ":,; "
       skip: ["!", "+", "-", "@"]
       suites: tls12
       library: [PROFILE=SYSTEM]

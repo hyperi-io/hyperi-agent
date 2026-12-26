@@ -388,10 +388,16 @@ mod tests {
     fn a_file_only_the_agent_may_read_is_not_one_a_service_may_name() {
         use std::os::unix::fs::{MetadataExt, PermissionsExt};
 
-        let dir = tempfile::tempdir().unwrap();
+        // The default on macOS is in a folder no other account can pass.
+        let dir = tempfile::tempdir_in("/tmp").unwrap();
         let file = dir.path().join("agent.token");
         fs::write(&file, "text").unwrap();
-        // The test's own account and group stand for root and the agent's group.
+        // The test's own account and group stand for root and the agent's group. macOS gives a new
+        // file its folder's group.
+        let group = Some(rustix::process::getegid().as_raw());
+        for path in [dir.path(), &file] {
+            std::os::unix::fs::chown(path, None, group).unwrap();
+        }
         let owner = file.metadata().unwrap().uid();
         for (folder, mode, is_shared) in [
             (0o755, 0o600, false),
