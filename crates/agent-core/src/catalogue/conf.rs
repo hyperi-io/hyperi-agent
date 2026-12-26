@@ -564,6 +564,8 @@ fn tree_settings(value: &serde_json::Value) -> Option<Vec<Setting>> {
             Value::String(text) => text.trim().to_owned(),
             Value::Number(n) => n.to_string(),
             Value::Bool(b) => b.to_string(),
+            // An empty list is still a value, which takes the place of an earlier file's.
+            Value::Array(items) if items.is_empty() => String::new(),
             Value::Array(items) => {
                 for item in items {
                     walk(name, item, out);

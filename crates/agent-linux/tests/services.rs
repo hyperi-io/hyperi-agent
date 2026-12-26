@@ -686,6 +686,21 @@ fn the_api_server_audit_log_is_read_where_its_flag_or_rke2_puts_it() {
             Some("/new/audit.log"),
         ),
         (
+            "k3s with a drop-in that empties the arg",
+            Fs::default()
+                .unit("k3s.service", "")
+                .file(
+                    "/etc/rancher/k3s/config.yaml",
+                    "kube-apiserver-arg: [audit-log-path=/old/audit.log]\n",
+                )
+                .file(
+                    "/etc/rancher/k3s/config.yaml.d/10-audit.yaml",
+                    "kube-apiserver-arg: []\n",
+                ),
+            "k3s",
+            None,
+        ),
+        (
             "k3s with a drop-in that adds the arg",
             Fs::default()
                 .unit("k3s.service", "")

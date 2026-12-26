@@ -592,6 +592,7 @@ foreach ($case in @(
         @{ owner = '*S-1-5-32-544'; kept = $true },
         @{ owner = '*S-1-5-32-545'; kept = $false },
         @{ owner = '*S-1-5-32-545'; hidden = $true; kept = $false },
+        @{ owner = '*S-1-5-32-545'; shut = $true; kept = $false },
         @{ link = "$env:SystemRoot\System32"; kept = $false })) {
     $folder = Join-Path $dir ([guid]::NewGuid().ToString('N'))
     New-Item -ItemType Directory $folder | Out-Null
@@ -603,6 +604,8 @@ foreach ($case in @(
         & icacls.exe $config /setowner $case.owner | Out-Null
         if ($LASTEXITCODE) { throw "icacls exited $LASTEXITCODE" }
         if ($case['hidden']) { [IO.File]::SetAttributes($config, 'Hidden') }
+        # The owner can't be read either.
+        if ($case['shut']) { & icacls.exe $config /deny '*S-1-1-0:(RC)' | Out-Null }
     }
     & powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File $script -Path $config -Endpoint 'https://intake.example/ingest'
     if ($LASTEXITCODE) { throw "the script exited $LASTEXITCODE for $($case['owner'])$($case['link'])" }
@@ -670,10 +673,9 @@ foreach ($top in 'C:\.', 'C:\Windows\..') {
 }
 
 #[test]
-fn iis_access_is_recorded_undone_and_revoked_and_a_sites_own_entry_is_kept() {
+fn iis_access_is_recorded_and_revoked_and_a_sites_own_entry_is_kept() {
     let script = r#"
 $Icacls = Join-Path $env:SystemRoot 'System32\icacls.exe'
-$Added = 2; $Kept = 1
 $Sid = 'S-1-5-32-546'
 $logs = Join-Path $dir 'logs'
 $theirs = Join-Path $dir 'theirs'
@@ -689,19 +691,12 @@ try {
     Check ((Test-Entry $logs) -and (Test-Entry $first)) 'no entry was added'
     Check (($key.GetValueNames() | Sort-Object) -join '|' -eq "$logs|$first") "recorded $($key.GetValueNames() -join '|')"
 
-    # An install before this one added the first, and this one the second.
-    $key.SetValue($logs, $Kept, 'DWord')
-    $key.SetValue($first, $Kept, 'DWord')
     New-Item -ItemType Directory $second | Out-Null
     & $Icacls $second /inheritance:r /grant '*S-1-5-32-544:(OI)(CI)F' "*$([Security.Principal.WindowsIdentity]::GetCurrent().User):(OI)(CI)F" | Out-Null
-    Add-Entry $key $second '(OI)(CI)(RX)'
-    Remove-Entries $key $true
-    Check (-not (Test-Entry $second)) 'the undo left its entry'
-    Check ((Test-Entry $logs) -and (Test-Entry $first)) 'the undo took an earlier entry'
 
     # A site added since the grant has an entry of its own that was never recorded.
     & $Icacls $second /grant "*${Sid}:(RX)" | Out-Null
-    Remove-Entries $key $false
+    Remove-Entries $key
     foreach ($path in $logs, $first, $second) { Check (-not (Test-Entry $path)) "an entry is left on $path" }
     Check (Test-Entry $theirs) "the site's own entry is gone"
     Check ($key.ValueCount -eq 0) "left recorded: $($key.GetValueNames() -join '|')"
