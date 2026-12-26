@@ -199,7 +199,8 @@ jobs:
           echo "Published $VERSION to $dirs under https://downloads.hyperi.io/$prefix/"
 
   # Runs the published install.sh as a customer does, under a strict umask. Ubuntu, Rocky 10 and
-  # Alpine take the signed package repos, and Rocky 8's rpm sends it to the signed tarball.
+  # Alpine take the signed package repos, and Rocky 8's rpm sends it to the signed tarball. One
+  # of each kind runs on arm64 too.
   linux-install:
     needs: [ci, linux-packages-release, linux-repo, linux-publish]
     if: needs.ci.outputs.will-release == 'true'
@@ -216,10 +217,23 @@ jobs:
             tools: "true"
           - image: alpine:3.24
             tools: apk add -q curl
-    runs-on: ${{ fromJSON(vars.HYPERCI_RUNNERS || '{"public":{"linux-x64":{"light":"ubuntu-24.04"} } }')[(github.event.pull_request.head.repo.fork || github.event.repository.visibility == 'public') && 'public' || 'private']['linux-x64'].light }}
+          - image: ubuntu:26.04
+            runner: linux-arm64
+            tools: apt-get update -qq && apt-get install -y -qq curl ca-certificates >/dev/null
+          - image: rockylinux/rockylinux:8
+            runner: linux-arm64
+            tools: "true"
+          - image: rockylinux/rockylinux:10
+            runner: linux-arm64
+            tools: "true"
+          - image: alpine:3.24
+            runner: linux-arm64
+            tools: apk add -q curl
+    runs-on: ${{ fromJSON(vars.HYPERCI_RUNNERS || '{}')[(github.event.pull_request.head.repo.fork || github.event.repository.visibility == 'public') && 'public' || 'private'][matrix.runner || 'linux-x64'].light }}
     timeout-minutes: 30
     steps:
-      # A repo index or `latest` can be served from a cache for some minutes after the publish.
+      # A repo index or `latest` can be served from a cache for some minutes after the publish. An
+      # older release published again finds a newer one installed.
       - name: Install the release
         env:
           IMAGE: ${{ matrix.image }}
@@ -231,7 +245,8 @@ jobs:
           [ "$CHANNEL" = release ] || base="$base/$CHANNEL"
           for try in 1 2 3 4 5 6; do
             if docker run --rm "$IMAGE" sh -c "$TOOLS && umask 077 && curl -fsSL -o /root/install.sh $base/linux/latest/install.sh && sh /root/install.sh && hyperi-agent --version" | tee install.log &&
-              grep -qx "hyperi-agent $VERSION" install.log; then exit 0; fi
+              got=$(sed -n 's/^hyperi-agent \([0-9][0-9.]*\)$/\1/p' install.log | tail -n 1) && [ -n "$got" ] &&
+              printf '%s\n' "$VERSION" "$got" | sort -VC; then exit 0; fi
             echo "try $try did not install $VERSION"
             sleep 120
           done
@@ -251,8 +266,34 @@ jobs:
       R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
       R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
 
-  # Attaches what the three publish jobs put on downloads.hyperi.io to the GitHub release, under
-  # versioned names, each checked against the sums published beside it.
+  # Runs the published install.sh on a Mac as a customer does, then takes the agent off. It checks
+  # the tarball against SHA384SUMS and that file's signature.
+  macos-install:
+    needs: [ci, macos-release]
+    if: needs.ci.outputs.will-release == 'true'
+    runs-on: ${{ fromJSON(vars.HYPERCI_RUNNERS || '{}')[(github.event.pull_request.head.repo.fork || github.event.repository.visibility == 'public') && 'public' || 'private']['macos-arm64'].light }}
+    timeout-minutes: 30
+    steps:
+      # As in linux-install.
+      - name: Install the release
+        env:
+          VERSION: ${{ needs.ci.outputs.next-version }}
+          CHANNEL: ${{ needs.macos-release.outputs.channel }}
+        run: |
+          base=https://downloads.hyperi.io/hyperi-agent
+          [ "$CHANNEL" = release ] || base="$base/$CHANNEL"
+          for try in 1 2 3 4 5 6; do
+            if curl -fsSL -o install.sh "$base/macos/latest/install.sh" && sudo sh install.sh &&
+              got=$(hyperi-agent --version | sed -n 's/^hyperi-agent \([0-9][0-9.]*\)$/\1/p') && [ -n "$got" ] &&
+              printf '%s\n' "$VERSION" "$got" | sort -VC; then exec sudo sh install.sh --uninstall; fi
+            echo "try $try did not install $VERSION"
+            sleep 120
+          done
+          echo "::error::the published install.sh does not install $VERSION on macOS"
+          exit 1
+
+  # Attaches the files the three publish jobs uploaded to the GitHub release, under versioned
+  # names. They come from this run's artifacts, so nothing on the download host can change them.
   github-assets:
     needs: [ci, msi-release, linux-publish, macos-release]
     if: needs.ci.outputs.will-release == 'true' && needs.ci.outputs.next-version != ''
@@ -269,13 +310,32 @@ jobs:
         # nosemgrep: yaml.github-actions.security.github-actions-mutable-action-tag.github-actions-mutable-action-tag
         uses: hyperi-io/hyperi-ci/.github/actions/setup-uv@main # zizmor: ignore[unpinned-uses] hyperi-ci tracks main behind an interface gate
 
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: linux-packages-${{ needs.ci.outputs.next-version }}
+          path: built/linux
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: macos-packages-${{ needs.ci.outputs.next-version }}
+          path: built/macos
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: msi-${{ needs.ci.outputs.next-version }}
+          path: built/windows
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: admx-${{ needs.ci.outputs.next-version }}
+          path: built/policy
+
       - name: Attach the installers
         env:
           GH_TOKEN: ${{ github.token }}
           VERSION: ${{ needs.ci.outputs.next-version }}
         run: |
-          channel=$(sed -n 's/^[[:space:]]*channel:[[:space:]]*\([^[:space:]]*\).*/\1/p' .hyperi-ci.yaml)
-          uv run scripts/release_assets.py "$VERSION" "$channel" assets --notes downloads.md
+          uv run scripts/release_assets.py "$VERSION" built assets --notes downloads.md
           gh release upload "v$VERSION" assets/* --clobber
           # The Downloads table goes at the top of the notes. A rerun leaves the notes alone.
           gh release view "v$VERSION" --json body -q .body >notes.md
@@ -284,8 +344,9 @@ jobs:
             gh release edit "v$VERSION" --notes-file release-notes.md
           fi
 
-  # Checks which commands the macOS lab's root helper accepts, which needs no Mac.
-  lab-helper:
+  # Tests the scripts a release runs, that the bench's fixtures match their generator, and which
+  # commands the macOS lab's root helper accepts, which needs no Mac.
+  scripts:
     runs-on: ${{ fromJSON(vars.HYPERCI_RUNNERS || '{"public":{"linux-x64":{"light":"ubuntu-24.04"} } }')[(github.event.pull_request.head.repo.fork || github.event.repository.visibility == 'public') && 'public' || 'private']['linux-x64'].light }}
     timeout-minutes: 5
     steps:
@@ -293,7 +354,17 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Test the helper
+      - name: Install uv
+        # nosemgrep: yaml.github-actions.security.github-actions-mutable-action-tag.github-actions-mutable-action-tag
+        uses: hyperi-io/hyperi-ci/.github/actions/setup-uv@main # zizmor: ignore[unpinned-uses] hyperi-ci tracks main behind an interface gate
+
+      - name: Test the release script
+        run: uv run scripts/test_release_assets.py
+
+      - name: Check the bench's fixtures
+        run: uv run scripts/gen_instr_fixture.py --check
+
+      - name: Test the lab's helper
         run: sh tests/macos-lab/test-helper.sh
 
   # Nightly: hyperi-ci builds no fuzz target, so one that stops compiling shows here.

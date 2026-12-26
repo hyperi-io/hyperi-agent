@@ -24,6 +24,10 @@ name: macOS
       R2_SECRET_ACCESS_KEY:
         required: false
         description: "Held by the publish job alone."
+    outputs:
+      channel:
+        description: "The release channel from .hyperi-ci.yaml: release, beta or alpha."
+        value: ${{ jobs.package.outputs.channel }}
   workflow_dispatch:
 
 permissions:
