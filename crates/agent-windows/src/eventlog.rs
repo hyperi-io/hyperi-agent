@@ -22,6 +22,7 @@ use agent_core::own_events::Kind;
 use agent_core::parse_guard::catch_parse;
 use agent_core::platform::BuildError;
 use agent_core::record::{AgentInfo, Host, Interned, Record, Stamp};
+use agent_core::rules::NoiseFilter;
 use agent_core::source::{Envelope, Source, SourceCtx, SourceError};
 use agent_core::source_stats::SourceStats;
 use bytes::Bytes;
@@ -83,7 +84,9 @@ pub struct EventLogConfig {
     pub start: StartSection,
 }
 
-/// Builds the source for `section`, checking each channel's query against this host first.
+/// Builds the source for `section`, checking each channel's query against this host first. A list's
+/// queries have the drops of `noise`, or none on a channel whose query the Event Log refuses with
+/// them.
 ///
 /// # Errors
 ///
@@ -94,6 +97,7 @@ pub fn build(
     section: &WindowsEventLogSection,
     host: &Host,
     agent: &AgentInfo,
+    noise: &NoiseFilter,
 ) -> Result<Arc<dyn Source>, BuildError> {
     let invalid = |message: String| BuildError::Invalid {
         name: section.name.clone(),
@@ -108,9 +112,9 @@ pub fn build(
                 "query list elements passed over: only Query, Select and Suppress are read"
             );
         }
-        query::from_query_list(text)
+        query::filtered_query_list(text, noise)
     };
-    let channels = if let Some(text) = &section.query_list_text {
+    let mut channels = if let Some(text) = &section.query_list_text {
         parse(text).map_err(|e| invalid(e.to_string()))?
     } else if let Some(path) = &section.query_list {
         let text = crate::read_query_list(path).map_err(|e| invalid(format!("query_list {e}")))?;
@@ -122,14 +126,22 @@ pub fn build(
             "give exactly one of `channel` and `query_list`".into(),
         ));
     };
-    for q in &channels {
+    for q in &mut channels {
         if let Ok(Some(kind)) = ffi::unsubscribable(&q.channel) {
             return Err(invalid(format!(
                 "channel {} is of type {kind}, which the Event Log delivers to no subscriber",
                 q.channel
             )));
         }
-        match ffi::probe(&q.xml) {
+        let mut probed = ffi::probe(&q.xml);
+        if let Err(code) = probed
+            && code.is_bad_query()
+            && q.without_noise()
+        {
+            unfiltered(&section.name, &q.channel, code);
+            probed = ffi::probe(&q.xml);
+        }
+        match probed {
             Ok(()) => {}
             Err(code) if code.is_missing_channel() => {
                 if !is_optional(&section.optional_channels, &q.channel) {
@@ -159,6 +171,16 @@ pub fn build(
         optional: section.optional_channels.clone(),
         start: section.start,
     })))
+}
+
+/// Says that `channel` is read without the noise drops.
+fn unfiltered(source: &str, channel: &str, code: Code) {
+    tracing::warn!(
+        %source,
+        %channel,
+        error = %code,
+        "the Event Log refused the query with the noise drops in it, so the channel is read without them"
+    );
 }
 
 fn is_optional(optional: &[String], channel: &str) -> bool {
@@ -303,6 +325,7 @@ impl Reader {
     }
 
     fn run(mut self) -> Result<(), Stop> {
+        self.stats.set_noise_drops(Vec::new());
         for query in self.config.channels.clone() {
             self.open(query, None)?;
         }
@@ -402,6 +425,8 @@ impl Reader {
             batch: BATCH,
             warned: false,
         });
+        let drops = self.streams.iter().flat_map(|s| s.query.drops.clone());
+        self.stats.set_noise_drops(drops.collect());
         Ok(())
     }
 
@@ -431,10 +456,14 @@ impl Reader {
     /// A channel the host lacks, or that refuses the agent, waits for a retry when it may.
     fn refused(
         &mut self,
-        query: ChannelQuery,
+        mut query: ChannelQuery,
         code: Code,
         retried: Option<Waiting>,
     ) -> Result<(), Stop> {
+        if code.is_bad_query() && query.without_noise() {
+            unfiltered(&self.config.name, &query.channel, code);
+            return self.open(query, retried);
+        }
         let why = if code.is_missing_channel() && is_optional(&self.config.optional, &query.channel)
         {
             Waiting::Missing

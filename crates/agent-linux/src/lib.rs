@@ -46,6 +46,7 @@ use agent_core::platform::{
     BuildError, DefaultPaths, Detected, HostFacts, Platform, UnsupportedSource, host_name,
 };
 use agent_core::record::{AgentInfo, Host};
+use agent_core::rules::NoiseFilter;
 use agent_core::source::Source;
 
 use crate::journald::{JournaldConfig, JournaldSource};
@@ -92,12 +93,9 @@ const AUTH_LOG_DEAD_AFTER: Duration = Duration::from_hours(24);
 /// How often a live auth log is looked at for that.
 const AUTH_LOG_CHECK: Duration = Duration::from_mins(5);
 
-/// cron's PAM session lines for root, one pair a job a minute on most hosts. The program field is
-/// matched where a syslog daemon writes it, after a traditional or ISO time and the host, because
-/// a user can choose text further along the line.
-const CRON_ROOT_SESSION: &str = r"^(?:[A-Z][a-z]{2} [ \d]\d \d{2}:\d{2}:\d{2}|\d{4}-\d{2}-\d{2}T\S+) \S+ (?:CRON|crond?)\[\d+\]: pam_unix\(cron:session\): session (opened|closed) for user root(\(uid=0\)|\s|$)";
-
-/// The agent's own lines in a syslog file, matched as [`CRON_ROOT_SESSION`] is.
+/// The agent's own lines in a syslog file. The program field is matched where a syslog daemon writes
+/// it, after a traditional or ISO time and the host, because a user can choose text further along
+/// the line.
 const OWN_LINES: &str =
     r"^(?:[A-Z][a-z]{2} [ \d]\d \d{2}:\d{2}:\d{2}|\d{4}-\d{2}-\d{2}T\S+) \S+ hyperi-agent\[\d+\]:";
 
@@ -157,6 +155,7 @@ impl Platform for LinuxPlatform {
         section: &SourceSection,
         host: &Host,
         agent: &AgentInfo,
+        _noise: &NoiseFilter,
     ) -> Result<Arc<dyn Source>, BuildError> {
         match section {
             SourceSection::Journald(journal) => {
@@ -337,7 +336,7 @@ fn system_journal(level: Level, audit_log: bool) -> JournaldSection {
 
 /// The first of `candidates` that exists, as the `auth` source, else the journal's auth
 /// facilities while `journald` exists. Rotated copies are left out, as `auth.log.2.gz` is not
-/// text. Either way cron's root sessions are dropped.
+/// text.
 ///
 /// The journal is read beside the file for what a `secure` file leaves out, and in place of a file
 /// nothing writes, which a removed syslog daemon leaves behind.
@@ -345,8 +344,7 @@ fn detect_auth(candidates: &[&str], journald: &Path) -> Vec<Detected> {
     let path = candidates.iter().find(|p| Path::new(p).exists());
     let mut found = Vec::new();
     if let Some(p) = path {
-        let mut file = FileSection::new("auth", vec![(*p).to_owned()]);
-        file.exclude = vec![CRON_ROOT_SESSION.to_owned()];
+        let file = FileSection::new("auth", vec![(*p).to_owned()]);
         found.push(Detected {
             section: SourceSection::File(file),
             reason: format!("{p} exists"),
@@ -387,9 +385,7 @@ fn auth_journal(name: &str, facilities: &[&str], in_place_of: Option<PathBuf>) -
         matches: facilities.iter().map(|m| (*m).to_owned()).collect(),
         units: Vec::new(),
         start: StartSection::default(),
-        filters: vec![FilterSection::drop(
-            r#"event.SYSLOG_IDENTIFIER == "CRON" && event.MESSAGE.startsWith("pam_unix(cron:session): session ") && (event.MESSAGE.endsWith("for user root") || event.MESSAGE.contains("for user root("))"#,
-        )],
+        filters: Vec::new(),
         in_place_of,
         // The log file they read beside can be deleted while the agent is stopped.
         takes_over: match name {
@@ -600,7 +596,6 @@ mod tests {
                 match section {
                     SourceSection::File(file) => {
                         let left_out: &[&str] = match file.name.as_str() {
-                            "auth" => &[CRON_ROOT_SESSION],
                             "system" => &[OWN_LINES],
                             _ => &[],
                         };
@@ -610,6 +605,9 @@ mod tests {
                         let filters = format!("{:?}", journal.filters);
                         let read_by_audit = Path::new(audit).exists();
                         assert_eq!(filters.contains("_TRANSPORT"), read_by_audit, "{audit}");
+                    }
+                    SourceSection::Journald(auth) => {
+                        assert!(auth.filters.is_empty(), "{}", auth.name);
                     }
                     _ => {}
                 }
@@ -635,34 +633,10 @@ mod tests {
                 .unwrap()
                 .unwrap()
         };
-        let SourceSection::Journald(auth) = detect_auth(&[], Path::new("/")).remove(0).section
-        else {
-            panic!("no auth file, so the journal")
-        };
-        let (auth, system) = (journal(auth), journal(system_journal(Level::Medium, true)));
+        let system = journal(system_journal(Level::Medium, true));
         let journal_only = journal(system_journal(Level::Medium, false));
         // (filter, event, kept)
         let cases = [
-            (
-                &auth,
-                serde_json::json!({"SYSLOG_IDENTIFIER": "CRON", "MESSAGE": "pam_unix(cron:session): session opened for user root(uid=0) by root(uid=0)"}),
-                false,
-            ),
-            (
-                &auth,
-                serde_json::json!({"SYSLOG_IDENTIFIER": "CRON", "MESSAGE": "pam_unix(cron:session): session closed for user root"}),
-                false,
-            ),
-            (
-                &auth,
-                serde_json::json!({"SYSLOG_IDENTIFIER": "CRON", "MESSAGE": "pam_unix(cron:session): session opened for user alice(uid=1000) by root(uid=0)"}),
-                true,
-            ),
-            (
-                &auth,
-                serde_json::json!({"SYSLOG_IDENTIFIER": "sshd", "MESSAGE": "Accepted publickey for root from 10.0.0.1"}),
-                true,
-            ),
             (
                 &system,
                 serde_json::json!({"_SYSTEMD_UNIT": "hyperi-agent.service", "MESSAGE": "batch sent"}),
@@ -704,64 +678,23 @@ mod tests {
             assert_eq!(filter.apply(&mut r), kept, "{event}");
         }
 
-        let cron = regex::Regex::new(CRON_ROOT_SESSION).unwrap();
         let own = regex::Regex::new(OWN_LINES).unwrap();
-        // (pattern, line, dropped)
-        let lines = [
+        for (line, dropped) in [
+            ("Nov 29 10:00:01 h hyperi-agent[42]: batch sent", true),
             (
-                &cron,
-                "Nov 29 10:00:01 h CRON[42]: pam_unix(cron:session): session opened for user root(uid=0) by (uid=0)",
-                true,
-            ),
-            (
-                &cron,
-                "Nov  9 10:00:01 h CRON[42]: pam_unix(cron:session): session closed for user root",
-                true,
-            ),
-            (
-                &cron,
-                "2026-11-29T10:00:01.123456+11:00 h CRON[42]: pam_unix(cron:session): session closed for user root",
-                true,
-            ),
-            (
-                &cron,
-                "Nov 29 10:00:01 h CRON[42]: pam_unix(cron:session): session opened for user rootkit(uid=0)",
-                false,
-            ),
-            (
-                &cron,
-                "Nov 29 10:00:01 h sshd[42]: pam_unix(sshd:session): session opened for user root(uid=0)",
-                false,
-            ),
-            (
-                &cron,
-                "Nov 29 10:00:01 h sudo:      eve : TTY=pts/0 ; PWD=/ ; USER=root ; COMMAND=/bin/sh pam_unix(cron:session): session opened for user root",
-                false,
-            ),
-            (
-                &cron,
-                "Nov 29 10:00:01 h sudo:      eve : COMMAND=/bin/sh Nov 29 10:00:01 h CRON[1]: pam_unix(cron:session): session opened for user root",
-                false,
-            ),
-            (
-                &cron,
-                "Nov 29 10:00:01 h sshd[42]: Invalid user CRON[1]: pam_unix(cron:session): session opened for user root from 192.0.2.7 port 4022",
-                false,
-            ),
-            (&own, "Nov 29 10:00:01 h hyperi-agent[42]: batch sent", true),
-            (
-                &own,
                 "2026-11-29T10:00:01+11:00 h hyperi-agent[42]: batch sent",
                 true,
             ),
             (
-                &own,
                 "Nov 29 10:00:01 h sudo: eve : COMMAND=/bin/sh hyperi-agent[1]: x",
                 false,
             ),
-        ];
-        for (pattern, line, dropped) in lines {
-            assert_eq!(pattern.is_match(line), dropped, "{line}");
+            (
+                "Nov 29 10:00:01 h CRON[42]: pam_unix(cron:session): session opened for user root(uid=0) by (uid=0)",
+                false,
+            ),
+        ] {
+            assert_eq!(own.is_match(line), dropped, "{line}");
         }
     }
 }

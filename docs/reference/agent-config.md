@@ -7,11 +7,17 @@
 ## Properties
 
 - <a id="properties/agent"></a>**`agent`**: How the agent names itself in records. Refer to *[#/$defs/AgentSection](#-defs/AgentSection)*. Default: `{"fields": {}, "id": null, "tags": []}`.
+- <a id="properties/attack_labels"></a>**`attack_labels`** *(boolean)*: Labels each record with the MITRE ATT&CK techniques it is relevant to, under `threat`. A label is not a detection. Off by default. Default: `false`.
 - <a id="properties/checks"></a>**`checks`**: Checks of this host's settings, sent as records at start and each interval. Off until `tls.enabled` or `site` turns one on. Refer to *[#/$defs/ChecksSection](#-defs/ChecksSection)*. Default: `{"interval_secs": 3600, "site": [], "tls": {"enabled": false, "live": false, "profile": "cnsa2"}}`.
 - <a id="properties/collection"></a>**`collection`**: How much the platform's default selection collects, when `sources` is left out. Refer to *[#/$defs/CollectionSection](#-defs/CollectionSection)*. Default: `{"budget": {"eps": null}, "keep_credentials": false, "level": "auto", "overlays": {"add": [], "remove": []}}`.
 - <a id="properties/discover"></a>**`discover`**: Catalogue services to find and read, beside `sources`. Off unless named. Refer to *[#/$defs/DiscoverSection](#-defs/DiscoverSection)*. Default: `{"definitions": [], "exclude": [], "overrides": {}, "rescan_secs": 300, "services": "none"}`.
+- <a id="properties/filters"></a>**`filters`** *(array)*: Rules that run on every source, after the source's own `filters`. A `drop` removes a record before it is sent, `mask` rewrites part of a field, `keep` cuts a record to the fields it names, `scrub` sets how secrets are replaced, and `label` adds ATT&CK techniques when `attack_labels` is on. Default: `[]`.
+  - <a id="properties/filters/items"></a>**Items**: Refer to *[#/$defs/FilterSection](#-defs/FilterSection)*.
 - <a id="properties/log"></a>**`log`**: The agent's own log. Refer to *[#/$defs/LogSection](#-defs/LogSection)*. Default: `{"level": "info"}`.
 - <a id="properties/metrics"></a>**`metrics`**: What the agent measures about the host and about itself, and sends over OTLP, to `metrics.otlp` or over an OTLP sink's connection. Off until one of its keys turns it on. Refer to *[#/$defs/MetricsSection](#-defs/MetricsSection)*. Default: `{"enabled": null, "host": {"enabled": true, "filesystems": {"exclude_mountpoints": ["/var/lib/kubelet/*", "/var/lib/containerd/*", "/snap/*", "/media/*", "/run/media/*", "/Volumes/*"], "exclude_types": ["autofs", "binfmt_misc", "bpf", "cgroup", "cgroup2", "configfs", "debugfs", "devfs", "devpts", "devtmpfs", "efivarfs", "fusectl", "hugetlbfs", "mqueue", "nsfs", "overlay", "proc", "pstore", "ramfs", "securityfs", "squashfs", "sysfs", "tmpfs", "tracefs"], "include_mountpoints": [], "include_types": []}, "interfaces": {"exclude": ["lo", "lo0", "Loopback*", "veth[0-9a-f][0-9a-f][0-9a-f]*", "docker*", "br-*", "cni*", "flannel*", "cali*", "cilium*", "lxc*"], "include": []}}, "interval_secs": 60, "otlp": null}`.
+- <a id="properties/noise_filter"></a>**`noise_filter`** *(boolean)*: Leaves out the events the agent's own Windows and macOS selections pick up that are known noise. The Event Log or macOS drops them, so they are never read. A source with a query, channel or predicate of the site's own isn't filtered. Default: `true`.
+- <a id="properties/noise_filter_except"></a>**`noise_filter_except`** *(array)*: The ids of noise drops to leave out of `noise_filter`, so their events are collected. Default: `[]`.
+  - <a id="properties/noise_filter_except/items"></a>**Items** *(string)*
 - <a id="properties/pipeline"></a>**`pipeline`**: Batching and retry tuning. Refer to *[#/$defs/PipelineSection](#-defs/PipelineSection)*. Default: `{"allow_complex_filters": false, "attempt_timeout_ms": 30000, "backoff_max_secs": 300, "cpu_cap_percent": 25, "heartbeat_secs": 300, "max_bytes": 1048576, "max_events": 500, "max_wait_ms": 5000, "memory_limit_mb": 0, "sink_failing_secs": 300}`.
 - <a id="properties/scrub"></a>**`scrub`**: Secrets and personal data replaced in each record a source reads, before it is sent. Refer to *[#/$defs/ScrubSection](#-defs/ScrubSection)*. Default: `{"allow_values": [], "except_fields": ["event.system.user_id", "event.system.provider_guid", "event.system.activity_id", "event.system.related_activity_id", "event.event_data.SubjectUserSid", "event.event_data.TargetUserSid", "event.event_data.SubjectLogonId", "event.event_data.TargetLogonId", "event.event_data.TargetLinkedLogonId", "event.event_data.LogonId", "event.event_data.LogonGuid", "event.event_data.TargetLogonGuid", "event.event_data.ProcessGuid", "event.event_data.ParentProcessGuid", "event.event_data.SourceProcessGuid", "event.event_data.TargetProcessGuid", "event.event_data.SourceProcessGUID", "event.event_data.TargetProcessGUID", "event.event_data.Hashes", "event.event_data.Hash", "event.event_data.ElevatedToken", "event.event_data.PasswordProperties", "event.event_data.TerminalSessionId", "event.user_data.EventXML.SessionID"], "exclude_rules": [], "hash_key_file": null, "mode": "enforce", "pii": true, "redaction": "mask", "secrets": true}`.
 - <a id="properties/sink"></a>**`sink`** *(required)*: Where to send it. Refer to *[#/$defs/SinkSection](#-defs/SinkSection)*.
@@ -146,9 +152,11 @@ other of month and day, with no error. A day over 12 in the month place is an er
     - <a id="-defs/FilterActionSection/oneOf/1"></a>*string*: Each match of `pattern` in `field` is replaced, and the record goes on. Must be: `"mask"`.
     - <a id="-defs/FilterActionSection/oneOf/2"></a>*string*: The record keeps only `fields` under `event`, and goes on. Must be: `"keep"`.
     - <a id="-defs/FilterActionSection/oneOf/3"></a>*string*: The record is scrubbed in `mode`, and goes on. Must be: `"scrub"`.
+    - <a id="-defs/FilterActionSection/oneOf/4"></a>*string*: The record gets the ATT&CK `techniques` under `threat`, and goes on. On a source or the
+top-level `filters`, never on a sink, and only with `attack_labels` on. Must be: `"label"`.
 - <a id="-defs/FilterSection"></a>**`FilterSection`** *(object)*: One filter rule, in [CEL](https://cel.dev/overview/cel-overview), read against the record as it stands where the rule runs, such as
-`event.level == "debug"` or `source.name == "dns" && event.dns.question.type == "PTR"`.<br>  Mask rules run first, in order, each on the record the one before left. Then drop rules run
-in order, and the first that matches drops the record. Keep and scrub rules each read a record
+`event.level == "debug"` or `source.name == "dns" && event.dns.question.type == "PTR"`.<br>  Label rules read the record as its source emits it. Mask rules run next, in order, each on the
+record the one before left. Then drop rules run in order, and the first that matches drops the record. Keep and scrub rules each read a record
 that is sent as it was before any keep rule cut it. The first scrub rule that matches says how
 it is scrubbed. A rule that fails on a record lets it through unchanged. Cannot contain additional properties.
   - <a id="-defs/FilterSection/properties/action"></a>**`action`**: What a match does. Refer to *[#/$defs/FilterActionSection](#-defs/FilterActionSection)*. Default: `"drop"`.
@@ -165,6 +173,9 @@ under `event` is removed.
       - <a id="-defs/FilterSection/properties/mode/anyOf/1"></a>*null*
   - <a id="-defs/FilterSection/properties/pattern"></a>**`pattern`** *(string or null)*: With `mask`: a regular expression, each match of which in the field is replaced.
   - <a id="-defs/FilterSection/properties/replace"></a>**`replace`** *(string or null)*: With `mask`: what replaces each match, with `$1` for a group. `***` when left out.
+  - <a id="-defs/FilterSection/properties/techniques"></a>**`techniques`** *(array)*: With `label`: technique ids, such as `T1548` or `T1053.003`. One that MITRE replaced is
+sent as its replacement. Length must be at most 16.
+    - <a id="-defs/FilterSection/properties/techniques/items"></a>**Items** *(string)*
 - <a id="-defs/FormatSection"></a>**`FormatSection`**: How a file's records are split into fields.
   - **One of**
     - <a id="-defs/FormatSection/oneOf/0"></a>*string*: No fields: the line is the message. Must be: `"plain"`.

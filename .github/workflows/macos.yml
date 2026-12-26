@@ -83,6 +83,7 @@ jobs:
           mkdir -p pack dist
           cp target/release/hyperi-agent installer/macos/io.hyperi.agent.plist installer/linux/preinstall.sh LICENSE pack/
           ${{ env.HYPERCI_INSTALL }} licenses notices -o pack/THIRD-PARTY-NOTICES
+          cat attack/LICENSE-MITRE.txt >> pack/THIRD-PARTY-NOTICES
           env COPYFILE_DISABLE=1 tar --uid 0 --gid 0 --uname root --gname wheel -czf dist/hyperi-agent-macos-${{ matrix.arch }}.tar.gz -C pack .
 
       # The CycloneDX SBOM of the crates in this binary, installed from the release by its digest.

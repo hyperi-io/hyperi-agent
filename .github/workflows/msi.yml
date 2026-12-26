@@ -86,7 +86,10 @@ jobs:
 
       # The licences of the crates in the binary, which the MSI carries beside it.
       - name: Write THIRD-PARTY-NOTICES
-        run: uvx --python 3.15 --exclude-newer P7D --exclude-newer-package hyperi-ci=P0D --exclude-newer-package scalo=P0D --exclude-newer-package grippo=P0D hyperi-ci licenses notices --output target/release/THIRD-PARTY-NOTICES
+        shell: bash
+        run: |
+          uvx --python 3.15 --exclude-newer P7D --exclude-newer-package hyperi-ci=P0D --exclude-newer-package scalo=P0D --exclude-newer-package grippo=P0D hyperi-ci licenses notices --output target/release/THIRD-PARTY-NOTICES
+          cat attack/LICENSE-MITRE.txt >> target/release/THIRD-PARTY-NOTICES
 
       # The runner has the Visual C++ runtime, and a clean server does not. -products * finds Build
       # Tools as well as Visual Studio, as a self-hosted runner may carry only Build Tools.

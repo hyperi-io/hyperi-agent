@@ -49,6 +49,8 @@ pub struct HeartbeatSource {
     started: Instant,
     audit: Option<Reader>,
     collection: Option<Reader>,
+    /// `noise_filter` and its exceptions, as the config has them.
+    noise: (bool, Vec<String>),
     cert: Option<Arc<CertWatch>>,
     clock_steps: Arc<AtomicU64>,
     sink: Option<Arc<dyn Sink>>,
@@ -85,6 +87,7 @@ impl HeartbeatSource {
             started: Instant::now(),
             audit: None,
             collection: None,
+            noise: (true, Vec::new()),
             cert: None,
             clock_steps: Arc::new(AtomicU64::new(0)),
             sink: None,
@@ -135,6 +138,13 @@ impl HeartbeatSource {
         self
     }
 
+    /// Names what the config leaves out of the noise filter in each heartbeat.
+    #[must_use]
+    pub fn with_noise_filter(mut self, on: bool, except: Vec<String>) -> Self {
+        self.noise = (on, except);
+        self
+    }
+
     /// Reports `not_after` and the days left of the client certificate that ends first.
     #[must_use]
     pub fn with_cert_watch(mut self, cert: Arc<CertWatch>) -> Self {
@@ -150,6 +160,13 @@ impl HeartbeatSource {
         event["held_deleted_bytes"] = sources.held_deleted_bytes().into();
         event["sources"] = serde_json::to_value(&report.sources).unwrap_or_default();
         event["sources_omitted"] = report.omitted.into();
+        // The rules are built in, so the agent's version is theirs.
+        event["rules"] = serde_json::json!({
+            "version": crate::VERSION,
+            "noise_filter": self.noise.0,
+            "noise_filter_except": self.noise.1,
+            "noise_drops": sources.noise_drops(),
+        });
     }
 
     fn add_health(&self, event: &mut serde_json::Value, now: OffsetDateTime) {
@@ -263,6 +280,7 @@ impl HeartbeatSource {
             stamp: self.stamp,
             labels: Interned::default(),
             sequence: None,
+            threat: None,
             event,
         }
     }
@@ -470,8 +488,20 @@ mod tests {
         logs.note_dropped();
         logs.note_error("cannot open file: denied: /x.log");
         logs.set_held_deleted_bytes(4096);
+        logs.set_noise_drops(vec!["one-drop".to_owned()]);
         stats.sources.source("quiet");
-        let beat = source(Arc::clone(&stats)).record(1, None);
+        let beat = source(Arc::clone(&stats))
+            .with_noise_filter(true, vec!["another".to_owned()])
+            .record(1, None);
+        assert_eq!(
+            beat.event["rules"],
+            serde_json::json!({
+                "version": crate::VERSION,
+                "noise_filter": true,
+                "noise_filter_except": ["another"],
+                "noise_drops": ["one-drop"],
+            })
+        );
         assert_eq!(beat.event["held_deleted_bytes"], 4096);
         assert_eq!(beat.event["sources_omitted"], 0);
         assert_eq!(

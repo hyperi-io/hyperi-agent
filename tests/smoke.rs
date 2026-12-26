@@ -772,6 +772,53 @@ fn run_ships_a_tailed_line_to_the_sink() {
 /// [`stored_line`] makes. A change that can't read it raises the format.
 const STORED_CURSORS: &str = include_str!("fixtures/cursors-format-1.json");
 
+/// The labels a record gets survive the disk queue and the sink's own format, and the start record
+/// says which ATT&CK release they come from.
+#[test]
+fn a_run_with_labels_on_ships_them_and_with_them_off_ships_none() {
+    for on in [true, false] {
+        let dir = tempfile::tempdir().unwrap();
+        let config = write_config(dir.path(), &file_source(dir.path()));
+        let rule = "[{ expression: 'event.message.contains(\"tunnel up\")', action: label, techniques: [T1133] }]";
+        let text = fs::read_to_string(&config).unwrap();
+        let labels = format!("attack_labels: {on}\nfilters: {rule}\nspool: {{ enabled: true }}\n");
+        fs::write(&config, format!("{labels}{text}")).unwrap();
+        fs::write(
+            dir.path().join("a.log"),
+            "Dec 26 02:00:50 web1 sudo[812]: alice : USER=root ; COMMAND=/bin/ls\nvpn: tunnel up\nlast line\n",
+        )
+        .unwrap();
+        let sent = || fs::read_to_string(dir.path().join("out.ndjson")).unwrap_or_default();
+        assert!(
+            run_until(dir.path(), &config, || sent().contains("last line")),
+            "{}",
+            state_of(dir.path())
+        );
+        let out = sent();
+        let record = |text: &str| -> serde_json::Value {
+            let line = out.lines().find(|line| line.contains(text)).unwrap();
+            serde_json::from_str(line).unwrap()
+        };
+        assert_eq!(
+            record(r#""name":"start""#)["event"]
+                .get("attack_version")
+                .is_some(),
+            on
+        );
+        let ids = |text: &str| record(text)["threat"]["technique"]["id"].clone();
+        let want = |id: &str| {
+            if on {
+                serde_json::json!([id])
+            } else {
+                serde_json::Value::Null
+            }
+        };
+        assert_eq!(ids("COMMAND="), want("T1548"));
+        assert_eq!(ids("tunnel up"), want("T1133"));
+        assert!(record("last line").get("threat").is_none());
+    }
+}
+
 /// Line `i` of the log behind the fixture. The fingerprint stream id hashes its first 1024 bytes,
 /// so the fixture holds only while these bytes stay as they are.
 fn stored_line(i: usize) -> String {

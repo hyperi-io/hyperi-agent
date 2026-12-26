@@ -31,6 +31,8 @@ pub struct Running {
 pub struct Ended {
     /// It exited with status 0.
     pub success: bool,
+    /// The status it exited with, or `None` where a signal ended it.
+    pub code: Option<i32>,
     /// Its status, with the start of its stderr.
     pub text: String,
 }
@@ -103,6 +105,7 @@ impl Running {
             .wait();
         let stderr = self.diagnostics.join().unwrap_or_default();
         let success = status.as_ref().is_ok_and(ExitStatus::success);
+        let code = status.as_ref().ok().and_then(ExitStatus::code);
         let status = status.map_or_else(
             |e| format!("could not be waited on: {e}"),
             |status| status.to_string(),
@@ -112,7 +115,11 @@ impl Running {
         } else {
             format!("{status}: {stderr}")
         };
-        Ended { success, text }
+        Ended {
+            success,
+            code,
+            text,
+        }
     }
 }
 

@@ -142,9 +142,11 @@ other of month and day, with no error. A day over 12 in the month place is an er
     - <a id="-defs/FilterActionSection/oneOf/1"></a>*string*: Each match of `pattern` in `field` is replaced, and the record goes on. Must be: `"mask"`.
     - <a id="-defs/FilterActionSection/oneOf/2"></a>*string*: The record keeps only `fields` under `event`, and goes on. Must be: `"keep"`.
     - <a id="-defs/FilterActionSection/oneOf/3"></a>*string*: The record is scrubbed in `mode`, and goes on. Must be: `"scrub"`.
+    - <a id="-defs/FilterActionSection/oneOf/4"></a>*string*: The record gets the ATT&CK `techniques` under `threat`, and goes on. On a source or the
+top-level `filters`, never on a sink, and only with `attack_labels` on. Must be: `"label"`.
 - <a id="-defs/FilterSection"></a>**`FilterSection`** *(object)*: One filter rule, in [CEL](https://cel.dev/overview/cel-overview), read against the record as it stands where the rule runs, such as
-`event.level == "debug"` or `source.name == "dns" && event.dns.question.type == "PTR"`.<br>  Mask rules run first, in order, each on the record the one before left. Then drop rules run
-in order, and the first that matches drops the record. Keep and scrub rules each read a record
+`event.level == "debug"` or `source.name == "dns" && event.dns.question.type == "PTR"`.<br>  Label rules read the record as its source emits it. Mask rules run next, in order, each on the
+record the one before left. Then drop rules run in order, and the first that matches drops the record. Keep and scrub rules each read a record
 that is sent as it was before any keep rule cut it. The first scrub rule that matches says how
 it is scrubbed. A rule that fails on a record lets it through unchanged. Cannot contain additional properties.
   - <a id="-defs/FilterSection/properties/action"></a>**`action`**: What a match does. Refer to *[#/$defs/FilterActionSection](#-defs/FilterActionSection)*. Default: `"drop"`.
@@ -161,6 +163,9 @@ under `event` is removed.
       - <a id="-defs/FilterSection/properties/mode/anyOf/1"></a>*null*
   - <a id="-defs/FilterSection/properties/pattern"></a>**`pattern`** *(string or null)*: With `mask`: a regular expression, each match of which in the field is replaced.
   - <a id="-defs/FilterSection/properties/replace"></a>**`replace`** *(string or null)*: With `mask`: what replaces each match, with `$1` for a group. `***` when left out.
+  - <a id="-defs/FilterSection/properties/techniques"></a>**`techniques`** *(array)*: With `label`: technique ids, such as `T1548` or `T1053.003`. One that MITRE replaced is
+sent as its replacement. Length must be at most 16.
+    - <a id="-defs/FilterSection/properties/techniques/items"></a>**Items** *(string)*
 - <a id="-defs/FormatSection"></a>**`FormatSection`**: How a file's records are split into fields.
   - **One of**
     - <a id="-defs/FormatSection/oneOf/0"></a>*string*: No fields: the line is the message. Must be: `"plain"`.

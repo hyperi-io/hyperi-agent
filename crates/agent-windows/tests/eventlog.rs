@@ -20,6 +20,7 @@ use agent_core::config::{SourceSection, StartSection, WindowsEventLogSection};
 use agent_core::cursor::{Cursor, Cursors};
 use agent_core::platform::{BuildError, Platform};
 use agent_core::record::{AgentInfo, Host};
+use agent_core::rules::NoiseFilter;
 use agent_core::source::{Envelope, Source, SourceCtx};
 use agent_windows::WindowsPlatform;
 use tokio::sync::mpsc;
@@ -58,10 +59,10 @@ fn section(channel: &str, query: Option<&str>, optional: &[&str]) -> SourceSecti
 }
 
 fn build(section: &SourceSection) -> Result<Arc<dyn Source>, BuildError> {
-    WindowsPlatform.build_source(section, &host(), &agent())
+    WindowsPlatform.build_source(section, &host(), &agent(), &NoiseFilter::default())
 }
 
-fn eventcreate(text: &str) -> std::process::Output {
+fn eventcreate(id: &str, text: &str) -> std::process::Output {
     Command::new("eventcreate")
         .args([
             "/L",
@@ -71,7 +72,7 @@ fn eventcreate(text: &str) -> std::process::Output {
             "/SO",
             PROVIDER,
             "/ID",
-            "100",
+            id,
             "/D",
             text,
         ])
@@ -83,7 +84,11 @@ fn eventcreate(text: &str) -> std::process::Output {
 /// runner refuses `eventcreate` for under a second at times, so a refusal is retried each
 /// second for 5 s and printed with the host state, whether or not a retry lands.
 fn write_event(text: &str) {
-    let output = eventcreate(text);
+    write_event_with_id("100", text);
+}
+
+fn write_event_with_id(id: &str, text: &str) {
+    let output = eventcreate(id, text);
     if output.status.success() {
         return;
     }
@@ -96,7 +101,7 @@ fn write_event(text: &str) {
     );
     for second in 1..=5 {
         std::thread::sleep(Duration::from_secs(1));
-        if eventcreate(text).status.success() {
+        if eventcreate(id, text).status.success() {
             eprintln!("{refusal}\nwritten on the retry {second} s later");
             return;
         }
@@ -282,6 +287,49 @@ async fn events_are_read_and_a_restart_resumes_after_the_bookmark() {
         "the bookmarked event was read again: {resumed_texts:?}"
     );
     assert!(resumed_texts.last().unwrap().contains(&second));
+}
+
+/// The SID the Event Log puts on what this test writes.
+fn own_sid() -> String {
+    let script = "[Security.Principal.WindowsIdentity]::GetCurrent().User.Value";
+    let output = Command::new("powershell.exe")
+        .args(["-NoProfile", "-NonInteractive", "-Command", script])
+        .output()
+        .unwrap();
+    String::from_utf8(output.stdout).unwrap().trim().to_owned()
+}
+
+/// The Event Log takes a query with a drop in it and leaves the event out. One that breaks its
+/// limit of 21 comparisons is refused, and the channel is read whole.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_noise_drop_leaves_its_event_out_and_a_refused_one_leaves_nothing_out() {
+    let (noise, kept) = (token("noise"), token("kept"));
+    write_event_with_id("100", &noise);
+    write_event_with_id("101", &kept);
+    let SourceSection::WindowsEventLog(mut own) = section("Application", None, &[]) else {
+        panic!("the section is an Event Log's");
+    };
+    own.channel = None;
+    own.query_list_text = Some(format!(
+        "<QueryList><Query Id=\"0\"><Select Path=\"Application\">*[System[Provider[@Name='{PROVIDER}']]]</Select></Query></QueryList>"
+    ));
+    let own = SourceSection::WindowsEventLog(own);
+    let others = (0..40).map(|n| format!("\"S-1-5-21-1-1-1-{n}\""));
+    let sid = format!("\"{}\"", own_sid());
+    let many: Vec<String> = others.chain([sid.clone()]).collect();
+    for (sids, dropped) in [(sid, true), (many.join(", "), false)] {
+        let noise_filter = NoiseFilter::from_text(&format!(
+            r#"{{"format": 1, "rules": [{{"id": "test-drop", "source": "windows-event", "channel": "Application", "event_ids": [100], "match": [{{"field": "UserID", "equals": [{sids}]}}]}}]}}"#
+        ))
+        .unwrap();
+        let source = WindowsPlatform
+            .build_source(&own, &host(), &agent(), &noise_filter)
+            .unwrap();
+        let seen = texts(&read_until(&source, Cursors::new(), &kept).await);
+        assert!(seen.last().is_some_and(|t| t.contains(&kept)), "{seen:?}");
+        let is_read = seen.iter().any(|text| text.contains(&noise));
+        assert_eq!(is_read, !dropped, "{seen:?}");
+    }
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

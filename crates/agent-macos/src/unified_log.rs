@@ -42,6 +42,7 @@ use agent_core::cursor::{Cursor, StreamId};
 use agent_core::lines::{Line, read_capped_line};
 use agent_core::platform::BuildError;
 use agent_core::record::{AgentInfo, Host, Record};
+use agent_core::rules::{self, Filed, Noise, NoiseFilter, Op};
 use agent_core::source::{Emitter, Halt, Source, SourceCtx, SourceError};
 use bytes::Bytes;
 use serde_json::{Map, Value};
@@ -56,9 +57,81 @@ use crate::{Skipped, is_own};
 #[doc(hidden)]
 pub mod fuzz;
 
-/// The predicate the macOS endpoint integration reads when its config sets none, copied from its
-/// `pipeline/syslog.sh` at tag v0.2.1.
-pub const DEFAULT_PREDICATE: &str = r#"process IN {"sshd", "sshd-session", "sudo", "su", "login", "loginwindow", "authd", "authorizationhost", "opendirectoryd", "screensharingd", "syspolicyd", "XProtect", "sysextd", "installer", "softwareupdated", "mdmclient", "tccd", "kernel"} OR subsystem BEGINSWITH "com.apple.ManagedClient" OR subsystem == "com.apple.securityd""#;
+/// What the default predicate picks up, in the parts the macOS endpoint integration's is made of.
+const COLLECT: &str = include_str!("../../../rules/collect/macos.json");
+
+/// The status `log` exits with where it refuses a predicate.
+const REFUSED: i32 = 64;
+
+/// The predicate of a source with none of its own: every record a rule of [`COLLECT`] picks up.
+/// macOS has one level.
+fn default_predicate() -> Result<String, String> {
+    let rules: Vec<Value> = rules::parse(COLLECT)?;
+    let selects: Option<Vec<&str>> = rules.iter().map(|rule| rule["select"].as_str()).collect();
+    match selects {
+        Some(selects) if !selects.is_empty() => Ok(selects.join(" OR ")),
+        _ => Err("rules/collect/macos.json selects nothing".to_owned()),
+    }
+}
+
+/// `drop` as a predicate, or `None` where it isn't one of macOS's.
+fn drop_predicate(drop: &Noise) -> Option<String> {
+    let Filed::MacosLog { process } = &drop.filed else {
+        return None;
+    };
+    if drop.lines.is_empty() {
+        tracing::error!(rule = %drop.id, "a noise drop with no `match` is left out");
+        return None;
+    }
+    let quoted = |text: &str| {
+        let text = text.replace('\\', r"\\").replace('"', r#"\""#);
+        format!("\"{text}\"")
+    };
+    let mut parts = vec![format!("process == {}", quoted(process))];
+    for line in &drop.lines {
+        let field = &line.field;
+        let op = match line.op {
+            Op::Equals => "==",
+            Op::Prefix => "BEGINSWITH",
+            Op::Suffix => "ENDSWITH",
+            Op::Contains => "CONTAINS",
+        };
+        let test = |value: &String| format!("{field} {op} {}", quoted(value));
+        let any = line
+            .values
+            .iter()
+            .map(test)
+            .collect::<Vec<_>>()
+            .join(" OR ");
+        parts.push(if line.not {
+            // A comparison on a missing field is false, so its negation would match.
+            format!("{field} LIKE \"?*\" AND NOT ({any})")
+        } else {
+            format!("({any})")
+        });
+    }
+    Some(format!("({})", parts.join(" AND ")))
+}
+
+/// A predicate with noise drops in it.
+#[derive(Debug, Clone)]
+pub struct Filtered {
+    predicate: String,
+    /// The drops' ids.
+    ids: Vec<String>,
+}
+
+impl Filtered {
+    /// `collect` less what `noise` drops, or `None` with nothing to drop.
+    fn new(collect: &str, noise: &NoiseFilter) -> Option<Self> {
+        let drops = (noise.iter()).filter_map(|one| Some((one.id.clone(), drop_predicate(one)?)));
+        let (ids, drops): (Vec<String>, Vec<String>) = drops.unzip();
+        (!ids.is_empty()).then(|| Self {
+            predicate: format!("({collect}) AND NOT ({})", drops.join(" OR ")),
+            ids,
+        })
+    }
+}
 
 /// The longest record, as one line of JSON, that is read. A longer one is dropped with a gap.
 pub const MAX_RECORD_BYTES: usize = 1 << 20;
@@ -126,6 +199,8 @@ pub struct UnifiedLogConfig {
     pub name: String,
     /// The `log` predicate picking the records read.
     pub predicate: String,
+    /// The same less the noise, where there is any to drop.
+    pub filtered: Option<Filtered>,
     /// Where a stream with no stored cursor starts.
     pub start: StartSection,
     /// Apple's `log` tool.
@@ -139,21 +214,38 @@ pub struct UnifiedLogConfig {
 }
 
 impl UnifiedLogConfig {
-    /// The settings for `section`, reading through `/usr/bin/log`.
-    #[must_use]
-    pub fn from_section(section: &UnifiedLogSection, host: &Host, agent: &AgentInfo) -> Self {
-        Self {
+    /// The settings for `section`, reading through `/usr/bin/log`. A section with no predicate has
+    /// the agent's own, less what `noise` drops.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`BuildError::Invalid`] where the agent's own predicate can't be read.
+    pub fn from_section(
+        section: &UnifiedLogSection,
+        host: &Host,
+        agent: &AgentInfo,
+        noise: &NoiseFilter,
+    ) -> Result<Self, BuildError> {
+        let (predicate, filtered) = if let Some(own) = &section.predicate {
+            (own.clone(), None)
+        } else {
+            let predicate = default_predicate().map_err(|message| BuildError::Invalid {
+                name: section.name.clone(),
+                message,
+            })?;
+            let filtered = Filtered::new(&predicate, noise);
+            (predicate, filtered)
+        };
+        Ok(Self {
             name: section.name.clone(),
-            predicate: section
-                .predicate
-                .clone()
-                .unwrap_or_else(|| DEFAULT_PREDICATE.to_owned()),
+            predicate,
+            filtered,
             start: section.start,
             program: OsString::from("/usr/bin/log"),
             event_host: local_host_name(&host.name),
             host: host.clone(),
             agent: agent.clone(),
-        }
+        })
     }
 }
 
@@ -223,6 +315,7 @@ impl Source for UnifiedLogSource {
             live_room: self.live_room,
             boot: self.boot,
             stale: Cell::new(false),
+            unfiltered: Cell::new(false),
             skipped: Skipped::default(),
         };
         let handle = Handle::current();
@@ -410,6 +503,8 @@ struct Run {
     boot: Boot,
     /// The live stream lost records after `last`.
     stale: Cell<bool>,
+    /// macOS refused the predicate with the noise drops in it.
+    unfiltered: Cell<bool>,
     skipped: Skipped,
 }
 
@@ -418,7 +513,32 @@ impl Run {
         Halt::end(self.follow(handle), &self.config.name)
     }
 
+    /// The noise drops macOS runs now.
+    fn filter(&self) -> Option<&Filtered> {
+        (self.config.filtered.as_ref()).filter(|_| !self.unfiltered.get())
+    }
+
+    fn predicate(&self) -> &str {
+        (self.filter()).map_or(&self.config.predicate, |filter| &filter.predicate)
+    }
+
+    /// Leaves the noise drops out from now on. False where they are out already.
+    fn drop_filter(&self) -> bool {
+        if self.filter().is_none() {
+            return false;
+        }
+        self.unfiltered.set(true);
+        self.emit.stats.set_noise_drops(Vec::new());
+        tracing::warn!(
+            source = %self.config.name,
+            "macOS refused the predicate with the noise drops in it, so the unified log is read without them"
+        );
+        true
+    }
+
     fn follow(&self, handle: &Handle) -> Result<(), Halt> {
+        let ids = self.filter().map(|filter| filter.ids.clone());
+        self.emit.stats.set_noise_drops(ids.unwrap_or_default());
         let mut catch_up = self.starting_position()?;
         let mut wait = REOPEN_MIN;
         loop {
@@ -484,6 +604,7 @@ impl Run {
         seen: HashSet<String>,
         handle: &Handle,
     ) -> Result<(), Halt> {
+        let is_filtered = self.filter().is_some();
         let (stream, stdout) = self.start(&self.stream_args(), handle)?;
         let live = match Live::read(stdout, self.live_room) {
             Ok(live) => live,
@@ -501,6 +622,10 @@ impl Run {
         let ended = stream.finish();
         outcome?;
         if self.ctx.shutdown.is_cancelled() {
+            return Ok(());
+        }
+        if is_filtered && ended.code == Some(REFUSED) {
+            self.drop_filter();
             return Ok(());
         }
         if self.stale.get() {
@@ -611,7 +736,7 @@ impl Run {
             "--level",
             "default",
             "--predicate",
-            &self.config.predicate,
+            self.predicate(),
         ]
         .map(str::to_owned)
         .to_vec()
@@ -625,7 +750,7 @@ impl Run {
             // Left out unless asked for.
             "--loss",
             "--predicate",
-            &self.config.predicate,
+            self.predicate(),
         ]
         .map(str::to_owned)
         .to_vec();
@@ -652,6 +777,9 @@ impl Run {
         // Cut short, what it held may come before the last record sent, and the next one reads it.
         if self.ctx.shutdown.is_cancelled() {
             return Ok(());
+        }
+        if ended.code == Some(REFUSED) && self.drop_filter() {
+            return self.show(from, overlap, handle);
         }
         if !ended.success {
             return Err(Halt::Failed(format!("log show ended with {}", ended.text)));
@@ -976,10 +1104,59 @@ mod tests {
         ..BOOT
     };
 
+    /// What the agent's own predicate picks up. A change here changes what every Mac collects.
+    const DEFAULT_PREDICATE: &str = r#"process IN {"sshd", "sshd-session", "sudo", "su", "login", "loginwindow", "authd", "authorizationhost", "opendirectoryd", "screensharingd", "syspolicyd", "XProtect", "sysextd", "installer", "softwareupdated", "mdmclient", "tccd", "kernel"} OR subsystem BEGINSWITH "com.apple.ManagedClient" OR subsystem == "com.apple.securityd""#;
+
+    /// Two drops with made-up names, the second with every operator and a quote to escape.
+    fn noise() -> NoiseFilter {
+        NoiseFilter::from_text(
+            r#"{"format": 1, "rules": [
+                {"id": "one", "source": "macos-log", "process": "syspolicyd", "match": [{"field": "formatString", "prefix": ["a", "b"]}]},
+                {"id": "two", "source": "macos-log", "process": "p", "match": [
+                    {"field": "processImagePath", "equals": "/usr/libexec/p"},
+                    {"field": "category", "equals": ["x", "y"], "not": true},
+                    {"field": "eventMessage", "contains": "say \"hi\" \\"},
+                    {"field": "subsystem", "suffix": ".z"}]}
+            ]}"#,
+        )
+        .unwrap()
+    }
+
+    #[test]
+    fn the_noise_is_left_out_of_the_agents_own_predicate_alone() {
+        let filtered = concat!(
+            r#" AND NOT ((process == "syspolicyd" AND (formatString BEGINSWITH "a" OR formatString BEGINSWITH "b"))"#,
+            r#" OR (process == "p" AND (processImagePath == "/usr/libexec/p")"#,
+            r#" AND category LIKE "?*" AND NOT (category == "x" OR category == "y")"#,
+            r#" AND (eventMessage CONTAINS "say \"hi\" \\") AND (subsystem ENDSWITH ".z")))"#,
+        );
+        let UnifiedLogConfig { host, agent, .. } = config();
+        for (own, noise, want) in [
+            (
+                None,
+                noise(),
+                Some(format!("({DEFAULT_PREDICATE}){filtered}")),
+            ),
+            (None, NoiseFilter::default(), None),
+            (Some("process == \"x\""), noise(), None),
+        ] {
+            let section = UnifiedLogSection {
+                name: "syslog".into(),
+                predicate: own.map(str::to_owned),
+                start: StartSection::Now,
+                filters: Vec::new(),
+            };
+            let config = UnifiedLogConfig::from_section(&section, &host, &agent, &noise).unwrap();
+            assert_eq!(config.predicate, own.unwrap_or(DEFAULT_PREDICATE));
+            assert_eq!(config.filtered.map(|f| f.predicate), want, "{own:?}");
+        }
+    }
+
     fn config() -> UnifiedLogConfig {
         UnifiedLogConfig {
             name: "syslog".into(),
-            predicate: DEFAULT_PREDICATE.into(),
+            predicate: default_predicate().unwrap(),
+            filtered: None,
             start: StartSection::Now,
             program: OsString::from("log"),
             event_host: "mac".into(),
@@ -1022,6 +1199,7 @@ mod tests {
             live_room: LIVE_ROOM,
             boot: SETTLED,
             stale: Cell::new(false),
+            unfiltered: Cell::new(false),
             skipped: Skipped::default(),
         };
         (run, receiver)
@@ -1829,6 +2007,64 @@ mod tests {
 
     #[cfg(unix)]
     #[tokio::test(flavor = "multi_thread")]
+    async fn a_predicate_macos_refuses_is_read_without_the_noise_drops_and_only_then() {
+        use std::os::unix::fs::PermissionsExt;
+        let now = OffsetDateTime::now_utc();
+        // (the status a predicate with drops ends with, whether the source reads on without them)
+        for (status, reads_on) in [(64, true), (1, false)] {
+            let dir = tempfile::tempdir().unwrap();
+            let config = UnifiedLogConfig {
+                program: fake_log(dir.path()),
+                filtered: Filtered::new(DEFAULT_PREDICATE, &noise()),
+                ..config()
+            };
+            let real = dir.path().join("real");
+            std::fs::rename(&config.program, &real).unwrap();
+            let text = format!(
+                "#!/bin/sh\ncase \"$*\" in *'AND NOT'*) exit {status} ;; esac\nexec '{}' \"$@\"\n",
+                real.display()
+            );
+            std::fs::write(&config.program, text).unwrap();
+            let executable = std::fs::Permissions::from_mode(0o755);
+            std::fs::set_permissions(&config.program, executable).unwrap();
+            for name in ["show.1", "stream.1"] {
+                let seconds = if name == "show.1" { -2 } else { 60 };
+                let when = stamp(now + time::Duration::seconds(seconds));
+                std::fs::write(dir.path().join(name), at(&when, 1) + "\n").unwrap();
+            }
+            let mut source = UnifiedLogSource::try_new(config).unwrap();
+            source.boot = SETTLED;
+            let cursor = Position::After(micros(now) - 5_000_000, None).encode();
+            let (out, mut rx) = mpsc::channel(16);
+            let shutdown = CancellationToken::new();
+            let registry: Arc<agent_core::source_stats::SourceRegistry> = Arc::default();
+            let task = source.spawn(SourceCtx {
+                cursors: Cursors::from([(StreamId("unified_log:syslog".into()), cursor)]),
+                stored: StoredCursors::default(),
+                out,
+                shutdown: shutdown.clone(),
+                start_no: 1,
+                registry: Arc::clone(&registry),
+            });
+            if reads_on {
+                for _ in 0..2 {
+                    let got = tokio::time::timeout(WAIT, rx.recv()).await.unwrap();
+                    assert!(got.unwrap().record.is_some());
+                }
+                assert!(registry.noise_drops().is_empty());
+                shutdown.cancel();
+                drop(rx);
+                task.await.unwrap().unwrap();
+            } else {
+                let error = tokio::time::timeout(WAIT, task).await.unwrap().unwrap();
+                assert!(error.unwrap_err().message.contains("log show ended with"));
+                assert!(registry.noise_drops().iter().eq(["one", "two"]));
+            }
+        }
+    }
+
+    #[cfg(unix)]
+    #[tokio::test(flavor = "multi_thread")]
     async fn a_failing_log_ends_the_source_with_its_status_and_stderr() {
         use std::os::unix::fs::PermissionsExt;
         let cursor = Position::After(micros(OffsetDateTime::now_utc()), None).encode();
@@ -1916,7 +2152,9 @@ mod on_macos {
             start: StartSection::Now,
             filters: Vec::new(),
         };
-        let config = UnifiedLogConfig::from_section(&section, &host, &agent);
+        let config =
+            UnifiedLogConfig::from_section(&section, &host, &agent, &NoiseFilter::default())
+                .unwrap();
         let mut source = UnifiedLogSource::try_new(config).unwrap();
         // These test the stream, on a Mac that may have just booted.
         source.boot.settled = Duration::ZERO;
@@ -1976,22 +2214,37 @@ mod on_macos {
         }
     }
 
+    /// Without the noise drops, with them, and with a field `log` doesn't know.
     #[test]
-    fn the_default_predicate_is_one_log_accepts() {
+    fn log_takes_the_agents_own_predicate_and_the_drops_in_it_and_refuses_a_bad_one_with_64() {
         if !readable() {
             return;
         }
-        let output = Command::new("/usr/bin/log")
-            .args(["show", "--last", "1m", "--style", "ndjson"])
-            .args(["--predicate", DEFAULT_PREDICATE])
-            .stdout(Stdio::null())
-            .output()
-            .unwrap();
-        assert!(
-            output.status.success(),
-            "{}",
-            String::from_utf8_lossy(&output.stderr)
-        );
+        let drop = |field: &str| {
+            let text = format!(
+                r#"{{"format": 1, "rules": [{{"id": "a", "source": "macos-log", "process": "syspolicyd", "match": [
+                    {{"field": "processImagePath", "equals": "/usr/libexec/syspolicyd"}},
+                    {{"field": "formatString", "prefix": "say \"hi\" \\"}},
+                    {{"field": "{field}", "equals": "x", "not": true}}]}}]}}"#
+            );
+            NoiseFilter::from_text(&text).unwrap()
+        };
+        let own = default_predicate().unwrap();
+        let with = |field: &str| Filtered::new(&own, &drop(field)).unwrap().predicate;
+        for (predicate, status) in [
+            (own.clone(), 0),
+            (with("category"), 0),
+            (with("noSuchField"), REFUSED),
+        ] {
+            let output = Command::new("/usr/bin/log")
+                .args(["show", "--last", "1m", "--style", "ndjson"])
+                .args(["--predicate", &predicate])
+                .stdout(Stdio::null())
+                .output()
+                .unwrap();
+            let stderr = String::from_utf8_lossy(&output.stderr);
+            assert_eq!(output.status.code(), Some(status), "{predicate}: {stderr}");
+        }
     }
 
     #[tokio::test(flavor = "multi_thread")]

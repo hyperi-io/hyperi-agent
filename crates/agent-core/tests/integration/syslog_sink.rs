@@ -152,6 +152,7 @@ fn record(message: &str) -> Record {
         }),
         labels: agent_core::record::Interned::default(),
         sequence: None,
+        threat: None,
         event: serde_json::json!({ "message": message }),
     }
 }

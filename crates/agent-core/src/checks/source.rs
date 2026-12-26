@@ -514,6 +514,7 @@ impl Runner {
             stamp: self.source.stamp,
             labels: Interned::default(),
             sequence: None,
+            threat: None,
             event,
         }
     }

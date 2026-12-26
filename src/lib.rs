@@ -14,17 +14,18 @@ mod tap;
 
 use std::collections::HashSet;
 use std::fmt;
-use std::io::{self, Write as _};
+use std::io::{self, Read as _, Write as _};
 use std::path::{Path, PathBuf};
 use std::pin::pin;
 use std::sync::Arc;
 use std::time::Duration;
 
+use agent_core::attack::Tables;
 use agent_core::catalogue::Catalogue;
 use agent_core::cert_health::{CertWatch, ExplainTls};
 use agent_core::checks::source::{ChecksSource, Settings as ChecksSettings};
 use agent_core::config::{
-    AgentConfig, LogLevel, MetricsSection, Origin, SinkSection, SourceSection,
+    AgentConfig, FilterSection, LogLevel, MetricsSection, Origin, SinkSection, SourceSection,
 };
 use agent_core::cursor::{CursorStore, replace_private_file};
 use agent_core::discover::{self, BuildSource, ServicesSource};
@@ -45,6 +46,7 @@ use agent_core::product;
 use agent_core::record::{AgentInfo, Host, Interned, Record, SourceInfo, Stamp, derive_id};
 use agent_core::reload::ReloadRequest;
 use agent_core::route::{Net, Proven, RoutedSink, Timing};
+use agent_core::rules::NoiseFilter;
 use agent_core::scrub::Scrubbers;
 use agent_core::sink::Sink;
 use agent_core::source::Source;
@@ -205,11 +207,8 @@ pub async fn dispatch(args: Args) -> Result<()> {
         Command::Validate { config, explain } => {
             let setup = Setup::load(platform.as_ref(), config)?;
             let stats = Arc::<PipelineStats>::default();
-            let filtering = Filtering {
-                scrubbers: setup.scrubbers(&stats, None)?,
-                stats,
-                allow_complex: setup.config.pipeline.allow_complex_filters,
-            };
+            let scrubbers = setup.scrubbers(&stats, None)?;
+            let filtering = setup.filtering(platform.as_ref(), &stats, scrubbers);
             let sources = setup.sources(&platform, &filtering)?;
             build_sink(
                 &setup.config.sink,
@@ -327,13 +326,60 @@ pub async fn dispatch(args: Args) -> Result<()> {
     }
 }
 
-/// What a source's filter rules need: where they count their drops, whether complex rules
-/// are allowed, and the scrubbers.
+/// What a source needs beside its section: where its rules count their drops, whether complex
+/// rules are allowed, the scrubbers, the rules every source runs, the noise its selection leaves
+/// out, and the built-in labels when `attack_labels` is on.
 #[derive(Clone)]
 struct Filtering {
     stats: Arc<PipelineStats>,
     allow_complex: bool,
     scrubbers: Arc<Scrubbers>,
+    everywhere: Arc<[FilterSection]>,
+    noise: NoiseFilter,
+    tables: Option<Arc<Tables>>,
+}
+
+/// The most of a labels file read, in bytes.
+const MAX_LABELS_BYTES: u64 = 1 << 20;
+
+/// The built-in labels, and on a Mac those of the macOS endpoint integration. Without its file the
+/// integration's events are labelled from the ids already in their keys.
+fn tables(platform: &dyn Platform) -> Tables {
+    let mut tables = Tables::builtin();
+    let Some(file) = platform.labels_file() else {
+        return tables;
+    };
+    if std::fs::symlink_metadata(&file).is_err_and(|e| e.kind() == io::ErrorKind::NotFound) {
+        tracing::info!(file = %file.display(), "no labels file of the macOS endpoint integration, so its events are labelled from the ids in their keys alone");
+        return tables;
+    }
+    match read_labels(platform, &file).and_then(|text| tables.add_macos(&text)) {
+        Ok(unknown) if unknown.is_empty() => {}
+        Ok(unknown) => tracing::warn!(
+            file = %file.display(),
+            techniques = ?unknown,
+            "techniques in the labels file that this agent's ATT&CK data doesn't have are left out"
+        ),
+        Err(error) => tracing::warn!(
+            file = %file.display(),
+            %error,
+            "the labels file of the macOS endpoint integration isn't used, so its events are labelled from the ids in their keys alone"
+        ),
+    }
+    tables
+}
+
+/// The text of a labels file that root alone can change.
+fn read_labels(platform: &dyn Platform, file: &Path) -> Result<String, String> {
+    platform.check_admin_only(file).map_err(|e| e.detail)?;
+    let mut text = String::new();
+    std::fs::File::open(file)
+        .and_then(|open| open.take(MAX_LABELS_BYTES + 1).read_to_string(&mut text))
+        .map_err(|e| e.to_string())?;
+    if text.len() as u64 > MAX_LABELS_BYTES {
+        return Err(format!("it is over {MAX_LABELS_BYTES} bytes"));
+    }
+    Ok(text)
 }
 
 /// Builds the source for one section: the core's own types, or this OS's, behind its
@@ -353,7 +399,7 @@ fn build_source(
         | SourceSection::Journald(_)
         | SourceSection::HyperiAudit(_)
         | SourceSection::UnifiedLog(_)) => platform
-            .build_source(other, host, agent)
+            .build_source(other, host, agent, &filtering.noise)
             .map_err(|e| e.to_string())?,
     };
     let registry = Arc::clone(&filtering.stats.sources);
@@ -368,11 +414,12 @@ fn build_source(
         fallback: Some(filtering.scrubbers.mode()),
     };
     Ok(
-        match RecordFilter::with_scrubbing(
-            section.filters(),
+        match RecordFilter::with_labels(
+            &[section.filters(), &filtering.everywhere].concat(),
             filtering.allow_complex,
             on_drop,
             Some(scrubbing),
+            filtering.tables.as_ref(),
         )? {
             Some(filter) => Arc::new(FilteredSource::new(source, filter)),
             None => source,
@@ -467,6 +514,24 @@ impl Setup {
             agent,
             chosen,
         })
+    }
+
+    /// What the sources need beside their sections, counting into `stats`.
+    fn filtering(
+        &self,
+        platform: &dyn Platform,
+        stats: &Arc<PipelineStats>,
+        scrubbers: Arc<Scrubbers>,
+    ) -> Filtering {
+        let config = &self.config;
+        Filtering {
+            stats: Arc::clone(stats),
+            allow_complex: config.pipeline.allow_complex_filters,
+            scrubbers,
+            everywhere: config.filters.as_slice().into(),
+            noise: NoiseFilter::new(config.noise_filter, &config.noise_filter_except),
+            tables: config.attack_labels.then(|| Arc::new(tables(platform))),
+        }
     }
 
     /// The scrubbers the config describes, counting into `stats`, with an install's own hash
@@ -765,11 +830,8 @@ fn build(
     stats: &Arc<PipelineStats>,
 ) -> Result<Built> {
     let setup = Setup::load_reading(platform.as_ref(), path.to_owned(), read)?;
-    let filtering = Filtering {
-        stats: Arc::clone(stats),
-        allow_complex: setup.config.pipeline.allow_complex_filters,
-        scrubbers: setup.scrubbers(stats, Some(&setup.state_dir))?,
-    };
+    let scrubbers = setup.scrubbers(stats, Some(&setup.state_dir))?;
+    let filtering = setup.filtering(platform.as_ref(), stats, scrubbers);
     let mut sources = setup.sources(platform, &filtering)?;
     let level = setup.leveled(platform, &mut sources, &filtering);
     sources.extend(setup.services_source(platform, &filtering)?);
@@ -966,6 +1028,10 @@ fn assemble(
             let platform = Arc::clone(shared.platform);
             move || platform.audit()
         })
+        .with_noise_filter(
+            setup.config.noise_filter,
+            setup.config.noise_filter_except.clone(),
+        )
         .reporting(Arc::clone(&sink))
         .with_hashes(hashes.clone());
         if let Some(cert) = cert {
@@ -1016,19 +1082,23 @@ fn assemble(
         }),
     )
     .map_err(anyhow::Error::msg)?;
+    let mut first = start_record(
+        &setup.host,
+        &setup.agent,
+        start,
+        refused,
+        shared.limits,
+        &hashes,
+    );
+    if setup.config.attack_labels {
+        first.event["attack_version"] = agent_core::attack::version().into();
+    }
     let pipeline = Pipeline::new(
         sources,
         sink,
         store,
         AgentConfig::reject_file(&setup.state_dir),
-        start_record(
-            &setup.host,
-            &setup.agent,
-            start,
-            refused,
-            shared.limits,
-            &hashes,
-        ),
+        first,
         pipeline_config,
         Arc::clone(shared.stats),
     );
@@ -1645,6 +1715,7 @@ fn start_record(
             },
         }),
         labels: Interned::default(),
+        threat: None,
         sequence: None,
         event,
     }

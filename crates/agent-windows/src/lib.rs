@@ -51,6 +51,7 @@ pub mod tap_pipe;
 mod trusted_key;
 
 use std::collections::BTreeSet;
+use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -64,6 +65,7 @@ use agent_core::platform::{
     BuildError, DefaultPaths, Detected, HostFacts, Platform, Role, UnsupportedSource, host_name,
 };
 use agent_core::record::{AgentInfo, Host};
+use agent_core::rules::NoiseFilter;
 use agent_core::secret::{Readers, file_text, read_trusted_file};
 use agent_core::source::Source;
 
@@ -121,13 +123,18 @@ impl Platform for WindowsPlatform {
         section: &SourceSection,
         host: &Host,
         agent: &AgentInfo,
+        noise: &NoiseFilter,
     ) -> Result<Arc<dyn Source>, BuildError> {
         #[cfg(windows)]
         if let SourceSection::WindowsEventLog(eventlog) = section {
-            return eventlog::build(eventlog, host, agent);
+            let config = self.paths().config;
+            let is_ours = is_shipped(eventlog, config.parent().unwrap_or(&config));
+            let none = NoiseFilter::default();
+            let noise = if is_ours { noise } else { &none };
+            return eventlog::build(eventlog, host, agent, noise);
         }
         #[cfg(not(windows))]
-        let _ = (host, agent);
+        let _ = (host, agent, noise);
         Err(UnsupportedSource::new(section).into())
     }
 
@@ -287,6 +294,37 @@ pub(crate) fn read_query_list(path: &Path) -> Result<String, String> {
     })
 }
 
+/// The query lists the MSI installs.
+#[cfg_attr(
+    not(windows),
+    allow(dead_code, reason = "only Windows reads the Event Log")
+)]
+const SHIPPED: [&str; 6] = [
+    "hyperi-wef-low.xml",
+    "hyperi-wef-medium.xml",
+    "hyperi-wef-high.xml",
+    "hyperi-wef-overlay-dc.xml",
+    "hyperi-wef-overlay-webserver.xml",
+    "hyperi-wef-overlay-sql.xml",
+];
+
+/// Whether `section` reads the agent's own selection: the default one, or a list the MSI installs
+/// in `dir` that the config names.
+#[cfg_attr(
+    not(windows),
+    allow(dead_code, reason = "only Windows reads the Event Log")
+)]
+fn is_shipped(section: &WindowsEventLogSection, dir: &Path) -> bool {
+    if section.query_list_text.is_some() {
+        return true;
+    }
+    let listed = section.query_list.as_deref();
+    let folder = listed.and_then(Path::parent);
+    let name = listed.and_then(Path::file_name).and_then(OsStr::to_str);
+    folder.is_some_and(|folder| folder.as_os_str().eq_ignore_ascii_case(dir))
+        && name.is_some_and(|name| SHIPPED.iter().any(|one| name.eq_ignore_ascii_case(one)))
+}
+
 /// Channels every Windows host has. The default's other channels are optional, as a host may
 /// lack the `AppLocker` log, Sysmon or a role's log.
 const CORE_CHANNELS: [&str; 3] = ["Security", "System", "Application"];
@@ -424,6 +462,32 @@ mod tests {
             let want: BTreeSet<Role> = want.iter().copied().collect();
             assert_eq!(got, want, "{keys:?} {subscriptions} {product}");
         }
+    }
+
+    #[test]
+    fn only_the_agents_own_selection_is_filtered() {
+        let dir = Path::new("/etc/agent");
+        for (list, text, ours) in [
+            (None, Some("<QueryList/>"), true),
+            (Some("/etc/agent/hyperi-wef-high.xml"), None, true),
+            (Some("/ETC/Agent/Hyperi-WEF-overlay-dc.XML"), None, true),
+            (Some("/etc/agent/hyperi-wef-site.xml"), None, false),
+            (Some("/srv/hyperi-wef-high.xml"), None, false),
+            (None, None, false),
+        ] {
+            let section = WindowsEventLogSection {
+                name: "x".into(),
+                channel: None,
+                query: None,
+                query_list: list.map(PathBuf::from),
+                query_list_text: text.map(str::to_owned),
+                optional_channels: Vec::new(),
+                start: StartSection::Now,
+                filters: Vec::new(),
+            };
+            assert_eq!(is_shipped(&section, dir), ours, "{list:?}");
+        }
+        assert_eq!(FILES.map(|(name, _)| name), SHIPPED);
     }
 
     const FILES: [(&str, &str); 6] = [

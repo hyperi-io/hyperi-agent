@@ -19,17 +19,19 @@ use std::slice;
 use std::sync::{Arc, Mutex, PoisonError};
 
 use regex::Regex;
+use scalo::grippo::expr::{Options, ProgramSet};
 use scalo::grippo::scrub::{Report, ScrubScratch, Scrubber};
 use scalo::transport::filter::compiled::CompiledFilter;
 use scalo::transport::filter::{
-    FilterAction, FilterDirection, FilterDisposition, FilterRule, TransportFilterEngine,
-    TransportFilterTierConfig,
+    CelOnError, FilterAction, FilterDirection, FilterDisposition, FilterRule,
+    TransportFilterEngine, TransportFilterTierConfig,
 };
 use serde_json::Value;
 use tokio::sync::mpsc;
 use tokio::task::JoinHandle;
 use tokio::time::Instant;
 
+use crate::attack::{Labeller, Labels, SiteRule, Tables};
 use crate::config::{FilterActionSection, FilterSection, ScrubModeSection};
 use crate::cursor::StreamId;
 use crate::record::Record;
@@ -48,14 +50,16 @@ pub struct RecordFilter {
     scrubs: Vec<ScrubRule>,
     on_drop: OnDrop,
     scrubbing: Option<Scrubbing>,
+    labeller: Option<Labeller>,
     buffers: Mutex<Buffers>,
 }
 
 /// What a filter reuses from one record to the next.
 #[derive(Default)]
 struct Buffers {
-    /// The record as the rules read it.
+    /// The record as the rules read it, or empty until it is written.
     json: Vec<u8>,
+    labels: Labels,
     work: Work,
 }
 
@@ -63,30 +67,58 @@ struct Buffers {
 const KEPT_JSON_BYTES: usize = 64 << 10;
 
 /// Writes `record` over what `json` holds. False when it cannot be serialised.
-fn write_json(record: &Record, json: &mut Vec<u8>) -> bool {
+pub(crate) fn write_json(record: &Record, json: &mut Vec<u8>) -> bool {
     json.clear();
     serde_json::to_writer(json, record).is_ok()
 }
 
+/// Why a sink's label rule is refused: another sink would send the same record without it.
+pub(crate) const LABEL_ON_SINK: &str =
+    "`label` goes on a source or in the top-level `filters`, not on a sink";
+
 /// Which records a rule that isn't a drop acts on. scalo's engine would log it as a drop, and
 /// count each match as one.
-struct When(CompiledFilter);
+pub(crate) struct When(CompiledFilter);
 
 impl When {
-    fn new(rule: &FilterSection, allow_complex: bool) -> Result<Self, String> {
+    pub(crate) fn new(expression: &str, allow_complex: bool) -> Result<Self, String> {
         CompiledFilter::from_expression(
-            &rule.expression,
+            expression,
             FilterAction::Drop,
             FilterDirection::In,
             &tiers(allow_complex),
         )
         .map(Self)
-        .map_err(|e| format!("'{}' -- {e}", rule.expression))
+        .map_err(|e| format!("'{expression}' -- {e}"))
     }
 
-    fn matches(&self, json: &[u8]) -> bool {
+    pub(crate) fn matches(&self, json: &[u8]) -> bool {
         self.0.evaluate(json).is_some()
     }
+
+    /// The expression, when a [`set`] of them can answer it.
+    pub(crate) fn joins_set(&self) -> Option<&str> {
+        match &self.0 {
+            CompiledFilter::Lowered {
+                expression_text,
+                on_error: CelOnError::Pass,
+                ..
+            } => Some(expression_text),
+            _ => None,
+        }
+    }
+}
+
+/// One read of a record that answers every expression in `texts`, each from [`When::joins_set`].
+/// `None` past the 64 fields a set can read.
+pub(crate) fn set(texts: &[&str]) -> Option<ProgramSet> {
+    // As scalo lowers one alone, whose tier check has already allowed a regex.
+    let options = Options::default()
+        .with_root_presence(true)
+        .with_missing_parent_false(true)
+        .with_allow_regex(true);
+    let set = ProgramSet::compile(texts, &options).ok()?;
+    set.refused().is_empty().then_some(set)
 }
 
 /// What a filter scrubs with.
@@ -278,7 +310,7 @@ fn keep(rule: &FilterSection, allow_complex: bool) -> Result<Keep, String> {
         return Err("`keep` needs `fields`".to_owned());
     }
     Ok(Keep {
-        when: When::new(rule, allow_complex)?,
+        when: When::new(&rule.expression, allow_complex)?,
         paths: rule
             .fields
             .iter()
@@ -294,7 +326,7 @@ fn mask(rule: &FilterSection, allow_complex: bool) -> Result<Mask, String> {
     let path = event_path(field).map_err(|e| format!("`field` {e}"))?;
     let pattern = Regex::new(pattern).map_err(|e| format!("`pattern` does not compile: {e}"))?;
     Ok(Mask {
-        when: When::new(rule, allow_complex)?,
+        when: When::new(&rule.expression, allow_complex)?,
         path,
         pattern,
         replace: rule.replace.clone().unwrap_or_else(|| "***".to_owned()),
@@ -534,9 +566,24 @@ impl RecordFilter {
         on_drop: OnDrop,
         scrubbing: Option<Scrubbing>,
     ) -> Result<Option<Arc<Self>>, String> {
-        if rules.is_empty() && !scrubbing.as_ref().is_some_and(Scrubbing::by_default) {
-            return Ok(None);
-        }
+        Self::with_labels(rules, allow_complex, on_drop, scrubbing, None)
+    }
+
+    /// [`RecordFilter::with_scrubbing`], labelling each record from `tables` and the label rules
+    /// before any other rule reads it, so a keep rule can't cut the field that names the technique.
+    /// Without `tables` nothing is labelled.
+    ///
+    /// # Errors
+    ///
+    /// As [`RecordFilter::with_scrubbing`].
+    pub fn with_labels(
+        rules: &[FilterSection],
+        allow_complex: bool,
+        on_drop: OnDrop,
+        scrubbing: Option<Scrubbing>,
+        tables: Option<&Arc<Tables>>,
+    ) -> Result<Option<Arc<Self>>, String> {
+        let mut labels = Vec::new();
         let mut masks = Vec::new();
         let mut drops = Vec::new();
         let mut keeps = Vec::new();
@@ -548,11 +595,15 @@ impl RecordFilter {
             if rule.action != FilterActionSection::Scrub && rule.mode.is_some() {
                 return Err("`mode` goes with `action: scrub`".to_owned());
             }
+            if rule.action != FilterActionSection::Label && !rule.techniques.is_empty() {
+                return Err("`techniques` goes with `action: label`".to_owned());
+            }
             match rule.action {
                 FilterActionSection::Mask => masks.push(mask(rule, allow_complex)?),
                 FilterActionSection::Drop
                 | FilterActionSection::Keep
                 | FilterActionSection::Scrub
+                | FilterActionSection::Label
                     if rule.field.is_some() || rule.pattern.is_some() || rule.replace.is_some() =>
                 {
                     return Err(
@@ -562,10 +613,17 @@ impl RecordFilter {
                 FilterActionSection::Keep => keeps.push(keep(rule, allow_complex)?),
                 FilterActionSection::Drop => drops.push(rule),
                 FilterActionSection::Scrub => scrubs.push(ScrubRule {
-                    when: When::new(rule, allow_complex)?,
+                    when: When::new(&rule.expression, allow_complex)?,
                     mode: rule.mode.unwrap_or_default(),
                 }),
+                FilterActionSection::Label => labels.push(SiteRule::new(rule, allow_complex)?),
             }
+        }
+        if tables.is_none()
+            && labels.len() == rules.len()
+            && !scrubbing.as_ref().is_some_and(Scrubbing::by_default)
+        {
+            return Ok(None);
         }
         let drops = if drops.is_empty() {
             None
@@ -579,6 +637,7 @@ impl RecordFilter {
             scrubs,
             on_drop,
             scrubbing,
+            labeller: tables.map(|tables| Labeller::new(tables, labels)),
             buffers: Mutex::default(),
         })))
     }
@@ -595,7 +654,7 @@ impl RecordFilter {
         Ok(())
     }
 
-    /// Splits `rules` into those that compile and, by index, why each other one doesn't.
+    /// Splits a sink's `rules` into those that compile and, by index, why each other one doesn't.
     #[must_use]
     pub fn usable(
         rules: &[FilterSection],
@@ -604,6 +663,10 @@ impl RecordFilter {
         let mut usable = Vec::new();
         let mut refused = Vec::new();
         for (i, rule) in rules.iter().enumerate() {
+            if rule.action == FilterActionSection::Label {
+                refused.push((i, LABEL_ON_SINK.to_owned()));
+                continue;
+            }
             match Self::check(slice::from_ref(rule), allow_complex) {
                 Ok(()) => usable.push(rule.clone()),
                 Err((_, why)) => refused.push((i, why)),
@@ -634,17 +697,22 @@ impl RecordFilter {
 
     fn run(&self, record: &mut Record) -> bool {
         let mut buffers = self.buffers.lock().unwrap_or_else(PoisonError::into_inner);
-        let Buffers { json, work } = &mut *buffers;
-        let decided = if self.has_rules() {
-            let verdict = self.judge(record, json);
-            json.clear();
-            json.shrink_to(KEPT_JSON_BYTES);
-            match verdict {
-                Verdict::Dropped => return false,
-                Verdict::Sent(mode) => mode,
+        let Buffers { json, labels, work } = &mut *buffers;
+        if let Some(labeller) = &self.labeller {
+            record.threat = labeller.label(record, labels, json);
+            if record.threat.is_some() {
+                json.clear();
             }
+        }
+        let verdict = if self.has_rules() {
+            self.judge(record, json)
         } else {
-            None
+            Verdict::Sent(None)
+        };
+        json.clear();
+        json.shrink_to(KEPT_JSON_BYTES);
+        let Verdict::Sent(decided) = verdict else {
+            return false;
         };
         if let Some(scrubbing) = &self.scrubbing
             && let Some(mode) = decided.or(scrubbing.fallback)
@@ -663,7 +731,7 @@ impl RecordFilter {
     }
 
     fn judge(&self, record: &mut Record, json: &mut Vec<u8>) -> Verdict {
-        if !write_json(record, json) {
+        if json.is_empty() && !write_json(record, json) {
             return Verdict::Sent(None);
         }
         for mask in &self.masks {
@@ -1979,6 +2047,70 @@ mod tests {
             let mut record = record("logs", &json!({ "message": large }));
             assert_eq!(filter.apply(&mut record), sent, "{action:?}");
             assert!(!sent || !record.event["message"].as_str().unwrap().contains("S3cret"));
+        }
+    }
+
+    #[test]
+    fn a_label_is_read_by_the_rules_and_a_keep_rule_cannot_take_its_field_first() {
+        let tables = Arc::new(Tables::builtin());
+        let record = |line: &str| {
+            let mut record = crate::record::tests_support::record(line);
+            record.stamp = record.stamp.with(|s| "file".clone_into(&mut s.source.kind));
+            record
+        };
+        let keep = FilterSection {
+            action: FilterActionSection::Keep,
+            fields: vec!["event.path".into()],
+            ..FilterSection::drop("true")
+        };
+        let drop = rule(r#"has(threat.technique) && "T1548" in threat.technique.id"#);
+        let label = FilterSection {
+            action: FilterActionSection::Label,
+            techniques: vec!["T1078".into()],
+            ..FilterSection::drop(r#"event.message.contains("hello")"#)
+        };
+        // With labels off, a label rule is checked and runs nothing.
+        let off =
+            RecordFilter::with_labels(slice::from_ref(&label), true, Arc::new(|| {}), None, None);
+        assert!(off.unwrap().is_none());
+        for (rules, line, sent, labelled) in [
+            (vec![label], "app: hello", true, true),
+            (vec![], "sudo: COMMAND=/bin/ls", true, true),
+            (vec![keep], "sudo: COMMAND=/bin/ls", true, true),
+            (vec![drop.clone()], "sudo: COMMAND=/bin/ls", false, true),
+            (vec![drop], "sudo: hello", true, false),
+        ] {
+            let filter =
+                RecordFilter::with_labels(&rules, true, Arc::new(|| {}), None, Some(&tables))
+                    .unwrap()
+                    .unwrap();
+            let mut record = record(line);
+            assert_eq!(filter.apply(&mut record), sent, "{line} {rules:?}");
+            assert_eq!(record.threat.is_some(), labelled, "{line} {rules:?}");
+        }
+    }
+
+    #[test]
+    fn the_buffer_of_a_large_record_is_not_kept_whether_it_was_sent_or_dropped() {
+        let site = FilterSection {
+            action: FilterActionSection::Label,
+            techniques: vec!["T1053".into()],
+            ..rule(r#"source.name == "none""#)
+        };
+        let tables = Arc::new(Tables::builtin());
+        for (rules, sent) in [
+            (vec![site.clone()], true),
+            (vec![site.clone(), rule("event.x == 1")], true),
+            (vec![site, rule(r#"event.message.startsWith("x")"#)], false),
+        ] {
+            let filter =
+                RecordFilter::with_labels(&rules, false, Arc::new(|| {}), None, Some(&tables))
+                    .unwrap()
+                    .unwrap();
+            let mut record = crate::record::tests_support::record(&"x".repeat(1 << 20));
+            assert_eq!(filter.apply(&mut record), sent, "{rules:?}");
+            let kept = filter.buffers.lock().unwrap().json.capacity();
+            assert!(kept <= KEPT_JSON_BYTES, "{kept} bytes, {rules:?}");
         }
     }
 

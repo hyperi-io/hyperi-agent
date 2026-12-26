@@ -36,6 +36,7 @@ use agent_core::platform::{
     BuildError, DefaultPaths, Detected, HostFacts, Platform, UnsupportedSource, host_name,
 };
 use agent_core::record::{AgentInfo, Host};
+use agent_core::rules::NoiseFilter;
 use agent_core::source::Source;
 
 use crate::audit_spool::{HyperiAuditSource, INSTALLED, STATE_DIR, SpoolConfig};
@@ -44,6 +45,9 @@ use crate::unified_log::{UnifiedLogConfig, UnifiedLogSource};
 /// The agent's process name, whose own records the sources drop: its TLS checks log through
 /// securityd, which the macOS endpoint integration's predicate reads.
 const OWN_PROCESS: &str = "hyperi-agent";
+
+/// Where the macOS endpoint integration's installer puts its labels, beside its audit rules.
+const LABELS_FILE: &str = "/Library/Application Support/HyperI/audit/labels.json";
 
 /// Whether an event is one of the agent's own unified log records: the name and root, as any user
 /// can name a program `hyperi-agent`.
@@ -119,6 +123,10 @@ impl Platform for MacosPlatform {
         }
     }
 
+    fn labels_file(&self) -> Option<PathBuf> {
+        Some(PathBuf::from(LABELS_FILE))
+    }
+
     fn detect_sources(&self, _host: &HostFacts, _collection: &CollectionSection) -> Vec<Detected> {
         default_sources(&Path::new(STATE_DIR).join(INSTALLED))
     }
@@ -128,13 +136,14 @@ impl Platform for MacosPlatform {
         section: &SourceSection,
         host: &Host,
         agent: &AgentInfo,
+        noise: &NoiseFilter,
     ) -> Result<Arc<dyn Source>, BuildError> {
         match section {
             SourceSection::HyperiAudit(spool) => Ok(Arc::new(HyperiAuditSource::new(
                 SpoolConfig::from_section(spool, host, agent),
             ))),
             SourceSection::UnifiedLog(log) => Ok(Arc::new(UnifiedLogSource::try_new(
-                UnifiedLogConfig::from_section(log, host, agent),
+                UnifiedLogConfig::from_section(log, host, agent, noise)?,
             )?)),
             _ => Err(UnsupportedSource::new(section).into()),
         }

@@ -306,6 +306,25 @@
         <text id="MetricsOtlpTlsException" valueName="exception" required="true" maxLength="4096" />
       </elements>
     </policy>
+    <policy name="NoiseFilter" class="Machine" displayName="$(string.NoiseFilter)" explainText="$(string.NoiseFilter_Help)" key="Software\Policies\HyperI\Agent" valueName="noise_filter">
+      <parentCategory ref="Records" />
+      <supportedOn ref="SUPPORTED_HyperIAgent" />
+      <enabledValue><string>true</string></enabledValue>
+      <disabledValue><string>false</string></disabledValue>
+    </policy>
+    <policy name="NoiseFilterExcept" class="Machine" displayName="$(string.NoiseFilterExcept)" explainText="$(string.NoiseFilterExcept_Help)" key="Software\Policies\HyperI\Agent" presentation="$(presentation.NoiseFilterExcept)">
+      <parentCategory ref="Records" />
+      <supportedOn ref="SUPPORTED_HyperIAgent" />
+      <elements>
+        <multiText id="NoiseFilterExcept" valueName="noise_filter_except" required="true" />
+      </elements>
+    </policy>
+    <policy name="AttackLabels" class="Machine" displayName="$(string.AttackLabels)" explainText="$(string.AttackLabels_Help)" key="Software\Policies\HyperI\Agent" valueName="attack_labels">
+      <parentCategory ref="Records" />
+      <supportedOn ref="SUPPORTED_HyperIAgent" />
+      <enabledValue><string>true</string></enabledValue>
+      <disabledValue><string>false</string></disabledValue>
+    </policy>
     <policy name="TapEnabled" class="Machine" displayName="$(string.TapEnabled)" explainText="$(string.TapEnabled_Help)" key="Software\Policies\HyperI\Agent\tap" valueName="enabled">
       <parentCategory ref="Tap" />
       <supportedOn ref="SUPPORTED_HyperIAgent" />

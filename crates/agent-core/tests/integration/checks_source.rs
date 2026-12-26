@@ -24,6 +24,7 @@ use agent_core::cursor::{CursorStore, Cursors};
 use agent_core::discover::Service;
 use agent_core::platform::{BuildError, DefaultPaths, Detected, HostFacts, Platform};
 use agent_core::record::{AgentInfo, Host, Record};
+use agent_core::rules::NoiseFilter;
 use agent_core::secret::{Distrust, Untrusted};
 use agent_core::sink::{Delivery, DeliveryFuture, Sink};
 use agent_core::source::{Envelope, Source, SourceCtx};
@@ -87,6 +88,7 @@ impl Platform for FakeHost {
         _: &SourceSection,
         _: &Host,
         _: &AgentInfo,
+        _: &NoiseFilter,
     ) -> Result<Arc<dyn Source>, BuildError> {
         unimplemented!("the checks are no config's source")
     }

@@ -12,11 +12,13 @@ use std::collections::{BTreeMap, HashSet};
 use std::fmt::{self, Write as _};
 use std::hash::{Hash, Hasher};
 use std::ops::Deref;
-use std::sync::{LazyLock, Mutex, PoisonError};
+use std::sync::{Arc, LazyLock, Mutex, PoisonError};
 
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use sha2::{Digest, Sha256};
 use time::OffsetDateTime;
+
+use crate::attack::Threat;
 
 /// One collected event in the agent's own envelope.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -38,6 +40,9 @@ pub struct Record {
     /// Where the record sits in its stream, stamped by the pipeline just before delivery.
     #[serde(flatten, default)]
     pub sequence: Option<Sequence>,
+    /// The ATT&CK techniques the event is relevant to, with `attack_labels` on.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub threat: Option<Arc<Threat>>,
     /// The event in the source's own shape.
     pub event: serde_json::Value,
 }
@@ -284,6 +289,7 @@ pub fn gap_record(
         stamp,
         labels: Interned::default(),
         sequence: None,
+        threat: None,
         event,
     }
 }
@@ -321,6 +327,7 @@ pub(crate) mod tests_support {
             stamp: stamp(),
             labels: Interned::default(),
             sequence: None,
+            threat: None,
             event: serde_json::json!({ "message": message }),
         }
     }

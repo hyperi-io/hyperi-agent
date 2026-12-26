@@ -11,6 +11,21 @@
 //! Each channel gets its own subscription, so one channel a host lacks never stops the rest.
 
 use std::fmt::Write as _;
+use std::sync::LazyLock;
+
+use agent_core::rules::{Filed, Line, Noise, NoiseFilter, Op};
+use serde_json::Value;
+
+/// Where each field a rule may name sits in an event.
+const FIELDS_JSON: &str = include_str!("../../../rules/fields.json");
+
+/// Each field's `element` of the event, and the `test` inside it with `{}` for the comparison.
+static FIELDS: LazyLock<Value> = LazyLock::new(|| {
+    serde_json::from_str(FIELDS_JSON).unwrap_or_else(|e| {
+        tracing::error!(error = %e, "rules/fields.json can't be read, so no noise drop runs");
+        Value::Null
+    })
+});
 
 /// The structured query for one channel, built from every `Select` and `Suppress` that names it.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -21,6 +36,22 @@ pub struct ChannelQuery {
     pub query_ids: Vec<String>,
     /// A `QueryList` holding only this channel's selects and suppresses.
     pub xml: String,
+    /// The ids of the noise drops in `xml`.
+    pub drops: Vec<String>,
+    /// `xml` without them, when it has any.
+    plain: Option<String>,
+}
+
+impl ChannelQuery {
+    /// Takes the noise drops out. False when there are none.
+    pub fn without_noise(&mut self) -> bool {
+        let Some(plain) = self.plain.take() else {
+            return false;
+        };
+        self.xml = plain;
+        self.drops.clear();
+        true
+    }
 }
 
 /// A `QueryList` the agent cannot use.
@@ -63,7 +94,72 @@ pub fn from_xpath(channel: &str, xpath: Option<&str>) -> ChannelQuery {
         channel: channel.to_owned(),
         query_ids: vec!["0".into()],
         xml: render(channel, &[group]),
+        drops: Vec::new(),
+        plain: None,
     }
+}
+
+/// `drop` as the `XPath` of a `Suppress`, or `None` where a query can't hold it.
+fn suppress(ids: &[u32], provider: Option<&str>, lines: &[Line]) -> Option<String> {
+    let any = |tests: Vec<String>, joint: &str| (!tests.is_empty()).then(|| tests.join(joint));
+    // `XPath` has no escape for the quote.
+    let quoted = |text: &str| (!text.contains('"')).then(|| format!("\"{text}\""));
+    let ids = any(
+        ids.iter().map(|id| format!("EventID={id}")).collect(),
+        " or ",
+    )?;
+    let provider = match provider {
+        Some(name) => format!("Provider[@Name={}] and ", quoted(name)?),
+        None => String::new(),
+    };
+    let mut xpath = format!("*[System[{provider}({ids})]]");
+    if lines.is_empty() {
+        return None;
+    }
+    for line in lines {
+        let field = &FIELDS["windows-event"][&line.field];
+        let (Some(element), Some(place), Op::Equals) =
+            (field["element"].as_str(), field["test"].as_str(), line.op)
+        else {
+            return None;
+        };
+        // `!=` is false for a missing field, so a `not` line needs no presence test.
+        let (sign, joint) = if line.not {
+            ("!=", " and ")
+        } else {
+            ("=", " or ")
+        };
+        let test = |value: &String| {
+            let value = quoted(value)?;
+            Some(place.replace("{}", &format!("{sign}{value}")))
+        };
+        let tests = line.values.iter().map(test).collect::<Option<Vec<_>>>()?;
+        let _ = write!(xpath, " and *[{element}[{}]]", any(tests, joint)?);
+    }
+    Some(xpath)
+}
+
+/// The drops of `noise` on `channel`, by id.
+fn suppresses(channel: &str, noise: &NoiseFilter) -> Vec<(String, String)> {
+    let one = |drop: &Noise| {
+        let Filed::WindowsEvent {
+            channel: on,
+            event_ids,
+            provider,
+        } = &drop.filed
+        else {
+            return None;
+        };
+        if !on.eq_ignore_ascii_case(channel) {
+            return None;
+        }
+        let xpath = suppress(event_ids, provider.as_deref(), &drop.lines);
+        if xpath.is_none() {
+            tracing::error!(rule = %drop.id, "an Event Log query can't hold this noise drop, so it is left out");
+        }
+        Some((drop.id.clone(), xpath?))
+    };
+    noise.iter().filter_map(one).collect()
 }
 
 /// The document of `text`, a `QueryList`.
@@ -98,13 +194,26 @@ pub fn unread_elements(text: &str) -> Vec<String> {
     unread
 }
 
-/// One query per channel from a WEF-format `QueryList`, in the order channels first appear.
+/// [`filtered_query_list`] with no noise drops.
+///
+/// # Errors
+///
+/// As [`filtered_query_list`].
+pub fn from_query_list(text: &str) -> Result<Vec<ChannelQuery>, QueryError> {
+    filtered_query_list(text, &NoiseFilter::default())
+}
+
+/// One query per channel from a WEF-format `QueryList`, in the order channels first appear, with
+/// each drop of `noise` in every `Query` of its channel, as a `Suppress` acts inside its own alone.
 ///
 /// # Errors
 ///
 /// Returns [`QueryError`] for XML that does not parse, a root that is not `QueryList`, a
 /// select with no channel or no `XPath` (naming its query id), or a list that selects nothing.
-pub fn from_query_list(text: &str) -> Result<Vec<ChannelQuery>, QueryError> {
+pub fn filtered_query_list(
+    text: &str,
+    noise: &NoiseFilter,
+) -> Result<Vec<ChannelQuery>, QueryError> {
     let doc = parse(text)?;
     let root = doc.root_element();
     let mut channels: Vec<(String, Vec<Group>)> = Vec::new();
@@ -161,13 +270,26 @@ pub fn from_query_list(text: &str) -> Result<Vec<ChannelQuery>, QueryError> {
         .into_iter()
         .filter_map(|(channel, groups)| {
             // A suppress only removes events its own query selects.
-            let groups: Vec<Group> = groups
+            let mut groups: Vec<Group> = groups
                 .into_iter()
                 .filter(|g| g.parts.iter().any(|p| matches!(p.kind, Kind::Select)))
                 .collect();
-            (!groups.is_empty()).then(|| ChannelQuery {
+            if groups.is_empty() {
+                return None;
+            }
+            let plain = render(&channel, &groups);
+            let (drops, xpaths): (Vec<_>, Vec<_>) = suppresses(&channel, noise).into_iter().unzip();
+            for group in &mut groups {
+                group.parts.extend(xpaths.iter().map(|xpath| Part {
+                    kind: Kind::Suppress,
+                    xpath: xpath.clone(),
+                }));
+            }
+            Some(ChannelQuery {
                 query_ids: groups.iter().map(|g| g.query_id.clone()).collect(),
                 xml: render(&channel, &groups),
+                plain: (!drops.is_empty()).then_some(plain),
+                drops,
                 channel,
             })
         })
@@ -242,7 +364,9 @@ fn escape(text: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{from_query_list, from_xpath, merge, unread_elements};
+    use agent_core::rules::NoiseFilter;
+
+    use super::{filtered_query_list, from_query_list, from_xpath, merge, unread_elements};
 
     const WEF: &str = r#"<QueryList>
   <Query Id="0" Path="Security">
@@ -322,6 +446,71 @@ mod tests {
         );
     }
 
+    #[test]
+    fn a_noise_drop_goes_in_every_query_of_its_channel_and_comes_out_of_each() {
+        let list = r#"<QueryList>
+  <Query Id="0"><Select Path="Security">*[System[(EventID=4624)]]</Select></Query>
+  <Query Id="1"><Select Path="security">*[System[(EventID=4634)]]</Select><Select Path="System">*</Select></Query>
+</QueryList>"#;
+        let drop = |lines: &str, filed: &str| {
+            let text = format!(
+                r#"{{"format": 1, "rules": [{{"id": "test-drop", "source": "windows-event", "channel": "SECURITY", {filed}, "match": [{lines}]}}]}}"#
+            );
+            NoiseFilter::from_text(&text).unwrap()
+        };
+        let sid = r#"{"field": "SubjectUserSid", "equals": ["S-1-5-18", "S-1-5-19"]}"#;
+        for (lines, filed, want) in [
+            (
+                sid,
+                r#""event_ids": [4624, 4634]"#,
+                Some(
+                    r#"*[System[(EventID=4624 or EventID=4634)]] and *[EventData[Data[@Name="SubjectUserSid"]="S-1-5-18" or Data[@Name="SubjectUserSid"]="S-1-5-19"]]"#,
+                ),
+            ),
+            (
+                r#"{"field": "UserID", "equals": "S-1-5-18"}, {"field": "ServiceName", "equals": ["a", "b"], "not": true}"#,
+                r#""event_ids": [7], "provider": "P""#,
+                Some(
+                    r#"*[System[Provider[@Name="P"] and (EventID=7)]] and *[System[Security[@UserID="S-1-5-18"]]] and *[EventData[Data[@Name="ServiceName"]!="a" and Data[@Name="ServiceName"]!="b"]]"#,
+                ),
+            ),
+            // None of these fits a query, and one put in half would drop too much.
+            (
+                r#"{"field": "SubjectUserSid", "prefix": "S-1"}"#,
+                r#""event_ids": [7]"#,
+                None,
+            ),
+            (
+                r#"{"field": "NoSuchField", "equals": "a"}"#,
+                r#""event_ids": [7]"#,
+                None,
+            ),
+            (
+                r#"{"field": "ServiceName", "equals": "a\"b"}"#,
+                r#""event_ids": [7]"#,
+                None,
+            ),
+            (sid, r#""event_ids": []"#, None),
+            ("", r#""event_ids": [7]"#, None),
+        ] {
+            let plain = from_query_list(list).unwrap();
+            let mut queries = filtered_query_list(list, &drop(lines, filed)).unwrap();
+            assert_eq!(queries[1], plain[1], "another channel");
+            let doc = roxmltree::Document::parse(&queries[0].xml).unwrap();
+            let suppressed: Vec<Option<&str>> = (doc.root_element().children())
+                .map(|query| {
+                    let mut found = query.children().filter(|n| n.has_tag_name("Suppress"));
+                    found.next().and_then(|n| n.text())
+                })
+                .collect();
+            assert_eq!(suppressed, [want, want], "{lines}");
+            assert_eq!(queries[0].drops.len(), usize::from(want.is_some()));
+            assert_eq!(queries[0].without_noise(), want.is_some());
+            assert_eq!(queries[0], plain[0], "{lines}");
+            assert!(!queries[0].without_noise());
+        }
+    }
+
     fn ids(text: &str) -> Vec<String> {
         roxmltree::Document::parse(text)
             .unwrap()
@@ -377,6 +566,53 @@ mod tests {
             );
             below = ids;
         }
+    }
+
+    /// The digest of each list's channels and their queries, so a change to what the agent collects
+    /// changes a line here too.
+    #[test]
+    fn the_shipped_lists_select_what_they_did() {
+        let lists = [
+            (
+                "low",
+                include_str!("../assets/hyperi-wef-low.xml"),
+                "cadd2c41511503056c0dcc9abfdb4ed8",
+            ),
+            (
+                "medium",
+                include_str!("../assets/hyperi-wef-medium.xml"),
+                "a79a2ba81c2bd079d8c3cc720b9108c1",
+            ),
+            (
+                "high",
+                include_str!("../assets/hyperi-wef-high.xml"),
+                "eca68b87a90b5f2ee23815b954a75aaa",
+            ),
+            (
+                "dc",
+                include_str!("../assets/hyperi-wef-overlay-dc.xml"),
+                "427bd9f21340084aae8b8e9850267263",
+            ),
+            (
+                "webserver",
+                include_str!("../assets/hyperi-wef-overlay-webserver.xml"),
+                "9b5111f1125be85a7fc87c29c8b20b7c",
+            ),
+            (
+                "sql",
+                include_str!("../assets/hyperi-wef-overlay-sql.xml"),
+                "ae1f857c76a1b0f62bf991181ffe499c",
+            ),
+        ];
+        let digest = |text: &str| {
+            let queries = from_query_list(text).unwrap();
+            let parts = queries.iter().flat_map(|q| [q.channel.as_str(), &q.xml]);
+            let parts: Vec<&[u8]> = parts.map(str::as_bytes).collect();
+            agent_core::record::derive_id(&parts)
+        };
+        let got = lists.map(|(name, text, _)| (name, digest(text)));
+        let want = lists.map(|(name, _, digest)| (name, digest.to_owned()));
+        assert_eq!(got, want);
     }
 
     #[test]

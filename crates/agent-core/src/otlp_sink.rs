@@ -301,6 +301,22 @@ pub(crate) fn log_entry(record: &Record, own: &Host) -> LogEntry {
     if !record.labels.tags.is_empty() {
         put(&names.tags, &record.labels.tags.join(","));
     }
+    if let Some(threat) = &record.threat {
+        let (technique, sub) = (&threat.technique, &threat.technique.subtechnique);
+        put(&names.threat_framework, &threat.framework);
+        for (name, values) in [
+            (&names.technique_id, &technique.id),
+            (&names.technique_name, &technique.name),
+            (&names.subtechnique_id, &sub.id),
+            (&names.subtechnique_name, &sub.name),
+            (&names.tactic_id, &threat.tactic.id),
+            (&names.tactic_name, &threat.tactic.name),
+        ] {
+            if !values.is_empty() {
+                put(name, &values.join(","));
+            }
+        }
+    }
     if record.stamp.host != *own {
         put(&names.host_name, &record.stamp.host.name);
         if let Some(id) = &record.stamp.host.id {
@@ -409,6 +425,13 @@ struct Names {
     stream: Arc<str>,
     seq: Arc<str>,
     tags: Arc<str>,
+    threat_framework: Arc<str>,
+    technique_id: Arc<str>,
+    technique_name: Arc<str>,
+    subtechnique_id: Arc<str>,
+    subtechnique_name: Arc<str>,
+    tactic_id: Arc<str>,
+    tactic_name: Arc<str>,
     host_name: Arc<str>,
     host_id: Arc<str>,
     os_type: Arc<str>,
@@ -424,6 +447,13 @@ static NAMES: LazyLock<Names> = LazyLock::new(|| Names {
     stream: "hyperi.stream".into(),
     seq: "hyperi.seq".into(),
     tags: "hyperi.tags".into(),
+    threat_framework: "threat.framework".into(),
+    technique_id: "threat.technique.id".into(),
+    technique_name: "threat.technique.name".into(),
+    subtechnique_id: "threat.technique.subtechnique.id".into(),
+    subtechnique_name: "threat.technique.subtechnique.name".into(),
+    tactic_id: "threat.tactic.id".into(),
+    tactic_name: "threat.tactic.name".into(),
     host_name: "host.name".into(),
     host_id: "host.id".into(),
     os_type: "os.type".into(),
@@ -485,6 +515,18 @@ mod tests {
             stream: "file:logs:1-3".into(),
             seq: 7,
         });
+        record.threat = Some(
+            serde_json::from_value(json!({
+                "framework": "MITRE ATT&CK",
+                "technique": {
+                    "id": ["T1053", "T1078"],
+                    "name": ["Scheduled Task/Job", "Valid Accounts"],
+                    "subtechnique": { "id": ["T1053.003"], "name": ["Cron"] },
+                },
+                "tactic": { "id": ["TA0002"], "name": ["Execution"] },
+            }))
+            .unwrap(),
+        );
         record.labels = Interned::new(Labels {
             tags: vec!["site-a".into(), "soc".into()],
             fields: BTreeMap::from([("team".to_owned(), json!("data"))]),
@@ -512,6 +554,13 @@ mod tests {
             ("hyperi.stream", "file:logs:1-3"),
             ("hyperi.seq", "7"),
             ("hyperi.tags", "site-a,soc"),
+            ("threat.framework", "MITRE ATT&CK"),
+            ("threat.technique.id", "T1053,T1078"),
+            ("threat.technique.name", "Scheduled Task/Job,Valid Accounts"),
+            ("threat.technique.subtechnique.id", "T1053.003"),
+            ("threat.technique.subtechnique.name", "Cron"),
+            ("threat.tactic.id", "TA0002"),
+            ("threat.tactic.name", "Execution"),
             ("fields.team", "data"),
             ("event.fields.ok", "false"),
             ("event.fields.status", "500"),

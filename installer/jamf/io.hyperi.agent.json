@@ -580,7 +580,7 @@
                 "type": "array",
                 "default": [],
                 "items": {
-                  "description": "One filter rule, in [CEL](https://cel.dev/overview/cel-overview), read against the record as it stands where the rule runs, such as event.level == \"debug\" or source.name == \"dns\" && event.dns.question.type == \"PTR\".\n\nMask rules run first, in order, each on the record the one before left. Then drop rules run in order, and the first that matches drops the record. Keep and scrub rules each read a record that is sent as it was before any keep rule cut it. The first scrub rule that matches says how it is scrubbed. A rule that fails on a record lets it through unchanged.",
+                  "description": "One filter rule, in [CEL](https://cel.dev/overview/cel-overview), read against the record as it stands where the rule runs, such as event.level == \"debug\" or source.name == \"dns\" && event.dns.question.type == \"PTR\".\n\nLabel rules read the record as its source emits it. Mask rules run next, in order, each on the record the one before left. Then drop rules run in order, and the first that matches drops the record. Keep and scrub rules each read a record that is sent as it was before any keep rule cut it. The first scrub rule that matches says how it is scrubbed. A rule that fails on a record lets it through unchanged.",
                   "type": "object",
                   "properties": {
                     "action": {
@@ -613,6 +613,13 @@
                           "type": "string",
                           "enum": [
                             "scrub"
+                          ]
+                        },
+                        {
+                          "description": "The record gets the ATT&CK techniques under threat, and goes on. On a source or the top-level filters, never on a sink, and only with attack_labels on.",
+                          "type": "string",
+                          "enum": [
+                            "label"
                           ]
                         }
                       ]
@@ -665,6 +672,13 @@
                     "replace": {
                       "description": "With mask: what replaces each match, with $1 for a group. *** when left out.",
                       "type": "string"
+                    },
+                    "techniques": {
+                      "description": "With label: technique ids, such as T1548 or T1053.003. One that MITRE replaced is sent as its replacement.",
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
                     }
                   },
                   "required": [
@@ -923,7 +937,7 @@
                 "type": "array",
                 "default": [],
                 "items": {
-                  "description": "One filter rule, in [CEL](https://cel.dev/overview/cel-overview), read against the record as it stands where the rule runs, such as event.level == \"debug\" or source.name == \"dns\" && event.dns.question.type == \"PTR\".\n\nMask rules run first, in order, each on the record the one before left. Then drop rules run in order, and the first that matches drops the record. Keep and scrub rules each read a record that is sent as it was before any keep rule cut it. The first scrub rule that matches says how it is scrubbed. A rule that fails on a record lets it through unchanged.",
+                  "description": "One filter rule, in [CEL](https://cel.dev/overview/cel-overview), read against the record as it stands where the rule runs, such as event.level == \"debug\" or source.name == \"dns\" && event.dns.question.type == \"PTR\".\n\nLabel rules read the record as its source emits it. Mask rules run next, in order, each on the record the one before left. Then drop rules run in order, and the first that matches drops the record. Keep and scrub rules each read a record that is sent as it was before any keep rule cut it. The first scrub rule that matches says how it is scrubbed. A rule that fails on a record lets it through unchanged.",
                   "type": "object",
                   "properties": {
                     "action": {
@@ -956,6 +970,13 @@
                           "type": "string",
                           "enum": [
                             "scrub"
+                          ]
+                        },
+                        {
+                          "description": "The record gets the ATT&CK techniques under threat, and goes on. On a source or the top-level filters, never on a sink, and only with attack_labels on.",
+                          "type": "string",
+                          "enum": [
+                            "label"
                           ]
                         }
                       ]
@@ -1008,6 +1029,13 @@
                     "replace": {
                       "description": "With mask: what replaces each match, with $1 for a group. *** when left out.",
                       "type": "string"
+                    },
+                    "techniques": {
+                      "description": "With label: technique ids, such as T1548 or T1053.003. One that MITRE replaced is sent as its replacement.",
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
                     }
                   },
                   "required": [
@@ -1060,7 +1088,7 @@
                 "type": "array",
                 "default": [],
                 "items": {
-                  "description": "One filter rule, in [CEL](https://cel.dev/overview/cel-overview), read against the record as it stands where the rule runs, such as event.level == \"debug\" or source.name == \"dns\" && event.dns.question.type == \"PTR\".\n\nMask rules run first, in order, each on the record the one before left. Then drop rules run in order, and the first that matches drops the record. Keep and scrub rules each read a record that is sent as it was before any keep rule cut it. The first scrub rule that matches says how it is scrubbed. A rule that fails on a record lets it through unchanged.",
+                  "description": "One filter rule, in [CEL](https://cel.dev/overview/cel-overview), read against the record as it stands where the rule runs, such as event.level == \"debug\" or source.name == \"dns\" && event.dns.question.type == \"PTR\".\n\nLabel rules read the record as its source emits it. Mask rules run next, in order, each on the record the one before left. Then drop rules run in order, and the first that matches drops the record. Keep and scrub rules each read a record that is sent as it was before any keep rule cut it. The first scrub rule that matches says how it is scrubbed. A rule that fails on a record lets it through unchanged.",
                   "type": "object",
                   "properties": {
                     "action": {
@@ -1093,6 +1121,13 @@
                           "type": "string",
                           "enum": [
                             "scrub"
+                          ]
+                        },
+                        {
+                          "description": "The record gets the ATT&CK techniques under threat, and goes on. On a source or the top-level filters, never on a sink, and only with attack_labels on.",
+                          "type": "string",
+                          "enum": [
+                            "label"
                           ]
                         }
                       ]
@@ -1145,6 +1180,13 @@
                     "replace": {
                       "description": "With mask: what replaces each match, with $1 for a group. *** when left out.",
                       "type": "string"
+                    },
+                    "techniques": {
+                      "description": "With label: technique ids, such as T1548 or T1053.003. One that MITRE replaced is sent as its replacement.",
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
                     }
                   },
                   "required": [
@@ -1446,6 +1488,36 @@
         }
       }
     },
+    "noise_filter": {
+      "title": "Leave known noise out",
+      "description": "Leaves out the events the agent's own Windows and macOS selections pick up that are known noise. The Event Log or macOS drops them, so they are never read. A source with a query, channel or predicate of the site's own isn't filtered. Default: true",
+      "property_order": 30,
+      "type": "boolean",
+      "options": {
+        "infoText": "Config key: noise_filter"
+      }
+    },
+    "noise_filter_except": {
+      "title": "Known noise to collect",
+      "description": "The ids of noise drops to leave out of noise_filter, so their events are collected. The ids are in rules/noise/ in the hyperi-agent repo.",
+      "property_order": 31,
+      "type": "array",
+      "items": {
+        "type": "string"
+      },
+      "options": {
+        "infoText": "Config key: noise_filter_except"
+      }
+    },
+    "attack_labels": {
+      "title": "Label records with MITRE ATT&CK techniques",
+      "description": "Labels each record with the MITRE ATT&CK techniques it is relevant to, under threat. A label is not a detection. Off by default. Default: false",
+      "property_order": 32,
+      "type": "boolean",
+      "options": {
+        "infoText": "Config key: attack_labels"
+      }
+    },
     "tap": {
       "title": "Tap",
       "type": "object",
@@ -1453,7 +1525,7 @@
         "enabled": {
           "title": "Let administrators watch records live",
           "description": "Lets an administrator watch records live with hyperi-agent tap: root and the agent's own account through a socket in the state folder on Linux and macOS, SYSTEM, Administrators and the agent's account through a local named pipe on Windows. Off, the agent opens neither. A change takes effect at the next restart, not on a config reload. Default: true",
-          "property_order": 30,
+          "property_order": 33,
           "type": "boolean",
           "options": {
             "infoText": "Config key: tap.enabled"
@@ -1468,7 +1540,7 @@
         "enabled": {
           "title": "Queue records on disk while the sink fails",
           "description": "Turns the queue on. It lives in spool under state_dir, and a healthy sink never writes to it. Default: false",
-          "property_order": 31,
+          "property_order": 34,
           "type": "boolean",
           "options": {
             "infoText": "Config key: spool.enabled"
@@ -1477,7 +1549,7 @@
         "max_mb": {
           "title": "Disk queue size",
           "description": "Most MiB the queue's files take on disk. At least 64. Default: 1024",
-          "property_order": 32,
+          "property_order": 35,
           "type": "integer",
           "minimum": 64,
           "maximum": 4294967295,
@@ -1494,7 +1566,7 @@
         "mode": {
           "title": "Scrub mode",
           "description": "What a scrub does to a record no scrub rule matches. enforce: What is found is replaced with a token. observe: What is found is counted, and the record is sent as it is. off: Nothing is looked for. Default: enforce",
-          "property_order": 33,
+          "property_order": 36,
           "type": "string",
           "enum": [
             "enforce",
@@ -1513,7 +1585,7 @@
         "redaction": {
           "title": "Scrub redaction",
           "description": "What replaces what is found. mask: [<RULE>_REDACTED], such as [EMAIL_REDACTED]. hash: [<RULE>_<32 hex>], from a keyed HMAC-SHA384 of the value, so one value gives one token wherever the key is the same. Default: mask",
-          "property_order": 34,
+          "property_order": 37,
           "type": "string",
           "enum": [
             "mask",
@@ -1530,7 +1602,7 @@
         "hash_key_file": {
           "title": "Scrub hash key file",
           "description": "With redaction: hash: an absolute path to a file holding the key, at least 16 bytes, read at load under the trust check, so every host given the file writes the same token for the same value. Left out, each install generates its own key into scrub-hash-key under state_dir. The file holds the key, so only the agent's service account may read it.",
-          "property_order": 35,
+          "property_order": 38,
           "type": "string",
           "options": {
             "infoText": "Config key: scrub.hash_key_file"
@@ -1549,7 +1621,7 @@
             "enabled": {
               "title": "Check TLS settings",
               "description": "Checks TLS versions, cipher suites, key exchange groups, signature algorithms and certificate keys. Default: false",
-              "property_order": 36,
+              "property_order": 39,
               "type": "boolean",
               "options": {
                 "infoText": "Config key: checks.tls.enabled"
@@ -1558,7 +1630,7 @@
             "profile": {
               "title": "TLS reporting profile",
               "description": "What the settings are compared with: cnsa2, cnsa2-strict or a whole profile, as in compliance/schema/profile.schema.json. It never changes what the agent's own connections accept. A mistake in it stops the TLS checks and is reported, and the config still loads. Default: cnsa2",
-              "property_order": 37,
+              "property_order": 40,
               "default": "cnsa2",
               "anyOf": [
                 {
@@ -1579,7 +1651,7 @@
         "site": {
           "title": "Site checks",
           "description": "The site's own checks, each with an id that starts with site., a title, what to read and what to want, as in compliance/schema/checks.schema.json. A mistake in one stops them all and is reported, and the config still loads. Set here, the list replaces the config file's checks rather than adding to them.",
-          "property_order": 38,
+          "property_order": 41,
           "type": "array",
           "default": [],
           "items": {
@@ -1592,7 +1664,7 @@
         "interval_secs": {
           "title": "Checks interval",
           "description": "Seconds between scans. Each sends a summary, and a check's own record goes at start, once a day and when its result changes. From 300 to 86400. Default: 3600",
-          "property_order": 39,
+          "property_order": 42,
           "type": "integer",
           "minimum": 300,
           "maximum": 86400,

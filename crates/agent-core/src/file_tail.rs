@@ -2808,6 +2808,7 @@ impl Shaper<'_> {
             stamp: self.stamp,
             labels: Interned::default(),
             sequence: None,
+            threat: None,
             event,
         };
         let upto = line.end.min(tracked.safe());
