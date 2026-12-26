@@ -9,8 +9,7 @@
 # POSIX sh, as Alpine has no bash. Usage: curl -fsSLO <base>/install.sh && sudo sh install.sh
 # `sudo sh install.sh --uninstall` removes the agent on macOS, or a tarball install on Linux, and keeps its config and state.
 # HYPERI_AGENT_URL replaces the tarball base. A local folder there installs the packages in it
-# without a signature check, as the package tests do. HYPERI_AGENT_REPO replaces the package repo base,
-# and HYPERI_AGENT_KEYS where its keys come from, which must be the keys this script carries.
+# without a signature check, as the package tests do. HYPERI_AGENT_REPO replaces the package repo base.
 set -eu
 
 os=linux
@@ -18,7 +17,6 @@ os=linux
 base="${HYPERI_AGENT_URL:-@DOWNLOADS@/${os}/latest}"
 repo="${HYPERI_AGENT_REPO:-https://downloads.hyperi.io/hyperi-agent}"
 channel="@CHANNEL@"
-keys="${HYPERI_AGENT_KEYS:-https://downloads.hyperi.io/keys}"
 suite="${channel}"
 [ "${channel}" = release ] && suite=stable
 
@@ -44,20 +42,27 @@ fetch() {
 	esac
 }
 
-# HyperI's packaging key (C08F3236AF2116E9AE2B9485A4930B5339C05336), dearmored and base64 encoded.
+# HyperI's packaging key (C08F3236AF2116E9AE2B9485A4930B5339C05336).
 # It's carried here, not fetched, so a changed download host can't swap it with the tarball.
-packaging_key="
-mDMEadmNNxYJKwYBBAHaRw8BAQdAn6j5WTY7zsaTRyaGOSQQjNicX5GF7xRWwKPUGs+H4lu0JEh5cGVySSBQYWNrYWdlcyA8c2Vj
-dXJpdHlAaHlwZXJpLmlvPoiQBBMWCgA4FiEEwI8yNq8hFumuK5SFpJMLUznAUzYFAmnZjTcCGwMFCwkIBwIGFQoJCAsCBBYCAwEC
-HgECF4AACgkQpJMLUznAUzalZwD/WWKUrzDdqdtDt3Z91W5YwJGPmbEdaDHtYb3pjtYMZngBANErSaD6ADrE9K9KEopf60qy1NIz
-DypaVMDP9D8HqNUMuDgEadmNNxIKKwYBBAGXVQEFAQEHQK/XvIxN08GWfYKr5CgK+0kn9ci7mJHa6B+A5wpF6P5QAwEIB4h4BBgW
-CgAgFiEEwI8yNq8hFumuK5SFpJMLUznAUzYFAmnZjTcCGwwACgkQpJMLUznAUzZnlQD/TBQCV0OVjT3ySbkkaJYHXFHQKO/priUF
-0s63QT7+QvkA/jvJxsaaNbEE6vO/dQ/BUa2tuwme+K5vVj2cNt+lOKoJuDMEawTOkRYJKwYBBAHaRw8BAQdAbpvBikIcnTTElTyC
-nG3WfThWQJYHaOTkFbfP/A+us3CI7wQYFgoAIBYhBMCPMjavIRbpriuUhaSTC1M5wFM2BQJrBM6RAhsCAIEJEKSTC1M5wFM2diAE
-GRYKAB0WIQTiobJTjdAmavp59nn8KqH3Q+qXtAUCawTOkQAKCRD8KqH3Q+qXtPh8AQDU8HeWl4Cx6wXW2WqTXLeZbg2SVITwaqbX
-n9yipBArJAEA6np4Zyea6WQTRjy00LzHehK8JJRDfW/s//tSyjCyYQsjBQD+MgJP9gKKp3A4Z4gILdibq33sN+8kokkngRsm8exp
-BdcBAIDc3MyGGkyf885pZ6oWDyzzA8ReanF8Bn1Q8Orh/sEO
-"
+packaging_key="-----BEGIN PGP PUBLIC KEY BLOCK-----
+
+mDMEadmNNxYJKwYBBAHaRw8BAQdAn6j5WTY7zsaTRyaGOSQQjNicX5GF7xRWwKPU
+Gs+H4lu0JEh5cGVySSBQYWNrYWdlcyA8c2VjdXJpdHlAaHlwZXJpLmlvPoiQBBMW
+CgA4FiEEwI8yNq8hFumuK5SFpJMLUznAUzYFAmnZjTcCGwMFCwkIBwIGFQoJCAsC
+BBYCAwECHgECF4AACgkQpJMLUznAUzalZwD/WWKUrzDdqdtDt3Z91W5YwJGPmbEd
+aDHtYb3pjtYMZngBANErSaD6ADrE9K9KEopf60qy1NIzDypaVMDP9D8HqNUMuDgE
+admNNxIKKwYBBAGXVQEFAQEHQK/XvIxN08GWfYKr5CgK+0kn9ci7mJHa6B+A5wpF
+6P5QAwEIB4h4BBgWCgAgFiEEwI8yNq8hFumuK5SFpJMLUznAUzYFAmnZjTcCGwwA
+CgkQpJMLUznAUzZnlQD/TBQCV0OVjT3ySbkkaJYHXFHQKO/priUF0s63QT7+QvkA
+/jvJxsaaNbEE6vO/dQ/BUa2tuwme+K5vVj2cNt+lOKoJuDMEawTOkRYJKwYBBAHa
+Rw8BAQdAbpvBikIcnTTElTyCnG3WfThWQJYHaOTkFbfP/A+us3CI7wQYFgoAIBYh
+BMCPMjavIRbpriuUhaSTC1M5wFM2BQJrBM6RAhsCAIEJEKSTC1M5wFM2diAEGRYK
+AB0WIQTiobJTjdAmavp59nn8KqH3Q+qXtAUCawTOkQAKCRD8KqH3Q+qXtPh8AQDU
+8HeWl4Cx6wXW2WqTXLeZbg2SVITwaqbXn9yipBArJAEA6np4Zyea6WQTRjy00LzH
+ehK8JJRDfW/s//tSyjCyYQsjBQD+MgJP9gKKp3A4Z4gILdibq33sN+8kokkngRsm
+8expBdcBAIDc3MyGGkyf885pZ6oWDyzzA8ReanF8Bn1Q8Orh/sEO
+=i6r3
+-----END PGP PUBLIC KEY BLOCK-----"
 
 # Checks the tarball against the signed SHA384SUMS beside it, and stops the install on any failure.
 verify_tarball() {
@@ -65,7 +70,8 @@ verify_tarball() {
 	command -v sha384sum >/dev/null || die "needs sha384sum to check the tarball"
 	fetch SHA384SUMS "${work}/SHA384SUMS"
 	fetch SHA384SUMS.asc "${work}/SHA384SUMS.asc"
-	printf '%s' "${packaging_key}" | base64 -d >"${work}/packaging.gpg"
+	# gpgv takes a binary keyring, so the armor comes off.
+	printf '%s\n' "${packaging_key}" | sed -e '/^[-=]/d' | base64 -d >"${work}/packaging.gpg"
 	env GNUPGHOME="${work}" gpgv --keyring "${work}/packaging.gpg" "${work}/SHA384SUMS.asc" "${work}/SHA384SUMS" 2>/dev/null ||
 		die "SHA384SUMS has no good signature from HyperI's packaging key"
 	sum=$(grep " hyperi-agent-linux-${arch}.tar.gz\$" "${work}/SHA384SUMS" | cut -d' ' -f1)
@@ -143,22 +149,27 @@ tarball_uninstall() {
 	echo "hyperi-agent is removed. /etc/hyperi-agent keeps its config and /var/lib/hyperi-agent its state."
 }
 
-# The apk repo's signing key, base64 of its DER, carried for the same reason.
-apk_key=MIICIjANBgkqhkiG9w0BAQEFAAOCAg8AMIICCgKCAgEA0+f0KfXJbAFX2YAEbTbcWHQG2auS9WAAmwA/9/cu1RiDKh8hfNUqanunGQvEQAhacHjxOvEN46RO3MVmKWqLJaxmxuBbpqIi99vUBzxqXXytlvvpxY93efkvVL+URzI+yP5gkGFe8+ecJthmdBbFRwUAIZXTE3PWk9wF2ZlVLY1ogebpnbHJJrinoUpnS3ygciUBllLE5PWApH8Vy2y7Vgfwcf4HhJiF0WvHo6jlC2LQBwnVTfbfalBCZx6pBn6IUOpkLA4d68zXFGdZCIghPozbp+OrGg9TxxI6GwxKXpFBawKyaaSTUqvHLQckRKMqGtDC4BhWzMmwhEL4rRr5XKQzVLv+wDhxTidJMPa9XlvTnlRc7OuGfXUn9RgutSYPPVzn4EgljqLfdo8gAGPilUlH0LjPfyNos6o2hxNsnUnahGPq2o1CTuTILxTp8c8FnIMrcLBps0Oj5HhVLg4EPjA+ndEqCAWsD7rtEcLhrDxSslh3YugiWdk4VYidrqkJUGfADRJ62mKg3VvLwFvuFrABtZ++dEbkYTj26n92LzYab2zeEeeKv3vANymfrDclGZJQ+PazYLk1k3Z/e7/yJisA/DlOd1Fes8No/kCfz2jKhzOpnnSIuf7RtcmNAFz09y+MeE2ju8dWoH8OwWEgi/hArmqdBcqBN1hzLDBLvPcCAwEAAQ==
+# The apk repo's signing key, carried for the same reason.
+apk_key="-----BEGIN PUBLIC KEY-----
+MIICIjANBgkqhkiG9w0BAQEFAAOCAg8AMIICCgKCAgEA0+f0KfXJbAFX2YAEbTbc
+WHQG2auS9WAAmwA/9/cu1RiDKh8hfNUqanunGQvEQAhacHjxOvEN46RO3MVmKWqL
+JaxmxuBbpqIi99vUBzxqXXytlvvpxY93efkvVL+URzI+yP5gkGFe8+ecJthmdBbF
+RwUAIZXTE3PWk9wF2ZlVLY1ogebpnbHJJrinoUpnS3ygciUBllLE5PWApH8Vy2y7
+Vgfwcf4HhJiF0WvHo6jlC2LQBwnVTfbfalBCZx6pBn6IUOpkLA4d68zXFGdZCIgh
+Pozbp+OrGg9TxxI6GwxKXpFBawKyaaSTUqvHLQckRKMqGtDC4BhWzMmwhEL4rRr5
+XKQzVLv+wDhxTidJMPa9XlvTnlRc7OuGfXUn9RgutSYPPVzn4EgljqLfdo8gAGPi
+lUlH0LjPfyNos6o2hxNsnUnahGPq2o1CTuTILxTp8c8FnIMrcLBps0Oj5HhVLg4E
+PjA+ndEqCAWsD7rtEcLhrDxSslh3YugiWdk4VYidrqkJUGfADRJ62mKg3VvLwFvu
+FrABtZ++dEbkYTj26n92LzYab2zeEeeKv3vANymfrDclGZJQ+PazYLk1k3Z/e7/y
+JisA/DlOd1Fes8No/kCfz2jKhzOpnnSIuf7RtcmNAFz09y+MeE2ju8dWoH8OwWEg
+i/hArmqdBcqBN1hzLDBLvPcCAwEAAQ==
+-----END PUBLIC KEY-----"
 
-# Copies repo key $1 from ${keys} to $2 once it matches $3, the copy carried here. The same bytes
-# make the same base64, so the bodies of the armor or PEM compare as text. gpg takes a line of blanks
-# or a carriage return for the empty line that starts a body, so line ends are trimmed first.
+# Writes the repo key $1, one of those carried here, to $2.
 repo_key() {
-	get "${keys}/$1" "${work}/$1"
-	case "$1" in
-	*.asc) body=$(sed -e 's/[[:space:]]*$//' "${work}/$1" | sed -e '1,/^$/d' -e '/^=/d' -e '/^-----/d') ;;
-	*) body=$(sed -e '/^-----/d' "${work}/$1") ;;
-	esac
-	[ "$(printf '%s' "${body}" | tr -d ' \r\n')" = "$(printf '%s' "$3" | tr -d ' \r\n')" ] ||
-		die "${keys}/$1 isn't the key this script carries"
+	printf '%s\n' "$1" >"${work}/repo.key"
 	# apt reads the key as its own user, and `cp` would keep the mode of a key already there.
-	install -m 0644 "${work}/$1" "$2"
+	install -m 0644 "${work}/repo.key" "$2"
 }
 
 # HyperI's update key (installer/update-key.txt) as a DER public key, base64 encoded.
@@ -328,7 +339,7 @@ case " ${distro} " in
 		dpkg -i "${base}/hyperi-agent_${deb_arch}.deb"
 	else
 		install -d -m 0755 /etc/apt/keyrings
-		repo_key hyperi-packages.asc /etc/apt/keyrings/hyperi-packages.asc "${packaging_key}"
+		repo_key "${packaging_key}" /etc/apt/keyrings/hyperi-packages.asc
 		echo "deb [signed-by=/etc/apt/keyrings/hyperi-packages.asc] ${repo}/apt ${suite} main" >/etc/apt/sources.list.d/hyperi-agent.list
 		apt-get update -qq
 		DEBIAN_FRONTEND=noninteractive apt-get install -y -qq hyperi-agent
@@ -343,7 +354,7 @@ case " ${distro} " in
 	else
 		mkdir -p /etc/pki/rpm-gpg
 		rpm_key=/etc/pki/rpm-gpg/RPM-GPG-KEY-hyperi-agent
-		repo_key hyperi-packages.asc "${rpm_key}" "${packaging_key}"
+		repo_key "${packaging_key}" "${rpm_key}"
 		rpm --import "${rpm_key}"
 		# $basearch is the package manager's, not the shell's.
 		# shellcheck disable=SC2016
@@ -365,7 +376,7 @@ case " ${distro} " in
 	if ${local_pkgs}; then
 		apk add --allow-untrusted "${base}/hyperi-agent_${arch}.apk"
 	else
-		repo_key hyperi-agent.rsa.pub /etc/apk/keys/hyperi-agent.rsa.pub "${apk_key}"
+		repo_key "${apk_key}" /etc/apk/keys/hyperi-agent.rsa.pub
 		if ! grep -qxF "${repo}/apk/${channel}" /etc/apk/repositories; then
 			# A last line with no newline would run into this one.
 			if [ -n "$(tail -c 1 /etc/apk/repositories)" ]; then echo >>/etc/apk/repositories; fi

@@ -29,7 +29,7 @@ use std::cell::RefCell;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::ffi::{OsStr, OsString};
 use std::fs::{self, File, OpenOptions};
-use std::io::{self, Read, Seek, SeekFrom, Write as _};
+use std::io::{self, Read, Seek, SeekFrom};
 use std::num::NonZeroU32;
 use std::path::{Component, Path, PathBuf};
 use std::sync::Arc;
@@ -87,17 +87,12 @@ const TAIL_WINDOW: u64 = 4096;
 /// names tag has this value, so a cursor written without a tail check never carries it.
 const TAIL_MARK: u8 = 0xF0;
 
-/// Set in a stored head's length when state follows the checks. No head is this long, so v0.3.11
-/// and older take the file for a rewritten one and read it again from the start.
+/// Set in a stored head's length when state follows the checks. No head is this long.
 const STATE_BIT: u16 = 1 << 15;
 
-/// What the state of a cursor begins with: a names tag and the length of the one name it reads as
-/// to v0.3.11 and older, which drop a cursor they can't decode and may then skip the file.
-const STATE_LEAD: [u8; 3] = [1, 10, 0];
-
-/// The state: the count of rewrites in 8 hex digits, whether the offset is inside a long line whose
-/// start was sent, and the tag of the field names after it.
-const STATE_TEXT: usize = 10;
+/// The state: the count of rewrites, then whether the offset is inside a long line whose start was
+/// sent.
+const STATE_BYTES: usize = 5;
 
 /// The most bytes read from one file in one go.
 const READ_CHUNK: u64 = 1 << 20;
@@ -562,8 +557,7 @@ enum History {
 
 /// The cursor layout is the offset (8 bytes) and the head (2 length, 16 hash), then each of
 /// these when there is one: `TAIL_MARK` and the tail check (2 length, 16 hash), the state where
-/// the head has `STATE_BIT`, and field names. A file never rewritten and not inside a long line
-/// has no state, so an older agent goes on from its cursor.
+/// the head has `STATE_BIT`, and field names.
 fn encode_position(position: &Position) -> Cursor {
     let Position {
         offset,
@@ -574,7 +568,7 @@ fn encode_position(position: &Position) -> Cursor {
         ref names,
     } = *position;
     let names = names.as_ref().and_then(Names::stored).unwrap_or_default();
-    let mut bytes = Vec::with_capacity(58 + names.len());
+    let mut bytes = Vec::with_capacity(50 + names.len());
     bytes.extend_from_slice(&offset.to_le_bytes());
     let Some(head) = head else {
         return Cursor(Bytes::from(bytes));
@@ -589,15 +583,10 @@ fn encode_position(position: &Position) -> Cursor {
         bytes.extend_from_slice(&tail.hash);
     }
     if has_state {
-        let (tag, list) = names
-            .split_first()
-            .map_or((0, names), |(&t, list)| (t, list));
-        bytes.extend_from_slice(&STATE_LEAD);
-        let _ = write!(bytes, "{rewrites:08x}{}{tag}", u8::from(skipping));
-        bytes.extend_from_slice(list);
-    } else {
-        bytes.extend_from_slice(names);
+        bytes.extend_from_slice(&rewrites.to_le_bytes());
+        bytes.push(u8::from(skipping));
     }
+    bytes.extend_from_slice(names);
     Cursor(Bytes::from(bytes))
 }
 
@@ -624,22 +613,15 @@ fn decode_position(cursor: &Cursor) -> Option<Position> {
         rest = after;
     }
     if has_state {
-        let after = rest.strip_prefix(&STATE_LEAD)?;
-        let (text, list) = after.split_first_chunk::<STATE_TEXT>()?;
-        let (rewrites, flags) = std::str::from_utf8(text).ok()?.split_at_checked(8)?;
-        position.rewrites = u32::from_str_radix(rewrites, 16).ok()?;
-        let (skipping, tag) = flags.split_at_checked(1)?;
-        position.skipping = skipping == "1";
-        let tag: u8 = tag.parse().ok()?;
-        if tag != 0 {
-            position.names = Some(Names::decode(&[&[tag], list].concat())?);
-        }
-        // Text can say one state in several ways, and only the one written is taken.
-        return (encode_position(&position) == *cursor).then_some(position);
-    } else if !rest.is_empty() {
+        let ([rewrites @ .., skipping], after) = rest.split_first_chunk::<STATE_BYTES>()?;
+        position.rewrites = u32::from_le_bytes(*rewrites);
+        position.skipping = *skipping == 1;
+        rest = after;
+    }
+    if !rest.is_empty() {
         position.names = Some(Names::decode(rest)?);
     }
-    Some(position)
+    (encode_position(&position) == *cursor).then_some(position)
 }
 
 /// A head as stored in a cursor, and what follows it.
@@ -751,15 +733,26 @@ impl Tracked {
 
     /// The cursor for `offset`, with the head, the tail check and the field names in force.
     fn cursor(&self, offset: u64) -> Cursor {
-        encode_position(&Position {
+        encode_position(&self.position(offset, self.tail(offset)))
+    }
+
+    /// Where reading got to in a file that has since been rewritten, whose bytes no longer give
+    /// the tail check.
+    fn last_position(&self) -> Position {
+        let (offset, tail) = self.mark;
+        self.position(offset, tail)
+    }
+
+    fn position(&self, offset: u64, tail: Head) -> Position {
+        Position {
             offset,
             head: Some(self.head),
-            tail: Some(self.tail(offset)),
+            tail: Some(tail),
             rewrites: self.rewrites,
             // An offset before this one is at or before the long line, which is read again.
             skipping: self.skipping && offset == self.consumed,
             names: self.names.clone(),
-        })
+        }
     }
 
     /// The check of the bytes just before `offset`. A read that fails gives the empty check,
@@ -946,9 +939,6 @@ struct Tail {
     /// they held then is history, as it is in the files it read: up to the size here, or all of it
     /// where that isn't known.
     left_out: HashMap<PathBuf, Option<u64>>,
-    /// Fingerprinted streams whose file was emptied or rewritten, with its index. The lines the
-    /// stream has read may live on in a copy of the file, but not in the file itself.
-    refilled: HashMap<StreamId, String>,
     /// Whether the last listing stopped at the entry limit.
     capped: bool,
     /// Streams whose last read failed, with why and how often in a row.
@@ -1126,7 +1116,6 @@ impl Tail {
             unopened: HashMap::new(),
             unlisted: HashMap::new(),
             left_out: HashMap::new(),
-            refilled: HashMap::new(),
             capped: false,
             failing: HashMap::new(),
             binary: HashSet::new(),
@@ -1498,10 +1487,18 @@ impl Tail {
                     continue;
                 }
                 // Nor would the lines of a file refilled to the same length.
-                if matches!(head_check(tracked), Ok(HeadCheck::Rewritten)) {
-                    tracked.grew_at = Instant::now();
-                    self.follow_rewrite(&stream)?;
-                    continue;
+                match head_check(tracked) {
+                    Ok(HeadCheck::Same) => {}
+                    Ok(HeadCheck::Rewritten) => {
+                        tracked.grew_at = Instant::now();
+                        self.follow_rewrite(&stream)?;
+                        continue;
+                    }
+                    Err(e) => {
+                        tracing::debug!(path = %tracked.path.display(), error = %e, "head check failed; keeping the file open");
+                        tracked.grew_at = Instant::now();
+                        continue;
+                    }
                 }
                 tracing::debug!(path = %tracked.path.display(), "file went quiet; closing it until it changes");
                 let shut = Shut {
@@ -1789,7 +1786,7 @@ impl Tail {
             return Some((shared, Some(Opened { file, index })));
         };
         // A second file with the same head is keyed by its own index too, so both are read.
-        let own = StreamId(format!("{}fp-{hash}-{id}", self.prefix));
+        let own = self.stream_of_file(&shared, id);
         if self.tracked.contains_key(&own) || self.ctx.cursors.contains_key(&own) {
             return Some((own, Some(Opened { file, index })));
         }
@@ -1810,6 +1807,14 @@ impl Tail {
             .0
             .strip_prefix(&self.prefix)
             .is_some_and(|rest| rest.starts_with("fp-"))
+    }
+
+    /// The stream of the file `index` alone, among those that share the fingerprint in `stream`.
+    fn stream_of_file(&self, stream: &StreamId, index: &str) -> StreamId {
+        let rest = stream.0.strip_prefix(&self.prefix).unwrap_or(&stream.0);
+        let hash = rest.strip_prefix("fp-").unwrap_or(rest);
+        let hash = hash.split_once('-').map_or(hash, |(hash, _)| hash);
+        StreamId(format!("{}fp-{hash}-{index}", self.prefix))
     }
 
     /// Starts reading a file. [`Start::Now`] leaves out its `history`.
@@ -1833,11 +1838,7 @@ impl Tail {
             return Ok(());
         }
         self.take_moved(&stream, path, &mut file, size, moved)?;
-        let mut stored = self.ctx.cursors.get(&stream).and_then(decode_position);
-        let is_refilled = index.is_some() && self.refilled.get(&stream) == index.as_ref();
-        if is_refilled {
-            stored = stored.map(Position::refilled);
-        }
+        let stored = self.ctx.cursors.get(&stream).and_then(decode_position);
         let from_end = history != History::Nothing
             && self.config.start == Start::Now
             && !self.listed.is_some_and(|l| l.is_new(&meta));
@@ -1958,9 +1959,6 @@ impl Tail {
             self.send_cursor(stream.clone(), None, cursor)?;
         }
         self.missing.remove(&stream);
-        if is_refilled {
-            self.refilled.remove(&stream);
-        }
         let mut tracked = Tracked {
             index,
             path: PathBuf::new(),
@@ -2141,20 +2139,25 @@ impl Tail {
         let path = tracked.path.display().to_string();
         let lost_after = tracked.consumed;
         let rewrites = tracked.rewrites;
-        let old = tracked.cursor(lost_after);
+        let old = tracked.last_position();
         let index = tracked.index.clone();
         tracing::warn!(%path, reason, "file was rewritten; reading from the start");
         let gap = self.gap_record(stream, &path, reason, (lost_after, rewrites));
         if self.is_fingerprinted(stream) {
-            // A copy of the file goes on from here, and `clean_removed` drops the stream when
-            // there is none.
-            self.send_cursor(stream.clone(), Some(gap), old.clone())?;
-            if let Some(index) = index {
-                self.refilled.insert(stream.clone(), index);
-            }
             self.untrack(stream);
-            self.ctx.cursors.insert(stream.clone(), old);
-            return Ok(());
+            let again = encode_position(&old.clone().refilled());
+            let own = index.map(|index| self.stream_of_file(stream, &index));
+            // A copy of the file goes on from the old position, under the stream they share, and
+            // `clean_removed` drops that stream when there is none.
+            if let Some(own) = own.filter(|own| own != stream) {
+                self.ctx.cursors.insert(own.clone(), again.clone());
+                self.send_cursor(own, None, again)?;
+                let old = encode_position(&old);
+                self.ctx.cursors.insert(stream.clone(), old.clone());
+                return self.send_cursor(stream.clone(), Some(gap), old);
+            }
+            self.ctx.cursors.insert(stream.clone(), again.clone());
+            return self.send_cursor(stream.clone(), Some(gap), again);
         }
         let Some(tracked) = self.tracked.get_mut(stream) else {
             return Ok(());
@@ -2188,7 +2191,6 @@ impl Tail {
                 tracing::info!(%stream, "file gone too long; dropping its position");
                 self.ctx.cursors.remove(&stream);
                 self.missing.remove(&stream);
-                self.refilled.remove(&stream);
                 self.send_cursor(stream, None, Cursor::forget())?;
             }
         }
@@ -4711,13 +4713,11 @@ mod tests {
     }
 
     #[test]
-    fn a_cursor_with_a_head_round_trips_and_an_offset_alone_still_loads() {
+    fn a_cursor_round_trips_in_each_form_and_a_damaged_one_does_not_load() {
         let head = Head::of(b"first line\n");
         let tail = Head::of(b"last line\n");
         let mut names = None;
         assert!(Format::W3c.takes_state("#Fields: date time", &mut names, false));
-        // Every shape a release has written: a head, then a head with names, then each of those
-        // two with a tail check, then with state. An offset alone is the first there was.
         let stored_len = names.as_ref().unwrap().stored().unwrap().len();
         let none = None::<Names>;
         let shapes = [
@@ -4725,9 +4725,9 @@ mod tests {
             (None, (0, false), &names, 26 + stored_len),
             (Some(tail), (0, false), &none, 45),
             (Some(tail), (0, false), &names, 45 + stored_len),
-            (Some(tail), (7, false), &none, 58),
-            (Some(tail), (0, true), &none, 58),
-            (Some(tail), (u32::MAX, true), &names, 57 + stored_len),
+            (Some(tail), (7, false), &none, 50),
+            (Some(tail), (0, true), &none, 50),
+            (Some(tail), (u32::MAX, true), &names, 50 + stored_len),
         ];
         for (tail, (rewrites, skipping), names, len) in shapes {
             let position = Position {
@@ -4750,9 +4750,9 @@ mod tests {
             skipping: false,
             names: None,
         };
-        let legacy = Cursor(Bytes::copy_from_slice(&7_u64.to_le_bytes()));
-        assert_eq!(decode_position(&legacy), Some(alone.clone()));
-        assert_eq!(encode_position(&alone).0, legacy.0);
+        let offset = Cursor(Bytes::copy_from_slice(&7_u64.to_le_bytes()));
+        assert_eq!(decode_position(&offset), Some(alone.clone()));
+        assert_eq!(encode_position(&alone).0, offset.0);
         let mut marked = encode_position(&Position {
             head: Some(head),
             tail: Some(tail),
@@ -4762,9 +4762,11 @@ mod tests {
         .0
         .to_vec();
         let odd_state = [&marked[..], b"x"].concat();
-        let mut signed = marked.clone();
-        signed[48] = b'+';
         let no_state = marked[..45].to_vec();
+        let mut state_unset = marked.clone();
+        state_unset[45..].fill(0);
+        let mut odd_skipping = marked.clone();
+        odd_skipping[49] = 2;
         marked.truncate(40);
         for bad in [
             &b""[..],
@@ -4775,49 +4777,15 @@ mod tests {
             &marked,
             &no_state,
             &odd_state,
-            &signed,
+            &state_unset,
+            &odd_skipping,
         ] {
             assert_eq!(decode_position(&Cursor(Bytes::copy_from_slice(bad))), None);
         }
     }
 
-    /// What v0.3.11 makes of a cursor: `None` for one it can't decode, which it treats as a file
-    /// it has never seen, else whether it goes on from the offset or reads the file again.
-    fn v0_3_11_goes_on(cursor: &Cursor, file: &[u8]) -> Option<bool> {
-        let (head, rest) = split_head(&cursor.0[8..])?;
-        let names = match rest.split_first() {
-            Some((&TAIL_MARK, after)) => split_head(after)?.1,
-            _ => rest,
-        };
-        if !names.is_empty() {
-            Names::decode(names)?;
-        }
-        Some(head.matches(file))
-    }
-
     #[test]
-    fn a_downgrade_goes_on_from_a_plain_cursor_and_reads_a_file_with_state_again() {
-        let file = b"one\ntwo\n";
-        let mut names = None;
-        assert!(Format::W3c.takes_state("#Fields: date time", &mut names, false));
-        for names in [None, names] {
-            for (rewrites, skipping) in [(0, false), (1, false), (0, true), (9, true)] {
-                let cursor = encode_position(&Position {
-                    offset: 4,
-                    head: Some(Head::of(file)),
-                    tail: Some(Head::of(b"one\n")),
-                    rewrites,
-                    skipping,
-                    names: names.clone(),
-                });
-                let plain = rewrites == 0 && !skipping;
-                assert_eq!(v0_3_11_goes_on(&cursor, file), Some(plain), "{rewrites}");
-            }
-        }
-    }
-
-    #[test]
-    fn the_tail_mark_is_no_names_tag_so_no_older_cursor_reads_as_one_with_a_tail() {
+    fn the_tail_mark_is_no_names_tag_so_names_never_read_as_a_tail() {
         assert!(Names::decode(&[TAIL_MARK]).is_none());
         let mut names = None;
         assert!(Format::W3c.takes_state("#Fields: a", &mut names, false));
@@ -5366,6 +5334,129 @@ mod tests {
         fs::write(dir.path().join("b.log"), first + "the last\n").unwrap();
         fs::write(&path, "").unwrap();
         assert_eq!(read(&mut tail), ["the last"], "only what had not been read");
+    }
+
+    /// A tail over `folder` by fingerprint, started from `cursors`.
+    fn fingerprint_tail(folder: &Path, cursors: &Cursors) -> (Tail, mpsc::Receiver<Envelope>) {
+        let (mut tail, sent) = tail_over(folder);
+        let mut config = (*tail.config).clone();
+        config.identity = Identity::Fingerprint;
+        tail.config = Arc::new(config);
+        tail.ctx.cursors = cursors.clone();
+        (tail, sent)
+    }
+
+    /// Scans and reads twice, then does as [`store`] does.
+    fn read_twice(
+        tail: &mut Tail,
+        sent: &mut mpsc::Receiver<Envelope>,
+        cursors: &mut Cursors,
+    ) -> Vec<String> {
+        for _ in 0..2 {
+            assert!(tail.scan().is_ok());
+            assert!(tail.read_all().is_ok());
+        }
+        store(sent, cursors)
+    }
+
+    /// Stores the cursors sent in `cursors`, and gives the lines sent.
+    fn store(sent: &mut mpsc::Receiver<Envelope>, cursors: &mut Cursors) -> Vec<String> {
+        let mut lines = Vec::new();
+        for envelope in std::iter::from_fn(|| sent.try_recv().ok()) {
+            if envelope.cursor.is_forget() {
+                cursors.remove(&envelope.stream);
+            } else {
+                cursors.insert(envelope.stream, envelope.cursor);
+            }
+            let event = envelope.record.map(|record| record.event);
+            let line = event.as_ref().and_then(|event| event["message"].as_str());
+            if let Some(line) = line.filter(|line| line.starts_with("the ")) {
+                lines.push(line.to_owned());
+            }
+        }
+        lines
+    }
+
+    #[test]
+    fn a_refilled_file_is_read_whole_after_a_restart() {
+        let filled = "the first\n".repeat(200);
+        for is_opened_first in [false, true] {
+            let dir = tempfile::tempdir().unwrap();
+            let path = dir.path().join("a.log");
+            fs::write(&path, &filled).unwrap();
+            let mut cursors = Cursors::new();
+            let (mut tail, mut sent) = fingerprint_tail(dir.path(), &cursors);
+            assert_eq!(read_twice(&mut tail, &mut sent, &mut cursors).len(), 200);
+
+            fs::write(&path, "").unwrap();
+            assert_eq!(read_twice(&mut tail, &mut sent, &mut cursors).len(), 0);
+            fs::write(&path, &filled).unwrap();
+            if is_opened_first {
+                assert!(tail.scan().is_ok());
+                assert_eq!(tail.tracked.len(), 1);
+                assert_eq!(store(&mut sent, &mut cursors).len(), 0);
+            }
+            drop(tail);
+            for want in [200, 0] {
+                let (mut tail, mut sent) = fingerprint_tail(dir.path(), &cursors);
+                let read = read_twice(&mut tail, &mut sent, &mut cursors);
+                assert_eq!(read.len(), want, "opened first: {is_opened_first}");
+            }
+        }
+    }
+
+    #[test]
+    fn only_a_true_copy_goes_on_from_a_file_emptied_after_a_restart() {
+        let first = "the first\n".repeat(200);
+        let copy = first.clone() + "the last\n";
+        let other = "the first\n".repeat(110) + &"the other\n".repeat(200);
+        for (holds, want) in [(copy, 1), (other, 310)] {
+            let dir = tempfile::tempdir().unwrap();
+            let path = dir.path().join("a.log");
+            fs::write(&path, &first).unwrap();
+            let mut cursors = Cursors::new();
+            for want in [200, 0] {
+                let (mut tail, mut sent) = fingerprint_tail(dir.path(), &cursors);
+                let read = read_twice(&mut tail, &mut sent, &mut cursors);
+                assert_eq!(read.len(), want);
+                if want == 0 {
+                    fs::write(&path, "").unwrap();
+                    assert_eq!(read_twice(&mut tail, &mut sent, &mut cursors).len(), 0);
+                }
+            }
+
+            fs::write(dir.path().join("b.log"), holds).unwrap();
+            let (mut tail, mut sent) = fingerprint_tail(dir.path(), &cursors);
+            let read = read_twice(&mut tail, &mut sent, &mut cursors);
+            assert_eq!(read.len(), want);
+        }
+    }
+
+    #[test]
+    fn a_file_refilled_to_the_same_length_is_read_before_it_is_closed() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("a.log");
+        fs::write(&path, "the first\n").unwrap();
+        let (mut tail, mut sent) = tail_over(dir.path());
+        let mut cursors = Cursors::new();
+        assert!(tail.scan().is_ok());
+        assert!(tail.read_all().is_ok());
+        assert_eq!(store(&mut sent, &mut cursors), ["the first"]);
+
+        fs::write(&path, "the other\n").unwrap();
+        let close_after = Duration::from_secs(5);
+        let mut config = (*tail.config).clone();
+        config.poll = Duration::from_millis(50);
+        config.close_after_idle_polls = 100;
+        tail.config = Arc::new(config);
+        for tracked in tail.tracked.values_mut() {
+            tracked.grew_at = tracked.grew_at.checked_sub(close_after).unwrap();
+        }
+        // No listing: the look before the file is closed is the one to see it.
+        for _ in 0..2 {
+            assert!(tail.read_all().is_ok());
+        }
+        assert_eq!(store(&mut sent, &mut cursors), ["the other"]);
     }
 
     #[test]

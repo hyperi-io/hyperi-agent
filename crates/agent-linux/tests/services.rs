@@ -2115,6 +2115,33 @@ fn a_flag_in_a_container_hosts_unit_is_read_as_the_service_does() {
             &[],
         ),
         (
+            "RKE2's config and data-dir from one unit, with neither enabled",
+            "rke2",
+            Fs::default()
+                .unit(
+                    "rke2-server.service",
+                    "ExecStart=/x server --config=/srv/r.yaml -d /srv/r\n",
+                )
+                .unit(
+                    "rke2-agent.service",
+                    "ExecStart=/x agent -c /srv/old.yaml -d /srv/old\n",
+                )
+                .file("/srv/r.yaml", "")
+                .file("/srv/old.yaml", ""),
+            vec![
+                (
+                    "journal",
+                    strings(&["rke2-server.service", "rke2-agent.service"]),
+                ),
+                ("kubelet", strings(&["/srv/r/agent/logs/kubelet.log"])),
+                (
+                    "containerd",
+                    strings(&["/srv/r/agent/containerd/containerd.log"]),
+                ),
+            ],
+            &[],
+        ),
+        (
             "a k3s config that isn't there",
             "k3s",
             Fs::default().unit(
@@ -2372,6 +2399,19 @@ fn a_flag_a_comment_or_an_empty_value_is_read_as_the_service_does() {
                 "haproxy.service",
                 "ExecStart=/usr/sbin/haproxy -f /srv/a.cfg -f extra.cfg\n",
             ),
+            vec![journal("haproxy.service")],
+            &["config extra.cfg not read: it is relative"],
+        ),
+        (
+            "a relative -f of HAProxy before the others",
+            "haproxy",
+            with("haproxy.service", "/etc/haproxy/haproxy.cfg", "global\n")
+                .unit(
+                    "haproxy.service",
+                    "ExecStart=/usr/sbin/haproxy -f extra.cfg -f /srv/a.cfg -f /srv/b.cfg\n",
+                )
+                .file("/srv/a.cfg", "global\n")
+                .file("/srv/b.cfg", "global\n  log /dev/log local0\n"),
             vec![journal("haproxy.service")],
             &["config extra.cfg not read: it is relative"],
         ),

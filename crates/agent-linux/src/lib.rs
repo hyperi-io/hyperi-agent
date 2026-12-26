@@ -254,6 +254,7 @@ fn system_journal(level: Level, audit_log: bool) -> JournaldSection {
         start: StartSection::default(),
         filters,
         in_place_of: None,
+        takes_over: Vec::new(),
     }
 }
 
@@ -313,6 +314,11 @@ fn auth_journal(name: &str, facilities: &[&str], in_place_of: Option<PathBuf>) -
             r#"event.SYSLOG_IDENTIFIER == "CRON" && event.MESSAGE.startsWith("pam_unix(cron:session): session ") && (event.MESSAGE.endsWith("for user root") || event.MESSAGE.contains("for user root("))"#,
         )],
         in_place_of,
+        // The log file they read beside can be deleted while the agent is stopped.
+        takes_over: match name {
+            "auth" => vec!["auth-journal".into(), "auth-journal-secure".into()],
+            _ => Vec::new(),
+        },
     })
 }
 
@@ -372,6 +378,7 @@ mod tests {
             panic!("no auth file, so the journal")
         };
         assert_eq!(journal.name, "auth");
+        assert_eq!(journal.takes_over, ["auth-journal", "auth-journal-secure"]);
         assert_eq!(
             journal.all_matches(),
             ["SYSLOG_FACILITY=4", "SYSLOG_FACILITY=10"]

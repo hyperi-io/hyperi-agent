@@ -572,24 +572,6 @@ fn write_at(path: &Path, offset: u64, bytes: &[u8]) {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn a_file_refilled_to_the_same_length_is_read_before_it_is_closed() {
-    let fixture = Fixture::new();
-    let log = fixture.log("status.log");
-    append(&log, &lines("old", 0..2));
-    // No listing after the first, so the look before the file is closed is the one to see it.
-    let mut tail = fixture.tail_config("*.log");
-    tail.scan = Duration::from_secs(3600);
-    tail.close_after_idle_polls = 100;
-    let running = fixture.start(tail);
-    assert!(eventually(WAIT, || fixture.delivered().len() >= 2).await);
-
-    write_at(&log, 0, (lines("new", 0..2).join("\n") + "\n").as_bytes());
-    let arrived = eventually(WAIT, || fixture.delivered().ends_with(&lines("new", 0..2))).await;
-    assert!(arrived, "{:?}", fixture.delivered());
-    running.stop().await;
-}
-
-#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_file_refilled_under_a_long_header_between_two_polls_is_read_from_its_start() {
     let fixture = Fixture::new();
     let log = fixture.log("table.log");

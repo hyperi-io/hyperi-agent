@@ -252,7 +252,7 @@ sign() {
 	gpg --homedir "${work}/$1" --batch --quiet --armor --detach-sign -o "${signed}/SHA384SUMS.asc" "${signed}/SHA384SUMS"
 }
 key=$(gpg --homedir "${work}/good" --batch --export | base64 | tr -d '\n')
-awk -v key="${key}" '/^packaging_key="/ { print "packaging_key=" key; skip = 1; next } skip { if ($0 == "\"") skip = 0; next } { print }' \
+awk -v key="${key}" '/^packaging_key="/ { print "packaging_key=" key; skip = 1; next } skip { if (/"$/) skip = 0; next } { print }' \
 	"${pkgs}/install.sh" >"${work}/install.sh"
 
 # Runs install.sh on download base $2, and passes when it stops with the message $1.
