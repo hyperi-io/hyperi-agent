@@ -97,7 +97,7 @@ CHOICES = (
         "Sink",
         "Sink type",
         "Type",
-        note="Where records go, and so which of the other Sink policies apply. The file and routes types also need sink.path or sink.routes, which only the config file sets.",
+        note="Where records go, and so which of the other Sink policies apply. The file and routes types also need sink.path or sink.routes, which no policy sets.",
     ),
     Choice(
         "sink.endpoints",

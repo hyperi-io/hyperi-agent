@@ -1018,7 +1018,7 @@
           "default": false
         },
         "empty_is_unset": {
-          "description": "Take an empty value as none read, so `default` is used.",
+          "description": "Drop what was read up to the last empty value, so an empty last one leaves `default`.",
           "type": "boolean",
           "default": false
         },

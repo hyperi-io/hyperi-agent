@@ -70,10 +70,10 @@ hyperi-agent collects a host's log files, the Windows Event Log, the journal and
 
 ### Commands that test a change
 
-- `cargo clippy --workspace --lib --bins --features jemalloc -- -D warnings` lints the code as CI does. `cargo clippy --workspace --tests --features jemalloc -- -D warnings -A clippy::unwrap_used -A clippy::expect_used -A clippy::panic` lints the tests.
-- `cargo nextest run --workspace --features jemalloc,bench-internals` runs the workspace tests CI runs on your OS. CI also runs the FIPS and installer tests.
+- `cargo clippy --workspace --lib --bins --features jemalloc,mimalloc -- -D warnings` lints the code as CI does. `cargo clippy --workspace --tests --features jemalloc,mimalloc -- -D warnings -A clippy::unwrap_used -A clippy::expect_used -A clippy::panic` lints the tests.
+- `cargo nextest run --workspace --features jemalloc,mimalloc,bench-internals` runs the workspace tests CI runs on your OS. CI also runs the FIPS and installer tests.
 - `env HYPERI_AGENT_WRITE_SCHEMA=1 cargo nextest run -p agent-core -E 'test(the_committed_schemas)'` rewrites `schema/` after a change to a config key. `hyperi-ai docs gen --surface json-schema` makes `docs/reference/` from it, and `uv run installer/admx/generate.py` makes the Group Policy and Jamf templates.
-- `env RUSTC_BOOTSTRAP=1 cargo fuzz run <target> fuzz/corpus/<target> fuzz/seeds/<target> -- -max_total_time=600` fuzzes one parser, after `cargo install cargo-fuzz --locked` and `mkdir -p fuzz/corpus/<target>`. `RUSTC_BOOTSTRAP=1` lets the stable toolchain take the sanitizer flags, so no nightly toolchain is needed. An input that crashes a target goes into `fuzz/seeds/<target>/` with its fix.
+- `env RUSTC_BOOTSTRAP=1 cargo fuzz run <target> fuzz/corpus/<target> fuzz/seeds/<target> -- -max_total_time=600` fuzzes one parser, after `cargo install cargo-fuzz --locked` and `mkdir -p fuzz/corpus/<target>`. `definition` takes `catalogue/linux` and `catalogue/windows` after its seeds folder. `RUSTC_BOOTSTRAP=1` lets the stable toolchain take the sanitizer flags, so no nightly toolchain is needed. An input that crashes a target goes into `fuzz/seeds/<target>/` with its fix.
 - `cargo bench --bench instr --features bench-internals,jemalloc -- --default-tool=perf` counts the instructions the hot paths take, on Linux, once its runner is installed ([performance.md](docs/performance.md)). A change to a file that page lists needs a before and after. CI never runs it.
 - `hyperi-ci check` runs the whole gate: format, both clippy passes, audit, deny, the licence gate, the feature matrix and the tests.
 - A passing Linux run proves nothing about Windows code, because `cfg(windows)` paths compile only on the Windows CI leg. `scripts/windows-check.sh <user@host>` runs both clippy passes and every test on a Windows host over ssh before you push.
@@ -84,7 +84,7 @@ hyperi-agent collects a host's log files, the Windows Event Log, the journal and
 - Put an import that only a `cfg(unix)` test uses inside that test. Windows clippy fails on it as unused at the top of the file.
 - Set `Identity::Native` in Rust tests, or `identity: native` in YAML fixtures, for short files. The default `Identity::Auto` fingerprints files on Windows and waits for 1024 bytes.
 - Never store a cursor from a source. Send it in an envelope and let the pipeline commit it, as the pipeline stores a position once its batch is delivered, rejected or synced to the disk queue.
-- A build needs a C compiler and `make`, or Visual Studio's C++ build tools on Windows. Pass explicit features, such as `--features jemalloc`, on a host without Go and CMake. `--all-features` turns on `fips`, and its `aws-lc-fips-sys` build script runs Go and CMake ([delivery.md](docs/delivery.md)).
+- A build needs `protoc`, and a C compiler and `make`, or Visual Studio's C++ build tools on Windows. Pass explicit features, such as `--features jemalloc`, on a host without Go and CMake. `--all-features` turns on `fips`, and its `aws-lc-fips-sys` build script runs Go and CMake ([delivery.md](docs/delivery.md)).
 - Read a catalogue service's log path from the service's config. Use a fixed path only where it is the service's documented default, because services move their logs and a guessed path reads nothing.
 
 ### Where this sits
@@ -92,5 +92,5 @@ hyperi-agent collects a host's log files, the Windows Event Log, the journal and
 - Depends on scalo-rs, through the `scalo` crate in the version range `Cargo.toml` pins. It provides the logger, shutdown handling, the YAML reader, the config cascade and its policy layer, and the CEL filter engine. The memory guard, the gRPC Vector client and the OTLP transport come from it too.
 - Depends on hyperi-ci. `.github/workflows/` calls its reusable `rust-ci.yml` and `linux-repo.yml` workflows and its `setup-uv` action, configured by `.hyperi-ci.yaml`.
 - Copies the Windows Event Log query lists in `crates/agent-windows/assets/` from edge-integration-windows releases with `scripts/sync_wef.py`, which `.github/workflows/wef-sync.yml` checks daily.
-- Gives the edge integrations `attack/`, the technique ids and names of a MITRE ATT&CK release. `scripts/attack.py` makes it, and `.github/workflows/attack.yml` opens a pull request each time MITRE releases a version.
+- Gives the edge integrations `attack/`, the technique ids and names of a MITRE ATT&CK release. `scripts/attack.py` makes it, and `.github/workflows/attack.yml` looks for a new version each week and opens a pull request.
 - Ships records to a receiver over HTTPS, such as EdgeStream Hub's intake, or to a syslog, Vector gRPC or OTLP collector. Nothing depends on this repo, and dfe-infra's `suite.yaml` has no edge to it.

@@ -861,7 +861,7 @@ pub enum SelectionKeyword {
 #[serde(default, deny_unknown_fields)]
 pub struct ServiceOverride {
     /// The service's config file, in place of the one its registration names. An absolute path.
-    /// Every installed copy is read from it, and a log two copies share is read once.
+    /// Every installed copy is read from it, unless `paths` is set, and a log two copies share is read once.
     pub config: Option<PathBuf>,
     /// Log globs, in place of the ones its config names.
     pub paths: Vec<String>,
@@ -952,7 +952,7 @@ pub struct FileSection {
     /// line. Its times are read in the time zone of the host the agent runs on.
     #[serde(default)]
     pub format: FormatSection,
-    /// Filter rules, each dropping, masking or keeping a matching record, run after `format` has split the fields.
+    /// Filter rules, each dropping, masking, scrubbing or keeping a matching record, run after `format` has split the fields.
     #[serde(default)]
     pub filters: Vec<FilterSection>,
     /// Accounts one of which must own each file, set by discovery when a config the service's
@@ -1364,7 +1364,7 @@ pub struct WindowsEventLogSection {
     /// Where a new channel starts.
     #[serde(default)]
     pub start: StartSection,
-    /// Filter rules, each dropping, masking or keeping a matching record. `query` is cheaper where `XPath` can say it.
+    /// Filter rules, each dropping, masking, scrubbing or keeping a matching record. `query` is cheaper where `XPath` can say it.
     #[serde(default)]
     pub filters: Vec<FilterSection>,
 }
@@ -1388,7 +1388,7 @@ pub struct JournaldSection {
     /// Where the journal is read from when no position is stored.
     #[serde(default)]
     pub start: StartSection,
-    /// Filter rules, each dropping, masking or keeping a matching record.
+    /// Filter rules, each dropping, masking, scrubbing or keeping a matching record.
     #[serde(default)]
     pub filters: Vec<FilterSection>,
     /// Read only while nothing writes this file, in its place. Only the Linux default sets it.
@@ -1424,7 +1424,7 @@ pub struct HyperiAuditSection {
     pub name: String,
     /// `audit` for the Endpoint Security events the integration's rules match, `syslog` for the unified log records its predicate picks. Each stream is read by one source.
     pub stream: HyperiAuditStream,
-    /// Filter rules, each dropping, masking or keeping a matching record.
+    /// Filter rules, each dropping, masking, scrubbing or keeping a matching record.
     #[serde(default)]
     pub filters: Vec<FilterSection>,
 }
@@ -1464,7 +1464,7 @@ pub struct UnifiedLogSection {
     /// Where the log is read from when no position is stored.
     #[serde(default)]
     pub start: StartSection,
-    /// Filter rules, each dropping, masking or keeping a matching record.
+    /// Filter rules, each dropping, masking, scrubbing or keeping a matching record.
     #[serde(default)]
     pub filters: Vec<FilterSection>,
 }
@@ -1532,7 +1532,7 @@ pub struct GrpcSection {
     /// Trust and identity, for an `https://` URL.
     #[serde(default)]
     pub tls: TlsSection,
-    /// Filter rules, each dropping, masking or keeping a matching record, run before it is sent, whichever source read it.
+    /// Filter rules, each dropping, masking, scrubbing or keeping a matching record, run before it is sent, whichever source read it.
     #[serde(default)]
     pub filters: Vec<FilterSection>,
 }
@@ -1593,7 +1593,7 @@ pub struct OtlpSection {
     /// `none`, `system`, or a proxy URL.
     #[serde(default = "default_proxy")]
     pub proxy: String,
-    /// Filter rules, each dropping, masking or keeping a matching record, run before it is sent, whichever source read it.
+    /// Filter rules, each dropping, masking, scrubbing or keeping a matching record, run before it is sent, whichever source read it.
     #[serde(default)]
     pub filters: Vec<FilterSection>,
 }
@@ -1677,7 +1677,7 @@ pub struct SyslogSection {
     #[serde(default = "default_max_message_bytes")]
     #[schemars(range(min = MIN_MESSAGE_BYTES))]
     pub max_message_bytes: usize,
-    /// Filter rules, each dropping, masking or keeping a matching record, run before it is sent, whichever source read it.
+    /// Filter rules, each dropping, masking, scrubbing or keeping a matching record, run before it is sent, whichever source read it.
     #[serde(default)]
     pub filters: Vec<FilterSection>,
 }
@@ -1753,7 +1753,7 @@ pub struct HttpSection {
     /// `none`, `system`, or a proxy URL.
     #[serde(default = "default_proxy")]
     pub proxy: String,
-    /// Filter rules, each dropping, masking or keeping a matching record, run before it is sent, whichever source read it.
+    /// Filter rules, each dropping, masking, scrubbing or keeping a matching record, run before it is sent, whichever source read it.
     #[serde(default)]
     pub filters: Vec<FilterSection>,
 }
@@ -2013,7 +2013,7 @@ pub struct FileSinkSection {
     /// Rotated files kept.
     #[serde(default = "default_keep")]
     pub keep: u32,
-    /// Filter rules, each dropping, masking or keeping a matching record, run before it is sent, whichever source read it.
+    /// Filter rules, each dropping, masking, scrubbing or keeping a matching record, run before it is sent, whichever source read it.
     #[serde(default)]
     pub filters: Vec<FilterSection>,
 }

@@ -202,6 +202,12 @@ impl Model {
         }
     }
 
+    /// Whether a line of `group` has arrived.
+    fn has_any(&self, group: &str, delivered: &[String]) -> bool {
+        let mut entries = delivered.iter().filter_map(|text| self.index.get(text));
+        entries.any(|i| self.entries[*i].group == group)
+    }
+
     /// The lines that must have arrived and have not, optionally of one group.
     fn missing(&self, group: Option<&str>, delivered: &HashSet<&str>) -> Vec<&str> {
         self.index
@@ -257,12 +263,12 @@ fn delivered(fixture: &Fixture) -> Vec<String> {
         .collect()
 }
 
-/// Handles this process holds on `path`, where the OS lists them.
+/// Handles this process holds on `path` or in it, where the OS lists them.
 fn handles_on(path: &Path) -> Option<usize> {
     let fds = fs::read_dir("/proc/self/fd").ok()?;
     Some(
         fds.filter_map(Result::ok)
-            .filter(|fd| fs::read_link(fd.path()).is_ok_and(|target| target == path))
+            .filter(|fd| fs::read_link(fd.path()).is_ok_and(|target| target.starts_with(path)))
             .count(),
     )
 }
@@ -361,7 +367,12 @@ impl Case {
                 let path = self.path(FILES[file]);
                 let rotated = self.fixture.log(&format!("{group}.rotated"));
                 until_free("rename", || fs::rename(&path, &rotated)).await?;
-                if handles_on(&rotated).is_some_and(|held| held > 0) {
+                let messages = delivered(&self.fixture);
+                // An open one with nothing delivered may be one the agent is about to refuse, as
+                // its name changed under the open.
+                let is_read = self.model.has_any(&group, &messages)
+                    && handles_on(&rotated).is_some_and(|held| held > 0);
+                if is_read {
                     self.renamed.push(group.clone());
                 } else {
                     // Closed or not found yet, it can't be read under the name it has now.
@@ -409,6 +420,11 @@ impl Case {
                 if let Some(running) = self.running.take() {
                     if kill {
                         crash(running).await;
+                        let logs = self.fixture.log("");
+                        let left = || handles_on(&logs).unwrap_or(0) == 0;
+                        if !eventually(WAIT, left).await {
+                            return Err("the killed run kept its files open".to_owned());
+                        }
                     } else {
                         running.stop().await;
                     }

@@ -221,9 +221,13 @@ pub async fn dispatch(args: Args) -> Result<()> {
             let mut found: Vec<Detected> = Vec::new();
             if setup.config.discover.is_on() {
                 let services = platform.services(&setup.config.catalogue)?;
-                let report =
-                    discover::discover(&setup.config.catalogue, &services, &setup.config.discover);
-                found = unclaimed(report.found, &setup.taken());
+                let report = discover::discover(
+                    &setup.config.catalogue,
+                    &services,
+                    &setup.config.discover,
+                    &setup.taken(),
+                );
+                found = report.found;
                 if explain {
                     if services.is_empty() {
                         say(format_args!(
@@ -576,14 +580,6 @@ impl Setup {
             self.taken(),
         ))))
     }
-}
-
-/// The discovered sources that will run: those whose name no listed source takes.
-fn unclaimed(found: Vec<Detected>, taken: &HashSet<String>) -> Vec<Detected> {
-    found
-        .into_iter()
-        .filter(|d| !taken.contains(d.section.name()))
-        .collect()
 }
 
 /// Sets up scalo's global cascade from policy and the environment. A config load sets it up
@@ -1378,10 +1374,12 @@ fn drop_old_trials(state: &Path, current: &Path) -> io::Result<()> {
     let mut trials: Vec<_> = std::fs::read_dir(state)?
         .filter_map(Result::ok)
         .filter(|entry| {
-            entry
-                .file_name()
-                .to_string_lossy()
-                .starts_with(TRIAL_FOLDER)
+            // A site can keep its own `state_dir` here under a name that starts the same.
+            let name = entry.file_name();
+            let hash = name
+                .to_str()
+                .and_then(|name| name.strip_prefix(TRIAL_FOLDER));
+            hash.is_some_and(|h| h.len() == 64 && h.bytes().all(|b| b.is_ascii_hexdigit()))
         })
         .filter(|entry| entry.path() != current)
         .filter_map(|entry| Some((entry.metadata().ok()?.modified().ok()?, entry.path())))
@@ -1613,7 +1611,6 @@ fn start_record(
 mod tests {
     use std::sync::atomic::{AtomicBool, Ordering};
 
-    use agent_core::config::FileSection;
     use tracing_subscriber::layer::SubscriberExt as _;
 
     use super::*;
@@ -1846,14 +1843,19 @@ mod tests {
     #[test]
     fn copies_of_configs_that_ran_once_are_kept_to_a_limit() {
         let dir = tempfile::tempdir().unwrap();
-        let folder = |n: usize| dir.path().join(format!("{TRIAL_FOLDER}{n}"));
+        let folder = |n: usize| dir.path().join(format!("{TRIAL_FOLDER}{n:064x}"));
+        // The oldest, so the first to go if they counted.
+        let others = ["cursors", "config-production"].map(|name| dir.path().join(name));
+        for other in &others {
+            std::fs::create_dir(other).unwrap();
+        }
+        std::thread::sleep(Duration::from_millis(20));
         for n in 0..TRIAL_FOLDERS + 3 {
             std::fs::create_dir(folder(n)).unwrap();
             std::fs::write(folder(n).join(LAST_GOOD), "good").unwrap();
             // Apart, as the oldest goes first.
             std::thread::sleep(Duration::from_millis(20));
         }
-        std::fs::create_dir(dir.path().join("cursors")).unwrap();
         drop_old_trials(dir.path(), &folder(0)).unwrap();
         let left: Vec<usize> = (0..TRIAL_FOLDERS + 3)
             .filter(|n| folder(*n).exists())
@@ -1863,7 +1865,7 @@ mod tests {
             left, want,
             "the current one stays, and the oldest others go"
         );
-        assert!(dir.path().join("cursors").exists());
+        assert!(others.iter().all(|other| other.exists()));
     }
 
     #[test]
@@ -2560,21 +2562,5 @@ mod tests {
             let first = first.get_or_insert_with(|| hash.clone());
             assert_eq!(&hash == first, same, "{extra:?}");
         }
-    }
-
-    #[test]
-    fn a_discovered_source_a_listed_one_takes_is_not_counted() {
-        let detected = |name: &str| Detected {
-            section: SourceSection::File(FileSection::new(name, vec!["/x".into()])),
-            reason: String::new(),
-        };
-        let found = vec![detected("iis-w3c"), detected("mssql-errorlog")];
-        let taken = HashSet::from(["iis-w3c".to_owned()]);
-
-        let left: Vec<String> = unclaimed(found, &taken)
-            .iter()
-            .map(|d| d.section.name().to_owned())
-            .collect();
-        assert_eq!(left, vec!["mssql-errorlog"]);
     }
 }

@@ -412,10 +412,19 @@ async fn a_source_that_keeps_failing_starts_again_alone_and_never_holds_up_the_r
             other.push(n);
         }
     }
+    // A start is noted before its failure is counted.
+    let failed = || registry.find("failing").unwrap().snapshot("failing").errors;
+    for _ in 0..100 {
+        if failed() == starts.lock().unwrap().len() as u64 {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(1)).await;
+    }
     shutdown.cancel();
     running.await.unwrap().unwrap();
     assert!(longest <= Duration::from_secs(1), "held up for {longest:?}");
     assert!(healthy.iter().copied().eq(1..=healthy.len() as u64));
+    assert!(healthy.len() > 2300, "{} in 20 minutes", healthy.len());
     assert!(
         other.iter().copied().eq(1..=other.len() as u64),
         "{other:?}"

@@ -427,7 +427,14 @@ async fn a_reload_ends_the_queue_depth_of_a_source_it_removes() {
         stop.cancel();
         sampling.await.unwrap();
     }
-    export.finish(&PipelineStats::default()).await;
+    let last = PipelineStats::default();
+    last.sources.source("last").note_read();
+    export.finish(&last).await;
+    let has_last = || depth("last") == there("1");
+    assert!(
+        eventually(Duration::from_secs(5), has_last).await,
+        "the last push has the depths"
+    );
 }
 
 /// The value of a gauge's one data point.
