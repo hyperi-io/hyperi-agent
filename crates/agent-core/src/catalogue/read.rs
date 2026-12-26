@@ -392,7 +392,12 @@ mod tests {
         let dir = tempfile::tempdir_in("/tmp").unwrap();
         let file = dir.path().join("agent.token");
         fs::write(&file, "text").unwrap();
-        // The test's own account and group stand for root and the agent's group.
+        // The test's own account and group stand for root and the agent's group. macOS gives a new
+        // file its folder's group.
+        let group = Some(rustix::process::getegid().as_raw());
+        for path in [dir.path(), &file] {
+            std::os::unix::fs::chown(path, None, group).unwrap();
+        }
         let owner = file.metadata().unwrap().uid();
         for (folder, mode, is_shared) in [
             (0o755, 0o600, false),
