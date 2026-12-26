@@ -176,9 +176,6 @@ pub struct PipelineStats {
     pub rejected: AtomicU64,
     /// Delivery attempts answered with a retry.
     pub retries: AtomicU64,
-    /// Restarts after a failure of the sources the pipeline runs itself. [`SourceRegistry`] counts
-    /// those of a source another one runs.
-    pub restarts: AtomicU64,
     /// Times reading paused because memory reached its limit.
     pub memory_pauses: AtomicU64,
     /// Whether reading is paused for memory now.
@@ -330,7 +327,7 @@ impl PipelineStats {
             delivered: self.delivered.load(Ordering::Relaxed),
             rejected: self.rejected.load(Ordering::Relaxed),
             retries: self.retries.load(Ordering::Relaxed),
-            restarts: self.restarts.load(Ordering::Relaxed) + self.sources.restarts(),
+            restarts: self.sources.restarts(),
             memory_pauses: self.memory_pauses.load(Ordering::Relaxed),
             memory_paused: self.memory_paused.load(Ordering::Relaxed),
             filtered: self.filtered.load(Ordering::Relaxed),
@@ -424,8 +421,8 @@ impl Pipeline {
                     out: tx.clone(),
                     shutdown: shutdown.clone(),
                     restarts: restarts.clone(),
-                    config: self.config.clone(),
-                    stats: Arc::clone(&self.stats),
+                    stop_grace: self.config.stop_grace,
+                    registry: Arc::clone(&self.stats.sources),
                 },
             ));
         }
@@ -546,35 +543,51 @@ impl Pipeline {
 }
 
 /// What a source's supervisor shares with the pipeline.
-struct Supervisor {
+pub(crate) struct Supervisor {
     acked: StoredCursors,
     out: mpsc::Sender<Envelope>,
     shutdown: CancellationToken,
     /// Changes when the pipeline sends every source back to its stored cursors.
     restarts: watch::Receiver<u64>,
-    config: PipelineConfig,
-    stats: Arc<PipelineStats>,
+    /// How long a source sent back has to stop.
+    stop_grace: Duration,
+    registry: Arc<SourceRegistry>,
+}
+
+impl Supervisor {
+    /// For a source that the source of `ctx` runs, until `shutdown`. The pipeline sends the
+    /// parent back, and the parent stops it.
+    pub(crate) fn within(ctx: &SourceCtx, shutdown: CancellationToken) -> Self {
+        Self {
+            acked: ctx.stored.clone(),
+            out: ctx.out.clone(),
+            shutdown,
+            restarts: watch::channel(0).1,
+            stop_grace: Duration::ZERO,
+            registry: Arc::clone(&ctx.registry),
+        }
+    }
 }
 
 /// Starts a source and restarts it from its acknowledged cursors until shutdown, at once when
 /// the pipeline asks and after a backoff when it fails.
-async fn supervise(source: Arc<dyn Source>, shared: Supervisor) {
+pub(crate) async fn supervise(source: Arc<dyn Source>, shared: Supervisor) {
     let Supervisor {
         acked,
         out,
         shutdown,
         mut restarts,
-        config,
-        stats,
+        stop_grace,
+        registry,
     } = shared;
-    let mut backoff = Backoff::new(config.backoff_min, config.backoff_max);
+    let mut backoff = registry.backoff();
     loop {
         restarts.borrow_and_update();
         let cursors = acked.matching(|stream| source.owns(stream)).await;
         if shutdown.is_cancelled() {
             return;
         }
-        let start_no = stats.sources.next_start();
+        let start_no = registry.next_start();
         let run = shutdown.child_token();
         let ctx = SourceCtx {
             cursors,
@@ -582,7 +595,7 @@ async fn supervise(source: Arc<dyn Source>, shared: Supervisor) {
             out: out.clone(),
             shutdown: run.clone(),
             start_no,
-            registry: Arc::clone(&stats.sources),
+            registry: Arc::clone(&registry),
         };
         let started = Instant::now();
         let mut task = source.spawn(ctx);
@@ -590,7 +603,7 @@ async fn supervise(source: Arc<dyn Source>, shared: Supervisor) {
             outcome = &mut task => outcome,
             Ok(()) = restarts.changed() => {
                 run.cancel();
-                if tokio::time::timeout(config.stop_grace, &mut task).await.is_err() {
+                if tokio::time::timeout(stop_grace, &mut task).await.is_err() {
                     tracing::warn!(source = source.name(), "source did not stop within the grace period; aborting it");
                     task.abort();
                 }
@@ -604,26 +617,25 @@ async fn supervise(source: Arc<dyn Source>, shared: Supervisor) {
         if shutdown.is_cancelled() {
             return;
         }
-        stats.restarts.fetch_add(1, Ordering::Relaxed);
         match outcome {
             Ok(Ok(())) => {
                 tracing::warn!(
                     source = source.name(),
                     "source stopped on its own; restarting"
                 );
-                note_error(&stats, source.name(), "stopped without being asked to");
+                registry.note_restart(source.name(), "stopped without being asked to");
             }
             Ok(Err(e)) => {
                 tracing::error!(error = %e, "source failed; restarting");
-                note_error(&stats, &e.source_name, &e.message);
+                registry.note_restart(&e.source_name, &e.message);
             }
             Err(e) if e.is_panic() => {
                 tracing::error!(source = source.name(), error = %e, "source panicked; restarting");
-                note_error(&stats, source.name(), &format!("panicked: {e}"));
+                registry.note_restart(source.name(), &format!("panicked: {e}"));
             }
             Err(e) => {
                 tracing::error!(source = source.name(), error = %e, "source task ended abnormally; restarting");
-                note_error(&stats, source.name(), &format!("ended abnormally: {e}"));
+                registry.note_restart(source.name(), &format!("ended abnormally: {e}"));
             }
         }
         tokio::select! {
@@ -631,11 +643,6 @@ async fn supervise(source: Arc<dyn Source>, shared: Supervisor) {
             () = tokio::time::sleep(backoff.after_run(ran)) => {}
         }
     }
-}
-
-/// Counts a restart's cause against the source it came from, for the heartbeat.
-fn note_error(stats: &PipelineStats, source: &str, text: &str) {
-    stats.sources.source(source).note_error(text);
 }
 
 /// One line of the reject file.
@@ -1682,16 +1689,19 @@ mod tests {
     /// A supervisor's share of a pipeline with no other sources and no batcher.
     fn supervisor(
         shutdown: &CancellationToken,
-        config: PipelineConfig,
-        stats: &Arc<PipelineStats>,
+        config: &PipelineConfig,
+        stats: &PipelineStats,
     ) -> Supervisor {
+        stats
+            .sources
+            .set_waits(config.backoff_min, config.backoff_max);
         Supervisor {
             acked: StoredCursors::default(),
             out: mpsc::channel(1).0,
             shutdown: shutdown.clone(),
             restarts: watch::channel(0).1,
-            config,
-            stats: Arc::clone(stats),
+            stop_grace: config.stop_grace,
+            registry: Arc::clone(&stats.sources),
         }
     }
 
@@ -1708,7 +1718,7 @@ mod tests {
         };
         let supervisor = tokio::spawn(supervise(
             source.clone(),
-            supervisor(&shutdown, config, &stats),
+            supervisor(&shutdown, &config, &stats),
         ));
         let deadline = Instant::now() + Duration::from_secs(5);
         while source.starts.load(Ordering::Relaxed) < 2 && Instant::now() < deadline {
@@ -1719,7 +1729,7 @@ mod tests {
             .await
             .expect("the supervisor itself never panics");
         assert_eq!(source.starts.load(Ordering::Relaxed), 2, "restarted once");
-        assert_eq!(stats.restarts.load(Ordering::Relaxed), 1);
+        assert_eq!(stats.sources.restarts(), 1);
         let counted = stats
             .sources
             .find("panics-once")
@@ -1775,7 +1785,7 @@ mod tests {
         };
         let supervisor = tokio::spawn(supervise(
             source.clone(),
-            supervisor(&shutdown, config, &stats),
+            supervisor(&shutdown, &config, &stats),
         ));
         assert!(
             within_five_seconds(|| source.starts.load(Ordering::Relaxed) >= 2).await,
@@ -1823,13 +1833,13 @@ mod tests {
         let stats = Arc::new(PipelineStats::default());
         let shutdown = CancellationToken::new();
         let (restart, restarts) = watch::channel(0_u64);
+        let config = PipelineConfig {
+            backoff_min: Duration::from_secs(60),
+            ..PipelineConfig::default()
+        };
         let shared = Supervisor {
             restarts,
-            config: PipelineConfig {
-                backoff_min: Duration::from_secs(60),
-                ..PipelineConfig::default()
-            },
-            ..supervisor(&shutdown, PipelineConfig::default(), &stats)
+            ..supervisor(&shutdown, &config, &stats)
         };
         let acked = shared.acked.clone();
         let supervisor = tokio::spawn(supervise(source.clone(), shared));
@@ -1844,7 +1854,7 @@ mod tests {
             "not started again, or only after the 60 s backoff"
         );
         assert_eq!(source.starts.lock().unwrap()[1].get(&stream), Some(&stored));
-        assert_eq!(stats.restarts.load(Ordering::Relaxed), 0, "not a failure");
+        assert_eq!(stats.sources.restarts(), 0, "not a failure");
 
         shutdown.cancel();
         supervisor.await.unwrap();
@@ -1857,7 +1867,7 @@ mod tests {
         });
         let stats = Arc::new(PipelineStats::default());
         let shutdown = CancellationToken::new();
-        let shared = supervisor(&shutdown, PipelineConfig::default(), &stats);
+        let shared = supervisor(&shutdown, &PipelineConfig::default(), &stats);
         let acked = shared.acked.clone();
         let commit = acked.committing().await;
         let supervisor = tokio::spawn(supervise(source.clone(), shared));

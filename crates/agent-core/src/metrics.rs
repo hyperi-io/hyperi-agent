@@ -1830,7 +1830,6 @@ mod tests {
             app.note_read();
         }
         app.note_dropped();
-        app.note_error("read failed");
         app.note_gap();
         app.note_gap();
         app.note_undecodable();
@@ -1839,7 +1838,8 @@ mod tests {
         stats.record_delivery(5);
         stats.rejected.fetch_add(2, Ordering::Relaxed);
         stats.retries.fetch_add(4, Ordering::Relaxed);
-        stats.restarts.fetch_add(1, Ordering::Relaxed);
+        // It counts as an error of the source too.
+        stats.sources.note_restart("app", "stopped");
         stats.memory_pauses.fetch_add(6, Ordering::Relaxed);
         stats.memory_paused.store(true, Ordering::Relaxed);
         stats.note_filtered();
