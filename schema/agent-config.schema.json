@@ -153,7 +153,11 @@
           "event.event_data.SourceProcessGUID",
           "event.event_data.TargetProcessGUID",
           "event.event_data.Hashes",
-          "event.event_data.Hash"
+          "event.event_data.Hash",
+          "event.event_data.ElevatedToken",
+          "event.event_data.PasswordProperties",
+          "event.event_data.TerminalSessionId",
+          "event.user_data.EventXML.SessionID"
         ],
         "exclude_rules": [],
         "hash_key_file": null,
@@ -1598,7 +1602,7 @@
           }
         },
         "except_fields": {
-          "description": "Field paths never scrubbed, dotted under `event`, exact or ending `.*` for every field below. What would have been found there is still counted. The default is the Windows logon ids, GUIDs and SIDs, and Sysmon's process GUIDs and hashes. Setting it replaces that list.",
+          "description": "Field paths never scrubbed, dotted under `event`, exact or ending `.*` for every field below. What would have been found there is still counted. The default is the Windows logon ids, GUIDs and SIDs, Sysmon's process GUIDs and hashes, and the session numbers and flags whose names sound secret, such as `ElevatedToken`. Setting it replaces that list.",
           "type": "array",
           "default": [
             "event.system.user_id",
@@ -1620,7 +1624,11 @@
             "event.event_data.SourceProcessGUID",
             "event.event_data.TargetProcessGUID",
             "event.event_data.Hashes",
-            "event.event_data.Hash"
+            "event.event_data.Hash",
+            "event.event_data.ElevatedToken",
+            "event.event_data.PasswordProperties",
+            "event.event_data.TerminalSessionId",
+            "event.user_data.EventXML.SessionID"
           ],
           "items": {
             "type": "string"
@@ -2470,6 +2478,17 @@
       },
       "additionalProperties": false
     },
+    "TlsExceptionForms": {
+      "description": "The name of a built-in exception, `public-rest`, or an exception of the site's.",
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "$ref": "#/$defs/TlsExceptionSchema"
+        }
+      ]
+    },
     "TlsExceptionSchema": {
       "description": "A named widening of the TLS profile for one sink. Each axis adds names after the profile's own.",
       "type": "object",
@@ -2568,7 +2587,7 @@
           "description": "What this sink adds to `cnsa2` or `public-web` for a receiver that can't meet it, such as TLS 1.2 for a receiver with no TLS 1.3. Logged at start with its reason.",
           "anyOf": [
             {
-              "$ref": "#/$defs/TlsExceptionSchema"
+              "$ref": "#/$defs/TlsExceptionForms"
             },
             {
               "type": "null"

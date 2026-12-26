@@ -22,8 +22,6 @@ const STDERR_KEEP: u64 = 2048;
 /// A running child, killed at shutdown.
 pub struct Running {
     child: Arc<Mutex<Child>>,
-    /// What the child writes.
-    pub stdout: BufReader<ChildStdout>,
     diagnostics: thread::JoinHandle<String>,
     done: tokio::sync::oneshot::Sender<()>,
     watcher: thread::JoinHandle<()>,
@@ -39,7 +37,7 @@ pub struct Ended {
 
 impl Running {
     /// Starts `command` with its stdout and stderr piped and no stdin, killed when `shutdown`
-    /// is cancelled.
+    /// is cancelled. Returns it with what it writes.
     ///
     /// # Errors
     ///
@@ -48,7 +46,7 @@ impl Running {
         command: &mut Command,
         shutdown: &CancellationToken,
         handle: &Handle,
-    ) -> io::Result<Self> {
+    ) -> io::Result<(Self, BufReader<ChildStdout>)> {
         let mut child = command
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
@@ -75,13 +73,13 @@ impl Running {
                 });
             })
         };
-        Ok(Self {
+        let running = Self {
             child,
-            stdout: BufReader::with_capacity(64 << 10, stdout),
             diagnostics,
             done,
             watcher,
-        })
+        };
+        Ok((running, BufReader::with_capacity(64 << 10, stdout)))
     }
 
     /// Stops the child and says how it ended.

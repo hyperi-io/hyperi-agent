@@ -20,6 +20,7 @@
 
 use std::fmt;
 use std::io;
+use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
 use std::sync::OnceLock;
 
 use windows_sys::Win32::Foundation::HANDLE;
@@ -73,7 +74,7 @@ pub fn cpu_rate(percent: u8) -> u32 {
 }
 
 /// The job handle, kept open so the cap lasts as long as the process.
-static JOB: OnceLock<usize> = OnceLock::new();
+static JOB: OnceLock<OwnedHandle> = OnceLock::new();
 
 /// Lowers this process's priority and caps its CPU at `cpu_cap_percent` of the host's total.
 ///
@@ -135,6 +136,8 @@ fn cap_cpu(process: HANDLE, percent: u8) -> io::Result<()> {
     if job.is_null() {
         return Err(io::Error::last_os_error());
     }
+    // SAFETY: CreateJobObjectW returned a new handle that nothing else owns.
+    let job = unsafe { OwnedHandle::from_raw_handle(job) };
     let info = JOBOBJECT_CPU_RATE_CONTROL_INFORMATION {
         ControlFlags: JOB_OBJECT_CPU_RATE_CONTROL_ENABLE | JOB_OBJECT_CPU_RATE_CONTROL_HARD_CAP,
         Anonymous: JOBOBJECT_CPU_RATE_CONTROL_INFORMATION_0 {
@@ -144,7 +147,7 @@ fn cap_cpu(process: HANDLE, percent: u8) -> io::Result<()> {
     // SAFETY: info is the struct this information class takes, and the size passed is its own.
     let set = unsafe {
         SetInformationJobObject(
-            job,
+            job.as_raw_handle(),
             JobObjectCpuRateControlInformation,
             std::ptr::from_ref(&info).cast(),
             u32::try_from(size_of::<JOBOBJECT_CPU_RATE_CONTROL_INFORMATION>()).unwrap_or(0),
@@ -154,10 +157,10 @@ fn cap_cpu(process: HANDLE, percent: u8) -> io::Result<()> {
         return Err(io::Error::last_os_error());
     }
     // SAFETY: both handles are open.
-    if unsafe { AssignProcessToJobObject(job, process) } == 0 {
+    if unsafe { AssignProcessToJobObject(job.as_raw_handle(), process) } == 0 {
         return Err(io::Error::last_os_error());
     }
-    let _ = JOB.set(job.addr());
+    let _ = JOB.set(job);
     Ok(())
 }
 
@@ -228,9 +231,7 @@ mod tests {
         assert_eq!(io, 0);
         assert_eq!(memory.MemoryPriority, MEMORY_PRIORITY_NORMAL);
 
-        let job = std::ptr::without_provenance_mut::<std::ffi::c_void>(
-            *JOB.get().expect("the job was kept"),
-        );
+        let job = JOB.get().expect("the job was kept").as_raw_handle();
         let mut info = JOBOBJECT_CPU_RATE_CONTROL_INFORMATION::default();
         // SAFETY: info is the struct this class returns and the size is its own.
         let ok = unsafe {

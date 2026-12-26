@@ -1252,6 +1252,10 @@ pub const DEFAULT_SCRUB_EXCEPTIONS: &[&str] = &[
     "event.event_data.TargetProcessGUID",
     "event.event_data.Hashes",
     "event.event_data.Hash",
+    "event.event_data.ElevatedToken",
+    "event.event_data.PasswordProperties",
+    "event.event_data.TerminalSessionId",
+    "event.user_data.EventXML.SessionID",
 ];
 
 /// Secrets and personal data replaced in each record a source reads, by grippo's scrubber.
@@ -1271,7 +1275,7 @@ pub struct ScrubSection {
     pub redaction: RedactionSection,
     /// With `redaction: hash`: an absolute path to a file holding the key, at least 16 bytes, read at load under the trust check, so every host given the file writes the same token for the same value. Left out, each install generates its own key into `scrub-hash-key` under `state_dir`.
     pub hash_key_file: Option<PathBuf>,
-    /// Field paths never scrubbed, dotted under `event`, exact or ending `.*` for every field below. What would have been found there is still counted. The default is the Windows logon ids, GUIDs and SIDs, and Sysmon's process GUIDs and hashes. Setting it replaces that list.
+    /// Field paths never scrubbed, dotted under `event`, exact or ending `.*` for every field below. What would have been found there is still counted. The default is the Windows logon ids, GUIDs and SIDs, Sysmon's process GUIDs and hashes, and the session numbers and flags whose names sound secret, such as `ElevatedToken`. Setting it replaces that list.
     pub except_fields: Vec<String>,
     /// Values a scrub leaves alone, each counted as allowlisted. An entry with no `rules` covers every secret rule and personal data check.
     pub allow_values: Vec<AllowValuesSection>,
@@ -1908,7 +1912,7 @@ pub struct TlsSection {
     #[serde(default)]
     pub profile: TlsProfile,
     /// What this sink adds to `cnsa2` or `public-web` for a receiver that can't meet it, such as TLS 1.2 for a receiver with no TLS 1.3. Logged at start with its reason.
-    #[schemars(with = "Option<TlsExceptionSchema>")]
+    #[schemars(with = "Option<TlsExceptionForms>")]
     pub exception: Option<scalo::tls::TlsException>,
 }
 
@@ -1973,6 +1977,15 @@ struct TlsExceptionSchema {
     groups: Option<Names>,
     /// Signature schemes, or `public_pki` for a public CA's RSA or ECDSA chain.
     signatures: Option<Names>,
+}
+
+/// The name of a built-in exception, `public-rest`, or an exception of the site's.
+#[derive(JsonSchema)]
+#[serde(untagged)]
+#[expect(dead_code, reason = "read only by schemars")]
+enum TlsExceptionForms {
+    BuiltIn(String),
+    Own(TlsExceptionSchema),
 }
 
 /// One name, a comma-separated list, or a list.
@@ -2665,6 +2678,11 @@ impl AgentConfig {
         }
         if let Some(otlp) = &self.metrics.otlp {
             found.extend(proxy_warning("metrics.otlp", &otlp.proxy));
+            found.extend(profile_warning(
+                "metrics.otlp",
+                &otlp.tls,
+                is_https(&otlp.endpoint),
+            ));
         }
         self.sink_warnings("sink", &self.sink, &mut found);
         found.extend(
@@ -2680,8 +2698,22 @@ impl AgentConfig {
 
     fn sink_warnings(&self, key: &str, sink: &SinkSection, found: &mut Vec<String>) {
         match sink {
-            SinkSection::Http(http) => found.extend(proxy_warning(key, &http.proxy)),
-            SinkSection::Otlp(otlp) => found.extend(proxy_warning(key, &otlp.proxy)),
+            SinkSection::Http(http) => {
+                found.extend(proxy_warning(key, &http.proxy));
+                let has_tls = http.endpoints.iter().any(|one| is_https(&one.url));
+                found.extend(profile_warning(key, &http.tls, has_tls));
+            }
+            SinkSection::Otlp(otlp) => {
+                found.extend(proxy_warning(key, &otlp.proxy));
+                found.extend(profile_warning(key, &otlp.tls, is_https(&otlp.endpoint)));
+            }
+            SinkSection::Grpc(grpc) => {
+                found.extend(profile_warning(key, &grpc.tls, is_https(&grpc.url)));
+            }
+            SinkSection::Syslog(syslog) => {
+                let has_tls = syslog.transport != SyslogTransport::Tcp;
+                found.extend(profile_warning(key, &syslog.tls, has_tls));
+            }
             SinkSection::Routes(routes) => {
                 for (i, route) in routes.routes.iter().enumerate() {
                     let key = format!("{key}.routes[{i}].sink");
@@ -2695,7 +2727,7 @@ impl AgentConfig {
                     self.sink_warnings(&key, &route.sink, found);
                 }
             }
-            SinkSection::Syslog(_) | SinkSection::Grpc(_) | SinkSection::File(_) => {}
+            SinkSection::File(_) => {}
         }
     }
 
@@ -3134,7 +3166,7 @@ impl AgentConfig {
             Ok(url) if url.scheme() == "https" && url.host_str().is_some() => {
                 check.tls(&format!("{sink}.tls"), &g.tls)?;
             }
-            Ok(url) if url.scheme() == "http" && is_loopback(&url) && url.port().is_some() => {
+            Ok(url) if url.scheme() == "http" && is_loopback(&url) && names_port(&url, &g.url) => {
                 if !g.tls.is_default() {
                     return Err(
                         check.invalid(format!("{sink}.tls"), "applies only to an https:// URL")
@@ -3646,6 +3678,24 @@ fn reads_back(pattern: &str, sink: &FileSinkSection) -> bool {
     })
 }
 
+fn is_https(url: &str) -> bool {
+    Url::parse(url).is_ok_and(|url| url.scheme() == "https")
+}
+
+/// Whether `text`, which parses as the http:// `url`, gives a port. The parser drops a `:80`.
+fn names_port(url: &Url, text: &str) -> bool {
+    let after = text.split_once("://").map_or(text, |(_, after)| after);
+    let host = after.split(['/', '?', '#']).next().unwrap_or(after);
+    url.port().is_some() || host.trim_end().ends_with(":80")
+}
+
+/// Why the TLS profile at `key` does nothing, where the sink has no TLS.
+fn profile_warning(key: &str, tls: &TlsSection, has_tls: bool) -> Option<String> {
+    (!has_tls && tls.profile != TlsProfile::default()).then(|| {
+        format!("{key}.tls.profile: it does nothing, as this connection has no TLS: remove it")
+    })
+}
+
 /// Why `proxy` at `key` may not be what was meant. The value can hold a password, so it is not
 /// shown.
 fn proxy_warning(key: &str, proxy: &str) -> Option<String> {
@@ -3984,7 +4034,13 @@ sink:
             section.to_sink_config().connect_timeout,
             Duration::from_secs(10)
         );
-        load(&grpc("  url: https://receiver.example:6000\n")).unwrap();
+        for url in [
+            "https://receiver.example:6000",
+            "http://127.0.0.1:80",
+            "http://[::1]:80/",
+        ] {
+            load(&grpc(&format!("  url: '{url}'\n"))).unwrap_or_else(|e| panic!("{url}: {e}"));
+        }
         for (rest, key) in [
             (
                 "  url: https://receiver.example\n  tls: { exclusive: true }\n",
@@ -3996,6 +4052,7 @@ sink:
             ),
             ("  url: http://receiver.example:6000\n", "sink.url"),
             ("  url: http://127.0.0.1\n", "sink.url"),
+            ("  url: http://127.0.0.1/a:80\n", "sink.url"),
             ("  url: not a url\n", "sink.url"),
             (
                 "  url: http://[::1]:6000\n  connect_timeout_ms: 10\n",
@@ -4856,8 +4913,26 @@ sink:
                  sink: {{ type: http, endpoints: [{{ url: 'https://hub.example/x' }}], filters: [{filters}] }}\n"
             )
         };
+        let sink = |sink: &str| {
+            let head = GOOD.split("sink:\n").next().unwrap();
+            format!("{head}sink: {{ {sink}, tls: {{ profile: public-web }} }}\n")
+        };
+        let idle: &[&str] = &["sink.tls.profile: it does nothing"];
         // (config, what each warning starts with)
-        let cases: [(String, &[&str]); 14] = [
+        let cases: [(String, &[&str]); 21] = [
+            (sink("type: http, endpoints: [{ url: 'http://127.0.0.1:1/x' }]"), idle),
+            (sink("type: http, endpoints: [{ url: 'https://hub.example/x' }]"), &[]),
+            (sink("type: grpc, url: 'http://127.0.0.1:6000'"), idle),
+            (sink("type: otlp, endpoint: 'http://127.0.0.1:4317'"), idle),
+            (sink("type: syslog, address: '127.0.0.1:514', transport: tcp"), idle),
+            (sink("type: syslog, address: 'a.example:6514', transport: tls"), &[]),
+            (
+                GOOD.replace(
+                    "state_dir:",
+                    "metrics: { otlp: { endpoint: 'http://127.0.0.1:4317', tls: { profile: public-web } } }\nstate_dir:",
+                ),
+                &["metrics.otlp.tls.profile: it does nothing"],
+            ),
             (GOOD.to_owned(), &[]),
             (
                 source("'/a/*.log', 'logs/*.log', '~/x.log'"),

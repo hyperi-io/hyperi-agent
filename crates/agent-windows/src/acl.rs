@@ -76,6 +76,8 @@ const ACCESS_ALLOWED_CALLBACK_ACE_TYPE: u8 = 9;
 const UNREADABLE_ALLOW_ACE_TYPES: [u8; 3] = [4, 5, 11];
 const INHERIT_ONLY_ACE: u8 = 0x8;
 
+/// Stands for whoever owns the object, which [`Descriptor::refuse`] checks on its own.
+const OWNER_RIGHTS: &str = "S-1-3-4";
 const SYSTEM: &str = "S-1-5-18";
 const ADMINISTRATORS: &str = "S-1-5-32-544";
 const TRUSTED_INSTALLER: &str = "S-1-5-80-956008885-3418522649-1831038044-1853292631-2271478464";
@@ -305,7 +307,7 @@ impl Descriptor {
         };
         allowed
             .iter()
-            .find(|(sid, mask)| mask & rights != 0 && !trusted(sid))
+            .find(|(sid, mask)| mask & rights != 0 && sid != OWNER_RIGHTS && !trusted(sid))
             .map_or(Ok(()), |(sid, mask)| {
                 Err(format!(
                     "{} may {what} it ({})",

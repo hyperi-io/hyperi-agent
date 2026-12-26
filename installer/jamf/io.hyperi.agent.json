@@ -8,7 +8,7 @@
       "properties": {
         "type": {
           "title": "Sink type",
-          "description": "Where records go, and so which of the other Sink policies apply. http: HTTPS intake. syslog: Syslog over TLS or TCP. grpc: gRPC, Vector's PushEvents protocol, over TLS to an https:// address or plain to a loopback receiver. otlp: OTLP logs to an OpenTelemetry collector, over gRPC or HTTP/protobuf, over TLS to an https:// address or plain to a loopback collector. file: NDJSON file. routes: Ordered routes to one destination, each used while its proof holds: an internal collector on the corporate network, an external one elsewhere, and a hold when neither is proven.",
+          "description": "Where records go, and so which of the other Sink policies apply. The file and routes types also need sink.path or sink.routes, which only the config file sets. http: HTTPS intake. syslog: Syslog over TLS or TCP. grpc: gRPC, Vector's PushEvents protocol, over TLS to an https:// address or plain to a loopback receiver. otlp: OTLP logs to an OpenTelemetry collector, over gRPC or HTTP/protobuf, over TLS to an https:// address or plain to a loopback collector. file: NDJSON file. routes: Ordered routes to one destination, each used while its proof holds: an internal collector on the corporate network, an external one elsewhere, and a hold when neither is proven.",
           "property_order": 1,
           "type": "string",
           "enum": [
@@ -56,7 +56,10 @@
                           "none"
                         ]
                       }
-                    }
+                    },
+                    "required": [
+                      "type"
+                    ]
                   },
                   {
                     "description": "HTTP basic.",
@@ -64,8 +67,7 @@
                     "properties": {
                       "password_file": {
                         "description": "An absolute path to a file holding the password, read at load under the trust check.",
-                        "type": "string",
-                        "default": null
+                        "type": "string"
                       },
                       "type": {
                         "type": "string",
@@ -77,7 +79,11 @@
                         "description": "User name.",
                         "type": "string"
                       }
-                    }
+                    },
+                    "required": [
+                      "type",
+                      "user"
+                    ]
                   },
                   {
                     "description": "Bearer token.",
@@ -85,8 +91,7 @@
                     "properties": {
                       "token_file": {
                         "description": "An absolute path to a file holding the token, read at load under the trust check.",
-                        "type": "string",
-                        "default": null
+                        "type": "string"
                       },
                       "type": {
                         "type": "string",
@@ -94,7 +99,10 @@
                           "bearer"
                         ]
                       }
-                    }
+                    },
+                    "required": [
+                      "type"
+                    ]
                   }
                 ]
               },
@@ -102,7 +110,10 @@
                 "description": "Full URL. Plain http:// is accepted for a loopback address only.",
                 "type": "string"
               }
-            }
+            },
+            "required": [
+              "url"
+            ]
           },
           "options": {
             "infoText": "Config key: sink.endpoints"
@@ -128,7 +139,7 @@
         },
         "transport": {
           "title": "Syslog transport",
-          "description": "tls or tcp. Applies when the sink type is syslog. tls: TLS, the same trust rules as the HTTPS sink. tcp: Plain TCP. Default: tls",
+          "description": "tls or tcp. Applies when the sink type is syslog. tcp to another host also needs sink.allow_insecure_transport set to true in the config file. tls: TLS, the same trust rules as the HTTPS sink. tcp: Plain TCP. Default: tls",
           "property_order": 5,
           "type": "string",
           "enum": [
@@ -184,7 +195,7 @@
           "properties": {
             "extra_ca": {
               "title": "Extra trusted CA files",
-              "description": "Absolute paths of PEM files with roots added to the OS's. Each holds a certificate.",
+              "description": "Absolute paths of PEM files with roots added to the OS's. Each holds a certificate. Applies when the sink type is http or syslog or grpc or otlp.",
               "property_order": 9,
               "type": "array",
               "items": {
@@ -196,7 +207,7 @@
             },
             "exclusive": {
               "title": "Trust only the extra CA files",
-              "description": "Trust only extra_ca, which then needs at least one file. Default: false",
+              "description": "Trust only extra_ca, which then needs at least one file. Applies when the sink type is http or syslog or grpc or otlp. Default: false",
               "property_order": 10,
               "type": "boolean",
               "options": {
@@ -205,7 +216,7 @@
             },
             "client_identity": {
               "title": "Client certificate file",
-              "description": "Absolute path of a PEM file with a client certificate chain and key. The file holds a private key, so only the agent's service account may read it.",
+              "description": "Absolute path of a PEM file with a client certificate chain and key. Applies when the sink type is http or syslog or grpc or otlp. The file holds a private key, so only the agent's service account may read it.",
               "property_order": 11,
               "type": "string",
               "options": {
@@ -214,7 +225,7 @@
             },
             "profile": {
               "title": "TLS profile",
-              "description": "The TLS profile: cnsa2, cnsa2-strict or public-web. See <https://github.com/hyperi-io/scalo-rs/blob/main/docs/tls-profiles.md>. cnsa2: TLS 1.3 on AES-256-GCM, ML-KEM-1024 then SecP384r1MLKEM1024 then P-384 key exchange, and ECDSA P-384 or ML-DSA-87 certificates. cnsa2-strict: TLS 1.3 on AES-256-GCM, ML-KEM-1024 key exchange and ML-DSA-87 certificates alone. Takes no exception. public-web: cnsa2, then TLS 1.2, AES-128-GCM, X25519MLKEM768, X25519 and P-256 key exchange, and the RSA and ECDSA certificates public CAs issue: for a receiver on a public site. Default: cnsa2",
+              "description": "The TLS profile: cnsa2, cnsa2-strict or public-web. See <https://github.com/hyperi-io/scalo-rs/blob/main/docs/tls-profiles.md>. Applies when the sink type is http or syslog or grpc or otlp. cnsa2: TLS 1.3 on AES-256-GCM, ML-KEM-1024 then SecP384r1MLKEM1024 then P-384 key exchange, and ECDSA P-384 or ML-DSA-87 certificates. cnsa2-strict: TLS 1.3 on AES-256-GCM, ML-KEM-1024 key exchange and ML-DSA-87 certificates alone. Takes no exception. public-web: cnsa2, then TLS 1.2, AES-128-GCM, X25519MLKEM768, X25519 and P-256 key exchange, and the RSA and ECDSA certificates public CAs issue: for a receiver on a public site. Default: cnsa2",
               "property_order": 12,
               "type": "string",
               "enum": [
@@ -233,9 +244,12 @@
             },
             "exception": {
               "title": "TLS exception",
-              "description": "What this sink adds to cnsa2 or public-web for a receiver that can't meet it, such as TLS 1.2 for a receiver with no TLS 1.3. Logged at start with its reason.",
+              "description": "What this sink adds to cnsa2 or public-web for a receiver that can't meet it, such as TLS 1.2 for a receiver with no TLS 1.3. Logged at start with its reason. Applies when the sink type is http or syslog or grpc or otlp.",
               "property_order": 13,
               "anyOf": [
+                {
+                  "type": "string"
+                },
                 {
                   "description": "A named widening of the TLS profile for one sink. Each axis adds names after the profile's own.",
                   "type": "object",
@@ -244,40 +258,28 @@
                       "description": "Cipher suites, by IANA name.",
                       "anyOf": [
                         {
-                          "description": "One name, a comma-separated list, or a list.",
-                          "anyOf": [
-                            {
-                              "type": "string"
-                            },
-                            {
-                              "type": "array",
-                              "items": {
-                                "type": "string"
-                              }
-                            }
-                          ]
+                          "type": "string"
                         },
-                        {}
+                        {
+                          "type": "array",
+                          "items": {
+                            "type": "string"
+                          }
+                        }
                       ]
                     },
                     "groups": {
                       "description": "Key exchange groups, such as x25519 or secp256r1.",
                       "anyOf": [
                         {
-                          "description": "One name, a comma-separated list, or a list.",
-                          "anyOf": [
-                            {
-                              "type": "string"
-                            },
-                            {
-                              "type": "array",
-                              "items": {
-                                "type": "string"
-                              }
-                            }
-                          ]
+                          "type": "string"
                         },
-                        {}
+                        {
+                          "type": "array",
+                          "items": {
+                            "type": "string"
+                          }
+                        }
                       ]
                     },
                     "name": {
@@ -292,45 +294,32 @@
                       "description": "Signature schemes, or public_pki for a public CA's RSA or ECDSA chain.",
                       "anyOf": [
                         {
-                          "description": "One name, a comma-separated list, or a list.",
-                          "anyOf": [
-                            {
-                              "type": "string"
-                            },
-                            {
-                              "type": "array",
-                              "items": {
-                                "type": "string"
-                              }
-                            }
-                          ]
+                          "type": "string"
                         },
-                        {}
+                        {
+                          "type": "array",
+                          "items": {
+                            "type": "string"
+                          }
+                        }
                       ]
                     },
                     "versions": {
                       "description": "TLS versions, or tls12, which adds TLS 1.2 and its ECDHE AES-256-GCM suites.",
                       "anyOf": [
                         {
-                          "description": "One name, a comma-separated list, or a list.",
-                          "anyOf": [
-                            {
-                              "type": "string"
-                            },
-                            {
-                              "type": "array",
-                              "items": {
-                                "type": "string"
-                              }
-                            }
-                          ]
+                          "type": "string"
                         },
-                        {}
+                        {
+                          "type": "array",
+                          "items": {
+                            "type": "string"
+                          }
+                        }
                       ]
                     }
                   }
-                },
-                {}
+                }
               ],
               "options": {
                 "infoText": "Config key: sink.tls.exception"
@@ -412,7 +401,6 @@
       "description": "What to read. Left out, the platform detects what this host has. Set here, the list replaces the config file's sources rather than adding to them.",
       "property_order": 17,
       "type": "array",
-      "default": null,
       "items": {
         "description": "One source.",
         "anyOf": [
@@ -648,32 +636,26 @@
                       "description": "With scrub: enforce, the default, observe or off, in place of scrub.mode.",
                       "anyOf": [
                         {
-                          "description": "What a scrub does.",
-                          "anyOf": [
-                            {
-                              "description": "What is found is replaced with a token.",
-                              "type": "string",
-                              "enum": [
-                                "enforce"
-                              ]
-                            },
-                            {
-                              "description": "What is found is counted, and the record is sent as it is.",
-                              "type": "string",
-                              "enum": [
-                                "observe"
-                              ]
-                            },
-                            {
-                              "description": "Nothing is looked for.",
-                              "type": "string",
-                              "enum": [
-                                "off"
-                              ]
-                            }
+                          "description": "What is found is replaced with a token.",
+                          "type": "string",
+                          "enum": [
+                            "enforce"
                           ]
                         },
-                        {}
+                        {
+                          "description": "What is found is counted, and the record is sent as it is.",
+                          "type": "string",
+                          "enum": [
+                            "observe"
+                          ]
+                        },
+                        {
+                          "description": "Nothing is looked for.",
+                          "type": "string",
+                          "enum": [
+                            "off"
+                          ]
+                        }
                       ]
                     },
                     "pattern": {
@@ -684,7 +666,10 @@
                       "description": "With mask: what replaces each match, with $1 for a group. *** when left out.",
                       "type": "string"
                     }
-                  }
+                  },
+                  "required": [
+                    "expression"
+                  ]
                 }
               },
               "follow_symlinks": {
@@ -733,7 +718,10 @@
                           }
                         }
                       }
-                    }
+                    },
+                    "required": [
+                      "csv"
+                    ]
                   },
                   {
                     "description": "Kubernetes CRI log lines, from containerd and CRI-O: the text is event.message, time and stream are fields, and a file under pods/<namespace>_<pod>_<uid>/<container>/ adds namespace, pod, pod_uid, container and restart.",
@@ -786,7 +774,10 @@
                           }
                         }
                       }
-                    }
+                    },
+                    "required": [
+                      "windows-dns-debug"
+                    ]
                   }
                 ]
               },
@@ -820,7 +811,6 @@
               "ignore_older_secs": {
                 "description": "A file with no stored position, unmodified for this many seconds, is not read until it is written again. Under start: now one found so at the first listing is then read from where it ended, else from its first byte.",
                 "type": "integer",
-                "default": null,
                 "minimum": 0
               },
               "include": {
@@ -834,7 +824,6 @@
               "max_events_per_sec": {
                 "description": "The most events this source sends in a second, from 1. Past it the source stops reading until the next is due, and none is dropped. Left out, there is no cap.",
                 "type": "integer",
-                "default": null,
                 "minimum": 1
               },
               "max_line_bytes": {
@@ -845,32 +834,28 @@
               },
               "multiline": {
                 "description": "Joins lines into records, for stack traces and other entries that span lines. Left out, every line is a record.",
-                "default": null,
-                "anyOf": [
-                  {
-                    "description": "Lines joined into one record. A line matching start begins a record, and the lines after it that do not match join it.\n\nA record is cut to the source's max_line_bytes, with truncated set. One held in memory keeps the stored position at its first line, so a restart sends it whole.",
-                    "type": "object",
-                    "properties": {
-                      "max_lines": {
-                        "description": "Most lines in one record, from 1 to 100000. The record is sent at that many and the next line begins another.",
-                        "type": "integer",
-                        "default": 500,
-                        "minimum": 1,
-                        "maximum": 100000
-                      },
-                      "max_wait_ms": {
-                        "description": "Milliseconds with no further line after which the record is sent. At least 10.",
-                        "type": "integer",
-                        "default": 1000,
-                        "minimum": 10
-                      },
-                      "start": {
-                        "description": "A regular expression. A line that matches begins a record.",
-                        "type": "string"
-                      }
-                    }
+                "type": "object",
+                "properties": {
+                  "max_lines": {
+                    "description": "Most lines in one record, from 1 to 100000. The record is sent at that many and the next line begins another.",
+                    "type": "integer",
+                    "default": 500,
+                    "minimum": 1,
+                    "maximum": 100000
                   },
-                  {}
+                  "max_wait_ms": {
+                    "description": "Milliseconds with no further line after which the record is sent. At least 10.",
+                    "type": "integer",
+                    "default": 1000,
+                    "minimum": 10
+                  },
+                  "start": {
+                    "description": "A regular expression. A line that matches begins a record.",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "start"
                 ]
               },
               "name": {
@@ -922,315 +907,12 @@
                   "file"
                 ]
               }
-            }
-          },
-          {
-            "description": "Windows Event Log channels.",
-            "type": "object",
-            "properties": {
-              "channel": {
-                "description": "One channel, with query as its XPath filter. Give this or query_list, never both.",
-                "type": "string"
-              },
-              "filters": {
-                "description": "Filter rules, each dropping, masking or keeping a matching record. query is cheaper where XPath can say it.",
-                "type": "array",
-                "default": [],
-                "items": {
-                  "description": "One filter rule, in [CEL](https://cel.dev/overview/cel-overview), read against the record as it stands where the rule runs, such as event.level == \"debug\" or source.name == \"dns\" && event.dns.question.type == \"PTR\".\n\nMask rules run first, in order, each on the record the one before left. Then drop rules run in order, and the first that matches drops the record. Keep and scrub rules each read a record that is sent as it was before any keep rule cut it. The first scrub rule that matches says how it is scrubbed. A rule that fails on a record lets it through unchanged.",
-                  "type": "object",
-                  "properties": {
-                    "action": {
-                      "description": "What a match does.",
-                      "default": "drop",
-                      "anyOf": [
-                        {
-                          "description": "The record is not sent, and its position is stored as if it had been.",
-                          "type": "string",
-                          "enum": [
-                            "drop"
-                          ]
-                        },
-                        {
-                          "description": "Each match of pattern in field is replaced, and the record goes on.",
-                          "type": "string",
-                          "enum": [
-                            "mask"
-                          ]
-                        },
-                        {
-                          "description": "The record keeps only fields under event, and goes on.",
-                          "type": "string",
-                          "enum": [
-                            "keep"
-                          ]
-                        },
-                        {
-                          "description": "The record is scrubbed in mode, and goes on.",
-                          "type": "string",
-                          "enum": [
-                            "scrub"
-                          ]
-                        }
-                      ]
-                    },
-                    "expression": {
-                      "description": "The CEL expression. The [CEL language definition](https://github.com/cel-expr/cel-spec/blob/master/doc/langdef.md) lists its operators and functions.",
-                      "type": "string"
-                    },
-                    "field": {
-                      "description": "With mask: the field to rewrite, a dotted path under event, such as event.event_data.CommandLine.",
-                      "type": "string"
-                    },
-                    "fields": {
-                      "description": "With keep: the fields the record keeps, dotted paths under event. Any other field under event is removed.",
-                      "type": "array",
-                      "items": {
-                        "type": "string"
-                      }
-                    },
-                    "mode": {
-                      "description": "With scrub: enforce, the default, observe or off, in place of scrub.mode.",
-                      "anyOf": [
-                        {
-                          "description": "What a scrub does.",
-                          "anyOf": [
-                            {
-                              "description": "What is found is replaced with a token.",
-                              "type": "string",
-                              "enum": [
-                                "enforce"
-                              ]
-                            },
-                            {
-                              "description": "What is found is counted, and the record is sent as it is.",
-                              "type": "string",
-                              "enum": [
-                                "observe"
-                              ]
-                            },
-                            {
-                              "description": "Nothing is looked for.",
-                              "type": "string",
-                              "enum": [
-                                "off"
-                              ]
-                            }
-                          ]
-                        },
-                        {}
-                      ]
-                    },
-                    "pattern": {
-                      "description": "With mask: a regular expression, each match of which in the field is replaced.",
-                      "type": "string"
-                    },
-                    "replace": {
-                      "description": "With mask: what replaces each match, with $1 for a group. *** when left out.",
-                      "type": "string"
-                    }
-                  }
-                }
-              },
-              "name": {
-                "description": "Unique among sources.",
-                "type": "string"
-              },
-              "optional_channels": {
-                "description": "Channels a host may lack without it being an error.",
-                "type": "array",
-                "default": [],
-                "items": {
-                  "type": "string"
-                }
-              },
-              "query": {
-                "description": "XPath filter for channel. It does nothing with query_list.",
-                "type": "string"
-              },
-              "query_list": {
-                "description": "A WEF-format QueryList file, in place of channel. An absolute path.",
-                "type": "string"
-              },
-              "start": {
-                "description": "Where a new channel starts.",
-                "default": "now",
-                "anyOf": [
-                  {
-                    "description": "At its current end.",
-                    "type": "string",
-                    "enum": [
-                      "now"
-                    ]
-                  },
-                  {
-                    "description": "At its first event.",
-                    "type": "string",
-                    "enum": [
-                      "oldest"
-                    ]
-                  }
-                ]
-              },
-              "type": {
-                "type": "string",
-                "enum": [
-                  "windows_event_log"
-                ]
-              }
-            }
-          },
-          {
-            "description": "The systemd journal.",
-            "type": "object",
-            "properties": {
-              "filters": {
-                "description": "Filter rules, each dropping, masking or keeping a matching record.",
-                "type": "array",
-                "default": [],
-                "items": {
-                  "description": "One filter rule, in [CEL](https://cel.dev/overview/cel-overview), read against the record as it stands where the rule runs, such as event.level == \"debug\" or source.name == \"dns\" && event.dns.question.type == \"PTR\".\n\nMask rules run first, in order, each on the record the one before left. Then drop rules run in order, and the first that matches drops the record. Keep and scrub rules each read a record that is sent as it was before any keep rule cut it. The first scrub rule that matches says how it is scrubbed. A rule that fails on a record lets it through unchanged.",
-                  "type": "object",
-                  "properties": {
-                    "action": {
-                      "description": "What a match does.",
-                      "default": "drop",
-                      "anyOf": [
-                        {
-                          "description": "The record is not sent, and its position is stored as if it had been.",
-                          "type": "string",
-                          "enum": [
-                            "drop"
-                          ]
-                        },
-                        {
-                          "description": "Each match of pattern in field is replaced, and the record goes on.",
-                          "type": "string",
-                          "enum": [
-                            "mask"
-                          ]
-                        },
-                        {
-                          "description": "The record keeps only fields under event, and goes on.",
-                          "type": "string",
-                          "enum": [
-                            "keep"
-                          ]
-                        },
-                        {
-                          "description": "The record is scrubbed in mode, and goes on.",
-                          "type": "string",
-                          "enum": [
-                            "scrub"
-                          ]
-                        }
-                      ]
-                    },
-                    "expression": {
-                      "description": "The CEL expression. The [CEL language definition](https://github.com/cel-expr/cel-spec/blob/master/doc/langdef.md) lists its operators and functions.",
-                      "type": "string"
-                    },
-                    "field": {
-                      "description": "With mask: the field to rewrite, a dotted path under event, such as event.event_data.CommandLine.",
-                      "type": "string"
-                    },
-                    "fields": {
-                      "description": "With keep: the fields the record keeps, dotted paths under event. Any other field under event is removed.",
-                      "type": "array",
-                      "items": {
-                        "type": "string"
-                      }
-                    },
-                    "mode": {
-                      "description": "With scrub: enforce, the default, observe or off, in place of scrub.mode.",
-                      "anyOf": [
-                        {
-                          "description": "What a scrub does.",
-                          "anyOf": [
-                            {
-                              "description": "What is found is replaced with a token.",
-                              "type": "string",
-                              "enum": [
-                                "enforce"
-                              ]
-                            },
-                            {
-                              "description": "What is found is counted, and the record is sent as it is.",
-                              "type": "string",
-                              "enum": [
-                                "observe"
-                              ]
-                            },
-                            {
-                              "description": "Nothing is looked for.",
-                              "type": "string",
-                              "enum": [
-                                "off"
-                              ]
-                            }
-                          ]
-                        },
-                        {}
-                      ]
-                    },
-                    "pattern": {
-                      "description": "With mask: a regular expression, each match of which in the field is replaced.",
-                      "type": "string"
-                    },
-                    "replace": {
-                      "description": "With mask: what replaces each match, with $1 for a group. *** when left out.",
-                      "type": "string"
-                    }
-                  }
-                }
-              },
-              "matches": {
-                "description": "Journal field matches, each FIELD=value such as _SYSTEMD_UNIT=sshd.service. An entry is read when it fits any of them. With no matches and no units, the whole journal is read.",
-                "type": "array",
-                "default": [],
-                "items": {
-                  "type": "string"
-                }
-              },
-              "name": {
-                "description": "Unique among sources.",
-                "type": "string"
-              },
-              "start": {
-                "description": "Where the journal is read from when no position is stored.",
-                "default": "now",
-                "anyOf": [
-                  {
-                    "description": "At its current end.",
-                    "type": "string",
-                    "enum": [
-                      "now"
-                    ]
-                  },
-                  {
-                    "description": "At its first event.",
-                    "type": "string",
-                    "enum": [
-                      "oldest"
-                    ]
-                  }
-                ]
-              },
-              "type": {
-                "type": "string",
-                "enum": [
-                  "journald"
-                ]
-              },
-              "units": {
-                "description": "Unit names, a shorthand for _SYSTEMD_UNIT=<unit> matches. A name with no . is a service: sshd is sshd.service.",
-                "type": "array",
-                "default": [],
-                "items": {
-                  "type": "string"
-                }
-              }
-            }
+            },
+            "required": [
+              "type",
+              "name",
+              "paths"
+            ]
           },
           {
             "description": "One stream of the macOS endpoint integration's spool.",
@@ -1297,32 +979,26 @@
                       "description": "With scrub: enforce, the default, observe or off, in place of scrub.mode.",
                       "anyOf": [
                         {
-                          "description": "What a scrub does.",
-                          "anyOf": [
-                            {
-                              "description": "What is found is replaced with a token.",
-                              "type": "string",
-                              "enum": [
-                                "enforce"
-                              ]
-                            },
-                            {
-                              "description": "What is found is counted, and the record is sent as it is.",
-                              "type": "string",
-                              "enum": [
-                                "observe"
-                              ]
-                            },
-                            {
-                              "description": "Nothing is looked for.",
-                              "type": "string",
-                              "enum": [
-                                "off"
-                              ]
-                            }
+                          "description": "What is found is replaced with a token.",
+                          "type": "string",
+                          "enum": [
+                            "enforce"
                           ]
                         },
-                        {}
+                        {
+                          "description": "What is found is counted, and the record is sent as it is.",
+                          "type": "string",
+                          "enum": [
+                            "observe"
+                          ]
+                        },
+                        {
+                          "description": "Nothing is looked for.",
+                          "type": "string",
+                          "enum": [
+                            "off"
+                          ]
+                        }
                       ]
                     },
                     "pattern": {
@@ -1333,7 +1009,10 @@
                       "description": "With mask: what replaces each match, with $1 for a group. *** when left out.",
                       "type": "string"
                     }
-                  }
+                  },
+                  "required": [
+                    "expression"
+                  ]
                 }
               },
               "name": {
@@ -1365,7 +1044,12 @@
                   "hyperi_audit"
                 ]
               }
-            }
+            },
+            "required": [
+              "type",
+              "name",
+              "stream"
+            ]
           },
           {
             "description": "The macOS unified log.",
@@ -1432,32 +1116,26 @@
                       "description": "With scrub: enforce, the default, observe or off, in place of scrub.mode.",
                       "anyOf": [
                         {
-                          "description": "What a scrub does.",
-                          "anyOf": [
-                            {
-                              "description": "What is found is replaced with a token.",
-                              "type": "string",
-                              "enum": [
-                                "enforce"
-                              ]
-                            },
-                            {
-                              "description": "What is found is counted, and the record is sent as it is.",
-                              "type": "string",
-                              "enum": [
-                                "observe"
-                              ]
-                            },
-                            {
-                              "description": "Nothing is looked for.",
-                              "type": "string",
-                              "enum": [
-                                "off"
-                              ]
-                            }
+                          "description": "What is found is replaced with a token.",
+                          "type": "string",
+                          "enum": [
+                            "enforce"
                           ]
                         },
-                        {}
+                        {
+                          "description": "What is found is counted, and the record is sent as it is.",
+                          "type": "string",
+                          "enum": [
+                            "observe"
+                          ]
+                        },
+                        {
+                          "description": "Nothing is looked for.",
+                          "type": "string",
+                          "enum": [
+                            "off"
+                          ]
+                        }
                       ]
                     },
                     "pattern": {
@@ -1468,7 +1146,10 @@
                       "description": "With mask: what replaces each match, with $1 for a group. *** when left out.",
                       "type": "string"
                     }
-                  }
+                  },
+                  "required": [
+                    "expression"
+                  ]
                 }
               },
               "name": {
@@ -1477,8 +1158,7 @@
               },
               "predicate": {
                 "description": "A log predicate picking the records read. Left out, the predicate the macOS endpoint integration uses: sshd, sudo, su, login and loginwindow, the authorization and directory services, screen sharing, syspolicyd and XProtect, system extensions, installers and software update, the MDM client, TCC, the kernel, managed client and securityd.",
-                "type": "string",
-                "default": null
+                "type": "string"
               },
               "start": {
                 "description": "Where the log is read from when no position is stored.",
@@ -1506,10 +1186,15 @@
                   "unified_log"
                 ]
               }
-            }
+            },
+            "required": [
+              "type",
+              "name"
+            ]
           }
         ]
       },
+      "minItems": 1,
       "options": {
         "infoText": "Config key: sources"
       }
@@ -1555,7 +1240,7 @@
       "properties": {
         "enabled": {
           "title": "Send metrics",
-          "description": "Turns metrics on or off. Left out, metrics are on when otlp is set and off otherwise. True sends them to otlp when that is set, else over the OTLP log sink's connection, and true with neither is a config error. False turns them off even with otlp set, so a site can switch them off and keep the destination. An OTLP log sink alone sends none. Turns on host and agent metrics, sent to the collector URL below, else over the OTLP sink. A collector URL turns metrics on without this, and Disabled turns them off even with one. Enabled with neither, the agent refuses the config.",
+          "description": "Turns metrics on or off. Left out, metrics are on when otlp is set and off otherwise. True sends them to otlp when that is set, else over the OTLP log sink's connection, and true with neither is a config error. False turns them off even with otlp set, so a site can switch them off and keep the destination. An OTLP log sink alone sends none. Turns on host and agent metrics, sent to the collector URL below, else over the OTLP sink. A collector URL turns metrics on without this, and false turns them off even with one. Set to true with neither, the agent refuses the config.",
           "property_order": 20,
           "type": "boolean",
           "options": {
@@ -1594,7 +1279,7 @@
           "properties": {
             "endpoint": {
               "title": "Metrics collector URL",
-              "description": "The collector's base URL: https://, or http:// to a loopback host. With protocol: http, /v1/logs and /v1/metrics are added to it, and a URL that ends in one of them is read as the base. Sends host and agent metrics to this OTLP collector, whatever the sink is. Headers are not set here: Group Policy rejects them, so set them in the config file.",
+              "description": "The collector's base URL: https://, or http:// to a loopback host. With protocol: http, /v1/logs and /v1/metrics are added to it, and a URL that ends in one of them is read as the base. Sends host and agent metrics to this OTLP collector, whatever the sink is. Headers are not set here: managed policy rejects them, so set them in the config file.",
               "property_order": 23,
               "type": "string",
               "options": {
@@ -1630,6 +1315,7 @@
                   "items": {
                     "type": "string"
                   },
+                  "maxItems": 1,
                   "options": {
                     "infoText": "Config key: metrics.otlp.tls.extra_ca"
                   }
@@ -1677,6 +1363,9 @@
                   "property_order": 29,
                   "anyOf": [
                     {
+                      "type": "string"
+                    },
+                    {
                       "description": "A named widening of the TLS profile for one sink. Each axis adds names after the profile's own.",
                       "type": "object",
                       "properties": {
@@ -1684,40 +1373,28 @@
                           "description": "Cipher suites, by IANA name.",
                           "anyOf": [
                             {
-                              "description": "One name, a comma-separated list, or a list.",
-                              "anyOf": [
-                                {
-                                  "type": "string"
-                                },
-                                {
-                                  "type": "array",
-                                  "items": {
-                                    "type": "string"
-                                  }
-                                }
-                              ]
+                              "type": "string"
                             },
-                            {}
+                            {
+                              "type": "array",
+                              "items": {
+                                "type": "string"
+                              }
+                            }
                           ]
                         },
                         "groups": {
                           "description": "Key exchange groups, such as x25519 or secp256r1.",
                           "anyOf": [
                             {
-                              "description": "One name, a comma-separated list, or a list.",
-                              "anyOf": [
-                                {
-                                  "type": "string"
-                                },
-                                {
-                                  "type": "array",
-                                  "items": {
-                                    "type": "string"
-                                  }
-                                }
-                              ]
+                              "type": "string"
                             },
-                            {}
+                            {
+                              "type": "array",
+                              "items": {
+                                "type": "string"
+                              }
+                            }
                           ]
                         },
                         "name": {
@@ -1732,45 +1409,32 @@
                           "description": "Signature schemes, or public_pki for a public CA's RSA or ECDSA chain.",
                           "anyOf": [
                             {
-                              "description": "One name, a comma-separated list, or a list.",
-                              "anyOf": [
-                                {
-                                  "type": "string"
-                                },
-                                {
-                                  "type": "array",
-                                  "items": {
-                                    "type": "string"
-                                  }
-                                }
-                              ]
+                              "type": "string"
                             },
-                            {}
+                            {
+                              "type": "array",
+                              "items": {
+                                "type": "string"
+                              }
+                            }
                           ]
                         },
                         "versions": {
                           "description": "TLS versions, or tls12, which adds TLS 1.2 and its ECDHE AES-256-GCM suites.",
                           "anyOf": [
                             {
-                              "description": "One name, a comma-separated list, or a list.",
-                              "anyOf": [
-                                {
-                                  "type": "string"
-                                },
-                                {
-                                  "type": "array",
-                                  "items": {
-                                    "type": "string"
-                                  }
-                                }
-                              ]
+                              "type": "string"
                             },
-                            {}
+                            {
+                              "type": "array",
+                              "items": {
+                                "type": "string"
+                              }
+                            }
                           ]
                         }
                       }
-                    },
-                    {}
+                    }
                   ],
                   "options": {
                     "infoText": "Config key: metrics.otlp.tls.exception"

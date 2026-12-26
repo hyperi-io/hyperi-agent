@@ -2570,6 +2570,8 @@ async fn a_lent_file_is_taken_back_in_the_middle_of_a_line_and_after_a_rename() 
         eventually(WAIT, || !LENT.lock().unwrap().is_empty()).await,
         "the tail offers its files"
     );
+    // It is lent before the tail reads its size, and what is written in between is history.
+    assert!(eventually(WAIT, || fixture.has_listed()).await);
     fs::write(&log, "one\nha").unwrap();
     assert!(eventually(WAIT, || fixture.delivered() == ["one"]).await);
 

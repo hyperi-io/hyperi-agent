@@ -22,6 +22,7 @@ dependencies = [
  "libc",
  "memchr",
  "metrics",
+ "opentelemetry",
  "pwd-grp",
  "ratelimit",
  "regex",

@@ -18,7 +18,8 @@
 
 use std::ffi::c_void;
 use std::sync::atomic::{AtomicU32, Ordering};
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Condvar, Mutex, PoisonError};
+use std::time::Duration;
 
 use agent_core::route::{Gateway, Link, Net, Reach};
 use block2::{Block, RcBlock};
@@ -52,9 +53,26 @@ const PATH_UNSATISFIED: i32 = 2;
 /// macOS's network facts and change signals.
 #[derive(Debug, Default)]
 pub struct MacosNet {
-    /// What the path monitor last reported.
-    link: Arc<Mutex<Link>>,
+    link: Arc<Reported>,
 }
+
+/// What the path monitor last reported, `None` until it has.
+#[derive(Debug, Default)]
+struct Reported {
+    link: Mutex<Option<Link>>,
+    first: Condvar,
+}
+
+impl Reported {
+    fn set(&self, link: Link) {
+        *self.link.lock().unwrap_or_else(PoisonError::into_inner) = Some(link);
+        self.first.notify_all();
+    }
+}
+
+/// How long the first question about the network waits for the path monitor's first report, as
+/// a metered network read before it looks like any other.
+const FIRST_REPORT: Duration = Duration::from_secs(1);
 
 impl Net for MacosNet {
     fn gateway(&self) -> Option<Gateway> {
@@ -62,13 +80,23 @@ impl Net for MacosNet {
     }
 
     fn link(&self) -> Link {
-        *self.link.lock().unwrap_or_else(PoisonError::into_inner)
+        let Reported { link, first } = &*self.link;
+        first
+            .wait_timeout_while(
+                link.lock().unwrap_or_else(PoisonError::into_inner),
+                FIRST_REPORT,
+                |link| link.is_none(),
+            )
+            .unwrap_or_else(PoisonError::into_inner)
+            .0
+            .unwrap_or_default()
     }
 
     fn watch(&self, changed: Arc<Notify>) -> Option<Box<dyn Send + Sync>> {
         match Watch::start(changed, Arc::clone(&self.link)) {
             Ok(watch) => Some(Box::new(watch)),
             Err(e) => {
+                self.link.set(Link::default());
                 tracing::warn!(error = %e, "no network change signal: polling the clock instead");
                 None
             }
@@ -110,7 +138,7 @@ struct PowerContext {
 }
 
 impl Watch {
-    fn start(changed: Arc<Notify>, link: Arc<Mutex<Link>>) -> Result<Self, String> {
+    fn start(changed: Arc<Notify>, link: Arc<Reported>) -> Result<Self, String> {
         let queue = DispatchQueue::new("io.hyperi.agent.net", None);
         // SAFETY: the call takes no arguments and returns a retained monitor or null.
         let monitor = unsafe { nw_path_monitor_create() };
@@ -121,7 +149,7 @@ impl Watch {
         let handler = RcBlock::new(move |path: NwObject| {
             // SAFETY: Network.framework passes a live path for the length of the call.
             let read = unsafe { link_of(path) };
-            *link.lock().unwrap_or_else(PoisonError::into_inner) = read;
+            link.set(read);
             notify.notify_one();
         });
         // SAFETY: the monitor is live, the queue outlives it in `Watch`, and the monitor copies
@@ -245,8 +273,6 @@ unsafe extern "C-unwind" fn on_power(
 
 #[cfg(test)]
 mod tests {
-    use std::time::Duration;
-
     use super::*;
 
     #[tokio::test]
@@ -260,6 +286,21 @@ mod tests {
         let link = net.link();
         assert_eq!(link.source, "NWPathMonitor");
         assert!(link.metered.is_some(), "{link:?}");
+    }
+
+    #[test]
+    fn the_first_question_waits_for_the_first_report() {
+        let net = MacosNet::default();
+        let reported = Arc::clone(&net.link);
+        let monitor = std::thread::spawn(move || {
+            std::thread::sleep(FIRST_REPORT / 10);
+            reported.set(Link {
+                source: "test",
+                ..Link::default()
+            });
+        });
+        assert_eq!(net.link().source, "test");
+        monitor.join().unwrap();
     }
 
     #[test]

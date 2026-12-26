@@ -10,12 +10,15 @@
 set -eu
 
 user=hyperi-agent
+# The site or an install that was cut short can have made either alone, and the service names both.
+if ! getent group "${user}" >/dev/null; then
+	if command -v groupadd >/dev/null; then groupadd --system "${user}"; else addgroup -S "${user}"; fi
+fi
 if ! getent passwd "${user}" >/dev/null; then
 	if command -v useradd >/dev/null; then
-		useradd --system --user-group --home-dir /var/lib/hyperi-agent --no-create-home \
+		useradd --system --gid "${user}" --home-dir /var/lib/hyperi-agent --no-create-home \
 			--shell /sbin/nologin --comment "HyperI Agent" "${user}"
 	else
-		addgroup -S "${user}"
 		adduser -S -D -H -h /var/lib/hyperi-agent -s /sbin/nologin -G "${user}" -g "HyperI Agent" "${user}"
 	fi
 fi

@@ -279,9 +279,9 @@ impl Run {
             Position::After(cursor) => Some(cursor.clone()),
         };
         self.oversize_seen = 0;
-        let mut running = Running::spawn(&mut command, &self.ctx.shutdown, handle)
+        let (running, mut stdout) = Running::spawn(&mut command, &self.ctx.shutdown, handle)
             .map_err(|e| self.cannot_run(&e))?;
-        let outcome = self.forward(&mut running.stdout);
+        let outcome = self.forward(&mut stdout);
         let ended = running.finish();
         outcome?;
         if self.ctx.shutdown.is_cancelled() || (reach == Reach::Held && ended.success) {

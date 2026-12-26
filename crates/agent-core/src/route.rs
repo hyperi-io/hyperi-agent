@@ -567,9 +567,10 @@ impl RoutedSink {
     /// runs beside a signal, watching the clock for a wake the OS may not report.
     fn start(&self) {
         self.watching.get_or_init(|| {
-            tokio::spawn(prove_forever(Arc::clone(&self.shared)));
             let (net, changed) = (&self.shared.net, &self.shared.changed);
             let watch = net.watch(Arc::clone(changed));
+            // After the watch, which is where macOS learns whether the network is metered.
+            tokio::spawn(prove_forever(Arc::clone(&self.shared)));
             let poll = poll(
                 Arc::clone(net),
                 Arc::clone(changed),

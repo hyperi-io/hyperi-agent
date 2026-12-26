@@ -13,9 +13,11 @@
 Writes an agent.yaml that ships the default Event Log selection to one HTTPS intake.
 
 .DESCRIPTION
-An existing file is left as it is, so an upgrade or repair keeps the site's config. The
-endpoint must be https, or http to a loopback address, as the agent accepts. The token is named
-by file and never written into the config, as an MSI property lands in the install log.
+An existing file is left as it is, so an upgrade or repair keeps the site's config. The agent
+refuses a link and a file that another account owns, which any user can leave there before the first
+install, so either is renamed and a new file written. The endpoint must be https, or http to a loopback
+address, as the agent accepts. The token is named by file and never written into the config, as an
+MSI property lands in the install log.
 
 .PARAMETER Path
 The agent.yaml to write.
@@ -38,9 +40,33 @@ $ErrorActionPreference = 'Stop'
 # A single-quoted YAML scalar, in which only the quote itself is escaped.
 function Quoted([string] $value) { "'" + $value.Replace("'", "''") + "'" }
 
-if (Test-Path -LiteralPath $Path) {
-    Write-Host "$Path exists, so it is kept."
-    exit 0
+# SYSTEM, Administrators, TrustedInstaller and the service's own account.
+$Trusted = @(
+    'S-1-5-18', 'S-1-5-32-544',
+    'S-1-5-80-956008885-3418522649-1831038044-1853292631-2271478464',
+    'S-1-5-80-3245711374-147322624-2467462954-752962561-3779156915'
+)
+$why = ''
+$found = Get-Item -LiteralPath $Path -Force -ErrorAction SilentlyContinue
+if ($found) {
+    if ($found.Attributes -band [IO.FileAttributes]::ReparsePoint) {
+        # Its owner would be that of the file it leads to.
+        $why = 'was a link'
+    } elseif ($found.PSIsContainer) {
+        $why = 'was a folder'
+    } else {
+        $owner = $null
+        try {
+            $owner = (Get-Acl -LiteralPath $Path).GetOwner([Security.Principal.SecurityIdentifier]).Value
+        } catch {
+            Write-Host "The owner of $Path can't be read: $($_.Exception.Message)"
+        }
+        if (-not $owner -or $owner -in $Trusted) {
+            Write-Host "$Path exists, so it is kept."
+            exit 0
+        }
+        $why = "belonged to $owner"
+    }
 }
 
 $uri = $null
@@ -67,12 +93,26 @@ if ($TokenFile) {
     )
 }
 
-# CreateNew fails rather than replace a file made since the check above.
-$stream = [IO.File]::Open($Path, [IO.FileMode]::CreateNew, [IO.FileAccess]::Write)
+# Written under another name first, as a config cut short would be kept by the next install.
+$pending = "$Path.$(Get-Random).new"
 try {
-    $bytes = (New-Object Text.UTF8Encoding $false).GetBytes(($lines -join "`r`n") + "`r`n")
-    $stream.Write($bytes, 0, $bytes.Length)
+    $stream = [IO.File]::Open($pending, [IO.FileMode]::CreateNew, [IO.FileAccess]::Write)
+    try {
+        $bytes = (New-Object Text.UTF8Encoding $false).GetBytes(($lines -join "`r`n") + "`r`n")
+        $stream.Write($bytes, 0, $bytes.Length)
+        $stream.Flush($true)
+    } finally {
+        $stream.Dispose()
+    }
+    if ($why) {
+        $aside = $found.Name + '.' + (Get-Random) + '.untrusted'
+        # -Force renames a hidden one too.
+        Rename-Item -LiteralPath $Path -NewName $aside -Force
+        Write-Host "$Path $why, which the agent refuses, so it is now $aside."
+    }
+    # This fails rather than replace a file made since the check above.
+    [IO.File]::Move($pending, $Path)
 } finally {
-    $stream.Dispose()
+    [IO.File]::Delete($pending)
 }
 Write-Host "Wrote $Path for $($uri.GetLeftPart([UriPartial]::Authority))."

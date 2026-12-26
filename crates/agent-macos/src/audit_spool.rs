@@ -43,7 +43,7 @@ use tokio::runtime::Handle;
 use tokio::task::JoinHandle;
 use tokio_util::sync::CancellationToken;
 
-use crate::is_own;
+use crate::{Skipped, is_own};
 
 /// The macOS endpoint integration's state folder: root's alone, so only a root agent reads it.
 pub const STATE_DIR: &str = "/var/db/hyperi-audit";
@@ -223,6 +223,7 @@ struct Run {
     cursor_file_failing: bool,
     /// The newest segment at the last look, which the cursor file never names.
     newest: Option<String>,
+    skipped: Skipped,
 }
 
 impl Run {
@@ -242,6 +243,7 @@ impl Run {
             missing: false,
             cursor_file_failing: false,
             newest: None,
+            skipped: Skipped::default(),
         }
     }
 
@@ -371,25 +373,32 @@ impl Run {
     fn report_deleted(&mut self, listed: &BTreeSet<String>) -> Result<(), Halt> {
         let gone: Vec<String> = self.unread.difference(listed).cloned().collect();
         for name in gone {
-            self.unread.remove(&name);
-            let read = if name == self.position.segment {
-                self.position.offset
-            } else {
-                0
-            };
-            let gap = self.emit.gap(
-                "spool_segment_deleted",
-                &format!(
-                    "possible gap in the spool: segment {name} was deleted after {read} bytes were \
-                     read, as the integration's spool cap does when the agent falls behind, and its \
-                     forwarder does when its outputs leave out hyperi-agent"
-                ),
-                &name,
-                serde_json::json!({ "segment": name, "lost_after_offset": read }),
-            );
-            self.send(Some(gap), &self.position)?;
+            self.report_gone(&name)?;
         }
         Ok(())
+    }
+
+    /// Sends a gap record for segment `name`, unless it was read whole.
+    fn report_gone(&mut self, name: &str) -> Result<(), Halt> {
+        if !self.unread.remove(name) {
+            return Ok(());
+        }
+        let read = if name == self.position.segment {
+            self.position.offset
+        } else {
+            0
+        };
+        let gap = self.emit.gap(
+            "spool_segment_deleted",
+            &format!(
+                "possible gap in the spool: segment {name} was deleted after {read} bytes were \
+                 read, as the integration's spool cap does when the agent falls behind, and its \
+                 forwarder does when its outputs leave out hyperi-agent"
+            ),
+            name,
+            serde_json::json!({ "segment": name, "lost_after_offset": read }),
+        );
+        self.send(Some(gap), &self.position)
     }
 
     /// Sends the lines of finished segment `name` past the position. True once it is read to its
@@ -403,8 +412,12 @@ impl Run {
         let path = dir.join(name);
         let file = match File::open(&path) {
             Ok(file) => file,
-            // Deleted since it was listed: the next look reports it.
-            Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(true),
+            // Deleted since it was listed. It is reported from this position, and those after it
+            // are read at once, as the spool's cap can delete them next.
+            Err(e) if e.kind() == io::ErrorKind::NotFound => {
+                self.report_gone(name)?;
+                return Ok(true);
+            }
             Err(e) => return Err(Halt::Failed(format!("cannot open {}: {e}", path.display()))),
         };
         let failed = |e: io::Error| Halt::Failed(format!("reading {}: {e}", path.display()));
@@ -465,7 +478,7 @@ impl Run {
             Ok(event) => event,
             Err(why) => {
                 let text = format!("skipping line at byte {at} of {segment}: {why}");
-                tracing::warn!(source = %self.config.name, "{text}");
+                self.skipped.warn(&self.config.name, &text);
                 self.emit.stats.note_dropped();
                 self.emit.stats.note_error(&text);
                 return Ok(());
@@ -1021,6 +1034,28 @@ mod tests {
             seg(MINUTE + 1, 0),
             "the one read whole is not a gap"
         );
+    }
+
+    #[test]
+    fn a_segment_deleted_once_listed_is_a_gap_from_where_reading_stopped() {
+        let h = Harness::new();
+        let offset = u64::try_from(line("a").len()).unwrap();
+        let name = seg(MINUTE, 0);
+        h.write(&seg(MINUTE + 1, 0), &line("c"));
+        let stored = Position {
+            segment: name.clone(),
+            offset,
+            done: None,
+        };
+        let (mut run, mut rx) = h.run(Cursors::from([(stream(), stored.encode())]));
+        let spool = h.dir.path().join("spool/audit");
+        let read_on = run.read_segment(&spool, &name, true).unwrap();
+        assert!(read_on, "the segments after it are read at once");
+        run.poll().unwrap();
+        let envelopes = sent(&mut rx);
+        assert_eq!(keys(&envelopes), ["spool_segment_deleted", "c"]);
+        let gap = &envelopes[0].record.as_ref().unwrap().event;
+        assert_eq!(gap["lost_after_offset"], offset);
     }
 
     #[test]

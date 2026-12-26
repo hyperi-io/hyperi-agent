@@ -977,10 +977,6 @@ fn a_service_start_through_a_junction_is_refused_and_says_why() {
     let config = write_config(dir.path(), &file_source(dir.path()));
     let service = ScService::install("Junction", &config);
     let log = service_log();
-    // The service tests share this folder, and a config an earlier one started on would run here.
-    for kept in ["last-good-config.yaml", "last-good-policy.json"] {
-        let _ = fs::remove_file(log.with_file_name(kept));
-    }
     let logged = fs::metadata(&log).map_or(0, |m| usize::try_from(m.len()).unwrap_or(usize::MAX));
     let elsewhere = service_dir().unwrap();
     let state = dir.path().join("state");

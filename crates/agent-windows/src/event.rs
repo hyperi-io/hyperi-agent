@@ -181,9 +181,15 @@ fn parse_document(xml: &str) -> Result<Event, EventError> {
     if let Some(user) = child(root, "UserData") {
         body.insert("user_data".into(), element(user, MAX_DEPTH));
     }
-    // What the Event Log puts in place of a payload it could not decode.
-    if let Some(error) = child(root, "ProcessingErrorData") {
-        body.insert("processing_error_data".into(), element(error, MAX_DEPTH));
+    // The last is what the Event Log puts in place of a payload it could not decode.
+    for (key, name) in [
+        ("debug_data", "DebugData"),
+        ("binary_event_data", "BinaryEventData"),
+        ("processing_error_data", "ProcessingErrorData"),
+    ] {
+        if let Some(data) = child(root, name) {
+            body.insert(key.into(), element(data, MAX_DEPTH));
+        }
     }
     if let Some(message) = rendering
         .and_then(|r| child(r, "Message"))
@@ -200,9 +206,10 @@ fn parse_document(xml: &str) -> Result<Event, EventError> {
     })
 }
 
-/// Every forwarding host's stamp, by the address of the stamp it was made from and the host's name.
+/// Every forwarding host's stamps by its name, each with the address of the stamp it was made
+/// from. [`MAX_HOSTS`] counts names, so a reload that changes a source's stamp takes no more room.
 static FORWARDERS: Mutex<Forwarders> = Mutex::new(None);
-type Forwarders = Option<HashMap<(usize, String), Interned<Stamp>>>;
+type Forwarders = Option<HashMap<String, Vec<(usize, Interned<Stamp>)>>>;
 
 /// The stamps one Event Log source puts on its records: its own host's, and one for each host
 /// whose events were forwarded to it, kept here so a record takes no lock.
@@ -269,17 +276,22 @@ fn keep_forwarder(local: Interned<Stamp>, computer: &str) -> Option<Interned<Sta
     if computer.len() > MAX_HOST_NAME {
         return None;
     }
-    let key = (std::ptr::from_ref(&*local).addr(), computer.to_owned());
+    let from = std::ptr::from_ref(&*local).addr();
     let mut table = FORWARDERS.lock().unwrap_or_else(PoisonError::into_inner);
     let kept = table.get_or_insert_default();
-    if let Some(&stamp) = kept.get(&key) {
+    if let Some(stamps) = kept.get_mut(computer) {
+        if let Some((_, stamp)) = stamps.iter().find(|(made_from, _)| *made_from == from) {
+            return Some(*stamp);
+        }
+        let stamp = forwarder(local, computer);
+        stamps.push((from, stamp));
         return Some(stamp);
     }
     if kept.len() >= MAX_HOSTS {
         return None;
     }
     let stamp = forwarder(local, computer);
-    kept.insert(key, stamp);
+    kept.insert(computer.to_owned(), vec![(from, stamp)]);
     drop(table);
     Some(stamp)
 }
@@ -427,20 +439,24 @@ fn put(map: &mut Map<String, Value>, name: &str, value: Value) {
     }
 }
 
-/// Named `Data` go in `event_data` by name, unnamed ones in `data` in order, `Binary` as hex.
+/// Named `Data` go in `event_data` by name, unnamed ones in `data` in order, `Binary` as hex. Any
+/// other element, such as `ComplexData`, goes in `event_data` as JSON.
 fn event_data(node: Node<'_, '_>, body: &mut Map<String, Value>) {
     let mut named = Map::new();
     let mut unnamed = Vec::new();
     for item in node.children().filter(Node::is_element) {
-        let value = Value::from(item.text().unwrap_or_default());
+        let text = || Value::from(item.text().unwrap_or_default());
         match (item.tag_name().name(), item.attribute("Name")) {
-            ("Data", Some(name)) => put(&mut named, name, value),
-            ("Data", None) => unnamed.push(value),
+            ("Data", Some(name)) => put(&mut named, name, text()),
+            ("Data", None) => unnamed.push(text()),
             ("Binary", _) => {
-                body.insert("binary".into(), value);
+                body.insert("binary".into(), text());
             }
-            _ => {}
+            (tag, name) => put(&mut named, name.unwrap_or(tag), element(item, MAX_DEPTH)),
         }
+    }
+    if let Some(name) = node.attribute("Name") {
+        body.insert("event_data_name".into(), Value::from(name));
     }
     if !named.is_empty() {
         body.insert("event_data".into(), Value::Object(named));
@@ -577,6 +593,39 @@ mod tests {
             parse(xml).unwrap().body["processing_error_data"],
             json!({ "ErrorCode": "15003", "DataItemName": "Path", "EventPayload": "0A0B" })
         );
+    }
+
+    #[test]
+    fn every_other_payload_element_is_kept_as_json() {
+        let system = "<System><EventRecordID>1</EventRecordID></System>";
+        for (xml, wanted) in [
+            (
+                "<EventData Name='Started'><Data Name='User'>u</Data><ComplexData Name='Peer'>\
+                 <Address>192.0.2.1</Address></ComplexData><Other>x</Other></EventData>",
+                json!({
+                    "event_data_name": "Started",
+                    "event_data": {
+                        "User": "u",
+                        "Peer": { "@Name": "Peer", "Address": "192.0.2.1" },
+                        "Other": "x",
+                    },
+                }),
+            ),
+            (
+                "<DebugData><SequenceNumber>7</SequenceNumber><Message>m</Message></DebugData>",
+                json!({ "debug_data": { "SequenceNumber": "7", "Message": "m" } }),
+            ),
+            (
+                "<BinaryEventData>0A0B</BinaryEventData>",
+                json!({ "binary_event_data": "0A0B" }),
+            ),
+        ] {
+            let mut body = parse(&format!("<Event>{system}{xml}</Event>"))
+                .unwrap()
+                .body;
+            body.as_object_mut().unwrap().remove("system");
+            assert_eq!(body, wanted, "{xml}");
+        }
     }
 
     #[test]

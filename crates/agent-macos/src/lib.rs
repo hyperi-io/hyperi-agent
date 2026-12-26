@@ -18,6 +18,7 @@ mod net;
 pub mod service_log;
 pub mod unified_log;
 
+use std::cell::Cell;
 use std::collections::BTreeSet;
 use std::io;
 use std::path::{Path, PathBuf};
@@ -45,6 +46,21 @@ const OWN_PROCESS: &str = "hyperi-agent";
 fn is_own(event: &serde_json::Value) -> bool {
     event.get("process").and_then(serde_json::Value::as_str) == Some(OWN_PROCESS)
         && event.get("uid").and_then(serde_json::Value::as_u64) == Some(0)
+}
+
+/// Counts the records a source couldn't read, and warns of the first, second, fourth and so on, so
+/// a damaged file can't fill the log.
+#[derive(Debug, Default)]
+struct Skipped(Cell<u64>);
+
+impl Skipped {
+    fn warn(&self, source: &str, text: &str) {
+        let count = self.0.get().saturating_add(1);
+        self.0.set(count);
+        if count.is_power_of_two() {
+            tracing::warn!(%source, count, "{text}");
+        }
+    }
 }
 
 /// The macOS platform.

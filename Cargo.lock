@@ -25,6 +25,7 @@ dependencies = [
  "memchr",
  "metrics",
  "metrics-util",
+ "opentelemetry",
  "opentelemetry-proto",
  "proptest",
  "prost",

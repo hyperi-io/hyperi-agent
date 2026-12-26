@@ -22,6 +22,8 @@ import sys
 import urllib.request
 from pathlib import Path
 
+import web
+
 REPO = "hyperi-io/edge-integration-windows"
 ASSETS = Path(__file__).resolve().parent.parent / "crates" / "agent-windows" / "assets"
 NAMES = ("low", "medium", "high", "overlay-dc", "overlay-sql", "overlay-webserver")
@@ -29,7 +31,7 @@ HEADER = "<!-- Regenerate from edge-integration-windows wef/{file} at {ref} with
 
 
 def fetch(url: str) -> bytes:
-    """Return the body at url, failing on any non-200 answer."""
+    """Return the body at url, trying again after a 5xx answer or a lost connection."""
     if not url.startswith(
         ("https://api.github.com/", "https://raw.githubusercontent.com/")
     ):
@@ -40,9 +42,7 @@ def fetch(url: str) -> bytes:
     if token and url.startswith("https://api.github.com/"):
         headers["Authorization"] = f"Bearer {token}"
     request = urllib.request.Request(url, headers=headers)  # noqa: S310
-    # nosemgrep: python.lang.security.audit.dynamic-urllib-use-detected.dynamic-urllib-use-detected
-    with urllib.request.urlopen(request, timeout=60) as response:  # noqa: S310
-        return response.read()
+    return web.retry(request)
 
 
 def latest_release() -> str:
@@ -93,9 +93,9 @@ def main() -> int:
     ref = args.ref or (pinned_ref() if args.pinned else latest_release())
 
     stale = []
-    for name in NAMES:
+    # All read before one is written, so a failed download leaves the copies on one release.
+    for name, wanted in [(name, render(name, ref)) for name in NAMES]:
         path = ASSETS / f"hyperi-wef-{name}.xml"
-        wanted = render(name, ref)
         if path.read_text(encoding="utf-8") == wanted:
             continue
         stale.append(path.name)

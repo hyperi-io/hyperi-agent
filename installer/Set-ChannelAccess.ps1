@@ -66,16 +66,32 @@ function SetAccess($log, [string] $sddl) {
     $log.SaveChanges()
 }
 
+# Runs `$change` for each channel, so one Windows won't change leaves the rest their turn.
+function ForEachChannel([string[]] $names, [scriptblock] $change) {
+    foreach ($name in $names) {
+        try {
+            & $change $name
+        } catch {
+            Write-Host "$name was not changed: $($_.Exception.Message)"
+        }
+    }
+}
+
+function SavedNames($key) {
+    if ($key) { $key.PSObject.Properties | ForEach-Object { $_.Name } | Where-Object { $_ -notlike 'PS*' } }
+}
+
 if ($Grant -eq $Revoke) { throw 'give one of -Grant or -Revoke' }
 
 if ($Grant) {
     # New-Item -Force on a registry key that exists empties it, which would lose the originals.
     if (-not (Test-Path $Saved)) { New-Item -Path $Saved -Force | Out-Null }
-    foreach ($name in Channels) {
+    ForEachChannel (Channels) {
+        param($name)
         $log = Log $name
-        if (-not $log) { continue }
+        if (-not $log) { return }
         $sddl = $log.SecurityDescriptor
-        if ($sddl.Contains($Entry)) { continue }
+        if ($sddl.Contains($Entry)) { return }
         if ($null -eq (Get-ItemProperty -Path $Saved -Name $name -ErrorAction SilentlyContinue)) {
             New-ItemProperty -Path $Saved -Name $name -Value $sddl -PropertyType String | Out-Null
         }
@@ -83,9 +99,10 @@ if ($Grant) {
         Write-Host "granted read on $name"
     }
     if (-not (Test-Path $Enabled)) { New-Item -Path $Enabled -Force | Out-Null }
-    foreach ($name in $ShippedOff) {
+    ForEachChannel $ShippedOff {
+        param($name)
         $log = Log $name
-        if (-not $log -or $log.IsEnabled) { continue }
+        if (-not $log -or $log.IsEnabled) { return }
         $log.IsEnabled = $true
         $log.SaveChanges()
         New-ItemProperty -Path $Enabled -Name $name -Value 1 -PropertyType DWord -Force | Out-Null
@@ -97,40 +114,38 @@ if ($Revoke) {
     # Access goes back while each channel is still enabled, as it was when -Grant set it.
     $values = Get-ItemProperty -Path $Saved -ErrorAction SilentlyContinue
     if ($values) {
-        foreach ($property in $values.PSObject.Properties) {
-            if ($property.Name -like 'PS*') { continue }
-            $log = Log $property.Name
+        ForEachChannel (SavedNames $values) {
+            param($name)
+            $log = Log $name
             if ($log) {
+                $original = $values.$name
                 $current = $log.SecurityDescriptor
-                $restored = if ($current -eq (WithEntry $property.Value)) {
-                    $property.Value
-                } else {
-                    $current.Replace($Entry, '')
-                }
+                $restored = if ($current -eq (WithEntry $original)) { $original } else { $current.Replace($Entry, '') }
                 if ($restored -ne $current) {
                     SetAccess $log $restored
-                    Write-Host "restored access on $($property.Name)"
+                    Write-Host "restored access on $name"
                 }
             }
+            # Not reached for a channel that failed, so its original is there for the next -Revoke.
+            Remove-ItemProperty -Path $Saved -Name $name
         }
-        Remove-Item -Path $Saved -Recurse -Force
     }
     # Variable names ignore case, so this one must differ from the key's.
     $turnedOn = Get-ItemProperty -Path $Enabled -ErrorAction SilentlyContinue
     if ($turnedOn) {
-        foreach ($property in $turnedOn.PSObject.Properties) {
-            if ($property.Name -like 'PS*') { continue }
-            $log = Log $property.Name
+        ForEachChannel (SavedNames $turnedOn) {
+            param($name)
+            $log = Log $name
             if ($log -and $log.IsEnabled) {
                 $log.IsEnabled = $false
                 $log.SaveChanges()
-                Write-Host "disabled $($property.Name)"
+                Write-Host "disabled $name"
             }
+            Remove-ItemProperty -Path $Enabled -Name $name
         }
-        Remove-Item -Path $Enabled -Recurse -Force
     }
-    # The keys above it, which only this script makes, go too once nothing else is in them.
-    foreach ($key in 'HKLM:\SOFTWARE\HyperI\Agent', 'HKLM:\SOFTWARE\HyperI') {
+    # The keys above them, which the agent's scripts alone make, go too once nothing is in them.
+    foreach ($key in $Saved, $Enabled, 'HKLM:\SOFTWARE\HyperI\Agent', 'HKLM:\SOFTWARE\HyperI') {
         $item = Get-Item -Path $key -ErrorAction SilentlyContinue
         if ($item -and $item.SubKeyCount -eq 0 -and $item.ValueCount -eq 0) {
             Remove-Item -Path $key -Force

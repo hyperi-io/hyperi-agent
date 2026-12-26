@@ -130,6 +130,21 @@ Msiexec 'fa' $First 'repair.log' @('UPDATEFEED=C:\elsewhere', 'UPDATEKEY=AAAA', 
 Check ((Get-Content -Raw $SettingsFile) -eq $settingsBefore) 'a repair with another feed, key and ring left the settings alone'
 WaitFor { (Get-Service $Service).Status -eq 'Running' } 60 'the service runs after a repair'
 
+# An upgrade that fails after its registration puts back the settings it replaced. With the config
+# gone, a plain http ENDPOINT fails the config write, which comes later.
+$configKeep = Join-Path $env:SystemDrive 'hyperi-agent-config.keep'
+Copy-Item -LiteralPath (Join-Path $Data 'agent.yaml') $configKeep
+Remove-Item -LiteralPath (Join-Path $Data 'agent.yaml')
+$p = Invoke-Bounded msiexec.exe @('/i', "`"$Second`"", '/qn', '/l*v', 'upgrade-fails-registered.log', 'UPDATERING=7', 'ENDPOINT=http://intake.example/ingest') 600 'msiexec /i (upgrade-fails-registered.log)'
+Check ($p.ExitCode -eq 1603) "an upgrade that fails after its registration exits 1603 (exit $($p.ExitCode))"
+Check ((Get-Content -Raw $SettingsFile) -eq $settingsBefore) 'the failed upgrade put back the update settings'
+Check ([bool](Get-ScheduledTask -TaskPath '\HyperI\' -TaskName 'Agent update' -ErrorAction SilentlyContinue)) 'the failed upgrade kept the update task'
+Check (-not (Test-Path "$SettingsFile.replaced")) 'no copy of the settings is left'
+Copy-Item -LiteralPath $configKeep (Join-Path $Data 'agent.yaml')
+Remove-Item -LiteralPath $configKeep
+Start-Service $Service -ErrorAction SilentlyContinue
+WaitFor { (Get-Service $Service).Status -eq 'Running' } 60 'the service runs after the failed upgrade'
+
 # Releases before this one registered the task with Windows' default of mains power alone.
 function Get-BatteryLimits {
     $s = (Get-ScheduledTask -TaskPath '\HyperI\' -TaskName 'Agent update').Settings
