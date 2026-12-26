@@ -495,18 +495,32 @@ function Measure-Failures([datetime[]] $Times) {
     return $count
 }
 
-function Test-ServiceRunning {
-    $service = Get-Service $ServiceName -ErrorAction SilentlyContinue
-    return [bool]($service -and $service.Status -eq 'Running')
-}
-
 # When the running service's process started, or $null when it does not run.
 function Get-ServiceStart {
     $service = Get-CimInstance Win32_Service -Filter "Name='$ServiceName'"
     if (-not $service -or $service.State -ne 'Running') { return $null }
     $process = Get-Process -Id $service.ProcessId -ErrorAction SilentlyContinue
-    if ($process) { return $process.StartTime }
+    # It can end between the two lines, and a process that has ended has no start time.
+    try { if ($process) { return $process.StartTime } } catch { return $null }
     return $null
+}
+
+# Windows can say a service runs for a second after its process has crashed.
+function Test-ServiceRunning { return [bool](Get-ServiceStart) }
+
+# Whether a service that does not run has just failed, so Windows starts it again 60 s after. A crash can
+# reach the System log 3 s late. Until then the service says it runs with no process, or that its process
+# ended, exit code 1067, which it keeps until its next start.
+function Test-JustFailed([string] $StateFolder) {
+    $since = (Get-Date).AddMinutes(-2)
+    $until = (Get-Date).AddSeconds(5)
+    while (-not (Get-ServiceFailure $since $StateFolder)) {
+        $service = Get-CimInstance Win32_Service -Filter "Name='$ServiceName'"
+        $ended = $service -and ($service.State -eq 'Running' -or $service.ExitCode -eq 1067)
+        if (-not $ended -or (Get-Date) -ge $until) { return $false }
+        Start-Sleep -Milliseconds 500
+    }
+    return $true
 }
 
 # Whether the sink was failing at or after `$Since` and has not recovered: event 10 with no later 11.
@@ -522,7 +536,7 @@ function Get-Trouble([string] $StateFolder) {
     $yesterday = (Get-Date).AddHours(-24)
     $started = Get-ServiceStart
     # Windows starts the service again 60 s after a failure, so one that just failed is not stopped.
-    if (-not $started -and (Get-ServiceFailure (Get-Date).AddMinutes(-2) $StateFolder) -and (Wait-ServiceRunning 90)) {
+    if (-not $started -and (Test-JustFailed $StateFolder) -and (Wait-ServiceRunning 90)) {
         $started = Get-ServiceStart
     }
     # The service says it runs some seconds before it writes event 30.
@@ -566,7 +580,7 @@ function Test-ReleaseHealth([datetime] $Since, [int] $Seconds, [hashtable] $Befo
         $last = (Get-Date) -ge $until
         # A failure `$Before` excuses can come so late that Windows has yet to start the service again.
         if ($last -and $Before.Failing -and -not (Test-ServiceRunning) -and
-            (Get-ServiceFailure (Get-Date).AddMinutes(-2) $StateFolder) -and (Wait-ServiceRunning 90)) {
+            (Test-JustFailed $StateFolder) -and (Wait-ServiceRunning 90)) {
             # The service says it runs some seconds before it writes event 30.
             Start-Sleep -Seconds 15
         }
@@ -900,7 +914,7 @@ try {
     }
     try {
         # A restart Windows still owes a crash would start the agent part way through the restore.
-        if (Get-ServiceFailure (Get-Date).AddMinutes(-2) $settings.StateFolder) { [void](Wait-ServiceRunning 90) }
+        if (-not (Test-ServiceRunning) -and (Test-JustFailed $settings.StateFolder)) { [void](Wait-ServiceRunning 90) }
         Stop-Service $ServiceName -Force -ErrorAction SilentlyContinue
         foreach ($file in $saved.Keys) { Restore-StateFile $saved[$file] $file $settings.StateFolder }
         Assert-MsiHash $previous.Msi $previous.Release

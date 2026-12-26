@@ -237,11 +237,14 @@ impl std::fmt::Debug for RecordFilter {
 }
 
 fn tiers(allow_complex: bool) -> TransportFilterTierConfig {
-    TransportFilterTierConfig {
+    let mut tiers = TransportFilterTierConfig {
         allow_cel_filters_in: true,
         allow_complex_filters_in: allow_complex,
         ..TransportFilterTierConfig::default()
-    }
+    };
+    // Over scalo's limit of 1 MiB a rule matches nothing, so a mask would leave its field as it is.
+    tiers.budget.max_payload_bytes = usize::MAX;
+    tiers
 }
 
 /// The engine for `rules`, each a drop.
@@ -1948,6 +1951,31 @@ mod tests {
             assert!(filter.apply(&mut record), "{id} {data:?}");
             assert_eq!(record.event["data"], json!(masked), "{id} {data:?}");
             assert_eq!(record.event["message"], message(&masked), "{id} {data:?}");
+        }
+    }
+
+    #[test]
+    fn a_rule_acts_on_a_record_of_any_size() {
+        // A ternary is one of the expressions the general engine runs, which has the limit.
+        let when = r#"source.name == "logs" ? true : false"#;
+        let large = format!("{} S3cret", "x".repeat(2 << 20));
+        for (action, sent) in [
+            (FilterActionSection::Mask, true),
+            (FilterActionSection::Drop, false),
+        ] {
+            let mask = action == FilterActionSection::Mask;
+            let rule = FilterSection {
+                action,
+                field: mask.then(|| "event.message".into()),
+                pattern: mask.then(|| "S3cret".into()),
+                ..FilterSection::drop(when)
+            };
+            let filter = RecordFilter::new(&[rule], true, Arc::new(|| {}))
+                .unwrap()
+                .unwrap();
+            let mut record = record("logs", &json!({ "message": large }));
+            assert_eq!(filter.apply(&mut record), sent, "{action:?}");
+            assert!(!sent || !record.event["message"].as_str().unwrap().contains("S3cret"));
         }
     }
 

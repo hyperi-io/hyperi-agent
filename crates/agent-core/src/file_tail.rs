@@ -113,6 +113,9 @@ const REOPEN_AFTER_ERRORS: u32 = 5;
 /// Times in a row a file can be rewritten in place before it is read again only after a pause.
 const FREE_REWRITES: u32 = 3;
 
+/// How many times longer a missing file's position is kept while some path can't be read.
+const HIDDEN_KEPT: u32 = 10;
+
 /// A smaller file, such as a status page written whole each minute, is read at every rewrite.
 const PAUSED_REWRITE_BYTES: u64 = 64 << 10;
 
@@ -917,6 +920,9 @@ struct Tail {
     unopened: HashMap<PathBuf, io::ErrorKind>,
     /// Folders and paths the last listing could not read, with why.
     unlisted: HashMap<PathBuf, io::ErrorKind>,
+    /// Files and folders the first listing under [`Start::Now`] could not read, until it can. What
+    /// they held then is history, as it is in the files it read.
+    left_out: HashSet<PathBuf>,
     /// Whether the last listing stopped at the entry limit.
     capped: bool,
     /// Streams whose last read failed, with why and how often in a row.
@@ -1093,6 +1099,7 @@ impl Tail {
             refused: HashSet::new(),
             unopened: HashMap::new(),
             unlisted: HashMap::new(),
+            left_out: HashSet::new(),
             capped: false,
             failing: HashMap::new(),
             binary: HashSet::new(),
@@ -1175,6 +1182,10 @@ impl Tail {
                 }
             };
             let Some((stream, opened)) = self.identify(path, real, fingerprint) else {
+                // A file that can't be opened is still there, so its position is kept.
+                if !fingerprint && let Some(id) = path_id(path) {
+                    seen.insert(StreamId(format!("{}{id}", self.prefix)));
+                }
                 continue;
             };
             seen.insert(stream.clone());
@@ -1188,9 +1199,12 @@ impl Tail {
                     continue;
                 }
                 self.closed.remove(&stream);
-                self.track(stream, (path, real), opened, first, &mut moved)?;
+                let from_start = first || path.ancestors().any(|p| self.left_out.contains(p));
+                self.track(stream, (path, real), opened, from_start, &mut moved)?;
             }
         }
+        self.keep_hidden(&mut seen);
+        self.keep_left_out(first);
         let left: Vec<(StreamId, Shut)> = self
             .closed
             .extract_if(|stream, _| !seen.contains(stream))
@@ -1206,6 +1220,51 @@ impl Tail {
         self.note_listed(began, complete)?;
         self.publish_held();
         self.clean_removed()
+    }
+
+    /// Keeps [`Tail::left_out`] to what no listing has read yet. A folder that opens at last hands
+    /// it on to what in it still doesn't.
+    fn keep_left_out(&mut self, first: bool) {
+        if self.config.start != Start::Now || (!first && self.left_out.is_empty()) {
+            return;
+        }
+        let unread = self.unopened.keys().chain(self.unlisted.keys());
+        let unread = unread.chain(&self.refused);
+        let inherits = |p: &&PathBuf| first || p.ancestors().any(|p| self.left_out.contains(p));
+        let mut left_out: HashSet<PathBuf> = unread.filter(inherits).cloned().collect();
+        // Behind a folder that can't be listed now, a file is as unread as it was.
+        let hidden = |p: &&PathBuf| p.ancestors().any(|p| self.unlisted.contains_key(p));
+        left_out.extend(self.left_out.iter().filter(hidden).cloned());
+        self.left_out = left_out;
+    }
+
+    /// Adds the streams of files known from an earlier listing that this one could not reach. Left
+    /// out, each would be let go with a line half written.
+    fn keep_hidden(&self, seen: &mut HashSet<StreamId>) {
+        if self.unopened.is_empty() && self.unlisted.is_empty() {
+            return;
+        }
+        // Another file may have the path by now, as after a rotation.
+        let same = |path: &Path, index: Option<&str>| {
+            path_id(path).is_none_or(|id| index.is_none_or(|index| *index == id))
+        };
+        let hidden = |path: &Path, index: Option<&str>| {
+            (self.unopened.contains_key(path) && same(path, index))
+                || path.ancestors().any(|p| self.unlisted.contains_key(p))
+        };
+        let tracked = self
+            .tracked
+            .iter()
+            .map(|(stream, t)| (stream, &t.path, &t.index));
+        let closed = self
+            .closed
+            .iter()
+            .map(|(stream, c)| (stream, &c.path, &c.index));
+        for (stream, path, index) in tracked.chain(closed) {
+            if hidden(path, index.as_deref()) {
+                seen.insert(stream.clone());
+            }
+        }
     }
 
     /// Whether a position is stored for the file at `path` under its device and inode. Such a file
@@ -1629,8 +1688,21 @@ impl Tail {
         if fingerprint && let Some(stream) = before.as_ref().and_then(|id| self.by_index.get(id)) {
             return Some((stream.clone(), None));
         }
-        let opened = open_held(path, self.config.links, real, self.owners.as_ref());
-        let Opened { mut file, index } = match opened {
+        let encoding = self.config.encoding;
+        let opened = open_held(path, self.config.links, real, self.owners.as_ref()).and_then(
+            |mut opened| {
+                let head = if fingerprint {
+                    fingerprint_head(&mut opened.file, encoding)
+                } else {
+                    read_head(&mut opened.file, BINARY_HEAD).map(|_| None)
+                };
+                match head {
+                    Err(e) if !opened.file.is_lent() => Err(e),
+                    head => Ok((opened, head.ok().flatten())),
+                }
+            },
+        );
+        let (Opened { file, index }, head) = match opened {
             Ok(opened) => {
                 if self.unopened.remove(path).is_some() {
                     tracing::info!(path = %path.display(), "file opens now");
@@ -1656,18 +1728,10 @@ impl Tail {
             let stream = StreamId(format!("{}{}", self.prefix, index.as_deref()?));
             return Some((stream, Some(Opened { file, index })));
         }
-        let head = read_head(&mut file, FINGERPRINT_BYTES).ok()?;
-        // Padding is filled in later, which would give the file another identity. A hole with
-        // text after it stays.
-        let (text, _) = Text::settle(self.config.encoding, &head);
-        let ends_in_nuls = before_padding(&head, 0, text.unit()) < FINGERPRINT_BYTES;
-        let size = file.metadata().ok()?.len();
-        if head.len() < FINGERPRINT_BYTES
-            || (ends_in_nuls && !text_after(&mut file, head.len() as u64, size).ok()?)
-        {
+        let Some(head) = head else {
             tracing::trace!(path = %path.display(), "file shorter than its fingerprint; waiting for it to grow");
             return None;
-        }
+        };
         let hash = derive_id(&[&head]);
         let shared = StreamId(format!("{}fp-{hash}", self.prefix));
         let Some(id) = index.as_deref() else {
@@ -1697,12 +1761,14 @@ impl Tail {
             .is_some_and(|rest| rest.starts_with("fp-"))
     }
 
+    /// Starts reading a file. `at_start` is for one of the first listing, or one it could not read,
+    /// whose lines [`Start::Now`] leaves out.
     fn track(
         &mut self,
         stream: StreamId,
         (path, real): (&Path, &Path),
         opened: Opened,
-        first_scan: bool,
+        at_start: bool,
         moved: &mut Moved<'_>,
     ) -> Result<(), Closed> {
         let Opened { mut file, index } = opened;
@@ -1718,7 +1784,7 @@ impl Tail {
         }
         self.take_moved(&stream, path, &mut file, size, moved)?;
         let stored = self.ctx.cursors.get(&stream).and_then(decode_position);
-        let from_end = first_scan
+        let from_end = at_start
             && self.config.start == Start::Now
             && !self.listed.is_some_and(|l| l.is_new(&meta));
         let too_old = stored.is_none() && self.is_too_old(&meta);
@@ -2009,12 +2075,22 @@ impl Tail {
         let path = tracked.path.display().to_string();
         let lost_after = tracked.consumed;
         let rewrites = tracked.rewrites;
-        let cursor = tracked.cursor(lost_after);
+        let old = encode_position(&Position {
+            offset: 0,
+            head: Some(tracked.head),
+            tail: Some(Head::of(b"")),
+            rewrites: rewrites.saturating_add(1),
+            skipping: false,
+            names: None,
+        });
         tracing::warn!(%path, reason, "file was rewritten; reading from the start");
         let gap = self.gap_record(stream, &path, reason, (lost_after, rewrites));
         if self.is_fingerprinted(stream) {
-            self.send_cursor(stream.clone(), Some(gap), cursor)?;
+            // A file that holds these first bytes again is read whole, and `clean_removed` drops
+            // the stream when none does.
+            self.send_cursor(stream.clone(), Some(gap), old.clone())?;
             self.untrack(stream);
+            self.ctx.cursors.insert(stream.clone(), old);
             return Ok(());
         }
         let Some(tracked) = self.tracked.get_mut(stream) else {
@@ -2028,9 +2104,12 @@ impl Tail {
         Ok(())
     }
 
-    /// Drops the stored cursor of each file the scans have not found for `clean_removed`.
+    /// Drops the stored cursor of each file the scans have not found for `clean_removed`, or for
+    /// [`HIDDEN_KEPT`] times as long while there is a path they can't read, which could hold it.
     fn clean_removed(&mut self) -> Result<(), Closed> {
         let now = Instant::now();
+        let hides = !(self.unopened.is_empty() && self.unlisted.is_empty());
+        let limit = self.config.clean_removed * if hides { HIDDEN_KEPT } else { 1 };
         let absent: HashSet<StreamId> = self
             .ctx
             .cursors
@@ -2041,7 +2120,7 @@ impl Tail {
         self.missing.retain(|s, _| absent.contains(s));
         for stream in absent {
             let since = *self.missing.entry(stream.clone()).or_insert(now);
-            if now.duration_since(since) >= self.config.clean_removed {
+            if now.duration_since(since) >= limit {
                 tracing::info!(%stream, "file gone too long; dropping its position");
                 self.ctx.cursors.remove(&stream);
                 self.missing.remove(&stream);
@@ -2063,6 +2142,19 @@ impl Tail {
         if size < tracked.read_at {
             tracing::warn!(path = %tracked.path.display(), "file was truncated; reading from the start");
             self.rewrite(stream, "truncated")?;
+            return Ok(Growth::Grew);
+        }
+        let paused = size >= PAUSED_REWRITE_BYTES
+            && tracked
+                .index
+                .as_ref()
+                .and_then(|index| self.rewritten.get(index))
+                .is_some_and(|was| Instant::now() < was.until);
+        if paused && matches!(head_check(tracked), Ok(HeadCheck::Rewritten)) {
+            if tracked.file.seek(SeekFrom::Start(tracked.read_at)).is_err() {
+                self.close(stream)?;
+                return Ok(Growth::Idle);
+            }
             return Ok(Growth::Grew);
         }
         let mut chunk = match read_chunk(&mut tracked.file, tracked.read_at) {
@@ -3026,9 +3118,9 @@ const fn own_uid() -> Option<u32> {
 
 /// Opens a regular file for reading. The open never blocks, so a pipe swapped in for the file
 /// does not hold the source. With [`Links::Skip`] a symbolic link as the file is refused at
-/// the open itself, so is a file with a second hard link, and on Linux and Windows the open
-/// file must be the one the listing named, so a folder swapped for a link in between is caught
-/// too. With `owners`, the open file must belong to one of them.
+/// the open itself, so is a file with a second hard link, and the open file must be the one the
+/// listing named, so a folder swapped for a link in between is caught too. With `owners`, the open
+/// file must belong to one of them.
 fn open_held(
     path: &Path,
     links: Links,
@@ -3038,7 +3130,13 @@ fn open_held(
     let mut options = OpenOptions::new();
     options.read(true);
     open_flags(&mut options, links);
-    let file = Held::open(path, links, || options.open(path))?;
+    // macOS can't name an open file's path, so it opens the resolved path and refuses any link.
+    let to_open = if cfg!(target_os = "macos") && links == Links::Skip {
+        expected
+    } else {
+        path
+    };
+    let file = Held::open(path, links, || options.open(to_open))?;
     match file.with(|file| check_file(file, links, expected, owners)) {
         // Another program has it already, and a lent file can't be read, checked or not.
         Err(_) if file.is_lent() => {}
@@ -3186,7 +3284,12 @@ fn open_flags(options: &mut OpenOptions, links: Links) {
     use std::os::unix::fs::OpenOptionsExt;
     let mut flags = libc::O_NONBLOCK;
     if links == Links::Skip {
-        flags |= libc::O_NOFOLLOW;
+        // macOS refuses a link anywhere on the path, and rejects the two flags together.
+        #[cfg(target_os = "macos")]
+        let no_links = libc::O_NOFOLLOW_ANY;
+        #[cfg(not(target_os = "macos"))]
+        let no_links = libc::O_NOFOLLOW;
+        flags |= no_links;
     }
     options.custom_flags(flags);
 }
@@ -3204,7 +3307,7 @@ fn open_flags(options: &mut OpenOptions, links: Links) {
 #[cfg(not(any(unix, windows)))]
 const fn open_flags(_options: &mut OpenOptions, _links: Links) {}
 
-/// Whether the kernel's own path for the open file is `expected`. macOS can't say.
+/// Whether the kernel's own path for the open file is `expected`.
 #[cfg(target_os = "linux")]
 fn opened_as(file: &File, expected: &Path) -> io::Result<bool> {
     use std::os::fd::AsRawFd;
@@ -3220,6 +3323,7 @@ fn opened_as(file: &File, expected: &Path) -> io::Result<bool> {
     Ok(same_path(&(check.final_path)(file)?, expected))
 }
 
+/// On macOS the open itself refuses a path with a link on it.
 #[cfg(all(unix, not(target_os = "linux")))]
 #[allow(
     clippy::unnecessary_wraps,
@@ -3280,6 +3384,21 @@ fn native_id(_file: &Held, path: &Path) -> Option<String> {
 /// The identity of the file `path` names now, as `device-inode` or `volume-index`.
 fn path_id(path: &Path) -> Option<String> {
     file_id::get_file_id(path).ok().map(format_file_id)
+}
+
+/// The first [`FINGERPRINT_BYTES`] of a file, or `None` while it holds fewer that stay as they are.
+/// Padding is filled in later, which would give the file another identity. A hole with text after
+/// it stays.
+fn fingerprint_head(file: &mut Held, encoding: Encoding) -> io::Result<Option<Vec<u8>>> {
+    let head = read_head(file, FINGERPRINT_BYTES)?;
+    if head.len() < FINGERPRINT_BYTES {
+        return Ok(None);
+    }
+    let (text, _) = Text::settle(encoding, &head);
+    let size = file.metadata()?.len();
+    let whole = before_padding(&head, 0, text.unit()) == FINGERPRINT_BYTES
+        || text_after(file, head.len() as u64, size)?;
+    Ok(whole.then_some(head))
 }
 
 /// Up to `max` bytes from the start of `file`, leaving its position where it was.
@@ -3817,16 +3936,26 @@ impl Walk {
             }
         };
         let mut entries = Vec::new();
-        for item in read.filter_map(Result::ok) {
+        for item in read {
             if !self.count() {
                 break;
             }
+            let item = match item {
+                Ok(item) => item,
+                Err(e) => {
+                    self.fail(dir, e);
+                    continue;
+                }
+            };
             let kind = match item.file_type() {
                 Ok(file_type) if file_type.is_symlink() && self.links == Links::Follow => {
                     self.stat(&item.path()).unwrap_or(Kind::Other)
                 }
                 Ok(file_type) => kind_of(file_type),
-                Err(_) => Kind::Other,
+                Err(e) => {
+                    self.fail(&item.path(), e);
+                    continue;
+                }
             };
             entries.push(Entry {
                 name: item.file_name(),
@@ -3882,7 +4011,13 @@ impl Walk {
     #[cfg(unix)]
     fn first_visit(&mut self, dir: &Path) -> bool {
         use std::os::unix::fs::MetadataExt;
-        fs::metadata(dir).is_ok_and(|m| self.visited.insert((m.dev(), m.ino())))
+        match fs::metadata(dir) {
+            Ok(meta) => self.visited.insert((meta.dev(), meta.ino())),
+            Err(e) => {
+                self.fail(dir, e);
+                false
+            }
+        }
     }
 
     #[cfg(not(unix))]
@@ -5026,6 +5161,165 @@ mod tests {
         );
     }
 
+    #[test]
+    fn a_file_the_first_listing_could_not_read_starts_at_its_end_and_a_new_one_at_its_start() {
+        let dir = tempfile::tempdir().unwrap();
+        let (old, new) = (
+            dir.path().join("old.log"),
+            dir.path().join("sub").join("new.log"),
+        );
+        fs::create_dir(dir.path().join("sub")).unwrap();
+        fs::write(&old, "history\n").unwrap();
+        let (mut tail, _sent) = tail_over(dir.path());
+        let mut config = (*tail.config).clone();
+        config.start = Start::Now;
+        config.paths = vec![dir.path().join("**/*.log").display().to_string()];
+        tail.config = Arc::new(config);
+        // A folder in the place of the file can't be opened as one, whatever account runs this.
+        let refused = |tail: &mut Tail, path: &Path| {
+            tail.unopened
+                .insert(path.to_path_buf(), io::ErrorKind::PermissionDenied);
+            tail.left_out.insert(path.to_path_buf());
+        };
+        tail.last_scan = Some(Instant::now());
+        tail.listed = Some(Listed {
+            since: unix_millis(SystemTime::now()) + 1,
+            unread: true,
+            patterns: Listed::patterns(&tail.config),
+        });
+        refused(&mut tail, &old);
+        std::thread::sleep(Duration::from_millis(20));
+        fs::write(&new, "made since\n").unwrap();
+        tail.left_out.insert(dir.path().join("sub"));
+
+        assert!(tail.scan().is_ok());
+        let at = |path: &Path| {
+            let found = tail.tracked.values().find(|t| t.path == path);
+            found.map(|tracked| tracked.consumed)
+        };
+        assert_eq!(at(&old), Some(8), "what it held is history");
+        // With no creation time, a file can't be told from one that was there before.
+        if fs::metadata(&new).unwrap().created().is_ok() {
+            assert_eq!(at(&new), Some(0));
+        }
+        assert!(tail.left_out.is_empty(), "both have been read");
+    }
+
+    #[test]
+    fn what_the_first_listing_could_not_read_is_left_out_until_it_can_be() {
+        let dir = tempfile::tempdir().unwrap();
+        let (mut tail, _sent) = tail_over(dir.path());
+        let mut config = (*tail.config).clone();
+        config.start = Start::Now;
+        tail.config = Arc::new(config);
+        let path = |name: &str| dir.path().join(name);
+        // (the listing's unlisted folders, its unopened files, what stays left out)
+        let listings = [
+            (&["sub"][..], &["a.log"][..], &["sub", "a.log"][..]),
+            // The folder lists at last, and a file in it still doesn't open.
+            (
+                &[],
+                &["a.log", "sub/b.log", "new.log"],
+                &["a.log", "sub/b.log"],
+            ),
+            // A folder that listed before was read then, so it isn't left out itself.
+            (&["sub"], &[], &["sub/b.log"]),
+            (&[], &["sub/b.log"], &["sub/b.log"]),
+            (&[], &["later.log"], &[]),
+        ];
+        for (n, (unlisted, unopened, want)) in listings.into_iter().enumerate() {
+            let denied = |names: &[&str]| {
+                let paths = names.iter().map(|name| path(name));
+                paths
+                    .map(|p| (p, io::ErrorKind::PermissionDenied))
+                    .collect()
+            };
+            tail.unlisted = denied(unlisted);
+            tail.unopened = denied(unopened);
+            tail.keep_left_out(n == 0);
+            let want: HashSet<PathBuf> = want.iter().map(|name| path(name)).collect();
+            assert_eq!(tail.left_out, want, "listing {n}");
+        }
+    }
+
+    #[test]
+    fn a_fingerprinted_file_that_holds_its_earlier_lines_again_is_read_again() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("a.log");
+        let (mut tail, mut sent) = tail_over(dir.path());
+        let mut config = (*tail.config).clone();
+        config.identity = Identity::Fingerprint;
+        tail.config = Arc::new(config);
+        for filled in ["the first", "the other", "the first"] {
+            fs::write(&path, format!("{filled}\n").repeat(200)).unwrap();
+            for _ in 0..2 {
+                assert!(tail.scan().is_ok());
+                assert!(tail.read_all().is_ok());
+            }
+            let records = std::iter::from_fn(|| sent.try_recv().ok()).filter_map(|e| e.record);
+            let read = records.filter(|r| r.event["message"] == filled);
+            assert_eq!(read.count(), 200, "{filled}");
+        }
+    }
+
+    #[test]
+    fn a_file_that_cannot_be_reached_is_not_let_go_and_one_another_replaced_is() {
+        let dir = tempfile::tempdir().unwrap();
+        fs::write(dir.path().join("a.log"), "one\nhalf a li").unwrap();
+        let (mut tail, _sent) = tail_over(dir.path());
+        assert!(tail.scan().is_ok());
+        assert!(tail.read_all().is_ok());
+        let stream = tail.tracked.keys().next().unwrap().clone();
+
+        let mut seen = HashSet::new();
+        tail.keep_hidden(&mut seen);
+        assert!(seen.is_empty(), "every folder was listed");
+        tail.unlisted
+            .insert(dir.path().to_path_buf(), io::ErrorKind::PermissionDenied);
+        tail.keep_hidden(&mut seen);
+        assert_eq!(seen, HashSet::from([stream.clone()]));
+
+        tail.unlisted.clear();
+        let path = dir.path().join("a.log");
+        tail.unopened
+            .insert(path.clone(), io::ErrorKind::PermissionDenied);
+        for (replaced, kept) in [(false, true), (true, false)] {
+            if replaced {
+                fs::rename(&path, dir.path().join("a.log.1")).unwrap();
+                fs::write(&path, "").unwrap();
+            }
+            let mut seen = HashSet::new();
+            tail.keep_hidden(&mut seen);
+            assert_eq!(seen.contains(&stream), kept, "replaced: {replaced}");
+        }
+    }
+
+    #[test]
+    fn the_old_stream_of_a_rewritten_fingerprinted_file_is_dropped_in_time() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("a.log");
+        let fill = |with: &str| fs::write(&path, format!("{with}\n").repeat(200)).unwrap();
+        fill("the first");
+        let (mut tail, mut sent) = tail_over(dir.path());
+        let mut config = (*tail.config).clone();
+        config.identity = Identity::Fingerprint;
+        config.clean_removed = Duration::ZERO;
+        tail.config = Arc::new(config);
+        let mut drain = || std::iter::from_fn(|| sent.try_recv().ok()).collect::<Vec<_>>();
+        assert!(tail.scan().is_ok());
+        let old = tail.tracked.keys().next().unwrap().clone();
+        assert!(tail.read_all().is_ok());
+        drain();
+
+        fill("the other");
+        assert!(tail.scan().is_ok());
+        assert!(tail.tracked.keys().all(|stream| *stream != old));
+        let forgotten = drain()
+            .iter()
+            .any(|sent| sent.stream == old && sent.cursor.is_forget());
+        assert!(forgotten, "its position is dropped without a restart");
+    }
+
     #[cfg(target_os = "linux")]
     #[test]
     fn mountinfo_escapes_are_decoded() {
@@ -5038,7 +5332,7 @@ mod tests {
     #[test]
     fn a_pipe_in_place_of_a_file_is_refused_and_does_not_block_the_open() {
         let dir = tempfile::tempdir().unwrap();
-        let fifo = dir.path().join("app.log");
+        let fifo = fs::canonicalize(dir.path()).unwrap().join("app.log");
         let made = std::process::Command::new("mkfifo")
             .arg(&fifo)
             .status()
@@ -5057,7 +5351,7 @@ mod tests {
         );
     }
 
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
     #[test]
     fn a_folder_swapped_for_a_link_after_the_listing_is_not_opened() {
         use std::os::unix::fs::symlink;

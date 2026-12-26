@@ -94,7 +94,7 @@ impl NdjsonFile {
 
     /// Appends each line `from` gives until it ends, blocking the calling thread. Lines that come
     /// together share one sync. A line the file can't take goes to `refused` with why, and one over
-    /// [`COPIED_LINE_MAX`] is cut into lines of that length.
+    /// `COPIED_LINE_MAX` is cut into lines of that length.
     pub fn copy_lines(&self, from: impl Read, mut refused: impl FnMut(&io::Error, &[u8])) {
         let mut reader = BufReader::new(from);
         let mut lines = Vec::new();
