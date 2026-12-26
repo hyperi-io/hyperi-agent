@@ -74,8 +74,11 @@ fn default_predicate() -> Result<String, String> {
     }
 }
 
-/// `drop` as a predicate, or `None` where it isn't one of macOS's.
-fn drop_predicate(drop: &Noise) -> Option<String> {
+/// What `drop` leaves, as a predicate, or `None` where it isn't one of macOS's.
+///
+/// Each test is negated by itself. `log stream` takes a test of the message under a `NOT` with
+/// anything else in it as true, and leaves out every record of the process.
+fn kept_by(drop: &Noise) -> Option<String> {
     let Filed::MacosLog { process } = &drop.filed else {
         return None;
     };
@@ -87,7 +90,7 @@ fn drop_predicate(drop: &Noise) -> Option<String> {
         let text = text.replace('\\', r"\\").replace('"', r#"\""#);
         format!("\"{text}\"")
     };
-    let mut parts = vec![format!("process == {}", quoted(process))];
+    let mut parts = vec![format!("NOT (process == {})", quoted(process))];
     for line in &drop.lines {
         let field = &line.field;
         let op = match line.op {
@@ -104,14 +107,13 @@ fn drop_predicate(drop: &Noise) -> Option<String> {
             .collect::<Vec<_>>()
             .join(" OR ");
         parts.push(if line.not {
-            // `?*` takes no empty field. A comparison on a missing one is false, so its negation
-            // would match.
-            format!("{field} LIKE \"?*\" AND NOT ({any})")
+            // `?*` takes no empty field, and a record without the field is kept.
+            format!("{any} OR NOT ({field} LIKE \"?*\")")
         } else {
-            format!("({any})")
+            format!("NOT ({any})")
         });
     }
-    Some(format!("({})", parts.join(" AND ")))
+    Some(format!("({})", parts.join(" OR ")))
 }
 
 /// A predicate with noise drops in it.
@@ -125,10 +127,10 @@ pub struct Filtered {
 impl Filtered {
     /// `collect` less what `noise` drops, or `None` with nothing to drop.
     fn new(collect: &str, noise: &NoiseFilter) -> Option<Self> {
-        let drops = (noise.iter()).filter_map(|one| Some((one.id.clone(), drop_predicate(one)?)));
-        let (ids, drops): (Vec<String>, Vec<String>) = drops.unzip();
+        let drops = (noise.iter()).filter_map(|one| Some((one.id.clone(), kept_by(one)?)));
+        let (ids, kept): (Vec<String>, Vec<String>) = drops.unzip();
         (!ids.is_empty()).then(|| Self {
-            predicate: format!("({collect}) AND NOT ({})", drops.join(" OR ")),
+            predicate: format!("({collect}) AND {}", kept.join(" AND ")),
             ids,
         })
     }
@@ -1208,10 +1210,10 @@ mod tests {
     #[test]
     fn the_noise_is_left_out_of_the_agents_own_predicate_alone() {
         let filtered = concat!(
-            r#" AND NOT ((process == "syspolicyd" AND (formatString BEGINSWITH "a" OR formatString BEGINSWITH "b"))"#,
-            r#" OR (process == "p" AND (processImagePath == "/usr/libexec/p")"#,
-            r#" AND category LIKE "?*" AND NOT (category == "x" OR category == "y")"#,
-            r#" AND (eventMessage CONTAINS "say \"hi\" \\") AND (subsystem ENDSWITH ".z")))"#,
+            r#" AND (NOT (process == "syspolicyd") OR NOT (formatString BEGINSWITH "a" OR formatString BEGINSWITH "b"))"#,
+            r#" AND (NOT (process == "p") OR NOT (processImagePath == "/usr/libexec/p")"#,
+            r#" OR category == "x" OR category == "y" OR NOT (category LIKE "?*")"#,
+            r#" OR NOT (eventMessage CONTAINS "say \"hi\" \\") OR NOT (subsystem ENDSWITH ".z"))"#,
         );
         let UnifiedLogConfig { host, agent, .. } = config();
         for (own, noise, want) in [
@@ -2210,7 +2212,7 @@ mod tests {
             let real = dir.path().join("real");
             std::fs::rename(&config.program, &real).unwrap();
             let text = format!(
-                "#!/bin/sh\ncase \"{refused}:$*\" in *\"$1\"*:*'AND NOT'*) exit {status} ;; esac\nexec '{}' \"$@\"\n",
+                "#!/bin/sh\ncase \"{refused}:$*\" in *\"$1\"*:*'OR NOT'*) exit {status} ;; esac\nexec '{}' \"$@\"\n",
                 real.display()
             );
             std::fs::write(&config.program, text).unwrap();
@@ -2476,6 +2478,76 @@ mod on_macos {
             let stderr = String::from_utf8_lossy(&output.stderr);
             assert_eq!(output.status.code(), Some(status), "{predicate}: {stderr}");
         }
+    }
+
+    /// `log stream` reads some predicates its own way, and `log show` doesn't show it.
+    #[test]
+    fn a_live_stream_leaves_out_what_the_drops_name_and_nothing_else() {
+        if !readable() {
+            return;
+        }
+        let tag = format!("hyperi-agent-drops-{}", std::process::id());
+        let noise = format!(
+            r#"{{"format": 1, "rules": [
+                {{"id": "two", "source": "macos-log", "process": "logger", "match": [
+                    {{"field": "eventMessage", "prefix": ["{tag} one", "{tag} two"]}},
+                    {{"field": "formatString", "equals": "%s"}}]}},
+                {{"id": "unless", "source": "macos-log", "process": "logger", "match": [
+                    {{"field": "eventMessage", "prefix": "{tag} unless"}},
+                    {{"field": "eventMessage", "suffix": "kept", "not": true}}]}},
+                {{"id": "missing", "source": "macos-log", "process": "logger", "match": [
+                    {{"field": "eventMessage", "prefix": "{tag} missing"}},
+                    {{"field": "category", "equals": "x", "not": true}}]}}]}}"#
+        );
+        let noise = NoiseFilter::from_text(&noise).unwrap();
+        let collect = format!(r#"eventMessage BEGINSWITH "{tag}""#);
+        let mut log = Command::new("/usr/bin/log")
+            .args(["stream", "--style", "ndjson", "--timeout", "30s"])
+            .args([
+                "--predicate",
+                &Filtered::new(&collect, &noise).unwrap().predicate,
+            ])
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let (send, seen) = std::sync::mpsc::channel();
+        let lines = std::io::BufReader::new(log.stdout.take().unwrap());
+        let reader = std::thread::spawn(move || {
+            for line in std::io::BufRead::lines(lines).map_while(Result::ok) {
+                let record: Value = serde_json::from_str(&line).unwrap_or_default();
+                if let Some(message) = record["eventMessage"].as_str() {
+                    let _ = send.send(message.to_owned());
+                }
+            }
+        });
+        let opened = (0..40).any(|_| {
+            write(&format!("{tag} open"));
+            seen.recv_timeout(Duration::from_millis(500)).is_ok()
+        });
+        assert!(opened, "`log stream` opened nothing within 20 s");
+        for message in [
+            "one",
+            "two",
+            "three",
+            "unless",
+            "unless kept",
+            "missing",
+            "end",
+        ] {
+            write(&format!("{tag} {message}"));
+        }
+        let mut got = Vec::new();
+        while got.last().is_none_or(|last| last != "end") {
+            let message = seen.recv_timeout(Duration::from_secs(30)).unwrap();
+            let message = message.trim_start_matches(&tag).trim().to_owned();
+            if message != "open" {
+                got.push(message);
+            }
+        }
+        log.kill().unwrap();
+        log.wait().unwrap();
+        reader.join().unwrap();
+        assert_eq!(got, ["three", "unless kept", "missing", "end"]);
     }
 
     #[tokio::test(flavor = "multi_thread")]
