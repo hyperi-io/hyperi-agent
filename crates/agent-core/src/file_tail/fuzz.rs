@@ -25,7 +25,8 @@ use super::dns::{self, DateOrder, MAX_LABEL_BYTES, MAX_NAME_BYTES};
 use super::format::{Format, MAX_NAMES_BYTES, Names, split_csv};
 use super::held::Held;
 use super::{
-    Encoding, Head, Text, Tracked, align, decode_position, encode_position, line_limit, take_lines,
+    Encoding, Head, Line, Text, Tracked, align, decode_position, encode_position, leading_nuls,
+    line_limit, take_lines,
 };
 use crate::cursor::Cursor;
 
@@ -142,40 +143,11 @@ pub fn lines(data: &[u8]) {
     assert!((bom..=offset).contains(&aligned));
     assert_eq!((aligned - bom) % unit as u64, 0);
 
-    // `take_lines` reads only `text`, `partial`, `consumed` and `skipping`, but a `Tracked`
-    // holds an open file.
-    let Ok(file) = std::env::current_exe().and_then(File::open) else {
+    let limit = usize::from(*limit);
+    let bound = line_limit(limit, unit);
+    let Some((lines, tracked)) = cut(text, body, limit, body.len().max(1)) else {
         return;
     };
-    let mut tracked = Tracked {
-        path: PathBuf::new(),
-        real: PathBuf::new(),
-        path_text: String::new(),
-        pod: None,
-        file: Held::new(file),
-        text,
-        head: Head::of(b""),
-        settled_len: 0,
-        read_at: body.len() as u64,
-        consumed: 0,
-        partial: body.to_vec(),
-        skipping: false,
-        grew_at: Instant::now(),
-        padding: 0,
-        mark: (0, Head::of(b"")),
-        rewrites: 0,
-        index: None,
-        first: 0,
-        pending: None,
-        runs: [None, None],
-        dropping: [false, false],
-        holding: None,
-        names: None,
-        tail_window: RefCell::default(),
-    };
-    let max_line_bytes = usize::from(*limit);
-    let bound = line_limit(max_line_bytes, unit);
-    let lines = take_lines(&mut tracked, max_line_bytes);
 
     let mut floor = 0;
     for line in &lines {
@@ -197,6 +169,81 @@ pub fn lines(data: &[u8]) {
     } else {
         assert!(tracked.partial.len() <= bound);
     }
+
+    // A line over the limit by its CRs or its newline alone is cut when a read ends there.
+    let by_its_ending = |line: &Line| !line.truncated && line.end - line.start > (bound + 1) as u64;
+    // The same bytes in small reads are the same lines. In UTF-16 a stray byte in a line over the
+    // limit moves the newline that ends it, which one read of the whole has passed already.
+    let is_over = |line: &Line| line.truncated || by_its_ending(line);
+    if unit == 2 && (tracked.skipping || lines.iter().any(is_over)) {
+        return;
+    }
+    for read in [1, 3] {
+        let Some((again, left)) = cut(text, body, limit, read) else {
+            return;
+        };
+        // The NULs of a hole can stay with the line, as a record's text has none.
+        let read_of = |found: &[Line]| -> Vec<(u64, Vec<u8>, bool)> {
+            let line = |(at, line): (usize, &Line)| {
+                let hole = leading_nuls(&line.bytes, unit);
+                let mut bytes = line.bytes[hole..].to_vec();
+                let ends_early = lines.get(at).is_some_and(by_its_ending);
+                if ends_early {
+                    text.strip_carriage_return(&mut bytes);
+                }
+                let is_cut = line.truncated && !ends_early;
+                (line.start + hole as u64, bytes, is_cut)
+            };
+            found.iter().enumerate().map(line).collect()
+        };
+        assert_eq!(read_of(&again), read_of(&lines), "in reads of {read}");
+        let held = |tracked: &Tracked| {
+            let hole = leading_nuls(&tracked.partial, unit);
+            (
+                tracked.consumed + hole as u64,
+                tracked.partial[hole..].to_vec(),
+            )
+        };
+        assert_eq!(held(&left), held(&tracked), "in reads of {read}");
+    }
+}
+
+/// The lines `take_lines` cuts from `body` in reads of `read` bytes, and what it holds after.
+/// None when no file opens, which a `Tracked` has to hold though `take_lines` never reads it.
+fn cut(text: Text, body: &[u8], limit: usize, read: usize) -> Option<(Vec<Line>, Tracked)> {
+    let file = std::env::current_exe().and_then(File::open).ok()?;
+    let mut tracked = Tracked {
+        path: PathBuf::new(),
+        real: PathBuf::new(),
+        path_text: String::new(),
+        pod: None,
+        file: Held::new(file),
+        text,
+        head: Head::of(b""),
+        settled_len: 0,
+        read_at: body.len() as u64,
+        consumed: 0,
+        partial: Vec::new(),
+        skipping: false,
+        grew_at: Instant::now(),
+        padding: 0,
+        mark: (0, Head::of(b"")),
+        rewrites: 0,
+        index: None,
+        first: 0,
+        pending: None,
+        runs: [None, None],
+        dropping: [false, false],
+        holding: None,
+        names: None,
+        tail_window: RefCell::default(),
+    };
+    let mut lines = Vec::new();
+    for chunk in body.chunks(read) {
+        tracked.partial.extend_from_slice(chunk);
+        lines.extend(take_lines(&mut tracked, limit));
+    }
+    Some((lines, tracked))
 }
 
 /// W3C and CSV lines. The first byte picks the format and the rest is its lines, taken in
