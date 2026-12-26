@@ -30,14 +30,14 @@ Both routes name the same resource as the OTLP logs do: `service.name`, `service
 
 | Series | Type | Unit | Attributes |
 |---|---|---|---|
-| `system.cpu.utilization` | gauge | - | `cpu.mode` |
-| `system.memory.usage` | gauge | bytes | `system.memory.state` |
-| `system.memory.utilization` | gauge | - | `system.memory.state` |
-| `system.paging.usage` | gauge | bytes | `system.paging.state` |
-| `system.uptime` | gauge | seconds | - |
-| `system.filesystem.usage` | gauge | bytes | the five filesystem attributes |
-| `system.filesystem.utilization` | gauge | - | the same five |
-| `system.network.io` | counter | bytes | `network.interface.name`, `network.io.direction` |
+| `system.cpu.utilization` | gauge | `1` | `cpu.mode` |
+| `system.memory.usage` | gauge | `By` | `system.memory.state` |
+| `system.memory.utilization` | gauge | `1` | `system.memory.state` |
+| `system.paging.usage` | gauge | `By` | `system.paging.state` |
+| `system.uptime` | gauge | `s` | - |
+| `system.filesystem.usage` | gauge | `By` | the five filesystem attributes |
+| `system.filesystem.utilization` | gauge | `1` | the same five |
+| `system.network.io` | counter | `By` | `network.interface.name`, `network.io.direction` |
 | `system.network.errors` | counter | `{error}` | the same two |
 | `system.network.packet.dropped` | counter | `{packet}` | the same two |
 
@@ -77,12 +77,12 @@ The agent's own CPU time and memory come from scalo-rs's process gauges, read fo
 
 | Series | Type | Unit | What it is |
 |---|---|---|---|
-| `process_cpu_seconds_total` | gauge | seconds | CPU time the agent has used |
-| `process_resident_memory_bytes` | gauge | bytes | Memory the agent holds in RAM |
-| `process_virtual_memory_bytes` | gauge | bytes | Address space the agent has mapped |
-| `process_start_time_seconds` | gauge | seconds | Unix time the agent started |
-| `process_open_fds` | gauge | - | Open file descriptors, on Linux |
-| `process_open_handles` | gauge | - | Open handles, on Windows |
+| `process_cpu_seconds_total` | gauge | `s` | CPU time the agent has used |
+| `process_resident_memory_bytes` | gauge | `By` | Memory the agent holds in RAM |
+| `process_virtual_memory_bytes` | gauge | `By` | Address space the agent has mapped |
+| `process_start_time_seconds` | gauge | `s` | Unix time the agent started |
+| `process_open_fds` | gauge | `1` | Open file descriptors, on Linux |
+| `process_open_handles` | gauge | `1` | Open handles, on Windows |
 
 The pipeline series come from the counts the heartbeat reports, so a counter and the heartbeat never disagree. `transport_send_duration_seconds` is timed on each attempt instead. Names are scalo's `ServiceMetrics` names where it has one. The agent's own start with `agent_`. `transport` is the sink's `type` in the config.
 
@@ -91,24 +91,24 @@ The pipeline series come from the counts the heartbeat reports, so a counter and
 
 | Series | Type | Unit | Attributes | What it counts |
 |---|---|---|---|---|
-| `records_received_total` | counter | - | `source` | Records a source read, dropped and reread ones included |
-| `records_filtered_total` | counter | - | `source` | Records a source read and did not send |
-| `records_delivered_total` | counter | - | `transport` | Records the sink stored |
-| `records_dlq_total` | counter | - | `transport` | Records rejected for good, sent to the reject file |
-| `agent_sink_filtered_total` | counter | - | `transport` | Records the sink's filter rules dropped |
-| `pipeline_retries_total` | counter | - | `stage` | Source restarts, and delivery retries or holds |
-| `transport_send_duration_seconds` | histogram | seconds | `transport` | One delivery attempt, failed or timed out included |
-| `agent_source_queue_depth` | gauge | - | `source` | Records a source queued that the pipeline hasn't taken |
-| `agent_pipeline_oldest_unread_age_seconds` | gauge | seconds | - | Age of the oldest record not delivered or rejected |
-| `agent_pipeline_last_delivery_timestamp_seconds` | gauge | seconds | - | Unix time of the last stored batch, 0 before one |
-| `agent_pipeline_memory_paused` | gauge | - | - | 1 while reading is paused at the memory limit |
-| `agent_pipeline_memory_pauses_total` | counter | - | - | Times reading paused at that limit |
-| `agent_source_errors_total` | counter | - | `source` | Errors a source has hit, as the heartbeat counts them |
-| `agent_source_gaps_total` | counter | - | `source` | Gap records sent, for what a source couldn't read |
-| `agent_source_undecodable_total` | counter | - | `source` | Records sent with bytes that didn't decode |
-| `agent_held_deleted_bytes` | gauge | bytes | - | Bytes in deleted files that sources still hold open |
-| `agent_tls_client_cert_expiry_timestamp_seconds` | gauge | seconds | - | Unix time the sink's client certificate expires |
-| `agent_scrub_findings_total` | counter | - | `rule`, `layer`, `kind` | What scrubbing found, by rule and kind |
+| `records_received_total` | counter | `1` | `source` | Records a source read, dropped and reread ones included |
+| `records_filtered_total` | counter | `1` | `source` | Records a source read and did not send |
+| `records_delivered_total` | counter | `1` | `transport` | Records the sink stored |
+| `records_dlq_total` | counter | `1` | `transport` | Records rejected for good, sent to the reject file |
+| `agent_sink_filtered_total` | counter | `1` | `transport` | Records the sink's filter rules dropped |
+| `pipeline_retries_total` | counter | `1` | `stage` | Source restarts, and delivery retries or holds |
+| `transport_send_duration_seconds` | histogram | `s` | `transport` | One delivery attempt, failed or timed out included |
+| `agent_source_queue_depth` | gauge | `1` | `source` | Records a source queued that the pipeline hasn't taken |
+| `agent_pipeline_oldest_unread_age_seconds` | gauge | `s` | - | Age of the oldest record not delivered or rejected |
+| `agent_pipeline_last_delivery_timestamp_seconds` | gauge | `s` | - | Unix time of the last stored batch, 0 before one |
+| `agent_pipeline_memory_paused` | gauge | `1` | - | 1 while reading is paused at the memory limit |
+| `agent_pipeline_memory_pauses_total` | counter | `1` | - | Times reading paused at that limit |
+| `agent_source_errors_total` | counter | `1` | `source` | Errors a source has hit, as the heartbeat counts them |
+| `agent_source_gaps_total` | counter | `1` | `source` | Gap records sent, for what a source couldn't read |
+| `agent_source_undecodable_total` | counter | `1` | `source` | Records sent with bytes that didn't decode |
+| `agent_held_deleted_bytes` | gauge | `By` | - | Bytes in deleted files that sources still hold open |
+| `agent_tls_client_cert_expiry_timestamp_seconds` | gauge | `s` | - | Unix time the sink's client certificate expires |
+| `agent_scrub_findings_total` | counter | `1` | `rule`, `layer`, `kind` | What scrubbing found, by rule and kind |
 
 </details>
 
