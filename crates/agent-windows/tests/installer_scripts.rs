@@ -82,7 +82,8 @@ fn functions_of(name: &str) -> String {
 
 /// A whole run of the update task, from 1.0.0 to a feed offering 1.0.1, with Windows Installer,
 /// the service, the feed and the event log replaced by `$world`. `$world.after` has the listed
-/// version, the version on disk and whether the service runs after each call of msiexec.
+/// version, the version on disk and whether the service runs after each call of msiexec, which
+/// adds what `$world.cursors` holds to `$world.found` and then writes over the file.
 const UPDATE_RUN: &str = r#"
 $main = @($ast.EndBlock.Statements | Where-Object { $_ -is [Management.Automation.Language.TryStatementAst] })[-1]
 $run = [scriptblock]::Create($main.Extent.Text.Replace('exit 0', 'return'))
@@ -92,7 +93,7 @@ function New-World([hashtable] $change) {
     $folder = Join-Path $dir ([guid]::NewGuid().ToString('N'))
     New-Item -ItemType Directory $folder | Out-Null
     $new = @{ folder = $folder; listed = [version]'1.0.0'; disk = [version]'1.0.0'; running = $true
-        codes = @(0, 0); after = @(); calls = 0; events = @(); minimum = $null }
+        codes = @(0, 0); after = @(); calls = 0; events = @(); minimum = $null; cursors = ''; found = @() }
     foreach ($key in $change.Keys) { $new[$key] = $change[$key] }
     return $new
 }
@@ -120,6 +121,10 @@ function Get-ScheduledTask { }
 function Get-AgentEvents { }
 function Start-Process {
     $code = $world.codes[$world.calls]
+    if ($world.cursors) {
+        $world.found += [IO.File]::ReadAllText($world.cursors)
+        [IO.File]::WriteAllText($world.cursors, "written after install $($world.calls)")
+    }
     if ($world.after.Count -gt $world.calls) {
         $listed, $disk, $running = $world.after[$world.calls]
         $world.listed = [version]$listed; $world.disk = [version]$disk; $world.running = $running
@@ -336,6 +341,22 @@ try {
     Check (-not $moved) 'a folder held open was renamed'
 } finally { $held.Dispose() }
 
+$elsewhere = Join-Path $dir 'elsewhere'
+New-Item -ItemType Directory $elsewhere | Out-Null
+[IO.File]::WriteAllText((Join-Path $elsewhere 'cursors.json'), 'not ours')
+[IO.Directory]::Move($cursors, "$cursors.real")
+New-Item -ItemType Junction -Path $cursors -Value $elsewhere | Out-Null
+$refused = ''
+try { Assert-NoLink $dir $file } catch { $refused = $_.Exception.Message }
+Check ($refused -ne '') 'a junction in the way was followed'
+try { Restore-StateFile $copy $file $dir } catch { }
+Check ([IO.File]::ReadAllText((Join-Path $elsewhere 'cursors.json')) -eq 'not ours') 'the restore wrote through a junction'
+$leaked = Join-Path $dir 'leaked'
+try { Copy-StateFile $file $leaked $dir } catch { }
+Check (-not (Test-Path $leaked)) 'a file behind a junction was copied'
+[IO.Directory]::Delete($cursors)
+[IO.Directory]::Move("$cursors.real", $cursors)
+
 foreach ($name in 'last-good-config.yaml', 'last-good-policy.json') { [IO.File]::WriteAllText((Join-Path $dir $name), 'kept') }
 $names = @(Get-StateFiles @{ StateFolder = $dir } | Split-Path -Leaf) -join ' '
 Check ($names -eq 'cursors.json last-good-config.yaml last-good-policy.json') "a rollback keeps only $names"
@@ -405,8 +426,13 @@ $cases = @(
 )
 foreach ($case in $cases) {
     $world = New-World @{ codes = @(0, $case.code); after = @(@('1.0.1', '1.0.1', $false), $case.second); minimum = '1.0.1' }
+    $folder = Join-Path $world.folder 'cursors'
+    New-Item -ItemType Directory $folder | Out-Null
+    $world.cursors = Join-Path $folder 'cursors.json'
+    [IO.File]::WriteAllText($world.cursors, 'kept')
     $threw = Invoke-Run
     $what = "$($case.what): '$threw' $($world.events -join ' | ')"
+    Check (($world.found -join ' ') -eq 'kept kept') "$what went back to a release that found '$($world.found -join ' ')'"
     Check ([bool]$threw -eq ($case.said -like '40*')) "$what threw or not"
     Check (@($world.events | Where-Object { $_ -like "$($case.said)*" }).Count -eq 1) "$what lacks $($case.said)"
     foreach ($time in 'then', 'at the next run') {
