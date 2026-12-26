@@ -13,7 +13,7 @@
 
 #![cfg(unix)]
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -1690,7 +1690,7 @@ fn discovery_names_each_found_log_and_each_skipped_service() {
         services: ServiceSelection::Keyword(SelectionKeyword::All),
         ..DiscoverSection::default()
     };
-    let report = discover(&built_in(), &services, &section);
+    let report = discover(&built_in(), &services, &section, &HashSet::new());
     let mut names: Vec<&str> = report.found.iter().map(|d| d.section.name()).collect();
     names.sort_unstable();
     assert_eq!(
@@ -1727,7 +1727,7 @@ fn a_target_the_agent_cannot_read_is_named_beside_the_logs_it_does() {
         services: ServiceSelection::Keyword(SelectionKeyword::All),
         ..DiscoverSection::default()
     };
-    let report = discover(&built_in(), &all(&host), &section);
+    let report = discover(&built_in(), &all(&host), &section, &HashSet::new());
     assert!(
         report
             .found
@@ -1765,7 +1765,7 @@ fn an_override_replaces_the_logs_of_every_copy_with_one_source() {
             ..ServiceOverride::default()
         },
     );
-    let report = discover(&built_in(), &all(&host), &section);
+    let report = discover(&built_in(), &all(&host), &section, &HashSet::new());
     let pg: Vec<_> = report
         .found
         .iter()
@@ -1783,7 +1783,7 @@ fn an_override_replaces_the_logs_of_every_copy_with_one_source() {
             ..ServiceOverride::default()
         },
     );
-    let report = discover(&built_in(), &all(&host), &section);
+    let report = discover(&built_in(), &all(&host), &section, &HashSet::new());
     let mut names: Vec<&str> = report.found.iter().map(|d| d.section.name()).collect();
     names.retain(|name| name.starts_with("postgresql"));
     assert_eq!(
@@ -1853,7 +1853,7 @@ fn the_real_platform_accounts_for_every_linux_service_on_this_host() {
         services: ServiceSelection::Keyword(SelectionKeyword::All),
         ..DiscoverSection::default()
     };
-    let report = discover(&catalogue, &services, &section);
+    let report = discover(&catalogue, &services, &section, &HashSet::new());
     for entry in catalogue
         .entries()
         .iter()
@@ -2315,6 +2315,24 @@ fn a_flag_a_comment_or_an_empty_value_is_read_as_the_service_does() {
             &[],
         ),
         (
+            "a `;` in quotes in envvars, and one before a command that exports nothing",
+            "httpd",
+            with(
+                "apache2.service",
+                "/etc/apache2/apache2.conf",
+                "ErrorLog ${LOGS}/error.log\nCustomLog ${MORE}/a.log combined\n",
+            )
+            .file(
+                "/etc/apache2/envvars",
+                "export LOGS='/srv/a;b'; LOGS=/srv/tmp true\nexport MORE=\"/srv/c;d\"\n",
+            ),
+            vec![
+                ("error", strings(&["/srv/a;b/error.log"])),
+                ("access", strings(&["/srv/c;d/a.log"])),
+            ],
+            &[],
+        ),
+        (
             "a comment after a value of envvars",
             "httpd",
             with(
@@ -2324,7 +2342,7 @@ fn a_flag_a_comment_or_an_empty_value_is_read_as_the_service_does() {
             )
             .file(
                 "/etc/apache2/envvars",
-                "export APACHE_LOG_DIR=/srv/a # moved\n",
+                "export APACHE_LOG_DIR=/srv/a # moved; export APACHE_LOG_DIR=/srv/b\n",
             ),
             vec![("error", strings(&["/srv/a/error.log"]))],
             &[],
@@ -2433,7 +2451,7 @@ fn logs_that_share_a_part_name_are_each_read() {
         services: ServiceSelection::Keyword(SelectionKeyword::All),
         ..DiscoverSection::default()
     };
-    let report = discover(&Catalogue::default(), &[service], &section);
+    let report = discover(&Catalogue::default(), &[service], &section, &HashSet::new());
     let names: Vec<(&str, bool)> = report
         .found
         .iter()

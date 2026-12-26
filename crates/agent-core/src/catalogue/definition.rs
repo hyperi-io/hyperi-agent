@@ -273,7 +273,7 @@ pub struct Lookup {
     pub host: Option<HostName>,
     /// Used when the selector reads nothing. It may be a template.
     pub default: Option<Scalar>,
-    /// Take an empty value as none read, so `default` is used.
+    /// Drop what was read up to the last empty value, so an empty last one leaves `default`.
     #[serde(default)]
     pub empty_is_unset: bool,
     /// With `directive` or `setting`: used when the config sets none, the default the config

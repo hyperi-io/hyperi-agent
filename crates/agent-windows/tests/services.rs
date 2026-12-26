@@ -10,7 +10,7 @@
 //! and files each service reads are set up per test, so the three discovery steps run on any
 //! OS. A service a definition describes is found through the catalogue, and the rest directly.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -737,10 +737,11 @@ fn nps_reads_the_accounting_folder_from_ias_xml_or_its_default() {
 #[test]
 fn nps_without_ias_xml_logs_to_its_default_folder() {
     let fresh = Host::new().key(r"SYSTEM\CurrentControlSet\Services\IAS");
-    let (_, config, logs) = resolve(defined("nps", &fresh.machine()).as_ref())
-        .unwrap()
-        .remove(0);
+    let service = defined("nps", &fresh.machine());
+    let (copy, config, logs) = resolve(service.as_ref()).unwrap().remove(0);
     assert_eq!(config.to_str(), Some(r"C:\Windows\System32\ias\ias.xml"));
+    let refused = service.logs_from(&copy, &config).unwrap().refused;
+    assert!(refused.is_empty(), "{refused:?}");
     assert_eq!(parts(&logs), ["accounting"]);
     assert_eq!(
         files_of(&logs[0]).paths,
@@ -916,7 +917,7 @@ fn discovery_names_each_found_log_and_each_skipped_service() {
         services: ServiceSelection::Keyword(SelectionKeyword::All),
         ..DiscoverSection::default()
     };
-    let report = discover(&built_in(), &services, &section);
+    let report = discover(&built_in(), &services, &section, &HashSet::new());
     let mut names: Vec<&str> = report.found.iter().map(|d| d.section.name()).collect();
     names.sort_unstable();
     assert_eq!(
@@ -1167,7 +1168,7 @@ fn a_profile_override_picks_the_rules_and_filters_override_it() {
             overrides: BTreeMap::from([("dns".into(), over)]),
             ..DiscoverSection::default()
         };
-        let report = discover(&built_in(), &services, &section);
+        let report = discover(&built_in(), &services, &section, &HashSet::new());
         assert_eq!(report.found.len(), 1, "{:?}", report.skipped);
         let rules = report.found[0].section.filters();
         rules.iter().map(|f| f.expression.clone()).collect()

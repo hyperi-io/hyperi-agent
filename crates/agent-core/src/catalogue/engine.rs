@@ -152,10 +152,6 @@ impl DefinedService {
     fn lookup(&self, lookup: &ConfigLookup, copy: Option<&str>) -> Step {
         let fill = |text: &str| fill_copy(text, copy);
         let probe = self.probe.as_ref();
-        let filled = |text: &str| match self.definition.os {
-            Os::Windows => expand_percent(&fill(text), &|v| probe.var(v)),
-            Os::Linux => Ok(fill(text)),
-        };
         let named = |path: PathBuf, by: String| {
             if probe.exists(&path) {
                 Step::Found(path)
@@ -168,7 +164,7 @@ impl DefinedService {
         };
         match lookup {
             ConfigLookup::File(path) | ConfigLookup::OptionalFile(path) => {
-                let path = match filled(path) {
+                let path = match self.filled(path, copy) {
                     Ok(path) => PathBuf::from(path),
                     Err(why) => return Step::Stop(format!("{path}: {why}")),
                 };
@@ -255,6 +251,15 @@ impl DefinedService {
                     Step::Missed(format!("HKLM\\{key} is absent"))
                 }
             }
+        }
+    }
+
+    /// `text` with `{copy}` and, on Windows, each `%VAR%` filled in.
+    fn filled(&self, text: &str, copy: Option<&str>) -> Result<String, String> {
+        let text = fill_copy(text, copy);
+        match self.definition.os {
+            Os::Windows => expand_percent(&text, &|v| self.probe.var(v)),
+            Os::Linux => Ok(text),
         }
     }
 
@@ -720,7 +725,12 @@ impl Scope<'_> {
             format @ (ConfigFormat::Xml | ConfigFormat::Json | ConfigFormat::Yaml) => {
                 if !probe.exists(self.config) {
                     let own = self.config.to_string_lossy();
-                    if !self.service.defaults(|path| path == own) {
+                    let copy = self.copy.as_deref();
+                    let is_own = |path: &str| {
+                        let path = self.service.filled(path, copy);
+                        path.is_ok_and(|path| path == own)
+                    };
+                    if !self.service.defaults(is_own) {
                         let note = format!("config {own} not read: it does not exist");
                         reader.passed.notes.push(note);
                     }
@@ -850,8 +860,10 @@ impl Scope<'_> {
             raw.push((usize::MAX, value));
         }
         // An empty value unsets those before it too.
-        if lookup.empty_is_unset && raw.last().is_some_and(|(_, text)| text.trim().is_empty()) {
-            raw.clear();
+        if lookup.empty_is_unset
+            && let Some(at) = raw.iter().rposition(|(_, text)| text.trim().is_empty())
+        {
+            raw.drain(..=at);
         }
         if raw.is_empty()
             && !(self.partial

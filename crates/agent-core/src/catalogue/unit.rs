@@ -133,7 +133,8 @@ impl Unit {
             .iter()
             .flat_map(|word| {
                 let filled = substitute(word, &|name| self.env.get(name).cloned(), Unset::Fail);
-                let whole = !word.starts_with("${") && dollar_variable(word) == word.len();
+                let name = dollar_variable(word);
+                let whole = name > 0 && name == word.len() && !word.starts_with("${");
                 match filled {
                     Some(text) if whole => text
                         .split_whitespace()
@@ -235,5 +236,7 @@ mod tests {
         assert_eq!((u.var("A"), u.var("B")), (Some("2"), Some("3")));
         let u = unit("Environment=D=/two\nExecStart=/a -f /one -f $D --file=three -f $NONE\n");
         assert_eq!(u.args_after(&["-f", "--file"]), ["/one", "/two", "three"]);
+        let u = unit("ExecStart=/a -f \"\" --file /one\n");
+        assert_eq!(u.args_after(&["-f", "--file"]), ["", "/one"]);
     }
 }

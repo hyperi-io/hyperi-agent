@@ -1128,6 +1128,7 @@ impl Export {
     pub async fn finish(&mut self, stats: &PipelineStats) {
         if self.manager.is_some() {
             record_agent_since(stats, self.transport, self.elsewhere);
+            record_depths(stats, &self.live);
         }
         self.end().await;
     }
@@ -2184,7 +2185,8 @@ mod tests {
             .unwrap();
         runtime.block_on(async {
             let stop = CancellationToken::new();
-            let (count, cleared) = (Arc::clone(&started), Arc::clone(&cleared));
+            let (count, seen) = (Arc::clone(&started), Arc::clone(&cleared));
+            let cleared = Arc::clone(&cleared);
             let start = move || {
                 count.fetch_add(1, Ordering::SeqCst);
                 let hold = Arc::clone(&hold);
@@ -2197,8 +2199,12 @@ mod tests {
             };
             let period = Duration::from_millis(10);
             let task = tokio::spawn(run_passes(period, stop.clone(), start, stuck));
-            // Ten periods go by with the first pass stuck.
-            tokio::time::sleep(Duration::from_millis(120)).await;
+            let deadline = std::time::Instant::now() + Duration::from_secs(30);
+            while seen.load(Ordering::SeqCst) == 0 && std::time::Instant::now() < deadline {
+                tokio::time::sleep(period).await;
+            }
+            // Ten more periods go by with the first pass stuck.
+            tokio::time::sleep(period * 10).await;
             stop.cancel();
             task.await.unwrap();
         });

@@ -10,7 +10,7 @@ After setup the ssh user can run the helper as root with no password and no key.
 - `host-setup.sh` and `vm.sh` install tart on a Mac and run a macOS VM on it.
 - `test-helper.sh` checks that the helper accepts only its verbs. It needs no Mac and no root.
 
-Your normal ssh login copies files and never runs the root helper. The lab key runs the helper and can't do anything else.
+`mac-lab.sh` copies files over your normal ssh login and runs the root helper with the lab key. Either login can get root in the lab.
 
 ```mermaid
 flowchart LR

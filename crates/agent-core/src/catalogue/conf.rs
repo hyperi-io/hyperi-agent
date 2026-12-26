@@ -1050,6 +1050,38 @@ fn fill(text: &str, defines: &BTreeMap<String, String>, unset: Unset) -> String 
     substitute(text, &|name| defines.get(name).cloned(), unset).unwrap_or_default()
 }
 
+/// The shell commands of a line. A `;` outside quotes ends one, and a `#` that starts a word
+/// ends the line.
+fn commands(line: &str) -> Vec<&str> {
+    let (mut found, mut from) = (Vec::new(), 0);
+    let (mut quote, mut escaped, mut last) = (None, false, ' ');
+    for (at, c) in line.char_indices() {
+        if escaped {
+            escaped = false;
+        } else if c == '\\' && quote != Some('\'') {
+            escaped = true;
+        } else if quote == Some(c) {
+            quote = None;
+        } else if quote.is_none() {
+            match c {
+                '"' | '\'' => quote = Some(c),
+                '#' if last.is_whitespace() || last == ';' => {
+                    found.push(&line[from..at]);
+                    return found;
+                }
+                ';' => {
+                    found.push(&line[from..at]);
+                    from = at + 1;
+                }
+                _ => {}
+            }
+        }
+        last = c;
+    }
+    found.push(&line[from..]);
+    found
+}
+
 /// The `export NAME=value` lines of Debian's `envvars`, with `$NAME` filled from the ones
 /// above, and why the file was refused when it fails the file trust check. A line that needs
 /// the shell to evaluate it is left out.
@@ -1060,17 +1092,16 @@ fn envvars(host: &dyn Probe, path: &Path) -> (BTreeMap<String, String>, Option<S
         Err(Unread::Untrusted(why)) => return (defines, Some(refusal(path, &why))),
         Err(Unread::Failed(_)) => return (defines, None),
     };
-    for line in logical_lines(&text, "#") {
-        let Some(rest) = line.strip_prefix("export ") else {
+    let lines = logical_lines(&text, "#");
+    for command in lines.iter().flat_map(|line| commands(line)) {
+        let Some(rest) = command.trim_start().strip_prefix("export ") else {
             continue;
         };
         let shell = ["$(", "`", ":-", "##"];
-        for word in words(rest).iter().take_while(|word| !word.starts_with('#')) {
+        for word in words(rest) {
             if shell.iter().any(|needle| word.contains(needle)) {
                 break;
             }
-            // A `;` ends the shell's command.
-            let word = word.split(';').next().unwrap_or_default();
             if let Some((name, value)) = word.split_once('=') {
                 let value = fill(value, &defines, Unset::Empty);
                 defines.insert(name.to_owned(), value);

@@ -98,6 +98,7 @@ impl NdjsonFile {
     pub fn copy_lines(&self, from: impl Read, mut refused: impl FnMut(&io::Error, &[u8])) {
         let mut reader = BufReader::new(from);
         let mut lines = Vec::new();
+        let mut cut = false;
         loop {
             match (&mut reader)
                 .take(COPIED_LINE_MAX)
@@ -107,10 +108,16 @@ impl NdjsonFile {
                 Ok(_) => {}
                 Err(e) => return refused(&e, &lines),
             }
-            if !lines.ends_with(b"\n") {
-                lines.push(b'\n');
+            // The newline of a line that was cut at its last byte.
+            if cut && lines == b"\n" {
+                cut = false;
+                lines.clear();
+                continue;
             }
-            if let Some(last) = memchr::memrchr(b'\n', reader.buffer()) {
+            cut = !lines.ends_with(b"\n");
+            if cut {
+                lines.push(b'\n');
+            } else if let Some(last) = memchr::memrchr(b'\n', reader.buffer()) {
                 lines.extend_from_slice(&reader.buffer()[..=last]);
                 reader.consume(last + 1);
             }
@@ -541,17 +548,19 @@ mod tests {
             max_bytes: 10 << 20,
             keep: 1,
         };
-        let file = NdjsonFile::new(&path, rotation);
         let most = usize::try_from(COPIED_LINE_MAX).unwrap();
-        let mut text = vec![b'x'; most + 5];
-        text.extend_from_slice(b"\nshort\nno newline");
-        file.copy_lines(text.as_slice(), |e, _| panic!("{e}"));
-        let lengths: Vec<usize> = fs::read_to_string(&path)
-            .unwrap()
-            .lines()
-            .map(str::len)
-            .collect();
-        assert_eq!(lengths, [most, 5, 5, 10]);
+        for (length, cut) in [
+            (most - 1, &[most - 1][..]),
+            (most, &[most]),
+            (most + 5, &[most, 5]),
+        ] {
+            let mut text = vec![b'x'; length];
+            text.extend_from_slice(b"\nshort\n\nno newline");
+            let _ = fs::remove_file(&path);
+            NdjsonFile::new(&path, rotation).copy_lines(text.as_slice(), |e, _| panic!("{e}"));
+            let lengths: Vec<usize> = lines(&path).iter().map(String::len).collect();
+            assert_eq!(lengths, [cut, &[5, 0, 10]].concat(), "{length}");
+        }
 
         // A folder in the file's place takes no line.
         let file = NdjsonFile::new(dir.path(), rotation);

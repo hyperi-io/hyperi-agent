@@ -8,7 +8,7 @@
       "properties": {
         "type": {
           "title": "Sink type",
-          "description": "Where records go, and so which of the other Sink policies apply. The file and routes types also need sink.path or sink.routes, which only the config file sets. http: HTTPS intake. syslog: Syslog over TLS or TCP. grpc: gRPC, Vector's PushEvents protocol, over TLS to an https:// address or plain to a loopback receiver. otlp: OTLP logs to an OpenTelemetry collector, over gRPC or HTTP/protobuf, over TLS to an https:// address or plain to a loopback collector. file: NDJSON file. routes: Ordered routes to one destination, each used while its proof holds: an internal collector on the corporate network, an external one elsewhere, and a hold when neither is proven.",
+          "description": "Where records go, and so which of the other Sink policies apply. The file and routes types also need sink.path or sink.routes, which no policy sets. http: HTTPS intake. syslog: Syslog over TLS or TCP. grpc: gRPC, Vector's PushEvents protocol, over TLS to an https:// address or plain to a loopback receiver. otlp: OTLP logs to an OpenTelemetry collector, over gRPC or HTTP/protobuf, over TLS to an https:// address or plain to a loopback collector. file: NDJSON file. routes: Ordered routes to one destination, each used while its proof holds: an internal collector on the corporate network, an external one elsewhere, and a hold when neither is proven.",
           "property_order": 1,
           "type": "string",
           "enum": [
@@ -576,7 +576,7 @@
                 }
               },
               "filters": {
-                "description": "Filter rules, each dropping, masking or keeping a matching record, run after format has split the fields.",
+                "description": "Filter rules, each dropping, masking, scrubbing or keeping a matching record, run after format has split the fields.",
                 "type": "array",
                 "default": [],
                 "items": {
@@ -919,7 +919,7 @@
             "type": "object",
             "properties": {
               "filters": {
-                "description": "Filter rules, each dropping, masking or keeping a matching record.",
+                "description": "Filter rules, each dropping, masking, scrubbing or keeping a matching record.",
                 "type": "array",
                 "default": [],
                 "items": {
@@ -1056,7 +1056,7 @@
             "type": "object",
             "properties": {
               "filters": {
-                "description": "Filter rules, each dropping, masking or keeping a matching record.",
+                "description": "Filter rules, each dropping, masking, scrubbing or keeping a matching record.",
                 "type": "array",
                 "default": [],
                 "items": {

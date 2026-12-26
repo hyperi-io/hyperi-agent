@@ -387,6 +387,23 @@ async fn reading_pauses_over_the_memory_limit_and_resumes_without_loss() {
     assert_eq!(fixture.delivered(), written, "nothing lost or reordered");
 }
 
+/// A reload can take the limit away while reading is paused.
+#[tokio::test]
+async fn a_run_with_no_memory_limit_is_not_paused_by_the_last_one() {
+    use agent_core::file_sink::FileSink;
+
+    let fixture = Fixture::new();
+    let stats = std::sync::Arc::new(agent_core::pipeline::PipelineStats::default());
+    let paused = &stats.memory_paused;
+    paused.store(true, std::sync::atomic::Ordering::Relaxed);
+    let config = crate::common::pipeline_config();
+    let sink = std::sync::Arc::new(FileSink::new(fixture.out_file()));
+    let running = fixture.start_counting(Vec::new(), sink, config, stats.clone());
+    let is_reading = || !stats.snapshot().memory_paused;
+    assert!(eventually(WAIT, is_reading).await, "while it runs");
+    running.stop().await;
+}
+
 /// Disk-full faults. `/dev/full` accepts an open and fails every write with ENOSPC, so a
 /// symlink to it where the agent writes is a full disk at that file. The cursor store won't
 /// write through a link, so for it a folder in its temp file's place stands in for the fault.

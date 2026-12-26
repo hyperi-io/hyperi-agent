@@ -84,7 +84,7 @@ A `registry` value can name its own `registry_key`, under `HKLM` or, when it sta
 
 ## IIS
 
-Windows opens IIS's config and site logs to SYSTEM and Administrators alone, and the agent runs as neither. A default install reads the HTTP.sys error log and warns about the rest. To read the site logs, set `IISACCESS=1` on an install or upgrade of the MSI once IIS is there. It gives the agent's account read access to IIS's config and the log folders that config names, upgrades keep it and an uninstall takes it back.
+Windows opens IIS's config and site logs to SYSTEM and Administrators alone, and the agent runs as neither. With `iis` in `discover.services`, a default install reads the HTTP.sys error log and warns about the rest. To read the site logs, set `IISACCESS=1` on an install or upgrade of the MSI once IIS is there. It gives the agent's account read access to IIS's config and the log folders that config names, upgrades keep it and an uninstall takes it back.
 
 On a host where the agent is installed already, the script beside it does the same from an administrator's PowerShell:
 

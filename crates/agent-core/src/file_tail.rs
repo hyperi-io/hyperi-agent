@@ -538,6 +538,28 @@ struct Position {
     names: Option<Names>,
 }
 
+impl Position {
+    /// The start of the same file once it holds these first bytes again, as new lines.
+    fn refilled(self) -> Self {
+        Self {
+            offset: 0,
+            tail: Some(Head::of(b"")),
+            rewrites: self.rewrites.saturating_add(1),
+            skipping: false,
+            names: None,
+            ..self
+        }
+    }
+}
+
+/// How much of a file a scan starts on was there before the source was first started.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum History {
+    Nothing,
+    UpTo(u64),
+    All,
+}
+
 /// The cursor layout is the offset (8 bytes) and the head (2 length, 16 hash), then each of
 /// these when there is one: `TAIL_MARK` and the tail check (2 length, 16 hash), the state where
 /// the head has `STATE_BIT`, and field names. A file never rewritten and not inside a long line
@@ -921,8 +943,12 @@ struct Tail {
     /// Folders and paths the last listing could not read, with why.
     unlisted: HashMap<PathBuf, io::ErrorKind>,
     /// Files and folders the first listing under [`Start::Now`] could not read, until it can. What
-    /// they held then is history, as it is in the files it read.
-    left_out: HashSet<PathBuf>,
+    /// they held then is history, as it is in the files it read: up to the size here, or all of it
+    /// where that isn't known.
+    left_out: HashMap<PathBuf, Option<u64>>,
+    /// Fingerprinted streams whose file was emptied or rewritten, with its index. The lines the
+    /// stream has read may live on in a copy of the file, but not in the file itself.
+    refilled: HashMap<StreamId, String>,
     /// Whether the last listing stopped at the entry limit.
     capped: bool,
     /// Streams whose last read failed, with why and how often in a row.
@@ -1099,7 +1125,8 @@ impl Tail {
             refused: HashSet::new(),
             unopened: HashMap::new(),
             unlisted: HashMap::new(),
-            left_out: HashSet::new(),
+            left_out: HashMap::new(),
+            refilled: HashMap::new(),
             capped: false,
             failing: HashMap::new(),
             binary: HashSet::new(),
@@ -1199,8 +1226,13 @@ impl Tail {
                     continue;
                 }
                 self.closed.remove(&stream);
-                let from_start = first || path.ancestors().any(|p| self.left_out.contains(p));
-                self.track(stream, (path, real), opened, from_start, &mut moved)?;
+                let history = match path.ancestors().find_map(|p| self.left_out.get(p)) {
+                    Some(Some(size)) => History::UpTo(*size),
+                    Some(None) => History::All,
+                    None if first => History::All,
+                    None => History::Nothing,
+                };
+                self.track(stream, (path, real), opened, history, &mut moved)?;
             }
         }
         self.keep_hidden(&mut seen);
@@ -1230,11 +1262,23 @@ impl Tail {
         }
         let unread = self.unopened.keys().chain(self.unlisted.keys());
         let unread = unread.chain(&self.refused);
-        let inherits = |p: &&PathBuf| first || p.ancestors().any(|p| self.left_out.contains(p));
-        let mut left_out: HashSet<PathBuf> = unread.filter(inherits).cloned().collect();
+        let inherits = |p: &&PathBuf| first || p.ancestors().any(|p| self.left_out.contains_key(p));
+        let size_now = |path: &PathBuf| {
+            let meta = fs::metadata(path).ok().filter(fs::Metadata::is_file)?;
+            Some(meta.len())
+        };
+        let size = |path: &PathBuf| {
+            let known = self.left_out.get(path).copied();
+            known.unwrap_or_else(|| size_now(path))
+        };
+        let mut left_out: HashMap<PathBuf, Option<u64>> = unread
+            .filter(inherits)
+            .map(|path| (path.clone(), size(path)))
+            .collect();
         // Behind a folder that can't be listed now, a file is as unread as it was.
-        let hidden = |p: &&PathBuf| p.ancestors().any(|p| self.unlisted.contains_key(p));
-        left_out.extend(self.left_out.iter().filter(hidden).cloned());
+        let hidden = |p: &Path| p.ancestors().any(|p| self.unlisted.contains_key(p));
+        let still = self.left_out.iter().filter(|(path, _)| hidden(path));
+        left_out.extend(still.map(|(path, size)| (path.clone(), *size)));
         self.left_out = left_out;
     }
 
@@ -1377,7 +1421,8 @@ impl Tail {
                 .unwrap_or(false);
         if same {
             tracing::info!(path = %path.display(), "reading the rest of a file renamed out of the patterns");
-            self.track(stream, (path, real), Opened { file, index }, false, moved)?;
+            let opened = Opened { file, index };
+            self.track(stream, (path, real), opened, History::Nothing, moved)?;
         }
         Ok(same)
     }
@@ -1767,14 +1812,13 @@ impl Tail {
             .is_some_and(|rest| rest.starts_with("fp-"))
     }
 
-    /// Starts reading a file. `at_start` is for one of the first listing, or one it could not read,
-    /// whose lines [`Start::Now`] leaves out.
+    /// Starts reading a file. [`Start::Now`] leaves out its `history`.
     fn track(
         &mut self,
         stream: StreamId,
         (path, real): (&Path, &Path),
         opened: Opened,
-        at_start: bool,
+        history: History,
         moved: &mut Moved<'_>,
     ) -> Result<(), Closed> {
         let Opened { mut file, index } = opened;
@@ -1789,8 +1833,12 @@ impl Tail {
             return Ok(());
         }
         self.take_moved(&stream, path, &mut file, size, moved)?;
-        let stored = self.ctx.cursors.get(&stream).and_then(decode_position);
-        let from_end = at_start
+        let mut stored = self.ctx.cursors.get(&stream).and_then(decode_position);
+        let is_refilled = index.is_some() && self.refilled.get(&stream) == index.as_ref();
+        if is_refilled {
+            stored = stored.map(Position::refilled);
+        }
+        let from_end = history != History::Nothing
             && self.config.start == Start::Now
             && !self.listed.is_some_and(|l| l.is_new(&meta));
         let too_old = stored.is_none() && self.is_too_old(&meta);
@@ -1808,7 +1856,16 @@ impl Tail {
             }
             return Ok(());
         }
-        let dormant = self.dormant.get(&stream).copied();
+        let then = match history {
+            // Shorter than it was then, it holds new lines.
+            History::UpTo(was) if from_end && (was > size || was < MAX_BOM as u64) => Some(0),
+            // Its writer fills in padding, which counted in the size.
+            History::UpTo(was) if from_end => match text_end(&mut file, size, bom, text) {
+                Ok(end) => Some(end.min(was)),
+                Err(_) => return Ok(()),
+            },
+            _ => self.dormant.get(&stream).copied(),
+        };
         let head = Head::of(unpadded(&head_bytes));
         let had_cursor = stored.is_some();
         let mut rewrites = stored.as_ref().map_or_default(|p| p.rewrites);
@@ -1868,7 +1925,7 @@ impl Tail {
                 self.send_cursor(stream.clone(), Some(gap), from_start(rewrites))?;
                 bom
             }
-            None => match dormant {
+            None => match then {
                 Some(end) if end <= size => align(end.max(bom), bom, text),
                 // A file shorter than a byte order mark may be growing into one, so it is read
                 // from the head and settled again.
@@ -1901,6 +1958,9 @@ impl Tail {
             self.send_cursor(stream.clone(), None, cursor)?;
         }
         self.missing.remove(&stream);
+        if is_refilled {
+            self.refilled.remove(&stream);
+        }
         let mut tracked = Tracked {
             index,
             path: PathBuf::new(),
@@ -2081,20 +2141,17 @@ impl Tail {
         let path = tracked.path.display().to_string();
         let lost_after = tracked.consumed;
         let rewrites = tracked.rewrites;
-        let old = encode_position(&Position {
-            offset: 0,
-            head: Some(tracked.head),
-            tail: Some(Head::of(b"")),
-            rewrites: rewrites.saturating_add(1),
-            skipping: false,
-            names: None,
-        });
+        let old = tracked.cursor(lost_after);
+        let index = tracked.index.clone();
         tracing::warn!(%path, reason, "file was rewritten; reading from the start");
         let gap = self.gap_record(stream, &path, reason, (lost_after, rewrites));
         if self.is_fingerprinted(stream) {
-            // A file that holds these first bytes again is read whole, and `clean_removed` drops
-            // the stream when none does.
+            // A copy of the file goes on from here, and `clean_removed` drops the stream when
+            // there is none.
             self.send_cursor(stream.clone(), Some(gap), old.clone())?;
+            if let Some(index) = index {
+                self.refilled.insert(stream.clone(), index);
+            }
             self.untrack(stream);
             self.ctx.cursors.insert(stream.clone(), old);
             return Ok(());
@@ -2115,7 +2172,8 @@ impl Tail {
     fn clean_removed(&mut self) -> Result<(), Closed> {
         let now = Instant::now();
         let hides = !(self.unopened.is_empty() && self.unlisted.is_empty());
-        let limit = self.config.clean_removed * if hides { HIDDEN_KEPT } else { 1 };
+        let limit = self.config.clean_removed;
+        let limit = limit.saturating_mul(if hides { HIDDEN_KEPT } else { 1 });
         let absent: HashSet<StreamId> = self
             .ctx
             .cursors
@@ -2130,6 +2188,7 @@ impl Tail {
                 tracing::info!(%stream, "file gone too long; dropping its position");
                 self.ctx.cursors.remove(&stream);
                 self.missing.remove(&stream);
+                self.refilled.remove(&stream);
                 self.send_cursor(stream, None, Cursor::forget())?;
             }
         }
@@ -5210,7 +5269,7 @@ mod tests {
         let refused = |tail: &mut Tail, path: &Path| {
             tail.unopened
                 .insert(path.to_path_buf(), io::ErrorKind::PermissionDenied);
-            tail.left_out.insert(path.to_path_buf());
+            tail.left_out.insert(path.to_path_buf(), None);
         };
         tail.last_scan = Some(Instant::now());
         tail.listed = Some(Listed {
@@ -5221,7 +5280,7 @@ mod tests {
         refused(&mut tail, &old);
         std::thread::sleep(Duration::from_millis(20));
         fs::write(&new, "made since\n").unwrap();
-        tail.left_out.insert(dir.path().join("sub"));
+        tail.left_out.insert(dir.path().join("sub"), None);
 
         assert!(tail.scan().is_ok());
         let at = |path: &Path| {
@@ -5234,6 +5293,79 @@ mod tests {
             assert_eq!(at(&new), Some(0));
         }
         assert!(tail.left_out.is_empty(), "both have been read");
+    }
+
+    /// A second link refuses the file, whatever account runs this.
+    #[cfg(unix)]
+    #[test]
+    fn a_file_refused_at_first_is_read_from_the_size_it_had_then() {
+        let padded = |text: &str| format!("{text:\0<23}");
+        // (the file at first, once it can be opened and when it is read, and what is sent)
+        let cases = [
+            (
+                "history\n".into(),
+                "history\nlive\n".into(),
+                "history\nlive\n".into(),
+                "live",
+            ),
+            ("history\n".into(), "new\n".into(), "new\n".into(), "new"),
+            (
+                padded("history\n"),
+                padded("history\n"),
+                padded("history\nin it\n"),
+                "in it",
+            ),
+        ];
+        for (at_first, opened, at_last, want) in cases {
+            let dir = tempfile::tempdir().unwrap();
+            let (path, link) = (dir.path().join("a.log"), dir.path().join("link"));
+            fs::write(&path, at_first).unwrap();
+            fs::hard_link(&path, &link).unwrap();
+            std::thread::sleep(Duration::from_millis(20));
+            let (mut tail, mut sent) = tail_over(dir.path());
+            let mut config = (*tail.config).clone();
+            config.start = Start::Now;
+            tail.config = Arc::new(config);
+            assert!(tail.scan().is_ok());
+            assert!(tail.tracked.is_empty(), "a second link refuses it");
+
+            fs::write(&path, opened).unwrap();
+            fs::remove_file(&link).unwrap();
+            assert!(tail.scan().is_ok());
+            fs::write(&path, at_last).unwrap();
+            assert!(tail.read_all().is_ok());
+            let records = std::iter::from_fn(|| sent.try_recv().ok()).filter_map(|e| e.record);
+            let read: Vec<Value> = records.map(|r| r.event["message"].clone()).collect();
+            assert_eq!(read, [want]);
+        }
+    }
+
+    #[test]
+    fn a_copied_and_emptied_file_goes_on_in_its_copy() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("a.log");
+        let first = "the first\n".repeat(200);
+        fs::write(&path, &first).unwrap();
+        let (mut tail, mut sent) = tail_over(dir.path());
+        let mut config = (*tail.config).clone();
+        config.identity = Identity::Fingerprint;
+        tail.config = Arc::new(config);
+        let mut read = |tail: &mut Tail| {
+            for _ in 0..2 {
+                assert!(tail.scan().is_ok());
+                assert!(tail.read_all().is_ok());
+            }
+            let records = std::iter::from_fn(|| sent.try_recv().ok()).filter_map(|e| e.record);
+            records
+                .filter(|r| r.event.get("gap").is_none())
+                .map(|r| r.event["message"].as_str().unwrap().to_owned())
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(read(&mut tail).len(), 200);
+
+        fs::write(dir.path().join("b.log"), first + "the last\n").unwrap();
+        fs::write(&path, "").unwrap();
+        assert_eq!(read(&mut tail), ["the last"], "only what had not been read");
     }
 
     #[test]
@@ -5269,7 +5401,8 @@ mod tests {
             tail.unopened = denied(unopened);
             tail.keep_left_out(n == 0);
             let want: HashSet<PathBuf> = want.iter().map(|name| path(name)).collect();
-            assert_eq!(tail.left_out, want, "listing {n}");
+            let left_out: HashSet<PathBuf> = tail.left_out.keys().cloned().collect();
+            assert_eq!(left_out, want, "listing {n}");
         }
     }
 

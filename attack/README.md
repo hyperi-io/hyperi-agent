@@ -1,10 +1,10 @@
 # MITRE ATT&CK data
 
-One small file for looking up an ATT&CK technique, shared by hyperi-agent and the edge integrations.
+One small file for looking up an ATT&CK technique, made in hyperi-agent for the edge integrations.
 
 | File | Holds |
 |---|---|
-| `attack.json` | The ATT&CK version, tactics, techniques and retired ids |
+| `attack.json` | The Enterprise version, tactics, techniques and retired ids |
 | `LICENSE-MITRE.txt` | MITRE's licence, which every copy needs beside it |
 
 `scripts/attack.py` in hyperi-agent makes both from [MITRE's release](https://github.com/mitre-attack/attack-stix-data). Never edit them. An integration copies the whole folder and never changes its copy.
@@ -42,10 +42,12 @@ An id appears once in its list. The names follow the ids one for one, so a name 
 
 ## Testing your rules
 
+What a test in the repo that holds the rules checks:
+
 - An id that is in neither `techniques` nor `retired` fails.
 - A retired id with no `now` fails.
 - A retired id with a `now` passes, and the test lists it.
 
 ## A new ATT&CK version
 
-A weekly job in hyperi-agent opens a pull request when MITRE releases one. It lists the ids that were retired, renamed or moved to another tactic, and the new ones. Merging it is the update. Which rules should cover a new technique is a person's decision.
+A weekly job in hyperi-agent opens a pull request when MITRE releases one. It lists the ids that were retired, renamed or moved to another tactic, and the new ones. Merging it updates this folder, and each integration then copies it. Which rules should cover a new technique is a person's decision.

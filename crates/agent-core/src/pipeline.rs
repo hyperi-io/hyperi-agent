@@ -400,6 +400,8 @@ impl Pipeline {
     /// Returns [`PipelineError::Cursors`] when the stored cursors cannot be read at start.
     pub async fn run(self, shutdown: CancellationToken) -> Result<(), PipelineError> {
         self.stats.sources.begin_run();
+        // This run may have no limit to clear it.
+        self.stats.memory_paused.store(false, Ordering::Relaxed);
         self.stats
             .sources
             .set_waits(self.config.backoff_min, self.config.backoff_max);
