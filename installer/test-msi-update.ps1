@@ -253,11 +253,29 @@ WaitFor { (Get-Service $Service).Status -eq 'Running' } 60 'the service runs aft
 [IO.File]::WriteAllText((Join-Path $Data 'agent.yaml'), $goodConfig)
 Restart-Service $Service
 
+# The exe stays held for 3 s after the service stops, and the install waits for it, not a restart.
+$holder = Start-Job -ArgumentList $Service, $Bin {
+    param($service, $exe)
+    'ready'
+    $until = (Get-Date).AddSeconds(120)
+    while ((Get-Service $service).Status -ne 'Stopped') {
+        if ((Get-Date) -gt $until) { return 'the service never stopped' }
+        Start-Sleep -Milliseconds 10
+    }
+    $file = [IO.File]::Open($exe, 'Open', 'Read', 'Read')
+    Start-Sleep 3
+    $file.Close()
+    'held'
+}
+WaitFor { (Receive-Job $holder -Keep) -contains 'ready' } 60 'the job that holds the exe has started'
+Msiexec 'i' $First 'downgrade-again.log' @('ALLOWDOWNGRADE=1')
+$held = @(Receive-Job $holder -Wait -AutoRemoveJob)[-1]
+Check ($held -eq 'held') "the exe was held as the install replaced it ($held)"
+
 # A rollback Windows Installer refuses leaves the newer release installed and running. The first
 # release stands in for the installed one, published with a file that is not an MSI. The agent
 # crashes as the task starts, and Windows starts it again 60 s later, so the task waits for it and
 # still watches the release. A crash loosens the check of every later update for a day.
-Msiexec 'i' $First 'downgrade-again.log' @('ALLOWDOWNGRADE=1')
 WaitFor { (Get-Service $Service).Status -eq 'Running' } 60 'the service runs before the second update'
 Set-UpdateSetting 'ring' 0
 $notAnMsi = Join-Path $previousDir 'hyperi-agent-broken.msi'
