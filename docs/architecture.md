@@ -63,6 +63,15 @@ Each Linux, macOS and Windows release artefact has a CycloneDX 1.6 SBOM of the c
 - A rejected batch is narrowed by halves, so one bad record never holds up the rest.
 - Discovery reads a log's location from the service's config, because services move their logs and a guessed path reads nothing. A fixed path is used only where it's the service's documented default and no config names one, such as the kubelet's `/var/log/pods`.
 
+### Shared event rules
+
+hyperi-agent and the Linux, Windows and macOS endpoint integrations are four products that grew separately. They share one rule set on purpose, so an event is collected, left out or labelled the same way whichever of them reads it.
+
+- This repo holds the master in [rules/](../rules/README.md) and MITRE's table in [attack/](../attack/README.md). Rules flow one way, from here to the integrations.
+- Each product stands alone. An integration builds from its own copy, pinned by commit and hash, and needs neither this repo nor a network to build, test or install. The agent has its copy built in.
+- A rule one product alone can run stays in that product: auditd rules in edge-integration-linux, Sysmon modules in edge-integration-windows and the macOS integration's audit rules and their labels in its own repo.
+- The rules are data, not CEL. A drop goes into the OS's own query, so the event is never read. A label is filed under a key, a program or an event id, so a record is tested against the rules filed there and no others.
+
 ## Diagram map
 
 - Figure 1. L3 Components -- hyperi-agent

@@ -26,6 +26,9 @@ On Unix the config, CA bundles, client key, `password_file`, `token_file` and `s
 - `metrics.enabled` and `metrics.otlp`: metrics are off until `enabled: true` or a `metrics.otlp` collector turns them on. `enabled: false` always turns them off, and an OTLP sink alone sends none.
 - `metrics.interval_secs` and `metrics.host`: how often the agent measures the host's CPU, memory, filesystems and network, and its record counts, and which filesystems and interfaces count. Every 60 seconds by default, 10 at least. Pseudo filesystems, removable media, the loopback and container interfaces are left out, as [metrics.md](metrics.md) lists with the series.
 - `checks.tls.enabled` and `checks.site`: compare the host's settings with a list and send the result, at start and every `checks.interval_secs`. Off by default. More in [checks](checks.md) and [your own checks](site-checks.md).
+- `noise_filter`: leaves [known noise](filters.md#known-noise) out of the Windows and macOS default selections. On by default. `noise_filter_except` takes the ids of the drops to turn off.
+- `filters`: rules that run on every source ([filters.md](filters.md)).
+- `attack_labels`: adds the MITRE ATT&CK techniques an event is relevant to. Off by default ([attack-labels.md](attack-labels.md)).
 - `tap.enabled`: whether `hyperi-agent tap` can watch the running agent. On by default, as only an administrator can open it. A change takes effect at the next restart.
 
 ## Resources and reloads

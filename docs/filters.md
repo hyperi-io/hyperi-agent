@@ -16,9 +16,18 @@ sink:
     - expression: 'source.name == "app" && event.level == "debug"'
 ```
 
-A filter on a source runs before the agent adds tags and fields, so it sees the record as read. A filter on the sink runs after them, so one rule covers every source. A service definition's log part takes filters too, and `discover.overrides.<id>.filters` changes a found service's rules without editing its definition. The action is `drop`, the default, `mask`, `keep` or `scrub`.
+A filter on a source runs before the agent adds tags and fields, so it sees the record as read. A filter on the sink runs after them, so one rule covers every source. A service definition's log part takes filters too, and `discover.overrides.<id>.filters` changes a found service's rules without editing its definition. The action is `drop`, the default, `mask`, `keep`, `scrub` or `label`.
 
-A rule reads `source.type`, `source.name`, `host` and everything under `event`. A sink's rule reads `tags` and `fields` too. A Windows event has `event.system.event_id`, `event.system.provider` and `event.event_data.<Name>`. A file line has `event.message` and `event.path`, plus `event.fields.<name>` when the source has a `format`. Journal entries keep journald's field names, such as `event.MESSAGE` and `event._SYSTEMD_UNIT`. A field name an event repeats has an array, and an event Windows couldn't decode has its error in `event.processing_error_data`.
+The top-level `filters` run on every source, after the source's own:
+
+```yaml
+filters:
+  - expression: 'has(event.level) && event.level == "debug"'
+```
+
+A `label` rule adds [ATT&CK techniques](attack-labels.md#your-own-rules) to a record. It goes on a source or at the top level, never on a sink.
+
+A rule reads `source.type`, `source.name`, `host` and everything under `event`. A sink's rule reads `tags` and `fields` too. With `attack_labels` on, either reads [`threat`](attack-labels.md). A Windows event has `event.system.event_id`, `event.system.provider` and `event.event_data.<Name>`. A file line has `event.message` and `event.path`, plus `event.fields.<name>` when the source has a `format`. Journal entries keep journald's field names, such as `event.MESSAGE` and `event._SYSTEMD_UNIT`. A field name an event repeats has an array, and an event Windows couldn't decode has its error in `event.processing_error_data`.
 
 Plain comparisons and the operators `&&`, `||` and `!` work as they are. Regular expressions, iteration and time functions need `pipeline.allow_complex_filters: true`. `hyperi-agent validate` rejects a rule in the config that doesn't compile, or one that needs those functions without the setting, and names the rule by its index. The agent checks service definition rules and profiles against the setting when it runs them, and `validate` doesn't check them. With the setting off, a found service whose rules need those functions isn't read, and the log says why at every rescan.
 
@@ -37,7 +46,7 @@ filters:
     replace: '${1}***'
 ```
 
-Mask rules run first, in order, so a drop rule sees the masked text. `field` must sit under `event`. Where it holds a list, each string in the list is masked.
+Label rules read the record as its source emits it. Mask rules run next, in order, so a drop rule sees the masked text. `field` must sit under `event`. Where it holds a list, each string in the list is masked.
 
 A `keep` rule cuts a record the drops let through to the `fields` it lists, each a path under `event`, and removes everything else under `event`. Drop rules and scrub rules read the record as it was before the cut.
 
@@ -63,6 +72,16 @@ It masks these values:
 Each becomes `[CREDENTIAL_FIELD_REDACTED]`, except the `net use` and `net user` password, which the scrub's own rules for it turn into `[WINDOWS_NET_USE_PASSWORD_REDACTED]` or `[WINDOWS_NET_USER_PASSWORD_REDACTED]`. A quoted value goes whole, through escapes and casts, and so does one that starts with `/` or `-`. Short flags such as `-p` and `-u` mean too many other things to mask.
 
 The same masks cover each of these events' rendered `message`, which repeats the command line or script. They cover 4103's `ContextInfo`, which holds its host's command line, and the raw `xml` of an event that did not parse. `collection.keep_credentials: true` turns these masks off, though the scrub still masks the credentials it finds. `scrub.mode` doesn't turn them off. These masks are source rules, so `hyperi-agent tap --before-filter` shows the masked text. It shows records after the source's rules and before the sink's.
+
+## Known noise
+
+The agent's own Windows and macOS selections leave out events known to be noise. Each one is a rule in [rules/noise/](../rules/README.md), with what it hides and the share it saves. The Event Log or macOS drops them, so the agent never reads them. Linux has none.
+
+- `noise_filter: false` turns it off, and `noise_filter_except` lists the ids of single drops to turn off. An id this version doesn't have is a warning.
+- A source with a `channel`, `query_list` or `predicate` of your own isn't filtered. One that names a query list the MSI installed is.
+- Where Windows or macOS refuses the query or predicate with the drops in it, the agent logs that and reads the same events without them.
+- Nobody can count what the OS left out. The heartbeat's `rules` names the drops the OS is running ([events.md](events.md)).
+- The spool of the macOS endpoint integration is sent whole.
 
 ## Scrubbing
 

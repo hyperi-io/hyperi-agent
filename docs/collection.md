@@ -18,7 +18,8 @@ The defaults drop what another source already sends or nobody reads. The first t
 
 - `system` leaves out the auth and authpriv facilities, which `auth` reads, and the agent's lines.
 - Where auditd's log is read, `system` leaves out the journal's copy of the kernel's audit records.
-- `auth` leaves out cron's PAM session lines for root, a pair for every root cron job.
+
+[Known noise](filters.md#known-noise) is left out of the Windows and macOS selections too.
 
 On a host edge-integration-linux set up, set its `hyperi_audit_forward: false` so its rsyslog forwarder stops and each record reaches the receiver once. auditd keeps its rules, and the agent ships `audit.log` and the journal.
 
@@ -49,9 +50,9 @@ Both sources drop the records of a root process named `hyperi-agent`, the agent'
 
 ## Windows levels, overlays and the load budget
 
-The MSI installs one query list per level: `low`, `medium` and `high`, each holding the level below. An overlay adds the rules for a role the host has: `dc` on a domain controller, `webserver` where IIS is installed, and `sql` where a SQL Server instance is. They're the query lists WEF uses in edge-integration-windows, merged into one, and every channel but Security, System and Application is optional.
+The MSI installs one query list per level: `low`, `medium` and `high`, each holding the level below. An overlay adds the rules for a role the host has: `dc` on a domain controller, `webserver` where IIS is installed, and `sql` where a SQL Server instance is. They're merged into one, and every channel but Security, System and Application is optional.
 
-The query lists are copied from each edge-integration-windows release, and a daily check fails when a newer release changes one. Windows ships CAPI2, DriverFrameworks-UserMode, LSA and TaskScheduler Operational off, and that repo's WEF client GPO turns them on. So the MSI enables them as well, and a full uninstall disables the ones it enabled.
+The lists are written from [rules/collect/windows.json](../rules/README.md), which edge-integration-windows builds its WEF subscriptions from too. Windows ships CAPI2, DriverFrameworks-UserMode, LSA and TaskScheduler Operational off, and that repo's WEF client GPO turns them on. So the MSI enables them as well, and a full uninstall disables the ones it enabled.
 
 Where the agent runs, keep edge-integration-windows' audit policy GPO and Sysmon, and keep its WEF client GPO off those hosts so each record reaches the receiver once. Put those hosts in a group and give that group a Deny "Apply group policy" entry on the WEF client GPO, in GPMC under Delegation, Advanced.
 
