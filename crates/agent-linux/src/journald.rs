@@ -56,6 +56,10 @@ pub const MAX_ENTRY_BYTES: usize = 4 << 20;
 /// The stored cursor of a stream that reads from the oldest entry.
 const OLDEST: &[u8] = b"oldest";
 
+/// The position of a stream a log file has the entries of again. Unlike a stream that is
+/// forgotten, one that rests keeps its record numbers.
+const RESTING: &[u8] = b"resting";
+
 /// Journal cursors begin with the id of the journal file they were taken in.
 const CURSOR_PREFIX: &str = "s=";
 
@@ -130,7 +134,8 @@ impl JournaldConfig {
 
     /// Each source replaced read entries of its own, so the earliest position misses none.
     fn taken_over(&self, stored: &StoredCursors) -> Option<Cursor> {
-        let reached = |old| stored.get(old).or_else(|| stored.get(&behind(old)));
+        let read = |old| stored.get(old).filter(|cursor| !rests(cursor));
+        let reached = |old| read(old).or_else(|| stored.get(&behind(old)));
         self.takes_over
             .iter()
             .filter_map(reached)
@@ -141,6 +146,15 @@ impl JournaldConfig {
 /// The stream of the source named `name`.
 fn stream_of(name: &str) -> StreamId {
     StreamId(format!("journald:{name}"))
+}
+
+/// The position that marks a stream as resting.
+pub(crate) const fn resting() -> Cursor {
+    Cursor(Bytes::from_static(RESTING))
+}
+
+pub(crate) fn rests(cursor: &Cursor) -> bool {
+    cursor.0.as_ref() == RESTING
 }
 
 /// Where a source that stands in for a file keeps its position behind it, beside `stream`.
@@ -443,6 +457,7 @@ impl Run {
     /// as a position marker, and sends a gap record for a cursor the journal no longer holds.
     fn starting_position(&self, handle: &Handle) -> Result<Position, Halt> {
         let own = self.ctx.cursors.get(&self.emit.stream);
+        let own = own.filter(|cursor| !rests(cursor));
         let taken = match own {
             Some(_) => None,
             None => self.config.taken_over(&self.ctx.stored),
