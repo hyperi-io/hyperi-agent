@@ -14,10 +14,11 @@
 
 use std::os::unix::fs::PermissionsExt;
 use std::process::Command;
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime};
 
 use agent_core::config::StartSection;
-use agent_core::cursor::{Cursor, Cursors, StreamId};
+use agent_core::cursor::{Cursor, Cursors, StoredCursors, StreamId};
 use agent_core::record::{AgentInfo, Host, Record};
 use agent_core::source::{Envelope, Source, SourceCtx, SourceError};
 use agent_linux::journald::{JournaldConfig, JournaldSource, MAX_ENTRY_BYTES};
@@ -111,6 +112,7 @@ fn config(matches: &[String], start: StartSection) -> JournaldConfig {
         name: "journal".into(),
         matches: matches.to_vec(),
         start,
+        takes_over: Vec::new(),
         program: "journalctl".into(),
         host: Host {
             id: None,
@@ -142,11 +144,16 @@ fn start(config: JournaldConfig, cursors: Cursors) -> Running {
 }
 
 fn start_source(source: &dyn Source, cursors: Cursors) -> Running {
+    start_beside(source, cursors, Cursors::new())
+}
+
+/// Started with `cursors` of its own, beside the positions `stored` for other sources.
+fn start_beside(source: &dyn Source, cursors: Cursors, stored: Cursors) -> Running {
     let (out, receiver) = mpsc::channel(64);
     let shutdown = CancellationToken::new();
     let handle = source.spawn(SourceCtx {
         cursors,
-        stored: agent_core::cursor::StoredCursors::default(),
+        stored: StoredCursors::shared(Arc::new(Mutex::new(stored))),
         out,
         shutdown: shutdown.clone(),
         start_no: 1,
@@ -679,7 +686,7 @@ async fn a_tiny_channel_slows_the_source_without_losing_or_reordering_entries() 
     let _stop_on_drop = shutdown.clone().drop_guard();
     let handle = source.spawn(SourceCtx {
         cursors: Cursors::new(),
-        stored: agent_core::cursor::StoredCursors::default(),
+        stored: StoredCursors::default(),
         out,
         shutdown: shutdown.clone(),
         start_no: 1,
@@ -740,6 +747,20 @@ async fn a_client_that_writes_journalds_suppression_notice_is_an_entry_and_no_ga
     no_child_left(&tag);
 }
 
+/// The streams of the journald sources `names`.
+fn streams(names: &[&str]) -> Vec<StreamId> {
+    let stream = |name| StreamId(format!("journald:{name}"));
+    names.iter().map(stream).collect()
+}
+
+/// The position `at` stored for the journald stream `name`.
+fn at_position(name: &str, at: &'static str) -> (StreamId, Cursor) {
+    (
+        streams(&[name]).remove(0),
+        Cursor(Bytes::from_static(at.as_bytes())),
+    )
+}
+
 /// A quiet source over [`STUB`], for a log file with one line written now.
 struct QuietRig {
     dir: tempfile::TempDir,
@@ -760,19 +781,23 @@ impl QuietRig {
 
     /// Started with a position stored for the stream `journald:journal<suffix>`.
     fn start(&self, stored: &[(&str, &'static str)]) -> Running {
+        let stored = stored
+            .iter()
+            .map(|(suffix, at)| at_position(&format!("journal{suffix}"), at));
+        start_source(&self.source(&[]), stored.collect())
+    }
+
+    /// The source, going on from the sources in `takes_over`.
+    fn source(&self, takes_over: &[&str]) -> QuietSource {
         let mut config = config(&["A=1".to_owned()], StartSection::Now);
         config.program = self.dir.path().join("journalctl").into();
+        config.takes_over = streams(takes_over);
         let quiet = Quiet {
             file: self.file.clone(),
             after: Duration::from_hours(1),
             check: Duration::from_millis(50),
         };
-        let source = QuietSource::new(JournaldSource::try_new(config).unwrap(), quiet);
-        let stored = stored.iter().map(|(suffix, at)| {
-            let stream = StreamId(format!("journald:journal{suffix}"));
-            (stream, Cursor(Bytes::from_static(at.as_bytes())))
-        });
-        start_source(&source, stored.collect())
+        QuietSource::new(JournaldSource::try_new(config).unwrap(), quiet)
     }
 
     /// Sets the file's last write, and gives it since the epoch.
@@ -927,6 +952,47 @@ async fn a_restart_goes_on_with_what_the_journal_was_being_read_for() {
     let mut running = rig.start(&[]);
     assert_eq!(running.entry().await, "2");
     assert!(rig.asked() + Duration::from_millis(1) > before.unwrap());
+    running.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_source_goes_on_from_the_one_it_replaces_where_it_has_no_position_of_its_own() {
+    let old = || {
+        Cursors::from([
+            at_position("second", "s=a;i=1"),
+            at_position("first", "s=a;i=3"),
+        ])
+    };
+    let replaced = ["none", "first", "second"];
+    let rig = QuietRig::new();
+    let mut config = config(&["A=1".to_owned()], StartSection::Now);
+    config.program = rig.dir.path().join("journalctl").into();
+    config.takes_over = streams(&replaced);
+    let journal = JournaldSource::try_new(config).unwrap();
+
+    let mut running = start_beside(&journal, Cursors::new(), old());
+    // Stored under its own name before anything is read, so a restart finds it.
+    let taken = (String::new(), Cursor(Bytes::from_static(b"s=a;i=3")));
+    assert_eq!(position(&mut running).await, taken);
+    assert_eq!(running.entry().await, "4");
+    running.stop().await;
+
+    let own = Cursors::from([at_position("journal", "s=a;i=2")]);
+    let mut running = start_beside(&journal, own, old());
+    assert_eq!(running.entry().await, "3");
+    running.stop().await;
+
+    // One that stands in for a file already dead at the first look.
+    rig.written(Duration::from_hours(5000));
+    let mut running = start_beside(&rig.source(&replaced), Cursors::new(), old());
+    assert_eq!(running.entry().await, "4");
+    running.stop().await;
+
+    // A file still written holds what the journal has, so the old position isn't read from.
+    rig.written(Duration::ZERO);
+    let mut running = start_beside(&rig.source(&replaced), Cursors::new(), old());
+    assert_eq!(position(&mut running).await.0, "/behind");
+    running.quiet().await;
     running.stop().await;
 }
 

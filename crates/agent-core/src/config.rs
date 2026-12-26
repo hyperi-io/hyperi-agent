@@ -1394,6 +1394,10 @@ pub struct JournaldSection {
     /// Read only while nothing writes this file, in its place. Only the Linux default sets it.
     #[serde(skip)]
     pub in_place_of: Option<PathBuf>,
+    /// The journald sources this one replaces, by name. With no position of its own it goes on
+    /// from the first that has one stored. Only the Linux default sets it.
+    #[serde(skip)]
+    pub takes_over: Vec<String>,
 }
 
 impl JournaldSection {

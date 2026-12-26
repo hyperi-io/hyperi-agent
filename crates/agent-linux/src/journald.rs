@@ -31,7 +31,7 @@ use std::time::{Duration, SystemTime};
 
 use agent_core::child::Running;
 use agent_core::config::{JournaldSection, StartSection};
-use agent_core::cursor::{Cursor, StreamId};
+use agent_core::cursor::{Cursor, StoredCursors, StreamId};
 use agent_core::lines::{Line, read_capped_line};
 use agent_core::platform::BuildError;
 use agent_core::record::{AgentInfo, Host, Record};
@@ -98,6 +98,8 @@ pub struct JournaldConfig {
     pub matches: Vec<String>,
     /// Where a stream with no stored cursor starts.
     pub start: StartSection,
+    /// The streams a stream with no stored cursor goes on from, the first that has one.
+    pub takes_over: Vec<StreamId>,
     /// The program that prints the journal.
     pub program: OsString,
     /// Stamped on every record.
@@ -114,11 +116,30 @@ impl JournaldConfig {
             name: section.name.clone(),
             matches: section.all_matches(),
             start: section.start,
+            takes_over: section
+                .takes_over
+                .iter()
+                .flat_map(|name| [stream_of(name), behind(&stream_of(name))])
+                .collect(),
             program: OsString::from("journalctl"),
             host: host.clone(),
             agent: agent.clone(),
         }
     }
+
+    fn taken_over(&self, stored: &StoredCursors) -> Option<Cursor> {
+        self.takes_over.iter().find_map(|old| stored.get(old))
+    }
+}
+
+/// The stream of the source named `name`.
+fn stream_of(name: &str) -> StreamId {
+    StreamId(format!("journald:{name}"))
+}
+
+/// Where a source that stands in for a file keeps its position behind it, beside `stream`.
+pub(crate) fn behind(stream: &StreamId) -> StreamId {
+    StreamId(format!("{}/behind", stream.0))
 }
 
 /// Reads the systemd journal.
@@ -166,7 +187,7 @@ impl JournaldSource {
     /// A source for `config`, whether or not its program runs.
     #[must_use]
     pub fn unchecked(config: JournaldConfig) -> Self {
-        let stream = StreamId(format!("journald:{}", config.name));
+        let stream = stream_of(&config.name);
         Self {
             config: Arc::new(config),
             stream,
@@ -176,6 +197,11 @@ impl JournaldSource {
     /// The stream every entry is in.
     pub(crate) const fn stream(&self) -> &StreamId {
         &self.stream
+    }
+
+    /// The stored position of the source this one replaces.
+    pub(crate) fn taken_over(&self, stored: &StoredCursors) -> Option<Cursor> {
+        self.config.taken_over(stored)
     }
 
     /// The position after the last entry written by `at`.
@@ -372,7 +398,12 @@ impl Run {
     /// Where reading starts. Fixes the starting point of a stream with no cursor and sends it
     /// as a position marker, and sends a gap record for a cursor the journal no longer holds.
     fn starting_position(&self) -> Result<Position, Halt> {
-        let Some(stored) = self.ctx.cursors.get(&self.emit.stream) else {
+        let own = self.ctx.cursors.get(&self.emit.stream);
+        let taken = match own {
+            Some(_) => None,
+            None => self.config.taken_over(&self.ctx.stored),
+        };
+        let Some(stored) = own.or(taken.as_ref()) else {
             let position = match self.config.start {
                 StartSection::Now => self
                     .journal_tail()?
@@ -385,7 +416,11 @@ impl Run {
         let lost = match Position::decode(stored) {
             Ok(Position::After(cursor)) => {
                 if self.holds(&cursor)? {
-                    return Ok(Position::After(cursor));
+                    let position = Position::After(cursor);
+                    if taken.is_some() {
+                        self.send(None, &position)?;
+                    }
+                    return Ok(position);
                 }
                 cursor
             }
@@ -1027,6 +1062,7 @@ mod tests {
             start: StartSection::Now,
             filters: Vec::new(),
             in_place_of: None,
+            takes_over: Vec::new(),
         };
         let (out, receiver) = tokio::sync::mpsc::channel(16);
         let ctx = SourceCtx {
@@ -1228,6 +1264,7 @@ mod tests {
             start: StartSection::Now,
             filters: Vec::new(),
             in_place_of: None,
+            takes_over: Vec::new(),
         };
         let mut config = JournaldConfig::from_section(&section, &host, &agent);
         config.program = OsString::from("journalctl-not-installed");
