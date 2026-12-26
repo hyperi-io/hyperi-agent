@@ -376,6 +376,7 @@ fn start_record() -> Record {
         }),
         labels: agent_core::record::Interned::default(),
         sequence: None,
+        threat: None,
         event: serde_json::json!({ "message": "agent started" }),
     }
 }

@@ -317,6 +317,7 @@ pub fn to_record(event: Event, subscribed: &str, stamps: &mut Stamps) -> Record 
         collected: OffsetDateTime::now_utc(),
         stamp,
         labels: Interned::default(),
+        threat: None,
         sequence: None,
         event: event.body,
     }
@@ -336,6 +337,7 @@ pub fn unparsed_record(xml: &str, error: &str, subscribed: &str, local: Interned
         collected: now,
         stamp: local,
         labels: Interned::default(),
+        threat: None,
         sequence: None,
         event: json!({ "xml": xml, "parse_error": error, "channel": subscribed }),
     }
@@ -379,6 +381,7 @@ pub fn unrendered_record(
         collected: now,
         stamp: local,
         labels: Interned::default(),
+        threat: None,
         sequence: None,
         event: json!({
             "message": format!("an event in {channel} could not be rendered: {error}"),

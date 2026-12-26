@@ -7,6 +7,9 @@
 ## Properties
 
 - <a id="properties/agent"></a>**`agent`**: How the agent names itself in records. Refer to *[#/$defs/AgentSection](#-defs/AgentSection)*. Default: `{"fields": {}, "id": null, "tags": []}`.
+- <a id="properties/attack_labels"></a>**`attack_labels`** *(boolean)*: Labels each record with the MITRE ATT&CK techniques it is relevant to, under `threat`. A label is not a detection. Off by default. Default: `false`.
+- <a id="properties/attack_rules"></a>**`attack_rules`** *(array)*: With `attack_labels`: a site's own rules, beside the built-in ones for auditd, Linux logins and accounts, Sysmon, the Windows event log and the macOS endpoint integration. Default: `[]`.
+  - <a id="properties/attack_rules/items"></a>**Items**: Refer to *[#/$defs/AttackRuleSection](#-defs/AttackRuleSection)*.
 - <a id="properties/collection"></a>**`collection`**: How much the platform's default selection collects, when `sources` is left out. Refer to *[#/$defs/CollectionSection](#-defs/CollectionSection)*. Default: `{"budget": {"eps": null}, "keep_credentials": false, "level": "auto", "overlays": {"add": [], "remove": []}}`.
 - <a id="properties/discover"></a>**`discover`**: Catalogue services to find and read, beside `sources`. Off unless named. Refer to *[#/$defs/DiscoverSection](#-defs/DiscoverSection)*. Default: `{"definitions": [], "exclude": [], "overrides": {}, "rescan_secs": 300, "services": "none"}`.
 - <a id="properties/log"></a>**`log`**: The agent's own log. Refer to *[#/$defs/LogSection](#-defs/LogSection)*. Default: `{"level": "info"}`.
@@ -33,6 +36,12 @@
     - <a id="-defs/AllowValuesSection/properties/rules/items"></a>**Items** *(string)*
   - <a id="-defs/AllowValuesSection/properties/stopwords"></a>**`stopwords`** *(array)*: Words that leave a value alone when it holds one, in any case. Default: `[]`.
     - <a id="-defs/AllowValuesSection/properties/stopwords/items"></a>**Items** *(string)*
+- <a id="-defs/AttackRuleSection"></a>**`AttackRuleSection`** *(object)*: Labels the records a CEL expression matches with ATT&CK techniques. Cannot contain additional properties.
+  - <a id="-defs/AttackRuleSection/properties/expression"></a>**`expression`** *(string, required)*: The CEL expression, read against the record as its source emits it, such as
+`event.SYSLOG_IDENTIFIER == "doas"`.
+  - <a id="-defs/AttackRuleSection/properties/techniques"></a>**`techniques`** *(array, required)*: Technique ids, such as `T1548` or `T1053.003`. One that MITRE replaced is sent as its
+replacement.
+    - <a id="-defs/AttackRuleSection/properties/techniques/items"></a>**Items** *(string)*
 - <a id="-defs/AuthSection"></a>**`AuthSection`**: Credentials.
   - **One of**
     - <a id="-defs/AuthSection/oneOf/0"></a>**`type: none`** *object*: None. Cannot contain additional properties.

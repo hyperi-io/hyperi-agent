@@ -231,6 +231,7 @@ CHOICES = (
         "Exception",
         example='{name=collector, reason="collector on P-256 keys", groups=secp256r1}',
     ),
+    Choice("attack_labels", "Records", "Label records with MITRE ATT&CK techniques"),
     Choice("tap.enabled", "Tap", "Let administrators watch records live"),
     Choice("spool.enabled", "Spool", "Queue records on disk while the sink fails"),
     Choice("spool.max_mb", "Spool", "Disk queue size", "MiB"),

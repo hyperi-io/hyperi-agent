@@ -303,6 +303,12 @@
         <text id="MetricsOtlpTlsException" valueName="exception" required="true" maxLength="4096" />
       </elements>
     </policy>
+    <policy name="AttackLabels" class="Machine" displayName="$(string.AttackLabels)" explainText="$(string.AttackLabels_Help)" key="Software\Policies\HyperI\Agent" valueName="attack_labels">
+      <parentCategory ref="Records" />
+      <supportedOn ref="SUPPORTED_HyperIAgent" />
+      <enabledValue><string>true</string></enabledValue>
+      <disabledValue><string>false</string></disabledValue>
+    </policy>
     <policy name="TapEnabled" class="Machine" displayName="$(string.TapEnabled)" explainText="$(string.TapEnabled_Help)" key="Software\Policies\HyperI\Agent\tap" valueName="enabled">
       <parentCategory ref="Tap" />
       <supportedOn ref="SUPPORTED_HyperIAgent" />

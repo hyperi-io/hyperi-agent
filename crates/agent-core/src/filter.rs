@@ -30,6 +30,7 @@ use tokio::sync::mpsc;
 use tokio::task::JoinHandle;
 use tokio::time::Instant;
 
+use crate::attack::Labeller;
 use crate::config::{FilterActionSection, FilterSection, ScrubModeSection};
 use crate::cursor::StreamId;
 use crate::record::Record;
@@ -48,6 +49,7 @@ pub struct RecordFilter {
     scrubs: Vec<ScrubRule>,
     on_drop: OnDrop,
     scrubbing: Option<Scrubbing>,
+    labeller: Option<Arc<Labeller>>,
     buffers: Mutex<Buffers>,
 }
 
@@ -63,28 +65,28 @@ struct Buffers {
 const KEPT_JSON_BYTES: usize = 64 << 10;
 
 /// Writes `record` over what `json` holds. False when it cannot be serialised.
-fn write_json(record: &Record, json: &mut Vec<u8>) -> bool {
+pub(crate) fn write_json(record: &Record, json: &mut Vec<u8>) -> bool {
     json.clear();
     serde_json::to_writer(json, record).is_ok()
 }
 
 /// Which records a rule that isn't a drop acts on. scalo's engine would log it as a drop, and
 /// count each match as one.
-struct When(CompiledFilter);
+pub(crate) struct When(CompiledFilter);
 
 impl When {
-    fn new(rule: &FilterSection, allow_complex: bool) -> Result<Self, String> {
+    pub(crate) fn new(expression: &str, allow_complex: bool) -> Result<Self, String> {
         CompiledFilter::from_expression(
-            &rule.expression,
+            expression,
             FilterAction::Drop,
             FilterDirection::In,
             &tiers(allow_complex),
         )
         .map(Self)
-        .map_err(|e| format!("'{}' -- {e}", rule.expression))
+        .map_err(|e| format!("'{expression}' -- {e}"))
     }
 
-    fn matches(&self, json: &[u8]) -> bool {
+    pub(crate) fn matches(&self, json: &[u8]) -> bool {
         self.0.evaluate(json).is_some()
     }
 }
@@ -272,7 +274,7 @@ fn keep(rule: &FilterSection, allow_complex: bool) -> Result<Keep, String> {
         return Err("`keep` needs `fields`".to_owned());
     }
     Ok(Keep {
-        when: When::new(rule, allow_complex)?,
+        when: When::new(&rule.expression, allow_complex)?,
         paths: rule
             .fields
             .iter()
@@ -288,7 +290,7 @@ fn mask(rule: &FilterSection, allow_complex: bool) -> Result<Mask, String> {
     let path = event_path(field).map_err(|e| format!("`field` {e}"))?;
     let pattern = Regex::new(pattern).map_err(|e| format!("`pattern` does not compile: {e}"))?;
     Ok(Mask {
-        when: When::new(rule, allow_complex)?,
+        when: When::new(&rule.expression, allow_complex)?,
         path,
         pattern,
         replace: rule.replace.clone().unwrap_or_else(|| "***".to_owned()),
@@ -528,7 +530,26 @@ impl RecordFilter {
         on_drop: OnDrop,
         scrubbing: Option<Scrubbing>,
     ) -> Result<Option<Arc<Self>>, String> {
-        if rules.is_empty() && !scrubbing.as_ref().is_some_and(Scrubbing::by_default) {
+        Self::with_labels(rules, allow_complex, on_drop, scrubbing, None)
+    }
+
+    /// [`RecordFilter::with_scrubbing`], labelling each record with `labeller` before any rule
+    /// reads it, so a keep rule can't cut the field that names the technique.
+    ///
+    /// # Errors
+    ///
+    /// As [`RecordFilter::with_scrubbing`].
+    pub fn with_labels(
+        rules: &[FilterSection],
+        allow_complex: bool,
+        on_drop: OnDrop,
+        scrubbing: Option<Scrubbing>,
+        labeller: Option<Arc<Labeller>>,
+    ) -> Result<Option<Arc<Self>>, String> {
+        if rules.is_empty()
+            && labeller.is_none()
+            && !scrubbing.as_ref().is_some_and(Scrubbing::by_default)
+        {
             return Ok(None);
         }
         let mut masks = Vec::new();
@@ -556,7 +577,7 @@ impl RecordFilter {
                 FilterActionSection::Keep => keeps.push(keep(rule, allow_complex)?),
                 FilterActionSection::Drop => drops.push(rule),
                 FilterActionSection::Scrub => scrubs.push(ScrubRule {
-                    when: When::new(rule, allow_complex)?,
+                    when: When::new(&rule.expression, allow_complex)?,
                     mode: rule.mode.unwrap_or_default(),
                 }),
             }
@@ -573,6 +594,7 @@ impl RecordFilter {
             scrubs,
             on_drop,
             scrubbing,
+            labeller,
             buffers: Mutex::default(),
         })))
     }
@@ -629,10 +651,11 @@ impl RecordFilter {
     fn run(&self, record: &mut Record) -> bool {
         let mut buffers = self.buffers.lock().unwrap_or_else(PoisonError::into_inner);
         let Buffers { json, work } = &mut *buffers;
+        if let Some(labeller) = &self.labeller {
+            record.threat = labeller.label(record, json);
+        }
         let decided = if self.has_rules() {
             let verdict = self.judge(record, json);
-            json.clear();
-            json.shrink_to(KEPT_JSON_BYTES);
             match verdict {
                 Verdict::Dropped => return false,
                 Verdict::Sent(mode) => mode,
@@ -640,6 +663,8 @@ impl RecordFilter {
         } else {
             None
         };
+        json.clear();
+        json.shrink_to(KEPT_JSON_BYTES);
         if let Some(scrubbing) = &self.scrubbing
             && let Some(mode) = decided.or(scrubbing.fallback)
         {
@@ -1948,6 +1973,35 @@ mod tests {
             assert!(filter.apply(&mut record), "{id} {data:?}");
             assert_eq!(record.event["data"], json!(masked), "{id} {data:?}");
             assert_eq!(record.event["message"], message(&masked), "{id} {data:?}");
+        }
+    }
+
+    #[test]
+    fn a_label_is_read_by_the_rules_and_a_keep_rule_cannot_take_its_field_first() {
+        let labeller = || Some(Arc::new(Labeller::new(&[], false).unwrap()));
+        let record = |line: &str| {
+            let mut record = crate::record::tests_support::record(line);
+            record.stamp = record.stamp.with(|s| "file".clone_into(&mut s.source.kind));
+            record
+        };
+        let keep = FilterSection {
+            action: FilterActionSection::Keep,
+            fields: vec!["event.path".into()],
+            ..FilterSection::drop("true")
+        };
+        let drop = rule(r#"has(threat.technique) && "T1548" in threat.technique.id"#);
+        for (rules, line, sent, labelled) in [
+            (vec![], "sudo: COMMAND=/bin/ls", true, true),
+            (vec![keep], "sudo: COMMAND=/bin/ls", true, true),
+            (vec![drop.clone()], "sudo: COMMAND=/bin/ls", false, true),
+            (vec![drop], "sudo: hello", true, false),
+        ] {
+            let filter = RecordFilter::with_labels(&rules, true, Arc::new(|| {}), None, labeller())
+                .unwrap()
+                .unwrap();
+            let mut record = record(line);
+            assert_eq!(filter.apply(&mut record), sent, "{line} {rules:?}");
+            assert_eq!(record.threat.is_some(), labelled, "{line} {rules:?}");
         }
     }
 

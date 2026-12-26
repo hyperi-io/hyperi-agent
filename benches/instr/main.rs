@@ -115,6 +115,7 @@ fn scrub(arm: Case) -> Done {
 #[bench::copy_b64("copy_b64")]
 #[bench::drop_b64("drop_b64")]
 #[bench::mask_b64("mask_b64")]
+#[bench::label_b64("label_b64")]
 fn filter(arm: Case) -> Done {
     black_box(run(arm))
 }

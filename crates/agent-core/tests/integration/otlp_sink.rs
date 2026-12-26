@@ -297,6 +297,7 @@ fn record(i: usize) -> Record {
                 name: "logs".into(),
             },
         }),
+        threat: None,
         labels: agent_core::record::Interned::new(Labels {
             tags: vec!["site-a".into()],
             fields: BTreeMap::from([("team".to_owned(), serde_json::json!("soc"))]),

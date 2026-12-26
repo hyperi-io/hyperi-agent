@@ -1,0 +1,63 @@
+channel,provider,event_id,technique_ids
+Application,,15281,T1505.001
+Application,,15457,T1505.001
+Application,,18456,T1110
+Application,ASP.NET 2.0.50727.0,1309,T1190
+Application,ASP.NET 2.0.50727.0,1316,T1190
+Application,ASP.NET 4.0.30319.0,1309,T1190
+Application,ASP.NET 4.0.30319.0,1316,T1190
+Microsoft-IIS-Configuration/Operational,,29,T1505.004
+Microsoft-Windows-Bits-Client/Operational,,59,T1197
+Microsoft-Windows-Bits-Client/Operational,,60,T1197
+Microsoft-Windows-DriverFrameworks-UserMode/Operational,,2004,T1200
+Microsoft-Windows-PowerShell/Operational,,4103,T1059.001
+Microsoft-Windows-PowerShell/Operational,,4104,T1059.001
+Microsoft-Windows-PowerShell/Operational,,4105,T1059.001
+Microsoft-Windows-PowerShell/Operational,,4106,T1059.001
+Microsoft-Windows-TaskScheduler/Operational,Microsoft-Windows-TaskScheduler,106,T1053.005
+Microsoft-Windows-TaskScheduler/Operational,Microsoft-Windows-TaskScheduler,141,T1070.009
+Microsoft-Windows-TaskScheduler/Operational,Microsoft-Windows-TaskScheduler,142,T1070.009
+Microsoft-Windows-TerminalServices-LocalSessionManager/Operational,,21,T1021.001
+Microsoft-Windows-TerminalServices-LocalSessionManager/Operational,,22,T1021.001
+Microsoft-Windows-TerminalServices-LocalSessionManager/Operational,,25,T1021.001
+Microsoft-Windows-TerminalServices-RDPClient/Operational,,1024,T1021.001
+Microsoft-Windows-TerminalServices-RemoteConnectionManager/Operational,,1149,T1021.001
+Microsoft-Windows-Windows Firewall With Advanced Security/Firewall,,2004,T1686.003
+Microsoft-Windows-Windows Firewall With Advanced Security/Firewall,,2005,T1686.003
+Microsoft-Windows-Windows Firewall With Advanced Security/Firewall,,2006,T1686.003
+Microsoft-Windows-Windows Firewall With Advanced Security/Firewall,,2033,T1686.003
+Microsoft-Windows-Windows Firewall With Advanced Security/Firewall,,2052,T1686.003
+Microsoft-Windows-Windows Firewall With Advanced Security/Firewall,,2097,T1686.003
+Microsoft-Windows-Windows Firewall With Advanced Security/Firewall,,2099,T1686.003
+Security,,1100,T1685.001
+Security,,1102,T1685.005
+Security,,4616,T1070.006
+Security,,4625,T1110
+Security,,4657,T1547.001
+Security,,4662,T1003.006
+Security,,4697,T1543.003
+Security,,4719,T1685.001
+Security,,4720,T1136
+Security,,4722,T1098
+Security,,4725,T1531
+Security,,4726,T1531
+Security,,4728,T1098.007
+Security,,4732,T1098.007
+Security,,4733,T1098.007
+Security,,4756,T1098.007
+Security,,4769,T1558.003
+Security,,4771,T1110
+Security,,4778,T1021.001
+Security,,4794,T1098
+Security,,4876,T1649
+Security,,4885,T1685.001
+Security,,4886,T1649
+Security,,4887,T1649
+System,,104,T1685.005
+System,Microsoft-Windows-TaskScheduler,106,T1053.005
+System,Microsoft-Windows-TaskScheduler,141,T1070.009
+System,Microsoft-Windows-TaskScheduler,142,T1070.009
+System,Service Control Manager,7040,T1543.003
+System,Service Control Manager,7045,T1543.003
+System,USER32,1074,T1529
+Windows PowerShell,,800,T1059.001

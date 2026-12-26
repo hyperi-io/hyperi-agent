@@ -1,0 +1,13 @@
+programs,contains,technique_ids
+sshd sshd-session sshd-auth,Accepted ,T1021.004
+sshd sshd-session sshd-auth,Failed ,T1110
+sshd sshd-session sshd-auth,Invalid user ,T1110
+sudo,COMMAND=,T1548.003
+su su-l,session opened for user,T1548
+pkexec,Executing command,T1548
+useradd adduser,new user: ,T1136.001
+usermod gpasswd,to group ,T1098.007
+passwd chpasswd,password changed for ,T1098
+userdel deluser,delete user ,T1531
+crontab,REPLACE ,T1053.003
+kernel,module verification failed,T1547.006

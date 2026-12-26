@@ -27,6 +27,7 @@ use scalo::grippo::charset::Charset;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
+use crate::attack::Labeller;
 use crate::catalogue::Catalogue;
 use crate::file_sink::{NdjsonFile, Rotation};
 use crate::file_tail::{
@@ -122,6 +123,12 @@ pub struct AgentConfig {
     /// Secrets and personal data replaced in each record a source reads, before it is sent.
     #[serde(default)]
     pub scrub: ScrubSection,
+    /// Labels each record with the MITRE ATT&CK techniques it is relevant to, under `threat`. A label is not a detection. Off by default.
+    #[serde(default)]
+    pub attack_labels: bool,
+    /// With `attack_labels`: a site's own rules, beside the built-in ones for auditd, Linux logins and accounts, Sysmon, the Windows event log and the macOS endpoint integration.
+    #[serde(default)]
+    pub attack_rules: Vec<AttackRuleSection>,
     /// The live local view, `hyperi-agent tap`.
     #[serde(default)]
     pub tap: TapSection,
@@ -1212,6 +1219,18 @@ impl FilterSection {
             net_passwords: false,
         }
     }
+}
+
+/// Labels the records a CEL expression matches with ATT&CK techniques.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct AttackRuleSection {
+    /// The CEL expression, read against the record as its source emits it, such as
+    /// `event.SYSLOG_IDENTIFIER == "doas"`.
+    pub expression: String,
+    /// Technique ids, such as `T1548` or `T1053.003`. One that MITRE replaced is sent as its
+    /// replacement.
+    pub techniques: Vec<String>,
 }
 
 /// What a matching filter rule does.
@@ -2506,6 +2525,8 @@ impl AgentConfig {
             discover: section(&cascade, "discover", &file)?.unwrap_or_default(),
             collection: section(&cascade, "collection", &file)?.unwrap_or_default(),
             scrub: section(&cascade, "scrub", &file)?.unwrap_or_default(),
+            attack_labels: section(&cascade, "attack_labels", &file)?.unwrap_or_default(),
+            attack_rules: section(&cascade, "attack_rules", &file)?.unwrap_or_default(),
             tap: section(&cascade, "tap", &file)?.unwrap_or_default(),
             metrics: section(&cascade, "metrics", &file)?.unwrap_or_default(),
             tls: None,
@@ -2631,6 +2652,10 @@ impl AgentConfig {
             ));
         }
         self.validate_scrub(&check)?;
+        if !self.attack_rules.is_empty() {
+            Labeller::new(&self.attack_rules, self.pipeline.allow_complex_filters)
+                .map_err(|(i, why)| check.invalid(format!("attack_rules[{i}]"), why))?;
+        }
         Self::validate_sink(&check, "sink", &self.sink)
     }
 
@@ -2670,6 +2695,16 @@ impl AgentConfig {
         found.extend(
             (crate::scrub::empty_allow_values(&self.scrub).iter())
                 .map(|key| format!("scrub.{key}: an empty string is ignored: remove it")),
+        );
+        if !self.attack_labels && !self.attack_rules.is_empty() {
+            found.push("attack_rules: does nothing until `attack_labels` is true".to_owned());
+        }
+        found.extend(
+            crate::attack::withdrawn(&self.attack_rules)
+                .into_iter()
+                .map(|(i, id)| {
+                    format!("attack_rules[{i}].techniques: MITRE retired {id} and named no replacement, so it labels nothing")
+                }),
         );
         found.extend(one_underscore_variables().iter().map(|name| {
             let key = name.strip_prefix(CASCADE_PREFIX).unwrap_or(name);
@@ -4707,6 +4742,13 @@ sink:
                 "expected one of plain, w3c",
             ),
             (
+                &GOOD.replace(
+                    "state_dir:",
+                    "attack_rules: [{ expression: 'true', techniques: [T1053] }, { expression: 'true', techniques: [T9999] }]\nstate_dir:",
+                ),
+                "attack_rules[1]: `T9999` is not a technique in ATT&CK",
+            ),
+            (
                 &GOOD.replace("state_dir:", "scrub: { mode: strict }\nstate_dir:"),
                 "expected one of enforce, observe, off",
             ),
@@ -4857,8 +4899,22 @@ sink:
             )
         };
         // (config, what each warning starts with)
-        let cases: [(String, &[&str]); 14] = [
+        let rules = |on: &str, id: &str| {
+            GOOD.replace(
+                "state_dir:",
+                &format!(
+                    "{on}attack_rules: [{{ expression: 'true', techniques: [{id}] }}]\nstate_dir:"
+                ),
+            )
+        };
+        let cases: [(String, &[&str]); 17] = [
             (GOOD.to_owned(), &[]),
+            (rules("attack_labels: true\n", "T1053"), &[]),
+            (rules("", "T1053"), &["attack_rules: does nothing until `attack_labels`"]),
+            (
+                rules("attack_labels: true\n", "T1053, T1026"),
+                &["attack_rules[0].techniques: MITRE retired T1026"],
+            ),
             (
                 source("'/a/*.log', 'logs/*.log', '~/x.log'"),
                 &["sources[0].paths[1]: `logs/*.log`", "sources[0].paths[2]: `~/x.log`"],

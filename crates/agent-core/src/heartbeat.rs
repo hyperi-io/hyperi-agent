@@ -266,6 +266,7 @@ impl HeartbeatSource {
             stamp: self.stamp,
             labels: Interned::default(),
             sequence: None,
+            threat: None,
             event,
         }
     }

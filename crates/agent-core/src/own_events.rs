@@ -562,6 +562,7 @@ impl OwnEventsSource {
             collected: OffsetDateTime::now_utc(),
             stamp: self.stamp,
             labels: Interned::default(),
+            threat: None,
             sequence: None,
             event,
         }

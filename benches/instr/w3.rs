@@ -9,9 +9,11 @@
 //! - `copy_b64`: the batch cloned, the control arm and the first step of the others.
 //! - `drop_b64`: then one drop rule on the level.
 //! - `mask_b64`: one mask rule on the message instead, an A/B against `drop_b64`.
+//! - `label_b64`: the built-in ATT&CK rules instead, which find nothing in these lines.
 
 use std::sync::Arc;
 
+use agent_core::attack::Labeller;
 use agent_core::config::{FilterActionSection, FilterSection};
 use agent_core::filter::RecordFilter;
 use bench_harness::{Arm, BatchIteration};
@@ -20,11 +22,20 @@ use crate::arms::arm;
 use crate::digests::{KEPT, MASKED, MESSAGES};
 use crate::records::{copy, digest, records};
 
-/// `rule` over the batch. Every record is judged, so every one counts, kept or dropped.
 fn filter(rule: &FilterSection) -> BatchIteration {
-    let filter = RecordFilter::new(std::slice::from_ref(rule), false, Arc::new(|| {}))
-        .expect("the rule compiles")
-        .expect("there is a rule");
+    let rules = std::slice::from_ref(rule);
+    judge(RecordFilter::new(rules, false, Arc::new(|| {})).expect("the rule compiles"))
+}
+
+fn label() -> BatchIteration {
+    let labeller = Arc::new(Labeller::new(&[], false).expect("the built-in rules load"));
+    let filter = RecordFilter::with_labels(&[], false, Arc::new(|| {}), None, Some(labeller));
+    judge(filter.expect("the filter builds"))
+}
+
+/// `filter` over the batch. Every record is judged, so every one counts, kept or dropped.
+fn judge(filter: Option<Arc<RecordFilter>>) -> BatchIteration {
+    let filter = filter.expect("the filter has something to do");
     let batch = records();
     Box::new(move |_| {
         let mut copy = batch.clone();
@@ -50,5 +61,6 @@ pub fn arms() -> Vec<Arm> {
                 ..FilterSection::drop(r#"source.name == "logs""#)
             })
         }),
+        arm("W3", "label_b64", MESSAGES, label),
     ]
 }

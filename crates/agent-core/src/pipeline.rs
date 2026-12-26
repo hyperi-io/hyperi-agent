@@ -1569,6 +1569,9 @@ pub(crate) fn estimate_bytes(record: &Record) -> usize {
     let mut count = Count(256);
     // A JSON value always serialises, and the counter takes every byte.
     let _ = serde_json::to_writer(&mut count, &record.event);
+    if let Some(threat) = &record.threat {
+        let _ = serde_json::to_writer(&mut count, threat);
+    }
     count.0
 }
 
@@ -1919,6 +1922,7 @@ mod tests {
             }),
             labels: Interned::default(),
             sequence: None,
+            threat: None,
             event: serde_json::json!({ "message": "m" }),
         }
     }

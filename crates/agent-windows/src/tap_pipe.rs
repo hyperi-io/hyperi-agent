@@ -249,6 +249,7 @@ mod tests {
                 },
             }),
             labels: agent_core::record::Interned::default(),
+            threat: None,
             sequence: None,
             event: serde_json::json!({"message": "through the pipe"}),
         };

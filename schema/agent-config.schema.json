@@ -13,6 +13,19 @@
         "tags": []
       }
     },
+    "attack_labels": {
+      "description": "Labels each record with the MITRE ATT&CK techniques it is relevant to, under `threat`. A label is not a detection. Off by default.",
+      "type": "boolean",
+      "default": false
+    },
+    "attack_rules": {
+      "description": "With `attack_labels`: a site's own rules, beside the built-in ones for auditd, Linux logins and accounts, Sysmon, the Windows event log and the macOS endpoint integration.",
+      "type": "array",
+      "default": [],
+      "items": {
+        "$ref": "#/$defs/AttackRuleSection"
+      }
+    },
     "collection": {
       "description": "How much the platform's default selection collects, when `sources` is left out.",
       "$ref": "#/$defs/CollectionSection",
@@ -267,6 +280,28 @@
         }
       },
       "additionalProperties": false
+    },
+    "AttackRuleSection": {
+      "description": "Labels the records a CEL expression matches with ATT&CK techniques.",
+      "type": "object",
+      "properties": {
+        "expression": {
+          "description": "The CEL expression, read against the record as its source emits it, such as\n`event.SYSLOG_IDENTIFIER == \"doas\"`.",
+          "type": "string"
+        },
+        "techniques": {
+          "description": "Technique ids, such as `T1548` or `T1053.003`. One that MITRE replaced is sent as its\nreplacement.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "expression",
+        "techniques"
+      ]
     },
     "AuthSection": {
       "description": "Credentials.",

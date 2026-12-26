@@ -85,10 +85,12 @@ jobs:
           "$bin" --version
           mkdir -p dist && cp "$bin" dist/hyperi-agent-${{ matrix.arch }}
 
-      # The licences of the crates the binaries link, for every target, so one arch writes it for both.
+      # The licences of the crates the binaries link and of MITRE's data in them, for every target, so one arch writes it for both.
       - name: Write the third-party notices
         if: matrix.arch == 'x86_64'
-        run: ${{ env.HYPERCI_INSTALL }} licenses notices -o dist/THIRD-PARTY-NOTICES
+        run: |
+          ${{ env.HYPERCI_INSTALL }} licenses notices -o dist/THIRD-PARTY-NOTICES
+          cat attack/LICENSE-MITRE.txt >> dist/THIRD-PARTY-NOTICES
 
       # The CycloneDX SBOM of the crates in this binary, installed from the release by its digest.
       - name: Write the SBOM

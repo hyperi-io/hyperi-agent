@@ -70,6 +70,7 @@ fn records(n: usize) -> Vec<Record> {
             }),
             labels: agent_core::record::Interned::default(),
             sequence: None,
+            threat: None,
             event: serde_json::json!({ "message": format!("m{i}") }),
         })
         .collect()

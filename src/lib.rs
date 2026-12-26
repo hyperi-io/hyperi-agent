@@ -20,6 +20,7 @@ use std::pin::pin;
 use std::sync::Arc;
 use std::time::Duration;
 
+use agent_core::attack::Labeller;
 use agent_core::catalogue::Catalogue;
 use agent_core::cert_health::{CertWatch, ExplainTls};
 use agent_core::config::{
@@ -205,6 +206,7 @@ pub async fn dispatch(args: Args) -> Result<()> {
             let stats = Arc::<PipelineStats>::default();
             let filtering = Filtering {
                 scrubbers: setup.scrubbers(&stats, None)?,
+                labeller: setup.labeller()?,
                 stats,
                 allow_complex: setup.config.pipeline.allow_complex_filters,
             };
@@ -322,12 +324,13 @@ pub async fn dispatch(args: Args) -> Result<()> {
 }
 
 /// What a source's filter rules need: where they count their drops, whether complex rules
-/// are allowed, and the scrubbers.
+/// are allowed, the scrubbers, and what labels its records when `attack_labels` is on.
 #[derive(Clone)]
 struct Filtering {
     stats: Arc<PipelineStats>,
     allow_complex: bool,
     scrubbers: Arc<Scrubbers>,
+    labeller: Option<Arc<Labeller>>,
 }
 
 /// Builds the source for one section: the core's own types, or this OS's, behind its
@@ -362,11 +365,12 @@ fn build_source(
         fallback: Some(filtering.scrubbers.mode()),
     };
     Ok(
-        match RecordFilter::with_scrubbing(
+        match RecordFilter::with_labels(
             section.filters(),
             filtering.allow_complex,
             on_drop,
             Some(scrubbing),
+            filtering.labeller.clone(),
         )? {
             Some(filter) => Arc::new(FilteredSource::new(source, filter)),
             None => source,
@@ -458,6 +462,17 @@ impl Setup {
 
     /// The scrubbers the config describes, counting into `stats`, with an install's own hash
     /// key kept in `key_dir`.
+    /// What labels each source's records, or `None` with `attack_labels` off.
+    fn labeller(&self) -> Result<Option<Arc<Labeller>>> {
+        if !self.config.attack_labels {
+            return Ok(None);
+        }
+        let complex = self.config.pipeline.allow_complex_filters;
+        Labeller::new(&self.config.attack_rules, complex)
+            .map(|labeller| Some(Arc::new(labeller)))
+            .map_err(|(i, why)| anyhow::anyhow!("attack_rules[{i}]: {why}"))
+    }
+
     fn scrubbers(&self, stats: &PipelineStats, key_dir: Option<&Path>) -> Result<Arc<Scrubbers>> {
         Scrubbers::new(&self.config.scrub, key_dir, Arc::clone(&stats.scrub))
             .map(Arc::new)
@@ -764,6 +779,7 @@ fn build(
         stats: Arc::clone(stats),
         allow_complex: setup.config.pipeline.allow_complex_filters,
         scrubbers: setup.scrubbers(stats, Some(&setup.state_dir))?,
+        labeller: setup.labeller()?,
     };
     let mut sources = setup.sources(platform, &filtering)?;
     let level = setup.leveled(platform, &mut sources, &filtering);
@@ -987,19 +1003,23 @@ fn assemble(
         }),
     )
     .map_err(anyhow::Error::msg)?;
+    let mut first = start_record(
+        &setup.host,
+        &setup.agent,
+        start,
+        refused,
+        shared.limits,
+        &hashes,
+    );
+    if setup.config.attack_labels {
+        first.event["attack_version"] = agent_core::attack::version().into();
+    }
     let pipeline = Pipeline::new(
         sources,
         sink,
         store,
         AgentConfig::reject_file(&setup.state_dir),
-        start_record(
-            &setup.host,
-            &setup.agent,
-            start,
-            refused,
-            shared.limits,
-            &hashes,
-        ),
+        first,
         pipeline_config,
         Arc::clone(shared.stats),
     );
@@ -1511,6 +1531,7 @@ fn start_record(
             },
         }),
         labels: Interned::default(),
+        threat: None,
         sequence: None,
         event,
     }
