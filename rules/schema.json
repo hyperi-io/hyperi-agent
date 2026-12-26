@@ -1,0 +1,244 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Event rules",
+  "description": "A file of rules/collect, rules/noise or rules/labels. scripts/rules.py checks what this can't.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["format", "rules"],
+  "properties": {
+    "format": {"const": 1},
+    "rules": {
+      "type": "array",
+      "items": {
+        "oneOf": [
+          {"$ref": "#/$defs/collectWindows"},
+          {"$ref": "#/$defs/collectMacos"},
+          {"$ref": "#/$defs/dropWindows"},
+          {"$ref": "#/$defs/dropMacos"},
+          {"$ref": "#/$defs/labelWindows"},
+          {"$ref": "#/$defs/labelSyslog"},
+          {"$ref": "#/$defs/labelKey"}
+        ]
+      }
+    }
+  },
+  "$defs": {
+    "id": {
+      "description": "For life. A rule that says something else gets another id.",
+      "type": "string",
+      "pattern": "^[a-z0-9]+(-[a-z0-9]+)*$",
+      "maxLength": 64
+    },
+    "text": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 1024,
+      "pattern": "^[ -~]*$"
+    },
+    "key": {
+      "description": "An audit rule's key, without its technique ids.",
+      "type": "string",
+      "pattern": "^[A-Za-z0-9_.-]+$",
+      "maxLength": 64
+    },
+    "eventIds": {
+      "type": "array",
+      "minItems": 1,
+      "uniqueItems": true,
+      "items": {"type": "integer", "minimum": 0, "maximum": 65535}
+    },
+    "values": {
+      "oneOf": [
+        {"$ref": "#/$defs/text"},
+        {"type": "array", "minItems": 1, "uniqueItems": true, "items": {"$ref": "#/$defs/text"}}
+      ]
+    },
+    "match": {
+      "description": "Every line must hold. A field that isn't there matches no line, a `not` one included.",
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["field"],
+        "properties": {
+          "field": {"$ref": "#/$defs/text"},
+          "equals": {"$ref": "#/$defs/values"},
+          "prefix": {"$ref": "#/$defs/values"},
+          "suffix": {"$ref": "#/$defs/values"},
+          "contains": {"$ref": "#/$defs/values"},
+          "not": {"const": true}
+        },
+        "oneOf": [
+          {"required": ["equals"]},
+          {"required": ["prefix"]},
+          {"required": ["suffix"]},
+          {"required": ["contains"]}
+        ]
+      }
+    },
+    "label": {
+      "description": "ATT&CK techniques, or none for a key that is known and has no technique.",
+      "type": "array",
+      "maxItems": 16,
+      "uniqueItems": true,
+      "items": {"type": "string", "pattern": "^T[0-9]{4}(\\.[0-9]{3})?$"}
+    },
+    "measured": {
+      "description": "The share of a named selection the drop leaves out, as fractions of 1.",
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["on", "of", "records", "bytes"],
+        "properties": {
+          "on": {"$ref": "#/$defs/text"},
+          "of": {"$ref": "#/$defs/text"},
+          "records": {"type": "number", "minimum": 0, "maximum": 1},
+          "bytes": {"type": "number", "minimum": 0, "maximum": 1}
+        }
+      }
+    },
+    "collectWindows": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "query_id", "collect", "select", "why"],
+      "properties": {
+        "id": {"$ref": "#/$defs/id"},
+        "query_id": {"description": "The Id of its Query element, for life. 74 belongs to the Windows endpoint integration.", "type": "integer", "minimum": 0, "not": {"const": 74}},
+        "collect": {"description": "The level it is picked up from, or the role whose hosts pick it up at every level.", "enum": ["low", "medium", "high", "dc", "webserver", "sql"]},
+        "urgent": {"description": "Forwarded in the subscription with the shortest delay.", "const": true},
+        "needs": {
+          "description": "The audit policy the events need.",
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["subcategory", "success", "failure"],
+            "properties": {
+              "subcategory": {"$ref": "#/$defs/text"},
+              "success": {"type": "boolean"},
+              "failure": {"type": "boolean"}
+            }
+          }
+        },
+        "select": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["channel", "xpath"],
+            "properties": {"channel": {"$ref": "#/$defs/text"}, "xpath": {"$ref": "#/$defs/text"}}
+          }
+        },
+        "suppress": {
+          "description": "Part of what the query picks up, which no setting turns off.",
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["channel", "xpath", "why", "hides"],
+            "properties": {
+              "channel": {"$ref": "#/$defs/text"},
+              "xpath": {"$ref": "#/$defs/text"},
+              "why": {"$ref": "#/$defs/text"},
+              "hides": {"$ref": "#/$defs/text"}
+            }
+          }
+        },
+        "why": {"$ref": "#/$defs/text"},
+        "ref": {"$ref": "#/$defs/text"}
+      }
+    },
+    "collectMacos": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "collect", "select", "why"],
+      "properties": {
+        "id": {"$ref": "#/$defs/id"},
+        "collect": {"const": "low"},
+        "select": {"description": "A predicate `log` takes.", "$ref": "#/$defs/text"},
+        "why": {"$ref": "#/$defs/text"},
+        "ref": {"$ref": "#/$defs/text"}
+      }
+    },
+    "dropWindows": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "rev", "source", "channel", "event_ids", "match", "drop", "why", "hides", "measured"],
+      "properties": {
+        "id": {"$ref": "#/$defs/id"},
+        "rev": {"description": "Goes up when what it matches changes.", "type": "integer", "minimum": 1},
+        "source": {"const": "windows-event"},
+        "channel": {"$ref": "#/$defs/text"},
+        "event_ids": {"$ref": "#/$defs/eventIds"},
+        "provider": {"$ref": "#/$defs/text"},
+        "match": {"$ref": "#/$defs/match"},
+        "drop": {"const": "noise"},
+        "why": {"$ref": "#/$defs/text"},
+        "hides": {"description": "What an attacker could then do unseen, and the record kept that still shows it.", "$ref": "#/$defs/text"},
+        "measured": {"$ref": "#/$defs/measured"}
+      }
+    },
+    "dropMacos": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "rev", "source", "process", "match", "drop", "why", "hides", "measured"],
+      "properties": {
+        "id": {"$ref": "#/$defs/id"},
+        "rev": {"type": "integer", "minimum": 1},
+        "source": {"const": "macos-log"},
+        "process": {"$ref": "#/$defs/text"},
+        "match": {"$ref": "#/$defs/match"},
+        "drop": {"const": "noise"},
+        "why": {"$ref": "#/$defs/text"},
+        "hides": {"$ref": "#/$defs/text"},
+        "measured": {"$ref": "#/$defs/measured"}
+      }
+    },
+    "labelWindows": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "source", "channel", "event_ids", "label"],
+      "properties": {
+        "id": {"$ref": "#/$defs/id"},
+        "source": {"const": "windows-event"},
+        "channel": {"$ref": "#/$defs/text"},
+        "event_ids": {"$ref": "#/$defs/eventIds"},
+        "provider": {"$ref": "#/$defs/text"},
+        "label": {"$ref": "#/$defs/label"},
+        "why": {"$ref": "#/$defs/text"}
+      }
+    },
+    "labelSyslog": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "source", "programs", "match", "label"],
+      "properties": {
+        "id": {"$ref": "#/$defs/id"},
+        "source": {"const": "syslog"},
+        "programs": {"type": "array", "minItems": 1, "uniqueItems": true, "items": {"$ref": "#/$defs/text"}},
+        "match": {"$ref": "#/$defs/match"},
+        "label": {"$ref": "#/$defs/label"},
+        "why": {"$ref": "#/$defs/text"}
+      }
+    },
+    "labelKey": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "source", "key", "label"],
+      "properties": {
+        "id": {"$ref": "#/$defs/id"},
+        "source": {"enum": ["audit-key", "macos-key"]},
+        "key": {"$ref": "#/$defs/key"},
+        "label": {"$ref": "#/$defs/label"},
+        "literal": {"description": "Another tool matches the key whole, so no writer puts an id in front of it.", "const": true},
+        "why": {"$ref": "#/$defs/text"}
+      }
+    }
+  }
+}

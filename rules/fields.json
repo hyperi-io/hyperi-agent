@@ -1,0 +1,29 @@
+{
+  "windows-event": {
+    "UserID": {"type": "sid", "ignore_case": true, "fixed_in": ["*"], "element": "System", "test": "Security[@UserID{}]"},
+    "SubjectUserSid": {"type": "sid", "ignore_case": true, "fixed_in": ["Security"], "element": "EventData", "test": "Data[@Name=\"SubjectUserSid\"]{}"},
+    "TargetUserSid": {"type": "sid", "ignore_case": true, "fixed_in": ["Security"], "element": "EventData", "test": "Data[@Name=\"TargetUserSid\"]{}"},
+    "SubjectUserName": {"type": "text", "ignore_case": true, "element": "EventData", "test": "Data[@Name=\"SubjectUserName\"]{}"},
+    "TargetUserName": {"type": "text", "ignore_case": true, "element": "EventData", "test": "Data[@Name=\"TargetUserName\"]{}"},
+    "TargetServerName": {"type": "text", "ignore_case": true, "element": "EventData", "test": "Data[@Name=\"TargetServerName\"]{}"},
+    "ServiceName": {"type": "text", "ignore_case": true, "element": "EventData", "test": "Data[@Name=\"ServiceName\"]{}"},
+    "ObjectName": {"type": "text", "ignore_case": true, "element": "EventData", "test": "Data[@Name=\"ObjectName\"]{}"},
+    "IpAddress": {"type": "text", "ignore_case": true, "element": "EventData", "test": "Data[@Name=\"IpAddress\"]{}"},
+    "ProcessName": {"type": "program", "ignore_case": true, "element": "EventData", "test": "Data[@Name=\"ProcessName\"]{}"},
+    "NewProcessName": {"type": "program", "ignore_case": true, "element": "EventData", "test": "Data[@Name=\"NewProcessName\"]{}"},
+    "ParentProcessName": {"type": "program", "ignore_case": true, "element": "EventData", "test": "Data[@Name=\"ParentProcessName\"]{}"},
+    "CommandLine": {"type": "command", "ignore_case": true, "element": "EventData", "test": "Data[@Name=\"CommandLine\"]{}"}
+  },
+  "macos-log": {
+    "processImagePath": {"type": "path", "ignore_case": false, "fixed_under": ["/System/", "/bin/", "/sbin/", "/usr/bin/", "/usr/libexec/", "/usr/sbin/"]},
+    "senderImagePath": {"type": "path", "ignore_case": false},
+    "subsystem": {"type": "text", "ignore_case": false},
+    "category": {"type": "text", "ignore_case": false},
+    "messageType": {"type": "text", "ignore_case": false},
+    "formatString": {"type": "message", "ignore_case": false},
+    "eventMessage": {"type": "message", "ignore_case": false}
+  },
+  "syslog": {
+    "message": {"type": "message", "ignore_case": false}
+  }
+}

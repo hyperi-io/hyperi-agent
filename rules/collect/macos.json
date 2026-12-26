@@ -1,0 +1,5 @@
+{"format": 1, "rules": [
+  {"id": "macos-security-processes", "collect": "low", "select": "process IN {\"sshd\", \"sshd-session\", \"sudo\", \"su\", \"login\", \"loginwindow\", \"authd\", \"authorizationhost\", \"opendirectoryd\", \"screensharingd\", \"syspolicyd\", \"XProtect\", \"sysextd\", \"installer\", \"softwareupdated\", \"mdmclient\", \"tccd\", \"kernel\"}", "why": "Logins, sudo, authorisation, screen sharing, malware checks, privacy grants, software installs, MDM and the kernel."},
+  {"id": "macos-managed-client", "collect": "low", "select": "subsystem BEGINSWITH \"com.apple.ManagedClient\"", "why": "MDM profiles and commands."},
+  {"id": "macos-securityd", "collect": "low", "select": "subsystem == \"com.apple.securityd\"", "why": "The keychain, certificates and code signing."}
+]}
