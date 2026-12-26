@@ -4391,6 +4391,31 @@ mod tests {
         assert_eq!(found.count(), 2);
     }
 
+    #[cfg(unix)]
+    #[test]
+    fn a_folder_reached_again_through_a_link_is_listed_once() {
+        use std::os::unix::fs::symlink;
+
+        let dir = tempfile::tempdir().unwrap();
+        let (logs, other) = (dir.path().join("logs"), dir.path().join("other"));
+        for folder in [&logs, &other] {
+            fs::create_dir(folder).unwrap();
+            fs::write(folder.join("app.log"), "").unwrap();
+        }
+        for (name, to) in [("a", &logs), ("b", &logs), ("c", &other), ("d", &other)] {
+            symlink(to, logs.join(name)).unwrap();
+        }
+        let mut walk = Walk::new(Links::Follow);
+        let pattern = logs.join("**/*.log").display().to_string();
+        let (fixed, parts) = split_pattern(&pattern).unwrap();
+        walk.expand(&fixed, &fixed, &parts);
+        assert_eq!(
+            walk.entries, 6,
+            "a file and four links, and the other folder's file"
+        );
+        assert_eq!(walk.found.len(), 2);
+    }
+
     #[test]
     fn a_compressed_file_or_a_journal_is_told_from_text_by_its_first_bytes() {
         for head in [

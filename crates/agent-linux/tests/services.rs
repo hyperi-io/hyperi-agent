@@ -178,11 +178,33 @@ fn strings(items: &[&str]) -> Vec<String> {
     items.iter().map(|s| (*s).to_owned()).collect()
 }
 
-fn logs_of(service: &dyn Service) -> Vec<LogSource> {
-    let mut found = resolve(service).unwrap();
-    assert_eq!(found.len(), 1);
-    found.remove(0).2
+/// What the one copy of `service` reads, and the lines that name what it passed over.
+fn logs_and_refused(service: &dyn Service) -> (Vec<LogSource>, Vec<String>) {
+    let copies = service.installed().unwrap();
+    assert_eq!(copies.len(), 1);
+    let config = service.config_of(&copies[0]).unwrap();
+    let logs = service.logs_from(&copies[0], &config).unwrap();
+    (logs.sources, logs.refused)
 }
+
+/// What the one copy of `service` reads, with nothing passed over.
+fn logs_of(service: &dyn Service) -> Vec<LogSource> {
+    logs_beside(service, &[])
+}
+
+/// What the one copy of `service` reads, beside a line for each of `passed_over` that holds it.
+fn logs_beside(service: &dyn Service, passed_over: &[&str]) -> Vec<LogSource> {
+    let (logs, refused) = logs_and_refused(service);
+    assert_eq!(refused.len(), passed_over.len(), "{refused:?}");
+    for (line, needle) in refused.iter().zip(passed_over) {
+        assert!(line.contains(needle), "{line}");
+    }
+    logs
+}
+
+const NO_FILE: &str = "an include matches no file";
+/// A name the slow log takes from the host, which has none here.
+const NO_HOST_NAME: &str = "slow log not read: base: host is not set";
 
 /// Every Linux built-in, in catalogue order.
 const LINUX_IDS: [&str; 29] = [
@@ -550,7 +572,11 @@ fn the_api_server_audit_log_is_read_where_its_flag_or_rke2_puts_it() {
         ),
     ];
     for (case, fs, id, want) in cases {
-        let logs = logs_of(svc(&fs.host(), id).as_ref());
+        let passed_over: &[&str] = match case {
+            "a manifest that isn't YAML" => &["is not valid YAML"],
+            _ => &[],
+        };
+        let logs = logs_beside(svc(&fs.host(), id).as_ref(), passed_over);
         if id == "kube-control-plane" {
             assert!(
                 logs.iter().any(|log| log.part == "apiserver"),
@@ -803,7 +829,10 @@ fn apache_fills_debians_log_dir_from_envvars_and_skips_a_piped_log() {
         .file("/etc/apache2/envvars", APACHE2_ENVVARS)
         .file("/etc/apache2/sites-enabled/example.conf", APACHE2_SITE)
         .host();
-    let logs = logs_of(svc(&host, "httpd").as_ref());
+    let logs = logs_beside(
+        svc(&host, "httpd").as_ref(),
+        &["is piped to a program", NO_FILE],
+    );
     assert_eq!(
         shape(&logs),
         [
@@ -1028,6 +1057,7 @@ fn postgresql_settings_from_alter_system_replace_the_config_files() {
     let hosts = [
         Fs::default()
             .file("/etc/postgresql/16/main/postgresql.conf", PG_DEBIAN)
+            .file("/etc/postgresql/16/main/conf.d/none.conf", "")
             .file("/var/lib/postgresql/16/main/postgresql.auto.conf", auto),
         Fs::default()
             .unit("postgresql.service", unit)
@@ -1063,11 +1093,12 @@ fn mysql_follows_includedir_and_names_what_it_cannot_resolve() {
         .file("/etc/mysql/my.cnf", MY_CNF)
         .file("/etc/mysql/mysql.conf.d/mysqld.cnf", MYSQLD_CNF)
         .file(
-            "/etc/mysql/conf.d/client.cnf",
+            // Read after mysqld.cnf, so its value would win.
+            "/etc/mysql/mysql.conf.d/zz-client.cnf",
             "[client]\nlog_error = /not/this\n",
         )
         .host();
-    let logs = logs_of(svc(&host, "mysql").as_ref());
+    let logs = logs_beside(svc(&host, "mysql").as_ref(), &[NO_HOST_NAME]);
     assert_eq!(
         shape(&logs),
         [
@@ -1147,7 +1178,7 @@ fn mysql_reads_a_relative_log_against_datadir_or_its_default() {
             .unit("mysqld.service", "")
             .file("/etc/my.cnf", &conf)
             .host();
-        let logs = logs_of(svc(&host, "mysql").as_ref());
+        let logs = logs_beside(svc(&host, "mysql").as_ref(), &[NO_HOST_NAME]);
         assert_eq!(shape(&logs), [("error", strings(&[want]))], "{datadir}");
     }
 }
@@ -1231,7 +1262,10 @@ fn haproxy_reads_the_local_socket_from_the_journal_and_names_a_remote_target() {
         .unit("haproxy.service", unit)
         .file("/etc/haproxy/haproxy.cfg", HAPROXY)
         .host();
-    let logs = logs_of(svc(&host, "haproxy").as_ref());
+    let logs = logs_beside(
+        svc(&host, "haproxy").as_ref(),
+        &["log `10.1.1.1:514` is not the local syslog socket"],
+    );
     assert_eq!(shape(&logs), [("journal", strings(&["haproxy.service"]))]);
 
     let conf = "frontend a\n  log 10.1.1.1:514 local2\n";
@@ -1249,7 +1283,7 @@ fn squid_reads_the_defaults_it_documents_and_a_syslog_target_from_the_journal() 
         .unit("squid.service", "")
         .file("/etc/squid/squid.conf", SQUID)
         .host();
-    let logs = logs_of(svc(&host, "squid").as_ref());
+    let logs = logs_beside(svc(&host, "squid").as_ref(), &[NO_FILE]);
     assert_eq!(
         shape(&logs),
         [
@@ -1263,7 +1297,10 @@ fn squid_reads_the_defaults_it_documents_and_a_syslog_target_from_the_journal() 
         .file("/etc/squid/squid.conf", SQUID)
         .file("/etc/squid/conf.d/log.conf", SQUID_EXTRA)
         .host();
-    let logs = logs_of(svc(&host, "squid").as_ref());
+    let logs = logs_beside(
+        svc(&host, "squid").as_ref(),
+        &["access_log `udp://10.0.0.2:5000` is not a file"],
+    );
     assert_eq!(
         shape(&logs),
         [
@@ -1378,7 +1415,7 @@ fn dovecot_reads_top_level_log_paths_and_defaults_to_the_journal() {
         .unit("dovecot.service", "")
         .file("/etc/dovecot/dovecot.conf", DOVECOT)
         .host();
-    let logs = logs_of(svc(&host, "dovecot").as_ref());
+    let logs = logs_beside(svc(&host, "dovecot").as_ref(), &[NO_FILE]);
     assert_eq!(shape(&logs), [("journal", strings(&["dovecot.service"]))]);
 }
 
@@ -1648,6 +1685,203 @@ fn the_real_platform_accounts_for_every_linux_service_on_this_host() {
             "{} is neither found nor skipped",
             entry.id
         );
+    }
+}
+
+/// What `id` reads on `fs`, and a piece of each line that names what it passed over.
+type Read = (
+    &'static str,
+    &'static str,
+    Fs,
+    Shape<'static>,
+    &'static [&'static str],
+);
+
+#[test]
+fn each_condition_of_a_service_decides_what_is_read() {
+    let with = |unit: &str, path: &str, conf: &str| Fs::default().unit(unit, "").file(path, conf);
+    let samba = |conf: &str| {
+        let conf = format!("[global]\n{conf}");
+        with("smbd.service", "/etc/samba/smb.conf", &conf)
+    };
+    let slapd = |path: &str, conf: &str| with("slapd.service", path, conf);
+    let journal = |unit: &str| ("journal", strings(&[unit]));
+    let log = |path: &str| ("log", strings(&[path]));
+    let squid_documented = "#  TAG: access_log\n#Default:\n# access_log daemon:/srv/s/a.log squid\n#\n#  TAG: cache_log\n#Default:\n# cache_log /srv/s/c.log\n";
+    let bind_comments = "logging {\n  // old; category xfer-in { default_syslog; };\n  /* channel gone { file \"/not/b.log\"; };\n     category default { gone; }; */\n  # old; category queries { default_syslog; };\n  channel q { file \"/srv/n/q.log\"; }; // category x { default_syslog; };\n  category default { q; };\n};\n";
+    let rows: Vec<Read> = vec![
+        (
+            "a ServerRoot is taken before the config's own folders",
+            "httpd",
+            with(
+                "httpd.service",
+                "/etc/httpd/conf/httpd.conf",
+                "ServerRoot /srv/httpd\nErrorLog logs/error_log\n",
+            )
+            .file("/srv/httpd/logs/error_log", "")
+            .file("/etc/httpd/logs/error_log", ""),
+            vec![("error", strings(&["/srv/httpd/logs/error_log"]))],
+            &[],
+        ),
+        (
+            "a mail log file with the unit present",
+            "postfix",
+            with("postfix.service", "/etc/postfix/main.cf", POSTFIX_FILE),
+            vec![("mail", strings(&["/var/lib/postfix/mail.log"]))],
+            &[],
+        ),
+        (
+            "an empty maillog_file",
+            "postfix",
+            with(
+                "postfix.service",
+                "/etc/postfix/main.cf",
+                "maillog_file =\n",
+            ),
+            vec![journal("postfix.service")],
+            &[],
+        ),
+        (
+            "olcLogFileOnly",
+            "slapd",
+            slapd(
+                "/etc/ldap/slapd.d/cn=config.ldif",
+                "olcLogFile: /srv/l/s.log\nolcLogFileOnly: TRUE\n",
+            ),
+            vec![log("/srv/l/s.log")],
+            &[],
+        ),
+        (
+            "logfile-only",
+            "slapd",
+            slapd(
+                "/etc/ldap/slapd.conf",
+                "logfile /srv/l/s.log\nlogfile-only on\n",
+            ),
+            vec![log("/srv/l/s.log")],
+            &[],
+        ),
+        (
+            "a log file and logging to systemd",
+            "samba",
+            samba("log file = /srv/s/log.%m\nlogging = systemd\n"),
+            vec![log("/srv/s/log.*"), journal("smbd.service")],
+            &[],
+        ),
+        (
+            "a log file and logging to syslog too",
+            "samba",
+            samba("log file = /srv/s/log.%m\nlogging = file syslog@1\n"),
+            vec![log("/srv/s/log.*"), journal("smbd.service")],
+            &[],
+        ),
+        (
+            "a log file and syslog only",
+            "samba",
+            samba("log file = /srv/s/log.%m\nsyslog only = yes\n"),
+            vec![log("/srv/s/log.*"), journal("smbd.service")],
+            &[],
+        ),
+        (
+            "logging to a file with none named",
+            "samba",
+            samba("logging = file\n"),
+            vec![log("/var/log/samba/log.*"), journal("smbd.service")],
+            &[],
+        ),
+        (
+            "documented paths that aren't the usual ones",
+            "squid",
+            with("squid.service", "/etc/squid/squid.conf", squid_documented),
+            vec![
+                ("access", strings(&["/srv/s/a.log"])),
+                ("cache", strings(&["/srv/s/c.log"])),
+            ],
+            &[],
+        ),
+        (
+            "each kind of comment",
+            "bind",
+            with("named.service", "/etc/named.conf", bind_comments),
+            vec![log("/srv/n/q.log")],
+            &[],
+        ),
+        (
+            "containerd's own unit",
+            "containerd",
+            Fs::default().unit("containerd.service", ""),
+            vec![journal("containerd.service")],
+            &[],
+        ),
+        (
+            "a log folder under the data directory",
+            "postgresql",
+            Fs::default().file(
+                "/etc/postgresql/16/main/postgresql.conf",
+                "data_directory = '/srv/pg'\nlogging_collector = on\nlog_directory = 'log'\nlog_filename = 'pg.log'\n",
+            ),
+            vec![("stderr", strings(&["/srv/pg/log/pg.log"]))],
+            &[],
+        ),
+        (
+            "a remote target beside a file",
+            "squid",
+            with(
+                "squid.service",
+                "/etc/squid/squid.conf",
+                "access_log udp://192.0.2.1:514\naccess_log /srv/s/a.log\ncache_log none\n",
+            ),
+            vec![("access", strings(&["/srv/s/a.log"]))],
+            &["access_log `udp://192.0.2.1:514` is not a file the agent can read"],
+        ),
+    ];
+    for (case, id, fs, want, passed_over) in rows {
+        let logs = logs_beside(svc(&fs.host(), id).as_ref(), passed_over);
+        assert_eq!(shape(&logs), want, "{id}: {case}");
+    }
+}
+
+#[test]
+fn a_config_file_is_held_to_its_mode_its_owner_and_its_size() {
+    let modes = [
+        ("conf", 0o755),
+        ("inc", 0o755),
+        ("logs", 0o755),
+        ("inclogs", 0o755),
+    ];
+    let tree = Tree::new(100, modes, &[("conf/a.conf", "a"), ("conf/open.conf", "a")]);
+    let path = |name: &str| tree.root.join("conf").join(name);
+    let mode = std::os::unix::fs::PermissionsExt::from_mode(0o666);
+    std::fs::set_permissions(path("open.conf"), mode).unwrap();
+    let refused = FsHost.read_text(&path("open.conf")).unwrap_err();
+    assert!(matches!(refused, Unread::Untrusted(_)), "{refused}");
+
+    let id = std::process::Command::new("id")
+        .arg("-un")
+        .output()
+        .unwrap();
+    let me = String::from_utf8(id.stdout).unwrap().trim().to_owned();
+    assert_eq!(
+        FsHost.read_text_owned_by(&path("a.conf"), &me).unwrap(),
+        "a"
+    );
+    // Root's own files pass for every owner.
+    if me != "root" {
+        let another = if me == "daemon" { "nobody" } else { "daemon" };
+        let refused = FsHost.read_text_owned_by(&path("a.conf"), another);
+        assert!(matches!(refused, Err(Unread::Untrusted(_))), "{refused:?}");
+    }
+
+    let cap = 4 << 20;
+    for (bytes, read) in [(cap, true), (cap + 1, false)] {
+        std::fs::write(path("a.conf"), vec![b'#'; bytes]).unwrap();
+        match FsHost.read_text(&path("a.conf")) {
+            Ok(text) => assert!(read && text.len() == bytes, "{bytes} bytes were read"),
+            Err(why) => {
+                assert!(!read, "{bytes} bytes: {why}");
+                assert!(why.to_string().contains("is larger than"), "{why}");
+            }
+        }
     }
 }
 

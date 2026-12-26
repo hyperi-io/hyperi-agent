@@ -39,9 +39,7 @@ use tokio_rustls::TlsAcceptor;
 use tokio_rustls::rustls::pki_types::{PrivateKeyDer, PrivatePkcs8KeyDer};
 use tokio_rustls::rustls::{RootCertStore, ServerConfig};
 
-#[cfg(target_os = "linux")]
-use crate::common::WAIT;
-use crate::common::eventually;
+use crate::common::{WAIT, eventually};
 
 /// DNS answers, a gateway and the network's facts, as the test sets them. Loopback has one
 /// address, so a port stands in for each host.
@@ -347,9 +345,9 @@ async fn receiver(kind: &str) -> (SocketAddr, Box<dyn Fn() -> usize>) {
             (host.parse().unwrap(), Box::new(move || http.stored().len()))
         }
         _ => {
-            let (url, events) = crate::grpc_sink::receiver(None).await;
+            let (url, events) = crate::grpc_sink::receiver(crate::grpc_sink::Answer::Store).await;
             let address = url.trim_start_matches("http://").parse().unwrap();
-            (address, Box::new(move || events.load(Ordering::SeqCst)))
+            (address, Box::new(move || events.lock().unwrap().len()))
         }
     }
 }
@@ -641,6 +639,28 @@ async fn a_checked_route_matches_the_gateway_and_subnet_and_needs_an_accepted_co
         panic!("another gateway's network was taken as the office: {held:?}")
     };
     assert!(reason.contains("not a listed MAC"), "{reason}");
+
+    // Back at the office, with nothing listening where its collector is.
+    let closed = tokio::net::TcpSocket::new_v4().unwrap();
+    closed.bind((Ipv4Addr::LOCALHOST, 0).into()).unwrap();
+    net.gateway.lock().unwrap().as_mut().unwrap().mac = MAC;
+    net.answer("office.test", Some(closed.local_addr().unwrap()));
+    sink.changed().notify_one();
+    // The choice stays held, so no signal tells when the new check is done.
+    let refused = async {
+        loop {
+            let held = sink.deliver(&[record()], deadline()).await;
+            let Delivery::Retry { reason, .. } = held else {
+                panic!("a collector that takes no connection was used: {held:?}")
+            };
+            if reason.contains("TCP connect to") {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    };
+    let told = tokio::time::timeout(WAIT, refused).await;
+    assert!(told.is_ok(), "the closed port was never named");
 }
 
 #[tokio::test]
@@ -748,6 +768,44 @@ async fn a_proven_address_that_stops_accepting_drops_the_route_and_it_holds() {
         0,
         "the impostor got records"
     );
+}
+
+#[tokio::test]
+async fn a_proven_address_that_stops_accepting_leaves_its_route_at_once() {
+    let dir = tempfile::tempdir().unwrap();
+    let first = tls_server(dir.path(), "first", "first.test").await;
+    let replacement = tls_server(dir.path(), "next", "first.test").await;
+    let other = tls_server(dir.path(), "other", "other.test").await;
+    let port = |server: &Server| server.address.port();
+    let mut route = verified(dir.path(), "first", "first.test", port(&first), "first");
+    let trusted = ["first.pem", "next.pem"].map(|name| dir.path().join(name));
+    route["sink"]["tls"]["extra_ca"] = json!(trusted);
+    let fallback = verified(dir.path(), "other", "other.test", port(&other), "other");
+    let section: RoutesSection =
+        serde_json::from_value(json!({ "routes": [route, fallback] })).unwrap();
+    let net = Arc::new(TestNet::default());
+    net.answer("first.test", Some(first.address));
+    net.answer("other.test", Some(other.address));
+    let timing = Timing {
+        dwell: Duration::from_secs(3600),
+        ..Timing::default()
+    };
+    let routed = RoutedSink::new(&section, &pinned_sink, Arc::clone(&net) as _, timing).unwrap();
+    assert_eq!(send(&routed).await, Delivery::Delivered);
+    assert_eq!(routed.state().unwrap()["route"], "first");
+
+    // The collector goes and its name answers another that proves itself. Only a route dropped
+    // for its dead address has to wait out the dwell again.
+    first.task.abort();
+    let gone = eventually(Duration::from_secs(5), || {
+        first.open.load(Ordering::SeqCst) == 0
+    })
+    .await;
+    assert!(gone, "the collector's connections are still open");
+    net.answer("first.test", Some(replacement.address));
+    assert_matches!(send(&routed).await, Delivery::Retry { .. });
+    let moved = eventually(WAIT, || routed.state().unwrap()["route"] == "other").await;
+    assert!(moved, "still on {}", routed.state().unwrap()["route"]);
 }
 
 #[tokio::test]
@@ -936,6 +994,7 @@ async fn a_failed_tls_proof_is_cross_checked_over_dns_over_https() {
     let dir = tempfile::tempdir().unwrap();
     let genuine = tls_server(dir.path(), "genuine", "internal.test").await;
     let impostor = tls_server(dir.path(), "impostor", "internal.test").await;
+    let second = tls_server(dir.path(), "second", "internal.test").await;
     let closed = TcpListener::bind("127.0.0.1:0")
         .await
         .unwrap()
@@ -944,6 +1003,7 @@ async fn a_failed_tls_proof_is_cross_checked_over_dns_over_https() {
     // The local answer always reaches the impostor. The sink's port decides whether the
     // resolver's answer is a different address or the same one.
     let (real, same) = (genuine.address.port(), impostor.address.port());
+    let another = second.address.port();
     let cases = [
         (
             "hijack",
@@ -956,6 +1016,12 @@ async fn a_failed_tls_proof_is_cross_checked_over_dns_over_https() {
             same,
             Some(Answer::Address(Ipv4Addr::LOCALHOST)),
             Some("TLS intercepted: 127.0.0.1 is a public address of internal.test"),
+        ),
+        (
+            "another impostor",
+            another,
+            Some(Answer::Address(Ipv4Addr::LOCALHOST)),
+            Some("TLS intercepted: every address of internal.test fails the TLS proof"),
         ),
         (
             "no public address",
@@ -1020,11 +1086,13 @@ async fn a_failed_tls_proof_is_cross_checked_over_dns_over_https() {
                 "{case}: no resolver asked"
             );
         }
-        assert_eq!(
-            impostor.bytes.load(Ordering::SeqCst),
-            0,
-            "{case}: the impostor got records"
-        );
+        for impostor in [&impostor, &second] {
+            assert_eq!(
+                impostor.bytes.load(Ordering::SeqCst),
+                0,
+                "{case}: an impostor got records"
+            );
+        }
     }
 }
 

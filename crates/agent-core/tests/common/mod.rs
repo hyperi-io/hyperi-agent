@@ -122,6 +122,16 @@ impl Fixture {
         self.start_with(tail, Arc::new(sink), pipeline_config())
     }
 
+    /// As `start`, with a stop that waits out a slow disk, so what it wrote is not read again.
+    pub fn start_patient(&self, tail: FileTailConfig) -> Running {
+        let sink = FileSink::new(self.out_file.clone());
+        let config = PipelineConfig {
+            stop_grace: WAIT,
+            ..pipeline_config()
+        };
+        self.start_with(tail, Arc::new(sink), config)
+    }
+
     /// Starts a pipeline whose batches hold all of a test's lines. Every batch costs a synced
     /// write of the output and of the cursor, so a few hundred lines in batches of 7 take
     /// dozens of syncs, and on a slow disk that outlasts the test's wait.

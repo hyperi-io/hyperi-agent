@@ -102,6 +102,11 @@ async fn every_body_shape_arrives_intact_with_and_without_gzip() {
     );
     let requests = receiver.requests();
     assert_eq!(requests.iter().filter(|r| r.gzip).count(), 3);
+    let shapes: Vec<&str> = requests.iter().map(|r| r.shape).collect();
+    assert_eq!(
+        shapes,
+        ["object", "object", "array", "array", "lines", "lines"]
+    );
     assert!(
         requests
             .iter()
@@ -124,6 +129,37 @@ async fn a_down_endpoint_fails_over_to_the_next() {
         .await;
     assert_eq!(answer, Delivery::Delivered);
     assert_eq!(receiver.stored().len(), 2);
+}
+
+#[tokio::test]
+async fn each_endpoint_gets_its_own_credential_and_all_get_the_headers() {
+    let (busy, takes) = (Receiver::start().await, Receiver::start().await);
+    busy.answer(|_| Answer::Status(503));
+    let to = |receiver: &Receiver, auth| Endpoint {
+        url: receiver.url.clone(),
+        auth,
+    };
+    let basic = Auth::Basic {
+        user: "u".into(),
+        password: "p".into(),
+    };
+    let mut config = HttpSinkConfig::new(vec![
+        to(&busy, Auth::Bearer("first".into())),
+        to(&takes, basic),
+    ]);
+    config.headers = vec![("x-tenant".into(), "blue".into())];
+    let answer = HttpSink::new(config)
+        .unwrap()
+        .deliver(&records(1), Instant::now() + Duration::from_secs(5))
+        .await;
+    assert_eq!(answer, Delivery::Delivered);
+    for (receiver, authorization) in [(busy, "Bearer first"), (takes, "Basic dTpw")] {
+        let [request] = &receiver.requests()[..] else {
+            panic!("{authorization}: {:?}", receiver.requests())
+        };
+        assert_eq!(request.authorization.as_deref(), Some(authorization));
+        assert_eq!(request.tenant.as_deref(), Some("blue"), "{authorization}");
+    }
 }
 
 #[tokio::test]
@@ -381,7 +417,9 @@ async fn a_retry_reason_names_the_url_once_and_never_its_credentials() {
 
 fn http_pipeline_config() -> PipelineConfig {
     PipelineConfig {
-        attempt_timeout: Duration::from_millis(500),
+        // A 200 seen after the attempt timeout is sent again, and most of these tests want each
+        // record once.
+        attempt_timeout: Duration::from_secs(5),
         probe_after_rejects: 50,
         ..pipeline_config()
     }
@@ -418,13 +456,8 @@ async fn a_bad_record_is_narrowed_out_and_everything_else_is_stored() {
         Arc::new(sink(vec![endpoint(&receiver.url)])),
         http_pipeline_config(),
     );
-    assert!(
-        eventually(Duration::from_secs(10), || messages(&receiver.stored())
-            .len()
-            >= 30)
-        .await
-    );
-    assert!(eventually(Duration::from_secs(5), || rejected(&fixture).len() >= 2).await);
+    assert!(eventually(WAIT, || messages(&receiver.stored()).len() >= 30).await);
+    assert!(eventually(WAIT, || rejected(&fixture).len() >= 2).await);
     running.stop().await;
 
     assert_eq!(messages(&receiver.stored()), lines("good", 0..30));
@@ -437,14 +470,16 @@ async fn a_bad_record_is_narrowed_out_and_everything_else_is_stored() {
         Arc::new(sink(vec![endpoint(&receiver.url)])),
         http_pipeline_config(),
     );
+    let resent = || -> usize {
+        let after = &receiver.requests()[before..];
+        after.iter().map(|r| r.records).sum()
+    };
+    assert!(eventually(WAIT, || resent() > 0).await);
     tokio::time::sleep(Duration::from_millis(400)).await;
     running.stop().await;
-    let resent: usize = receiver.requests()[before..]
-        .iter()
-        .map(|r| r.records)
-        .sum();
     assert_eq!(
-        resent, 1,
+        resent(),
+        1,
         "only the start record should be sent after the restart"
     );
 }
@@ -529,12 +564,7 @@ async fn a_busy_receiver_loses_nothing_once_it_recovers() {
     assert_eq!(receiver.stored(), Vec::new());
 
     recovered.store(true, Ordering::SeqCst);
-    assert!(
-        eventually(Duration::from_secs(15), || messages(&receiver.stored())
-            .len()
-            >= 200)
-        .await
-    );
+    assert!(eventually(WAIT, || messages(&receiver.stored()).len() >= 200).await);
     running.stop().await;
     assert_eq!(messages(&receiver.stored()), lines("y", 0..200));
 }
@@ -608,10 +638,7 @@ async fn a_new_streams_start_survives_a_kill_while_the_sink_is_down() {
         http_pipeline_config(),
     );
     assert!(
-        eventually(Duration::from_secs(5), || !fixture
-            .stored_streams()
-            .is_empty())
-        .await,
+        eventually(WAIT, || !fixture.stored_streams().is_empty()).await,
         "the stream's starting position was not stored while the sink was down"
     );
     // More lines than one batch holds, so the buffer fills while the start record retries.
@@ -634,14 +661,7 @@ async fn a_new_streams_start_survives_a_kill_while_the_sink_is_down() {
             .filter(|m| seen.insert(m.clone()))
             .collect::<Vec<_>>()
     };
-    assert!(
-        eventually(Duration::from_secs(10), || distinct(messages(
-            &receiver.stored()
-        ))
-        .len()
-            >= 30)
-        .await
-    );
+    assert!(eventually(WAIT, || distinct(messages(&receiver.stored())).len() >= 30).await);
     running.stop().await;
     assert_eq!(
         distinct(messages(&receiver.stored())),
@@ -671,7 +691,7 @@ async fn a_refused_credential_waits_the_longest_backoff_and_loses_nothing() {
             ..http_pipeline_config()
         },
     );
-    assert!(eventually(Duration::from_secs(5), || !receiver.requests().is_empty()).await);
+    assert!(eventually(WAIT, || !receiver.requests().is_empty()).await);
 
     refused.store(true, Ordering::SeqCst);
     append(&fixture.log("app.log"), &lines("c", 0..20));
@@ -687,12 +707,7 @@ async fn a_refused_credential_waits_the_longest_backoff_and_loses_nothing() {
     assert_eq!(rejected(&fixture), Vec::<String>::new());
 
     refused.store(false, Ordering::SeqCst);
-    assert!(
-        eventually(Duration::from_secs(10), || messages(&receiver.stored())
-            .len()
-            >= 20)
-        .await
-    );
+    assert!(eventually(WAIT, || messages(&receiver.stored()).len() >= 20).await);
     running.stop().await;
     assert_eq!(messages(&receiver.stored()), lines("c", 0..20));
 }
@@ -717,11 +732,8 @@ async fn the_endpoint_is_probed_after_the_configured_number_of_rejected_records(
         let running = fixture.start_with(
             fixture.tail_config("*.log"),
             Arc::new(sink(vec![endpoint(&receiver.url)])),
-            // A 200 seen after the attempt timeout is resent, so a loaded host would store a
-            // batch twice: the assertion below is exact.
             PipelineConfig {
                 probe_after_rejects: 3,
-                attempt_timeout: Duration::from_secs(5),
                 ..if spool == 1 { spooled } else { alone }
             },
         );

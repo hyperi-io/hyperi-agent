@@ -1408,7 +1408,9 @@ impl Agent {
             .stdout(Stdio::null())
             .stderr(fs::File::create(&log).unwrap());
         if dir.join("notify").exists() {
-            command.env("NOTIFY_SOCKET", dir.join("notify"));
+            command
+                .env("NOTIFY_SOCKET", dir.join("notify"))
+                .env("WATCHDOG_USEC", "3600000000");
         }
         Self {
             child: command.spawn().unwrap(),
@@ -1502,7 +1504,7 @@ fn sighup_restarts_the_pipeline_from_its_cursors_and_loses_nothing() {
         while let Ok(n) = notify.recv(&mut buf) {
             told.push(String::from_utf8_lossy(&buf[..n]).into_owned());
         }
-        assert_eq!(told, ["READY=1", "RELOADING=1", "READY=1"]);
+        assert_eq!(told, ["READY=1", "WATCHDOG=1", "RELOADING=1", "READY=1"]);
     }
 }
 
