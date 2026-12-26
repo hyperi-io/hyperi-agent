@@ -28,14 +28,13 @@ mod site;
 mod tls;
 
 use std::collections::BTreeSet;
+use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
-use agent_core::catalogue::Catalogue;
-#[cfg(target_os = "linux")]
-use agent_core::checks::facts::Unreadable;
-use agent_core::checks::facts::{Fact, FactRequest};
+use agent_core::catalogue::{Catalogue, read_public};
+use agent_core::checks::facts::{Fact, FactRequest, Unreadable};
 #[cfg(target_os = "linux")]
 use agent_core::checks::service::Packages;
 use agent_core::config::{
@@ -181,8 +180,7 @@ impl Platform for LinuxPlatform {
 
     /// The name set in `/etc/hostname`, as DHCP can change the kernel's.
     fn device_name(&self, name: &str) -> String {
-        let set = std::fs::read_to_string("/etc/hostname").unwrap_or_default();
-        set_name(&set).unwrap_or(name).to_owned()
+        named_in(Path::new("/etc/hostname")).unwrap_or_else(|| name.to_owned())
     }
 
     fn check_facts(&self, request: &FactRequest<'_>) -> Vec<Fact> {
@@ -226,6 +224,21 @@ impl Platform for LinuxPlatform {
     fn interface_drops(&self) -> Vec<agent_core::platform::InterfaceDrops> {
         host::interface_drops()
     }
+}
+
+/// Why a read failed, as a record has it.
+fn reason(e: &std::io::Error) -> Unreadable {
+    match e.kind() {
+        ErrorKind::NotFound => Unreadable::NotFound,
+        ErrorKind::PermissionDenied => Unreadable::PermissionDenied,
+        _ => Unreadable::Error,
+    }
+}
+
+/// The name the file at `path` sets. A pipe or a device there is never waited on.
+fn named_in(path: &Path) -> Option<String> {
+    let text = read_public(path).ok()?;
+    set_name(&String::from_utf8_lossy(&text)).map(str::to_owned)
 }
 
 /// The name an `/etc/hostname` of `text` sets, on its first line that is neither blank nor a
@@ -462,6 +475,15 @@ mod tests {
         }
         assert_eq!(set_name(&"a".repeat(254)), None);
         assert_eq!(set_name("web-????"), None);
+
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("hostname");
+        std::fs::write(&file, "web01\n").unwrap();
+        assert_eq!(named_in(&file).as_deref(), Some("web01"));
+        assert_eq!(named_in(&dir.path().join("none")), None);
+        // Reading this one never ends.
+        #[cfg(unix)]
+        assert_eq!(named_in(Path::new("/dev/zero")), None);
     }
 
     /// The names of the sources picked, and the system journal's matches when there is one.

@@ -25,7 +25,7 @@ use agent_core::config::{
 use agent_core::discover::{Installed, LogSource, Service, discover};
 use agent_core::platform::Platform;
 use agent_linux::LinuxPlatform;
-use agent_linux::services::{FsHost, Host, Unread, catalogue};
+use agent_linux::services::{FsHost, Host, Unread, catalogue, for_checks};
 
 const NGINX: &str = include_str!("fixtures/nginx.conf");
 const NGINX_SITE: &str = include_str!("fixtures/nginx-site.conf");
@@ -141,6 +141,12 @@ fn all(host: &Arc<dyn Host>) -> Vec<Arc<dyn Service>> {
 /// The built-in service `id`, as `host` has it.
 fn svc(host: &Arc<dyn Host>, id: &str) -> Arc<dyn Service> {
     all(host).into_iter().find(|s| s.id() == id).unwrap()
+}
+
+/// PostgreSQL as the checks look for it on `host`.
+fn checked_postgresql(host: &Arc<dyn Host>) -> Arc<dyn Service> {
+    let mut services = for_checks(&built_in(), host).unwrap().into_iter();
+    services.find(|s| s.id() == "postgresql").unwrap()
 }
 
 fn nginx(host: &Arc<dyn Host>) -> Arc<dyn Service> {
@@ -1152,7 +1158,7 @@ fn postgresql_filename_with_a_variable_for_a_whole_folder_is_passed_over() {
 }
 
 #[test]
-fn postgresql_with_no_unit_is_found_by_its_data_folder() {
+fn postgresql_with_no_unit_is_found_by_its_data_folder_for_the_checks_alone() {
     let (main, named) = (
         "/etc/postgresql/postgresql.conf",
         "/etc/postgresql18/postgresql.conf",
@@ -1196,7 +1202,7 @@ fn postgresql_with_no_unit_is_found_by_its_data_folder() {
             files = files.file(config, conf);
         }
         let host = files.host();
-        let service = svc(&host, "postgresql");
+        let service = checked_postgresql(&host);
         let copies = service.installed().unwrap();
         let given: Vec<_> = (copies.iter())
             .map(|copy| service.config_of(copy).ok())
@@ -1206,17 +1212,21 @@ fn postgresql_with_no_unit_is_found_by_its_data_folder() {
             .map(|path| path.map(PathBuf::from))
             .collect();
         assert_eq!(given, expected, "{configs:?}");
+        assert_eq!(
+            svc(&host, "postgresql").installed().unwrap_err(),
+            "no cluster under /etc/postgresql and no postgresql*.service unit"
+        );
     }
+    // Of two data folders, the shared config is for the one it names.
     let host = Fs::default()
         .file(&format!("{own}/PG_VERSION"), "18\n")
-        .file(main, conf)
+        .file(&format!("{older}/PG_VERSION"), "17\n")
+        .file(main, &format!("data_directory = '{older}'\n"))
         .host();
-    let found = resolve(svc(&host, "postgresql").as_ref()).unwrap();
-    let logs = shape(&found[0].2);
-    assert!(
-        logs[0].1[0].starts_with("/var/lib/postgresql/18/data/log/"),
-        "{logs:?}"
-    );
+    let service = checked_postgresql(&host);
+    let copies = service.installed().unwrap();
+    assert_eq!(service.config_of(&copies[0]), Ok(PathBuf::from(main)));
+    assert!(service.config_of(&copies[1]).is_err());
 }
 
 #[test]
@@ -1283,7 +1293,7 @@ fn postgresql_rhel_finds_the_config_through_the_units_pgdata() {
 }
 
 #[test]
-fn postgresql_on_opensuse_finds_the_data_folder_its_start_script_uses() {
+fn postgresql_on_opensuse_is_checked_in_the_data_folder_its_start_script_uses() {
     let unit = "[Service]\nEnvironmentFile=-/etc/sysconfig/postgresql\nExecStart=/usr/share/postgresql/postgresql-script start\n";
     // (its settings file, the data folder)
     for (settings, data) in [
@@ -1303,10 +1313,25 @@ fn postgresql_on_opensuse_finds_the_data_folder_its_start_script_uses() {
             host = host.file("/etc/sysconfig/postgresql", settings);
         }
         let host = host.host();
-        let service = svc(&host, "postgresql");
+        let service = checked_postgresql(&host);
         let copies = service.installed().unwrap();
         assert_eq!(service.config_of(&copies[0]), Ok(PathBuf::from(conf)));
+        let no_folder = "unit postgresql.service sets no PGDATA and starts postgres with no -D";
+        let for_logs = svc(&host, "postgresql").config_of(&copies[0]);
+        assert_eq!(for_logs.unwrap_err(), no_folder);
     }
+    // A folder there is one that can't be read as a file.
+    let host = Fs::default()
+        .unit("postgresql.service", unit)
+        .file("/etc/sysconfig/postgresql/x", "")
+        .host();
+    let service = checked_postgresql(&host);
+    let copies = service.installed().unwrap();
+    let why = service.config_of(&copies[0]).unwrap_err();
+    assert!(
+        why.contains("/etc/sysconfig/postgresql: cannot be read"),
+        "{why}"
+    );
 }
 
 #[test]

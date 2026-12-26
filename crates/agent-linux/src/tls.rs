@@ -10,16 +10,19 @@
 //! defaults. Neither library is loaded, and nothing is started.
 
 use std::collections::BTreeMap;
+use std::ffi::OsStr;
 use std::path::{Component, Path, PathBuf};
 
 use agent_core::catalogue::read_for_check;
-use agent_core::checks::Axis;
 use agent_core::checks::defaults::{
     Defaults, OS_CHECKS, Row, default_of, os_facts as facts_for, os_target,
 };
 use agent_core::checks::facts::{Fact, Found, Method, Target, Unreadable};
 use agent_core::checks::service::Packages;
+use agent_core::checks::{Axis, Version};
 use agent_core::platform::{os_id, os_version};
+
+use crate::reason;
 
 /// OpenSSL's config, the first of these a host has: Red Hat's, then every other's.
 const OPENSSL: [&str; 2] = ["/etc/pki/tls/openssl.cnf", "/etc/ssl/openssl.cnf"];
@@ -30,6 +33,8 @@ const GNUTLS: [&str; 2] = [
     "/etc/crypto-policies/back-ends/gnutls.config",
     "/etc/gnutls/config",
 ];
+/// What Ubuntu's `GnuTLS` reads beside its config.
+const GNUTLS_PROFILE: &str = "/var/lib/crypto-config/profiles/current/gnutls.conf";
 /// The packages that hold OpenSSL's library.
 const OPENSSL_PACKAGES: [&str; 6] = [
     "libssl3t64",
@@ -45,6 +50,10 @@ const GNUTLS_PACKAGES: [&str; 3] = ["libgnutls30t64", "libgnutls30", "gnutls"];
 const GNUTLS_FILES: [(&str, &str); 1] = [("30.28.2", "3.6.16")];
 /// Most files read for one config, which a loop of includes comes to.
 const MAX_FILES: usize = 64;
+/// Most bytes read for one config, each file counted. A stock one has under 20 KiB.
+const MAX_BYTES: usize = 1 << 20;
+/// A value that isn't known, which [`plain`] refuses.
+const UNSURE: &str = "$";
 /// OpenSSL's names for the versions, newest first.
 const VERSIONS: [&str; 5] = ["TLSv1.3", "TLSv1.2", "TLSv1.1", "TLSv1", "SSLv3"];
 
@@ -130,7 +139,9 @@ pub fn os_facts(
     defaults: &Defaults,
     versions: Versions,
 ) -> Vec<Fact> {
-    let read = |path: &Path| read_for_check(path, &[]);
+    // Naming an owner leaves out a file that root and the agent alone can read, such as a key an
+    // include names. No other account's program could use a config like that.
+    let read = |path: &Path| read_for_check(path, &["root".to_owned()]);
     let rows = Rows {
         defaults,
         os: os_id(),
@@ -180,10 +191,24 @@ fn library_dirs() -> impl Iterator<Item = PathBuf> {
 fn gnutls(target: &Target, path: Option<&str>, rows: &Rows<'_>, read: Reader<'_>) -> Vec<Fact> {
     let mut target = target.clone();
     path.unwrap_or_default().clone_into(&mut target.path);
-    let set = match path.map(|path| read(Path::new(path))).transpose() {
-        Ok(bytes) => priorities(&String::from_utf8_lossy(&bytes.unwrap_or_default())),
+    let lines = |path: &str| {
+        let bytes = read(Path::new(path))?;
+        Ok(priorities(&String::from_utf8_lossy(&bytes)))
+    };
+    let set = match path.map(lines).transpose() {
+        Ok(set) => set.unwrap_or_default(),
         Err(why) => return facts_for(&target, Method::Config, |_| Found::Unreadable(why)),
     };
+    // No row was measured with a setting in Ubuntu's second file.
+    let unknown = match lines(GNUTLS_PROFILE) {
+        Ok(set) if set.is_empty() => None,
+        Err(Unreadable::NotFound) => None,
+        added => Some(added.err().unwrap_or(Unreadable::Error)),
+    };
+    if let Some(why) = unknown {
+        GNUTLS_PROFILE.clone_into(&mut target.path);
+        return facts_for(&target, Method::Config, |_| Found::Unreadable(why));
+    }
     let row = rows.find(&target, |config| priorities(&config.join("\n")) == set);
     let (method, unknown) = if set.is_empty() {
         (Method::Default, Unreadable::NotSet)
@@ -225,6 +250,7 @@ fn openssl(target: &Target, path: Option<&str>, rows: &Rows<'_>, read: Reader<'_
         Ok(settings) => settings,
         Err(why) => return facts_for(&target, Method::Config, |_| Found::Unreadable(why)),
     };
+    let version = Version::new(&target.version);
     let mut facts = Vec::new();
     for (axis, check) in OS_CHECKS {
         let mut add = |method, found| facts.push(Fact::new(target.clone(), check, method, found));
@@ -240,7 +266,7 @@ fn openssl(target: &Target, path: Option<&str>, rows: &Rows<'_>, read: Reader<'_
             add(method, default_of(row, axis));
             continue;
         }
-        match settings.get(axis) {
+        match settings.get(axis, version.as_ref()) {
             Ok(given) => {
                 let is_whole = given.is_whole && !given.values.is_empty();
                 if !given.values.is_empty() {
@@ -292,8 +318,16 @@ impl Settings {
     /// The commands that change what the library offers on `axis`, as they are written.
     fn of(&self, axis: Axis) -> Vec<Option<&String>> {
         let names: &[&str] = match axis {
-            Axis::Versions => &["minprotocol", "maxprotocol"],
-            Axis::Ciphers => &["minprotocol", "maxprotocol", "cipherstring", "ciphersuites"],
+            // The security level in `CipherString` can turn a version off.
+            Axis::Versions => &["minprotocol", "maxprotocol", "cipherstring"],
+            // A suite goes with the last algorithm that can sign for it.
+            Axis::Ciphers => &[
+                "minprotocol",
+                "maxprotocol",
+                "cipherstring",
+                "ciphersuites",
+                "signaturealgorithms",
+            ],
             Axis::Groups => &["groups", "maxprotocol", "cipherstring"],
             Axis::Signatures => &["signaturealgorithms", "minprotocol", "cipherstring"],
             Axis::Certificates => &[],
@@ -307,18 +341,17 @@ impl Settings {
         self.0.get(name).map(|value| plain(value)).transpose()
     }
 
-    fn get(&self, axis: Axis) -> Result<Given, Unreadable> {
-        match axis {
-            Axis::Versions => self.versions(),
-            Axis::Ciphers => self.ciphers(),
-            Axis::Groups => self.list("groups"),
-            Axis::Signatures => self.list("signaturealgorithms"),
-            Axis::Certificates => Ok(Given::default()),
-        }
-    }
-
-    fn list(&self, command: &str) -> Result<Given, Unreadable> {
-        Ok(self.command(command)?.map_or_default(names))
+    /// What an OpenSSL of `version` has on `axis`.
+    fn get(&self, axis: Axis, version: Option<&Version>) -> Result<Given, Unreadable> {
+        let list = match axis {
+            Axis::Versions => return self.versions(),
+            Axis::Ciphers => return self.ciphers(),
+            Axis::Groups => self.command("groups")?,
+            Axis::Signatures => self.command("signaturealgorithms")?,
+            Axis::Certificates => None,
+        };
+        let given = list.map(|list| offered(list, axis == Axis::Groups, version));
+        Ok(given.transpose()?.unwrap_or_default())
     }
 
     /// The versions between the two bounds. With no lower one the library's own holds, and all
@@ -345,6 +378,9 @@ impl Settings {
                 is_whole: false,
             });
         };
+        if newest > oldest {
+            return Err(Unreadable::Error);
+        }
         let between = VERSIONS.get(newest..=oldest).ok_or(Unreadable::Error)?;
         Ok(Given {
             values: between.iter().map(|v| (*v).to_owned()).collect(),
@@ -366,39 +402,99 @@ impl Settings {
             ("cipherstring", is_known && versions.iter().all(is_1_3)),
         ] {
             if !is_off {
-                let given = self.list(command)?;
+                let given = self.command(command)?.map_or_default(names);
                 all.values.extend(given.values);
                 all.is_whole &= given.is_whole;
             }
+        }
+        if let Some(signatures) = self.command("signaturealgorithms")? {
+            let signatures = signatures.to_ascii_lowercase();
+            let has_any = |kinds: &[&str]| kinds.iter().any(|kind| signatures.contains(kind));
+            let (ecdsa, rsa) = (
+                has_any(&["ecdsa", "ed25519", "ed448"]),
+                has_any(&["rsa", "pss"]),
+            );
+            all.values.retain(|suite| {
+                let suite = suite.replace('_', "-");
+                (ecdsa || !suite.contains("ECDSA")) && (rsa || !suite.contains("DHE-RSA"))
+            });
         }
         Ok(all)
     }
 }
 
-/// The names in an OpenSSL list, with `DEFAULT` for the library's own.
+/// The names in an OpenSSL cipher list, with `DEFAULT` for the library's own.
 fn names(list: &str) -> Given {
     let mut given = Given {
         values: Vec::new(),
         is_whole: true,
     };
-    for item in list.split([':', ',', ';', '/', ' ']) {
-        // `!`, `-` and `+` take away or reorder, and `@SECLEVEL=2` is no name.
+    let mut banned = Vec::new();
+    for item in list.split([':', ',', ';', ' ']) {
+        // `@SECLEVEL=2` is no name.
         let item = item.split('@').next().unwrap_or_default();
-        if item.is_empty() || item.starts_with(['!', '-', '+']) {
-            continue;
+        // `+` reorders. `-` takes a suite out, and one after `!` can't come back.
+        if let Some(name) = item.strip_prefix(['!', '-']) {
+            given.values.retain(|held| held != name);
+            banned.extend(item.starts_with('!').then_some(name));
+        } else if item == "DEFAULT" {
+            given.is_whole = false;
+        } else if !item.is_empty() && !item.starts_with('+') && !banned.contains(&item) {
+            given.values.push(item.to_owned());
         }
-        let name = item.trim_start_matches(['*', '?']);
-        if name == "DEFAULT" {
+    }
+    given
+}
+
+/// The groups or signature algorithms an OpenSSL of `version` takes from `list`, as its
+/// `ssl/t1_lib.c` does. A name it lacks makes it drop the whole list for its own, which is `error`
+/// here, unless a `?` says to pass over that name.
+fn offered(list: &str, is_groups: bool, version: Option<&Version>) -> Result<Given, Unreadable> {
+    let is_from = |first| version.map(|version| Some(version) >= Version::new(first).as_ref());
+    // `?` came with 3.3, though Red Hat's 3.2 has it. The others came with ML-KEM and ML-DSA.
+    let (takes_optional, is_new_enough) = (is_from("3.3"), is_from("3.5"));
+    let (separators, marks): (&[char], &[char]) = if is_groups && is_new_enough != Some(false) {
+        (&[':', '/'], &['?', '*', '-'])
+    } else {
+        (&[':'], &['?'])
+    };
+    let is_name = |b: u8| b.is_ascii_alphanumeric() || b"+-_.".contains(&b);
+    let mut given = Given {
+        values: Vec::new(),
+        is_whole: is_new_enough == Some(true) || !list.contains(['*', '/']),
+    };
+    for item in list.split(separators).map(str::trim) {
+        let name = item.trim_start_matches(marks);
+        let marks = item.strip_suffix(name).unwrap_or_default();
+        if !name.starts_with(|c: char| c.is_ascii_alphanumeric()) || !name.bytes().all(is_name) {
+            return Err(Unreadable::Error);
+        }
+        if marks.contains('-') {
+            // The one it takes out can be in the list under another of its names.
+            given.values.retain(|held| !held.eq_ignore_ascii_case(name));
             given.is_whole = false;
             continue;
         }
-        // An older library passes over a `?` name it lacks, so a new one may not be in use.
-        let lower = name.to_ascii_lowercase();
-        let is_new = lower.contains("mlkem") || lower.contains("mldsa");
-        given.is_whole &= !(is_new && item.contains('?'));
+        if name.eq_ignore_ascii_case("DEFAULT") {
+            given.is_whole = false;
+            continue;
+        }
+        let plain = name.to_ascii_lowercase().replace(['-', '_', '.'], "");
+        let is_new = plain.contains("mlkem") || plain.contains("mldsa");
+        let is_optional = marks.contains('?');
+        if is_new && is_new_enough == Some(false) {
+            if !is_optional {
+                return Err(Unreadable::Error);
+            }
+            given.is_whole &= takes_optional == Some(true);
+            continue;
+        }
+        // A provider can lack a new one, as one for FIPS does, and a `?` passes over it.
+        given.is_whole &= !is_optional || (takes_optional == Some(true) && !is_new);
+        given.is_whole &= !is_new || is_new_enough == Some(true);
         given.values.push(name.to_owned());
     }
-    given
+    Ok(given)
 }
 
 /// `value`, where OpenSSL takes it as written.
@@ -408,24 +504,39 @@ fn plain(value: &str) -> Result<&str, Unreadable> {
 }
 
 /// A config in OpenSSL's own format, with the files it includes in their place.
-#[derive(Debug)]
+#[derive(Debug, Default)]
 struct Conf {
-    /// Section, name and value in the order read.
-    lines: Vec<[String; 3]>,
-    /// The section of the next line, which carries on into an included file and out of it.
-    section: String,
+    /// The number of each section, by its name.
+    sections: BTreeMap<String, usize>,
+    /// Each value by its section and name, after its place in the order read.
+    lines: BTreeMap<(usize, String), (usize, String)>,
+    /// The section of the next line, which carries on into an included file and out of it. None
+    /// where that depends on the order of a folder's files.
+    section: Option<usize>,
+    /// The place of the next value.
+    at: usize,
+    /// Where the values of the folder being read start, then those of its file being read.
+    folder: Option<[usize; 2]>,
     files: usize,
+    bytes: usize,
 }
 
 impl Conf {
     fn read(path: &Path, read: Reader<'_>) -> Result<Self, Unreadable> {
-        let mut conf = Self {
-            lines: Vec::new(),
-            section: "default".to_owned(),
-            files: 0,
-        };
+        let mut conf = Self::default();
+        conf.section = Some(conf.number("default"));
         conf.add_file(path, read)?;
         Ok(conf)
+    }
+
+    /// The number of the section `name`.
+    fn number(&mut self, name: &str) -> usize {
+        if let Some(number) = self.sections.get(name) {
+            return *number;
+        }
+        let number = self.sections.len();
+        self.sections.insert(name.to_owned(), number);
+        number
     }
 
     fn add_file(&mut self, path: &Path, read: Reader<'_>) -> Result<(), Unreadable> {
@@ -434,8 +545,17 @@ impl Conf {
             return Err(Unreadable::Error);
         }
         let bytes = read(path)?;
+        self.bytes += bytes.len();
+        if self.bytes > MAX_BYTES {
+            return Err(Unreadable::TooLarge);
+        }
+        let mut text = bytes.as_slice();
+        // OpenSSL takes a byte order mark off the first file alone.
+        if self.files == 1 {
+            text = text.strip_prefix(b"\xef\xbb\xbf").unwrap_or(text);
+        }
         let mut whole = String::new();
-        for line in String::from_utf8_lossy(&bytes).lines() {
+        for line in String::from_utf8_lossy(text).lines() {
             whole.push_str(line);
             if whole.ends_with('\\') && !whole.ends_with(r"\\") {
                 whole.pop();
@@ -453,7 +573,7 @@ impl Conf {
         }
         if let Some(rest) = line.strip_prefix('[') {
             let (name, _) = rest.split_once(']').ok_or(Unreadable::Error)?;
-            name.trim().clone_into(&mut self.section);
+            self.section = Some(self.number(name.trim()));
             return Ok(());
         }
         if let Some(rest) = line.strip_prefix(".include")
@@ -463,58 +583,99 @@ impl Conf {
             return self.include(rest.strip_prefix('=').unwrap_or(rest).trim(), read);
         }
         let (name, value) = line.split_once('=').ok_or(Unreadable::Error)?;
-        let (section, name) = name.split_once("::").unwrap_or((&self.section, name));
-        let (section, name) = (section.trim().to_owned(), name.trim().to_owned());
-        // The last of two values is the one in use, at its own place in the order.
-        self.lines.retain(|[s, n, _]| (s, n) != (&section, &name));
-        self.lines.push([section, name, value.trim().to_owned()]);
+        let (section, name) = match name.split_once("::") {
+            Some((section, name)) => (self.number(section.trim()), name),
+            None => (self.section.ok_or(Unreadable::Error)?, name),
+        };
+        if !name.is_ascii() {
+            return Err(Unreadable::Error);
+        }
+        self.set((section, name.trim().to_owned()), value.trim());
         Ok(())
     }
 
+    /// Sets `key`. The last of two values is the one in use, at its own place in the order. Two
+    /// files of one folder that differ on it leave it unsure, as OpenSSL reads them in the order
+    /// the disk has them.
+    fn set(&mut self, key: (usize, String), mut value: &str) {
+        if let Some([folder, file]) = self.folder
+            && let Some((at, held)) = self.lines.get(&key)
+            && *at >= folder
+            && (held == UNSURE || (*at < file && held != value))
+        {
+            value = UNSURE;
+        }
+        self.lines.insert(key, (self.at, value.to_owned()));
+        self.at += 1;
+    }
+
     /// Adds the file at `path`, or each config in the folder there. OpenSSL passes over a path
-    /// that is missing.
+    /// that is missing, and over a folder that a file of another folder names.
     fn include(&mut self, path: &str, read: Reader<'_>) -> Result<(), Unreadable> {
         let path = Path::new(plain(path)?);
         if !path.is_absolute() || path.components().any(|c| c == Component::ParentDir) {
             return Err(Unreadable::Error);
         }
-        let mut files = vec![path.to_owned()];
-        if path.is_dir() {
-            let entries = std::fs::read_dir(path).map_err(|_| Unreadable::PermissionDenied)?;
-            let is_config = |p: &PathBuf| p.extension().is_some_and(|e| e == "cnf" || e == "conf");
-            let paths = entries.filter_map(|entry| Some(entry.ok()?.path()));
-            files = paths.filter(is_config).collect();
-            files.sort();
+        if !path.is_dir() {
+            return self.add_included(path, read);
         }
-        for file in files {
-            match self.add_file(&file, read) {
-                Err(Unreadable::NotFound) => {}
-                added => added?,
+        if self.folder.is_some() {
+            return Ok(());
+        }
+        let entries = std::fs::read_dir(path).map_err(|e| reason(&e))?;
+        let paths: std::io::Result<Vec<PathBuf>> = entries.map(|entry| Ok(entry?.path())).collect();
+        let mut files = paths.map_err(|e| reason(&e))?;
+        let is_kind = |kind: &OsStr| ["cnf", "conf"].iter().any(|k| kind.eq_ignore_ascii_case(k));
+        files.retain(|file| file.extension().is_some_and(is_kind));
+        let (start, folder) = (self.section, self.at);
+        let mut is_moved = false;
+        for file in &files {
+            self.section = start;
+            self.folder = Some([folder, self.at]);
+            self.add_included(file, read)?;
+            is_moved |= self.section != start;
+        }
+        self.folder = None;
+        if files.len() > 1 && is_moved {
+            // A value ahead of its file's first section goes to where the file before it ended.
+            let mut lines = self.lines.iter();
+            if lines.any(|((section, _), (at, _))| Some(*section) == start && *at >= folder) {
+                return Err(Unreadable::Error);
             }
+            self.section = None;
         }
         Ok(())
     }
 
-    fn value(&self, section: &str, name: &str) -> Result<Option<&str>, Unreadable> {
-        let mut lines = self.lines.iter();
-        let line = lines.find(|[s, n, _]| (s.as_str(), n.as_str()) == (section, name));
-        line.map(|[.., value]| plain(value)).transpose()
+    fn add_included(&mut self, path: &Path, read: Reader<'_>) -> Result<(), Unreadable> {
+        match self.add_file(path, read) {
+            Err(Unreadable::NotFound) => Ok(()),
+            added => added,
+        }
     }
 
     /// The commands that `openssl_conf`, `ssl_conf` and `system_default` lead to.
     fn settings(&self) -> Result<Settings, Unreadable> {
-        let mut section = "default";
+        let mut section = self.sections.get("default");
         for name in ["openssl_conf", "ssl_conf", "system_default"] {
-            let Some(next) = self.value(section, name)? else {
+            let line = section.and_then(|section| self.lines.get(&(*section, name.to_owned())));
+            let Some((_, next)) = line else {
                 return Ok(Settings::default());
             };
-            section = next;
+            section = self.sections.get(plain(next)?);
         }
-        let lines = || self.lines.iter().filter(|[s, ..]| s == section);
         // OpenSSL takes a section that is missing or empty as a mistake.
-        lines().next().ok_or(Unreadable::Error)?;
-        let commands = lines().map(|[_, name, value]| (name.as_str(), value.as_str()));
-        Ok(Settings::new(commands))
+        let section = *section.ok_or(Unreadable::Error)?;
+        let lines = (self.lines).range((section, String::new())..(section + 1, String::new()));
+        let mut lines: Vec<_> = lines.collect();
+        if lines.is_empty() {
+            return Err(Unreadable::Error);
+        }
+        lines.sort_by_key(|(_, (at, _))| *at);
+        let commands = lines.into_iter();
+        Ok(Settings::new(commands.map(|((_, name), (_, value))| {
+            (name.as_str(), value.as_str())
+        })))
     }
 }
 

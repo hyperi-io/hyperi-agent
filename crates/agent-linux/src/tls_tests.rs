@@ -82,6 +82,22 @@ fn said(found: &Found) -> String {
     }
 }
 
+/// The facts by the shared rows on a stock Ubuntu 26.04 whose `system_default` has `lines`, less
+/// the names its versions leave unused.
+fn on_ubuntu(shared: &Shared, lines: &str) -> Vec<(String, Found)> {
+    let rows = Rows {
+        defaults: &shared.defaults,
+        os: "ubuntu".to_owned(),
+        version: "26.04".to_owned(),
+    };
+    let main = format!("{CHAIN}[sys]\n{lines}\n");
+    let read = |_: &Path| Ok(main.clone().into_bytes());
+    let mut facts = openssl(&target("os-openssl"), Some("/x"), &rows, &read);
+    shared.drop_unused(&mut facts);
+    let facts = facts.into_iter();
+    facts.map(|fact| (fact.check, fact.found)).collect()
+}
+
 /// What each fact on `check` says.
 fn on(facts: &[(String, Found)], check: &str) -> Vec<String> {
     let of_check = facts.iter().filter(|(id, _)| id == check);
@@ -121,6 +137,7 @@ fn a_red_hat_policy_is_read_through_its_includes() {
 fn a_setting_is_the_last_one_openssl_would_take() {
     const UNKNOWN: &[&str] = &["Unreadable(Error)"];
     let (versions, ciphers, groups) = ("tls.versions", "tls.ciphers", "tls.groups");
+    let signatures = "tls.signatures";
     // (what follows `[sys]`, check, facts).
     for (lines, check, expected) in [
         ("MinProtocol = TLSv1.2", versions, &["TLSv1.3 TLSv1.2"][..]),
@@ -172,11 +189,45 @@ fn a_setting_is_the_last_one_openssl_would_take() {
             &["P-256 P-384"],
         ),
         ("Groups = DEFAULT:-X25519:P-384", groups, &["P-384", "-"]),
+        // What it takes out can be in the list under another name.
+        (
+            "Groups = MLKEM1024:P-384:-MLKEM1024",
+            groups,
+            &["P-384", "-"],
+        ),
+        ("Groups = ?P-384 / *P-521", groups, &["P-384 P-521"]),
+        ("Groups = P-384:", groups, UNKNOWN),
+        ("Groups = P-384 P-521", groups, UNKNOWN),
+        ("SignatureAlgorithms = -mldsa87", signatures, UNKNOWN),
+        (
+            "CipherString = AES128-SHA:AES256-SHA:!AES128-SHA:-AES256-SHA:AES128-SHA:AES256-SHA",
+            ciphers,
+            &["AES256-SHA", "-"],
+        ),
+        // Only the suites that an algorithm of the list can sign for are offered.
+        (
+            "MinProtocol = TLSv1.2\nCipherSuites = TLS_AES_256_GCM_SHA384\nCipherString = \
+             ECDHE-ECDSA-AES256-SHA:ECDHE-RSA-AES256-SHA:AES256-SHA\nSignatureAlgorithms = \
+             rsa_pss_rsae_sha256",
+            ciphers,
+            &["TLS_AES_256_GCM_SHA384 ECDHE-RSA-AES256-SHA AES256-SHA"],
+        ),
+        (
+            "MaxProtocol = TLSv1.2\nCipherString = ECDHE-ECDSA-AES256-SHA:DHE-RSA-AES256-SHA\n\
+             SignatureAlgorithms = ECDSA+SHA384",
+            ciphers,
+            &["ECDHE-ECDSA-AES256-SHA"],
+        ),
         ("Options = ServerPreference", groups, &["-"]),
         // A value that could mean something else is told as unknown.
         ("MinProtocol = TLSv9", versions, UNKNOWN),
         (
             "MinProtocol = TLSv1.3\nMaxProtocol = TLSv1",
+            versions,
+            UNKNOWN,
+        ),
+        (
+            "MinProtocol = TLSv1.3\nMaxProtocol = TLSv1.2",
             versions,
             UNKNOWN,
         ),
@@ -190,6 +241,137 @@ fn a_setting_is_the_last_one_openssl_would_take() {
 }
 
 #[test]
+fn a_list_has_what_the_hosts_own_openssl_takes_from_it() {
+    const UNKNOWN: &str = "Unreadable(Error)";
+    // (command, its list, then what an OpenSSL 3.0, a 3.3, a 3.5 and one not known give).
+    for (command, list, expected) in [
+        (
+            "Groups",
+            "MLKEM1024",
+            [UNKNOWN, UNKNOWN, "MLKEM1024", "MLKEM1024,-"],
+        ),
+        (
+            "Groups",
+            "?ML-KEM-1024:P-384",
+            [
+                "P-384,-",
+                "P-384",
+                "ML-KEM-1024 P-384,-",
+                "ML-KEM-1024 P-384,-",
+            ],
+        ),
+        (
+            "Groups",
+            "?X25519:P-384",
+            [
+                "X25519 P-384,-",
+                "X25519 P-384",
+                "X25519 P-384",
+                "X25519 P-384,-",
+            ],
+        ),
+        (
+            "Groups",
+            "*P-384/P-521",
+            [UNKNOWN, UNKNOWN, "P-384 P-521", "P-384 P-521,-"],
+        ),
+        (
+            "SignatureAlgorithms",
+            "ML-DSA-87",
+            [UNKNOWN, UNKNOWN, "ML-DSA-87", "ML-DSA-87,-"],
+        ),
+        (
+            "SignatureAlgorithms",
+            "ECDSA+SHA384:?mldsa87",
+            [
+                "ECDSA+SHA384,-",
+                "ECDSA+SHA384",
+                "ECDSA+SHA384 mldsa87,-",
+                "ECDSA+SHA384 mldsa87,-",
+            ],
+        ),
+    ] {
+        let main = format!("{CHAIN}[sys]\n{command} = {list}\n");
+        let read = |_: &Path| Ok(main.clone().into_bytes());
+        let given = ["3.0.13", "3.3.2", "3.5.0", ""].map(|version| {
+            let mut target = target("os-openssl");
+            version.clone_into(&mut target.version);
+            let facts = openssl(&target, Some("/x"), &rows(&Defaults::default()), &read);
+            let check = if command == "Groups" {
+                "tls.groups"
+            } else {
+                "tls.signatures"
+            };
+            let of_check = facts.iter().filter(|fact| fact.check == check);
+            of_check
+                .map(|fact| said(&fact.found))
+                .collect::<Vec<_>>()
+                .join(",")
+        });
+        assert_eq!(given, expected, "{command} = {list}");
+    }
+}
+
+#[test]
+fn a_folder_counts_where_the_order_of_its_files_does_not() {
+    const UNKNOWN: &str = "Unreadable(Error)";
+    let main = format!("{CHAIN}[sys]\nMinProtocol = TLSv1.3\n.include DIR/d\n[z]\nx = 1\n");
+    // (the folder's files, what tls.versions then says).
+    for (files, expected) in [
+        (
+            &[("d/local.CONF", "MinProtocol = TLSv1.2\n")][..],
+            "TLSv1.3 TLSv1.2",
+        ),
+        (&[("d/local.txt", "MinProtocol = TLSv1.2\n")], "TLSv1.3"),
+        (
+            &[
+                ("d/a.cnf", "MinProtocol = TLSv1.2\n"),
+                ("d/b.cnf", "MinProtocol = TLSv1.2\n"),
+            ],
+            "TLSv1.3 TLSv1.2",
+        ),
+        (
+            &[
+                ("d/a.cnf", "MinProtocol = TLSv1.2\n"),
+                ("d/b.cnf", "MinProtocol = TLSv1.3\n"),
+                ("d/c.cnf", "MinProtocol = TLSv1.2\nMinProtocol = TLSv1.3\n"),
+            ],
+            UNKNOWN,
+        ),
+        // One that differs on another key costs that key alone.
+        (
+            &[("d/a.cnf", "[z]\nx = 1\n"), ("d/b.cnf", "[z]\nx = 2\n")],
+            "TLSv1.3",
+        ),
+        // The second value is in `z` where that file is read after the first.
+        (
+            &[
+                ("d/a.cnf", "[z]\nx = 1\n"),
+                ("d/b.cnf", "MinProtocol = TLSv1.2\n"),
+            ],
+            UNKNOWN,
+        ),
+        // OpenSSL reads no folder from inside another.
+        (
+            &[
+                ("d/a.cnf", ".include DIR/e\n"),
+                ("e/b.cnf", "MinProtocol = TLSv1.2\n"),
+            ],
+            "TLSv1.3",
+        ),
+    ] {
+        assert_eq!(
+            on(&facts(&main, files), "tls.versions"),
+            [expected],
+            "{files:?}"
+        );
+    }
+    let main = main.replace("[z]\n", "");
+    let moving = [("d/a.cnf", "[y]\nx = 1\n"), ("d/b.cnf", "[z]\nx = 2\n")];
+    assert_eq!(on(&facts(&main, &moving), "tls.versions"), [UNKNOWN]);
+}
+
+#[test]
 fn a_config_not_read_whole_gives_no_value() {
     let policy = |text: &str| format!("{CHAIN}[sys]\nMinProtocol = TLSv1.3\n{text}\n");
     // (config, what each check says).
@@ -200,15 +382,19 @@ fn a_config_not_read_whole_gives_no_value() {
         (policy(".include DIR/../x.cnf"), "Unreadable(Error)"),
         (policy("no value"), "Unreadable(Error)"),
         (policy("[open"), "Unreadable(Error)"),
+        (policy("\u{feff}x = 1"), "Unreadable(Error)"),
+        (policy(&"# note\n".repeat(150_000)), "Unreadable(TooLarge)"),
         (CHAIN.to_owned(), "Unreadable(Error)"),
         ("[sys]\nMinProtocol = TLSv1.3".to_owned(), "-"),
         (String::new(), "-"),
     ] {
         let facts = facts(&main, &[("again.cnf", ".include DIR/again.cnf\n")]);
         for (_, check) in OS_CHECKS {
-            assert_eq!(on(&facts, check), [expected], "{main}");
+            assert_eq!(on(&facts, check), [expected], "{main:.200}");
         }
     }
+    let marked = facts(&format!("\u{feff}{}", policy("")), &[]);
+    assert_eq!(on(&marked, "tls.versions"), ["TLSv1.3"]);
 }
 
 #[test]
@@ -234,9 +420,15 @@ fn a_row_stands_for_the_commands_it_was_measured_with() {
         ),
         (
             "CipherString = kEECDH\nMinProtocol = TLSv1.2\nGroups = X25519",
-            ["row 0", "kEECDH,-", "X25519", "-"],
+            ["TLSv1.3 TLSv1.2", "kEECDH,-", "X25519", "-"],
         ),
         ("Protocol = ALL", ["Unreadable(Error)", "-", "-", "-"]),
+        // The security level counts for the versions, and the signatures for the suites.
+        ("CipherString = DEFAULT:@SECLEVEL=0", ["-"; 4]),
+        (
+            "SignatureAlgorithms = rsa_pss_rsae_sha256",
+            ["row 1", "-", "row 1", "rsa_pss_rsae_sha256"],
+        ),
     ] {
         let facts = facts_by(&table, &format!("{CHAIN}[sys]\n{lines}\n"), &[]);
         let found = OS_CHECKS.map(|(_, check)| on(&facts, check).join(","));
@@ -246,15 +438,32 @@ fn a_row_stands_for_the_commands_it_was_measured_with() {
 }
 
 #[test]
+fn a_signature_of_tls_1_3_goes_with_it() {
+    let shared = Shared::built_in().unwrap();
+    for (lines, has_it) in [("Options = Bugs", true), ("MaxProtocol = TLSv1.2", false)] {
+        let signatures = on(&on_ubuntu(&shared, lines), "tls.signatures").join(" ");
+        assert!(signatures.contains("ecdsa"), "{signatures}");
+        assert_eq!(signatures.contains("mldsa87"), has_it, "{signatures}");
+    }
+}
+
+#[test]
 fn a_stock_red_hat_host_has_the_values_measured_on_one() {
     let shared = Shared::built_in().unwrap();
+    // The crypto policy's list, which no config names, can be any policy's.
+    let bare = facts_by(&shared.defaults, "", &[]);
+    assert_eq!(OS_CHECKS.map(|(_, check)| on(&bare, check)), [["-"]; 4]);
     // As the package has them, with the DTLS lines the row leaves out.
     let lines = "CipherString = @SECLEVEL=2:kEECDH:kRSA:kEDH:kPSK:kDHEPSK:kECDHEPSK:kRSAPSK:-aDSS:\
         -3DES:!DES:!RC4:!RC2:!IDEA:-SEED:!eNULL:!aNULL:!MD5:-SHA384:-CAMELLIA:-ARIA:-AESCCM8\n\
         Ciphersuites = TLS_AES_256_GCM_SHA384:TLS_CHACHA20_POLY1305_SHA256:\
         TLS_AES_128_GCM_SHA256:TLS_AES_128_CCM_SHA256\n\
         TLS.MinProtocol = TLSv1.2\nTLS.MaxProtocol = TLSv1.3\n\
-        DTLS.MinProtocol = DTLSv1.2\nDTLS.MaxProtocol = DTLSv1.2\n";
+        DTLS.MinProtocol = DTLSv1.2\nDTLS.MaxProtocol = DTLSv1.2\n\
+        SignatureAlgorithms = ECDSA+SHA256:ECDSA+SHA384:ECDSA+SHA512:ed25519:ed448:\
+        rsa_pss_pss_sha256:rsa_pss_pss_sha384:rsa_pss_pss_sha512:rsa_pss_rsae_sha256:\
+        rsa_pss_rsae_sha384:rsa_pss_rsae_sha512:RSA+SHA256:RSA+SHA384:RSA+SHA512:ECDSA+SHA224:\
+        RSA+SHA224\n";
     let main = format!("{CHAIN}[sys]\n{lines}");
     let facts = facts_by(&shared.defaults, &main, &[]);
     assert_eq!(on(&facts, "tls.versions"), ["TLSv1.3 TLSv1.2"]);
@@ -283,7 +492,11 @@ fn a_gnutls_config_is_known_whole_or_not_at_all() {
             "Unreadable(Untrusted)",
         ),
     ] {
-        let read = |_: &Path| config.unwrap().map(|text| text.as_bytes().to_vec());
+        let read = |path: &Path| {
+            let found = (path == Path::new("/x")).then_some(config).flatten();
+            let text = found.unwrap_or(Err(Unreadable::NotFound))?;
+            Ok(text.as_bytes().to_vec())
+        };
         let path = config.map(|_| "/x");
         let facts = gnutls(&target("os-gnutls"), path, &rows(&table), &read);
         assert_eq!(facts.len(), 4);
@@ -292,6 +505,21 @@ fn a_gnutls_config_is_known_whole_or_not_at_all() {
                 (fact.method, said(&fact.found).as_str()),
                 (method, expected)
             );
+        }
+    }
+    // (Ubuntu's second file, what each check says).
+    for (profile, expected) in [
+        (Ok("# none\n[overrides]\n"), "row 0"),
+        (Ok("disabled-version = tls1.3\n"), "Unreadable(Error)"),
+        (Err(Unreadable::Untrusted), "Unreadable(Untrusted)"),
+    ] {
+        let read = |path: &Path| {
+            let is_main = path == Path::new("/x");
+            let text = if is_main { Ok(stock) } else { profile };
+            text.map(|text| text.as_bytes().to_vec())
+        };
+        for fact in gnutls(&target("os-gnutls"), Some("/x"), &rows(&table), &read) {
+            assert_eq!(said(&fact.found), expected);
         }
     }
 }
