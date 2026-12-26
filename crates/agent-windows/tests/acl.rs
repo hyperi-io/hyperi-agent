@@ -242,10 +242,14 @@ fn a_service_config_is_read_only_when_the_acl_check_and_the_size_cap_pass() {
 
     std::fs::write(&file, "log = x\n").unwrap();
     icacls(&file, &["/grant", &format!("{USERS}:(W)")]);
-    assert_matches!(
-        RegistryMachine.read_text(&file),
-        Err(Unread::Untrusted(why)) if why.contains("may change it")
-    );
+    // The second time the agent can't read it either.
+    for _ in 0..2 {
+        assert_matches!(
+            RegistryMachine.read_text(&file),
+            Err(Unread::Untrusted(why)) if why.contains("may change it")
+        );
+        icacls(&file, &["/deny", &format!("{}:(RD)", whoami())]);
+    }
 }
 
 #[test]

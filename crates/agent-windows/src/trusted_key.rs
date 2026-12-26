@@ -11,14 +11,19 @@
 use std::ptr;
 
 use agent_core::checks::facts::Unreadable;
-use windows_registry::{Key, LOCAL_MACHINE, Type};
-use windows_sys::Win32::System::Registry::{KEY_READ, REG_OPTION_OPEN_LINK, RegOpenKeyExW};
+use windows_registry::{Key, LOCAL_MACHINE, Type, Value};
+use windows_sys::Win32::Foundation::{ERROR_FILE_NOT_FOUND, ERROR_MORE_DATA};
+use windows_sys::Win32::System::Registry::{
+    KEY_READ, REG_OPTION_OPEN_LINK, RegOpenKeyExW, RegQueryValueExW,
+};
 
 use crate::acl::check_key;
 
 /// `ERROR_FILE_NOT_FOUND` and `ERROR_ACCESS_DENIED`, as an `HRESULT`.
 const MISSING: i32 = 0x8007_0002_u32.cast_signed();
 const DENIED: i32 = 0x8007_0005_u32.cast_signed();
+/// Most bytes read of one value.
+const MAX_VALUE: u32 = 256 << 10;
 
 /// Where installers list what they put on the host, 64-bit then 32-bit.
 pub const UNINSTALL: [&str; 2] = [
@@ -41,7 +46,7 @@ const TERMINAL_MANAGERS: &str = "S-1-5-32-577";
 
 /// The account stock Windows lets write the key at `path` beside its administrators.
 /// Remote Desktop users are one only while `user_enabled` gives 0, which turns their group off.
-fn also_trusted(path: &str, user_enabled: impl FnOnce() -> Option<u64>) -> Option<&'static str> {
+fn also_trusted(path: &str, user_enabled: impl FnOnce() -> Option<u32>) -> Option<&'static str> {
     let path = path.to_ascii_lowercase();
     let is_in = |key: &str| {
         let below = path.strip_prefix(&key.to_ascii_lowercase());
@@ -67,44 +72,69 @@ fn is_program(path: &str) -> bool {
 
 /// `TSUserEnabled`, from a key that administrators and [`TERMINAL_MANAGERS`] alone can change. No
 /// other read accepts that group.
-fn terminal_users_enabled() -> Option<u64> {
+fn terminal_users_enabled() -> Option<u32> {
     let also = |at: &str| (at == TERMINAL_SERVER).then_some(TERMINAL_MANAGERS);
-    match value_of(open_with(TERMINAL_SERVER, also), "TSUserEnabled") {
+    let key = open_with(TERMINAL_SERVER, also).ok()??;
+    match value_in(&key, "TSUserEnabled") {
         Ok(Some(Data::Number(number))) => Some(number),
         _ => None,
     }
 }
 
 /// What a registry value holds.
+#[derive(Debug, PartialEq, Eq)]
 pub enum Data {
-    /// A `DWORD` or a `QWORD`.
-    Number(u64),
-    /// A text, or each of a list of them. None is expanded.
+    /// A `DWORD`.
+    Number(u32),
+    /// A `QWORD`.
+    Long(u64),
+    /// A text, with no variable in it expanded.
+    Text(String),
+    /// A list of texts, which can be set to none.
     Texts(Vec<String>),
 }
 
 /// The value `name` of the key at `path`, or None where either is not there.
 pub fn value(path: &str, name: &str) -> Result<Option<Data>, Unreadable> {
-    value_of(open(path), name)
+    open(path)?.map_or(Ok(None), |key| value_in(&key, name))
 }
 
-fn value_of(key: Opened, name: &str) -> Result<Option<Data>, Unreadable> {
-    let Some(key) = key? else {
-        return Ok(None);
+/// The value `name` of `key`, from [`open`], or None where it is not there. Its type and content
+/// come from one read.
+pub fn value_in(key: &Key, name: &str) -> Result<Option<Data>, Unreadable> {
+    let name: Vec<u16> = name.encode_utf16().chain(Some(0)).collect();
+    let mut bytes = vec![0; MAX_VALUE as usize];
+    let (mut kind, mut length) = (0, MAX_VALUE);
+    #[allow(unsafe_code)]
+    // SAFETY: the key is open, name is NUL-terminated, and bytes holds `length` bytes.
+    let status = unsafe {
+        RegQueryValueExW(
+            key.as_raw(),
+            name.as_ptr(),
+            ptr::null(),
+            &raw mut kind,
+            bytes.as_mut_ptr(),
+            &raw mut length,
+        )
     };
-    let value = match key.get_value(name) {
-        Err(e) if e.code().0 == MISSING => return Ok(None),
-        value => value.map_err(|e| reason(e.code().0))?,
+    match status {
+        0 => {}
+        ERROR_FILE_NOT_FOUND => return Ok(None),
+        ERROR_MORE_DATA => return Err(Unreadable::TooLarge),
+        status => return Err(reason(result(status))),
+    }
+    bytes.truncate(length as usize);
+    let mut value = Value::from(&*bytes);
+    let kind = Type::from(kind);
+    value.set_ty(kind);
+    let data = match kind {
+        Type::U32 => u32::try_from(value).map(Data::Number),
+        Type::U64 => u64::try_from(value).map(Data::Long),
+        Type::String | Type::ExpandString => String::try_from(value).map(Data::Text),
+        Type::MultiString => Vec::try_from(value).map(Data::Texts),
+        Type::Bytes | Type::Other(_) => return Err(Unreadable::Error),
     };
-    let failed = |_| Unreadable::Error;
-    Ok(Some(match value.ty() {
-        Type::U32 | Type::U64 => Data::Number(key.get_u64(name).map_err(failed)?),
-        Type::String | Type::ExpandString => {
-            Data::Texts(vec![key.get_string(name).map_err(failed)?])
-        }
-        Type::MultiString => Data::Texts(key.get_multi_string(name).map_err(failed)?),
-        _ => return Err(Unreadable::Error),
-    }))
+    data.map(Some).map_err(|_| Unreadable::Error)
 }
 
 type Opened = Result<Option<Key>, Unreadable>;
@@ -180,11 +210,16 @@ fn open_itself(parent: &Key, name: &str) -> Result<Key, i32> {
         )
     };
     if status != 0 {
-        return Err((0x8007_0000 | status).cast_signed());
+        return Err(result(status));
     }
     #[allow(unsafe_code)]
     // SAFETY: the call opened key, and nothing else closes it.
     Ok(unsafe { Key::from_raw(key) })
+}
+
+/// A Win32 error as an `HRESULT`.
+const fn result(status: u32) -> i32 {
+    (0x8007_0000 | status).cast_signed()
 }
 
 /// Whether `key`, from [`open_itself`], leads to another.
@@ -212,7 +247,7 @@ mod tests {
     };
     use windows_sys::Win32::System::Registry::{
         KEY_ALL_ACCESS, KEY_CREATE_LINK, KEY_CREATE_SUB_KEY, KEY_SET_VALUE, RegDeleteKeyW,
-        RegSetKeySecurity,
+        RegSetKeySecurity, RegSetValueExW,
     };
 
     use super::*;
@@ -237,38 +272,89 @@ mod tests {
 
         /// Gives the key to Administrators, with `entries` in SDDL as its DACL.
         fn allow(&self, entries: &str) {
+            assert_eq!(self.set_dacl(entries), 0, "{entries}");
+        }
+
+        /// The error of the call that sets it, or `u32::MAX` where `entries` is no SDDL.
+        fn set_dacl(&self, entries: &str) -> u32 {
             let sddl = format!("O:BAD:P{entries}");
             let sddl: Vec<u16> = sddl.encode_utf16().chain(Some(0)).collect();
             let mut descriptor: PSECURITY_DESCRIPTOR = ptr::null_mut();
             #[allow(unsafe_code)]
             // SAFETY: sddl is NUL-terminated, the first call fills descriptor, the key is open,
             // and descriptor is freed once.
-            let status = unsafe {
+            unsafe {
                 let ok = ConvertStringSecurityDescriptorToSecurityDescriptorW(
                     sddl.as_ptr(),
                     SDDL_REVISION_1,
                     &raw mut descriptor,
                     ptr::null_mut(),
                 );
-                assert_ne!(ok, 0, "{entries}");
+                if ok == 0 {
+                    return u32::MAX;
+                }
                 let parts = OWNER_SECURITY_INFORMATION | DACL_SECURITY_INFORMATION;
                 let status = RegSetKeySecurity(self.key.as_raw(), parts, descriptor);
                 LocalFree(descriptor);
                 status
-            };
-            assert_eq!(status, 0, "{entries}");
+            }
         }
     }
 
     impl Drop for TestKey {
         fn drop(&mut self) {
-            self.allow("(A;;KA;;;WD)");
+            // A key whose DACL this account can't set is still tried below.
+            let _ = self.set_dacl("(A;;KA;;;WD)");
             let path: Vec<u16> = self.path.encode_utf16().chain(Some(0)).collect();
             #[allow(unsafe_code)]
             // SAFETY: path is NUL-terminated.
             let status = unsafe { RegDeleteKeyW(CURRENT_USER.as_raw(), path.as_ptr()) };
-            assert_eq!(status, 0, "{} is left", self.path);
+            let is_fine = status == 0 || std::thread::panicking();
+            assert!(is_fine, "{} is left: {status}", self.path);
         }
+    }
+
+    #[test]
+    fn a_value_is_read_by_its_type_and_never_past_the_limit() {
+        let test = TestKey::new("types");
+        let wide =
+            |text: &str| -> Vec<u8> { text.encode_utf16().flat_map(u16::to_le_bytes).collect() };
+        let told = |text: &str| Ok(Data::Text(text.to_owned()));
+        let most = "a".repeat(MAX_VALUE as usize / 2 - 1);
+        for (kind, bytes, expected) in [
+            (Type::U32, vec![1, 0, 0, 0], Ok(Data::Number(1))),
+            (Type::U32, vec![1], Err(Unreadable::Error)),
+            (Type::U64, vec![0; 8], Ok(Data::Long(0))),
+            (Type::String, wide("a,b\0"), told("a,b")),
+            (Type::ExpandString, wide("%a%\0"), told("%a%")),
+            (Type::String, wide(&format!("{most}\0")), told(&most)),
+            (
+                Type::String,
+                wide(&format!("{most}a\0")),
+                Err(Unreadable::TooLarge),
+            ),
+            (
+                Type::MultiString,
+                wide("a\0b\0\0"),
+                Ok(Data::Texts(vec!["a".to_owned(), "b".to_owned()])),
+            ),
+            (Type::MultiString, wide("\0"), Ok(Data::Texts(Vec::new()))),
+            (Type::MultiString, wide("a"), Err(Unreadable::Error)),
+            (Type::Bytes, vec![1], Err(Unreadable::Error)),
+        ] {
+            let length = u32::try_from(bytes.len()).unwrap();
+            #[allow(unsafe_code)]
+            // SAFETY: the key is open, the name is NUL-terminated, and bytes holds `length` bytes.
+            let status = unsafe {
+                let name = [u16::from(b'x'), 0];
+                let key = test.key.as_raw();
+                RegSetValueExW(key, name.as_ptr(), 0, kind.into(), bytes.as_ptr(), length)
+            };
+            assert_eq!(status, 0, "{kind:?}");
+            let read = value_in(&test.key, "x");
+            assert_eq!(read, expected.map(Some), "{kind:?} {length}");
+        }
+        assert_eq!(value_in(&test.key, "none"), Ok(None));
     }
 
     #[test]

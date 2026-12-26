@@ -1,0 +1,140 @@
+// Project:   hyperi-agent
+// File:      crates/agent-macos/src/acl.rs
+// Purpose:   Refuses a file that a macOS ACL lets another account change
+// Language:  Rust
+//
+// License:   Apache-2.0
+// Copyright: (c) 2026 HYPERI PTY LIMITED
+
+//! Refuses a file that a macOS ACL lets another account change. The check in
+//! `agent_core::secret` looks at owners and modes, which such an entry leaves as they were.
+
+use std::ffi::{CString, c_char, c_int, c_void};
+use std::io;
+use std::os::unix::ffi::OsStrExt;
+use std::path::Path;
+use std::ptr;
+
+use agent_core::secret::{Distrust, Untrusted, check_admin_only as check_modes};
+
+type Object = *mut c_void;
+
+#[allow(unsafe_code, reason = "declares macOS library functions")]
+unsafe extern "C" {
+    fn acl_get_file(path: *const c_char, kind: c_int) -> Object;
+    fn acl_get_entry(acl: Object, id: c_int, entry: *mut Object) -> c_int;
+    fn acl_get_tag_type(entry: Object, tag: *mut c_int) -> c_int;
+    fn acl_get_permset_mask_np(entry: Object, mask: *mut u64) -> c_int;
+    fn acl_free(acl: Object) -> c_int;
+}
+
+/// `ACL_TYPE_EXTENDED`.
+const EXTENDED: c_int = 0x100;
+/// `ACL_FIRST_ENTRY` and `ACL_NEXT_ENTRY`.
+const FIRST: c_int = 0;
+const NEXT: c_int = -1;
+/// `ACL_EXTENDED_ALLOW`.
+const ALLOW: c_int = 1;
+/// The rights to write or append data, delete, delete a child, and change the ACL or the owner.
+/// On a folder the first two add a file and a folder.
+const CHANGES: u64 = 1 << 2 | 1 << 5 | 1 << 4 | 1 << 6 | 1 << 12 | 1 << 13;
+
+/// Whether root alone can change `path`, a folder above it or a link on the way to it, by the
+/// modes and by the ACLs.
+///
+/// # Errors
+///
+/// Returns why not, and the part of the path that failed.
+pub fn check_admin_only(path: &Path) -> Result<(), Untrusted> {
+    check_modes(path)?;
+    check_entries(path)
+}
+
+/// Whether no ACL lets an account change `path`, what it leads to or a folder above either.
+///
+/// # Errors
+///
+/// As [`check_admin_only`].
+pub fn check_entries(path: &Path) -> Result<(), Untrusted> {
+    let failed = |at: &Path, e: &io::Error| format!("{}: its ACL: {e}", at.display());
+    let real = path.canonicalize().map_err(|e| failed(path, &e))?;
+    for at in path.ancestors().chain(real.ancestors()) {
+        // A relative path ends in an empty one.
+        if !at.as_os_str().is_empty() && lets_change(at).map_err(|e| failed(at, &e))? {
+            return Err(Untrusted {
+                why: Distrust::Writable,
+                detail: format!("{}: its ACL lets an account change it", at.display()),
+            });
+        }
+    }
+    Ok(())
+}
+
+/// Whether an entry in the ACL of `path` allows a change, whoever it names.
+fn lets_change(path: &Path) -> io::Result<bool> {
+    let text = CString::new(path.as_os_str().as_bytes())?;
+    #[allow(unsafe_code)]
+    // SAFETY: text is NUL-terminated.
+    let acl = unsafe { acl_get_file(text.as_ptr(), EXTENDED) };
+    if acl.is_null() {
+        let e = io::Error::last_os_error();
+        // The first is a file with no ACL, the second a filesystem with none.
+        let has_none = matches!(e.raw_os_error(), Some(libc::ENOENT | libc::ENOTSUP));
+        return if has_none { Ok(false) } else { Err(e) };
+    }
+    let (mut entry, mut next, mut found) = (ptr::null_mut(), FIRST, false);
+    #[allow(unsafe_code)]
+    // SAFETY: acl is live until it is freed once, below the loop, each entry belongs to it, and
+    // every out pointer is a local a call fills.
+    unsafe {
+        while acl_get_entry(acl, next, &raw mut entry) == 0 {
+            let (mut tag, mut mask) = (0, 0);
+            let is_read = acl_get_tag_type(entry, &raw mut tag) == 0
+                && acl_get_permset_mask_np(entry, &raw mut mask) == 0;
+            found |= !is_read || (tag == ALLOW && mask & CHANGES != 0);
+            next = NEXT;
+        }
+        acl_free(acl);
+    }
+    Ok(found)
+}
+
+#[cfg(test)]
+mod tests {
+    use std::process::Command;
+
+    use super::*;
+
+    #[test]
+    fn an_entry_that_allows_a_change_is_refused_on_the_file_and_above_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("agent.yaml");
+        std::fs::write(&file, "sink: {}\n").unwrap();
+        let link = dir.path().join("link.yaml");
+        std::os::unix::fs::symlink(&file, &link).unwrap();
+        for (at, entry, is_refused) in [
+            (&*file, "nobody allow read", false),
+            (&file, "nobody deny write", false),
+            (&file, "nobody allow write", true),
+            (&file, "nobody allow writesecurity", true),
+            (dir.path(), "everyone deny delete", false),
+            (dir.path(), "nobody allow add_file", true),
+            (dir.path(), "nobody allow delete_child", true),
+        ] {
+            let chmod = |args: &[&str]| {
+                let status = Command::new("/bin/chmod").args(args).arg(at).status();
+                assert!(status.unwrap().success(), "{args:?}");
+            };
+            chmod(&["+a", entry]);
+            for path in [&file, &link] {
+                let told = check_entries(path);
+                assert_eq!(told.is_err(), is_refused, "{entry} {told:?}");
+            }
+            chmod(&["-N"]);
+        }
+        check_entries(&file).unwrap();
+        check_entries(&dir.path().join("missing")).unwrap_err();
+        check_admin_only(Path::new("/usr/bin/openssl")).unwrap();
+        assert_eq!(check_admin_only(&file).unwrap_err().why, Distrust::Writable);
+    }
+}
