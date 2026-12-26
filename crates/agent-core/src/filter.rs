@@ -256,13 +256,16 @@ fn engine(rules: &[&FilterSection], allow_complex: bool) -> Result<TransportFilt
     TransportFilterEngine::new(&rules, &[], &tiers(allow_complex)).map_err(|e| e.to_string())
 }
 
-/// `field` as the path below `event`.
+/// `field` as the path below `event`. A stray dot adds no part, or the rule would name a field
+/// no event has and a mask would send its secret.
 fn event_path(field: &str) -> Result<Vec<String>, String> {
-    Ok(field
+    let rest = field
         .strip_prefix("event.")
         .filter(|rest| !rest.is_empty())
-        .ok_or_else(|| format!("`{field}` is not under `event.`"))?
+        .ok_or_else(|| format!("`{field}` is not under `event.`"))?;
+    Ok(rest
         .split('.')
+        .filter(|part| !part.is_empty())
         .map(str::to_owned)
         .collect())
 }
@@ -2052,6 +2055,17 @@ mod tests {
         for (rule, needle) in refused {
             let (_, why) = RecordFilter::check(std::slice::from_ref(&rule), false).unwrap_err();
             assert!(why.contains(needle), "{rule:?}: {why}");
+        }
+    }
+
+    #[test]
+    fn a_stray_dot_in_a_field_still_names_the_field() {
+        for field in ["event.a.b", "event.a.b.", "event.a..b", "event..a.b"] {
+            let masked = mask_rule("true", field, "s3cret", None);
+            let filter = RecordFilter::new(&[masked], false, Arc::new(|| {}));
+            let mut r = record("s", &json!({ "a": { "b": "x s3cret" } }));
+            assert!(filter.unwrap().unwrap().apply(&mut r));
+            assert_eq!(r.event["a"]["b"], "x ***", "{field}");
         }
     }
 
