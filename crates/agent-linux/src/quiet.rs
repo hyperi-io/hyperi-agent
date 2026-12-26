@@ -159,8 +159,15 @@ impl Run {
             let Some(is_quiet) = stop.run_until_cancelled(self.look()).await else {
                 return Ok(());
             };
-            if self.ctx.cursors.contains_key(self.journal.stream()) {
-                if self.stand_in(is_quiet).await?.is_err() {
+            let reading = self.journal.stream().clone();
+            let written = !is_quiet && self.seen.line.is_some();
+            if self.ctx.cursors.contains_key(&reading) {
+                // 0.3.11 left this position beside a log that is written again, with none behind it.
+                if written && !self.ctx.cursors.contains_key(&self.behind) {
+                    if self.place(reading, Cursor::forget()).await.is_err() {
+                        return Ok(());
+                    }
+                } else if self.stand_in(is_quiet).await?.is_err() {
                     return Ok(());
                 }
                 continue;
@@ -168,25 +175,25 @@ impl Run {
             let Some(placed) = stop.run_until_cancelled(self.follow(is_quiet)).await else {
                 return Ok(());
             };
+            let behind = self.ctx.cursors.get(&self.behind).cloned();
             match placed {
-                Err(e) if is_quiet => return Err(e),
+                Ok(Ok(())) => {}
+                Ok(Err(Stopped)) => return Ok(()),
+                Err(e) if is_quiet && behind.is_none() => return Err(e),
                 // A host with no journalctl still has its log file.
                 Err(e) => {
                     tracing::debug!(source = self.journal.name(), error = %e, "the journal can't be read; it is only needed once the log file goes quiet");
                 }
-                Ok(Err(Stopped)) => return Ok(()),
-                Ok(Ok(())) if is_quiet => {
-                    // From here the journal stands in, and a restart knows it by this stream.
-                    let Some(from) = self.ctx.cursors.get(&self.behind).cloned() else {
-                        continue;
-                    };
-                    let reading = self.journal.stream().clone();
-                    if self.place(reading, from).await.is_err() {
-                        return Ok(());
-                    }
-                    continue;
+            }
+            if self.ctx.cursors.contains_key(&reading) {
+                continue;
+            }
+            if let Some(from) = behind.filter(|_| is_quiet) {
+                // From here the journal stands in, and a restart knows it by this stream.
+                if self.place(reading, from).await.is_err() {
+                    return Ok(());
                 }
-                Ok(Ok(())) => {}
+                continue;
             }
             let waited = stop.run_until_cancelled(sleep(self.quiet.check)).await;
             if waited.is_none() {
@@ -209,10 +216,19 @@ impl Run {
     /// position stored the journal is read from that look.
     async fn follow(&mut self, is_quiet: bool) -> Result<Result<(), Stopped>, SourceError> {
         let placed = self.ctx.cursors.contains_key(&self.behind);
-        let first = self.first.get().filter(|_| !placed);
+        let first = self.first.get().copied().filter(|_| !placed);
+        if let Some(first) = first.filter(|first| first.was_quiet) {
+            let cursor = self.journal.position_at(first.at).await?;
+            // Stored alone, the position behind the file would move to the file's old line.
+            let reading = self.journal.stream().clone();
+            if self.place(reading, cursor.clone()).await.is_err() {
+                return Ok(Err(Stopped));
+            }
+            return Ok(self.place(self.behind.clone(), cursor).await);
+        }
         let line = self.seen.line.filter(|line| {
             let moved = |was| *line > was + FOLLOW_EVERY || (is_quiet && *line != was);
-            self.followed.is_none_or(moved) && first.is_none_or(|first| !first.was_quiet)
+            self.followed.is_none_or(moved)
         });
         let behind_line = line.and_then(|line| line.checked_sub(OVERLAP));
         let Some(at) = behind_line.or_else(|| first.map(|first| first.at)) else {
@@ -247,7 +263,8 @@ impl Run {
             tracing::warn!(source = self.journal.name(), file = %file.display(), "nothing writes the log file any more; reading its entries from the journal");
         }
         let reading = self.journal.stream().clone();
-        let mut back = self.seen.written.filter(|_| !is_quiet);
+        // An empty file is a rotation's, so only a line says that something writes it again.
+        let mut back = self.seen.line.filter(|_| !is_quiet);
         let stop = self.ctx.shutdown.child_token();
         // The reader stops with this future, whichever way it ends.
         let _stop_on_drop = stop.clone().drop_guard();
@@ -273,7 +290,9 @@ impl Run {
             tokio::select! {
                 entry = entries.recv() => {
                     let Some(entry) = entry else { break };
-                    let at = entry.record.as_ref().and_then(|record| record.time);
+                    // A gap can have the time it was found, ahead of entries still to be read.
+                    let logged = entry.record.as_ref().filter(|r| r.event["gap"] != true);
+                    let at = logged.and_then(|record| record.time);
                     if back.zip(at).is_some_and(|(back, at)| SystemTime::from(at) >= back) {
                         stop.cancel();
                     }
@@ -284,7 +303,7 @@ impl Run {
                 }
                 look = &mut found => {
                     let is_quiet = self.seen.look(look, SystemTime::now(), self.quiet.after);
-                    back = if is_quiet { None } else { back.or(self.seen.written) };
+                    back = if is_quiet { None } else { back.or(self.seen.line) };
                     found = next_look(file.clone(), self.quiet.check);
                 }
             }
