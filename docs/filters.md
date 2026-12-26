@@ -18,9 +18,9 @@ sink:
 
 A filter on a source runs before the agent adds tags and fields, so it sees the record as read. A filter on the sink runs after them, so one rule covers every source. A service definition's log part takes filters too, and `discover.overrides.<id>.filters` changes a found service's rules without editing its definition. The action is `drop`, the default, `mask`, `keep` or `scrub`.
 
-A rule reads `source.type`, `source.name` and everything under `event`. A Windows event has `event.system.event_id`, `event.system.provider` and `event.event_data.<Name>`. A file line has `event.message` and `event.path`, plus `event.fields.<name>` when the source has a `format`. Journal entries keep journald's field names, such as `event.MESSAGE` and `event._SYSTEMD_UNIT`. A field name an event repeats has an array, and an event Windows couldn't decode has its error in `event.processing_error_data`.
+A rule reads `source.type`, `source.name`, `host` and everything under `event`. A sink's rule reads `tags` and `fields` too. A Windows event has `event.system.event_id`, `event.system.provider` and `event.event_data.<Name>`. A file line has `event.message` and `event.path`, plus `event.fields.<name>` when the source has a `format`. Journal entries keep journald's field names, such as `event.MESSAGE` and `event._SYSTEMD_UNIT`. A field name an event repeats has an array, and an event Windows couldn't decode has its error in `event.processing_error_data`.
 
-Plain comparisons and the operators `&&`, `||` and `!` work as they are. Regular expressions, iteration and time functions need `pipeline.allow_complex_filters: true`. `hyperi-agent validate` refuses a rule in the config that doesn't compile, or one that needs those functions without the setting, and names the rule by its index. The agent checks service definition rules and profiles against the setting when it runs them, and `validate` doesn't check them. With the setting off, a found service whose rules need those functions isn't read, and the log says why at every rescan.
+Plain comparisons and the operators `&&`, `||` and `!` work as they are. Regular expressions, iteration and time functions need `pipeline.allow_complex_filters: true`. `hyperi-agent validate` rejects a rule in the config that doesn't compile, or one that needs those functions without the setting, and names the rule by its index. The agent checks service definition rules and profiles against the setting when it runs them, and `validate` doesn't check them. With the setting off, a found service whose rules need those functions isn't read, and the log says why at every rescan.
 
 A dropped record's position still moves on, so a restart doesn't read it again. A rule that can't judge a record, such as one comparing a number to text, keeps it. The heartbeat counts a source's drops in that source's `dropped`, and the sink's in `filtered`.
 
@@ -39,9 +39,13 @@ filters:
 
 Mask rules run first, in order, so a drop rule sees the masked text. `field` must sit under `event`. Where it holds a list, each string in the list is masked.
 
-A `keep` rule cuts a record the drops let through to the `fields` it lists, each a path under `event`, and removes everything else under `event`. It runs last, so drop rules still read the whole record. A missing field compares as null, so `event.dns.type != ""` is true where `dns` is absent: test for the values you expect instead.
+A `keep` rule cuts a record the drops let through to the `fields` it lists, each a path under `event`, and removes everything else under `event`. Drop rules and scrub rules read the record as it was before the cut.
 
-The Windows default selection, the one that runs with no `sources`, masks passwords and tokens in these events. A `windows_event_log` source you list yourself, as in the example above, has the scrub alone:
+A rule that compares a missing field doesn't match, `!=` included. To take in records without the field, test for it: `!has(event.dns.type) || event.dns.type != "query"`.
+
+## Masks on the Windows default
+
+A `windows_event_log` source you list yourself, as in the example above, has the scrub alone. The Windows default selection, the one that runs with no `sources`, also masks passwords and tokens in these events:
 
 - process command lines: Security 4688, and Sysmon 1 in both `CommandLine` and `ParentCommandLine`
 - PowerShell script blocks (4104) and pipeline output (4103)
@@ -49,12 +53,12 @@ The Windows default selection, the one that runs with no `sources`, masks passwo
 
 It masks these values:
 
-- the value after a flag such as `-Password`, `-pw` or `/token:`, and after `password=` as `sc.exe` takes it
-- the value after `ConvertTo-SecureString`
+- the value after a flag such as `-Password`, `-pw` or `/token:`, the flag quoted or not, and after `password=` as `sc.exe` takes it
+- the value after `ConvertTo-SecureString`, and a quoted one piped into it
 - the password in a URL's `user:password@`, an empty user included (`redis://:password@`)
 - the password `net use` and `net user` take
 - in a script, a `$...password =` assignment
-- in 4103 and 800, a parameter named like a password
+- in 4103 and 800, a parameter named like a password, and the text given to `ConvertTo-SecureString`
 
 Each becomes `[CREDENTIAL_FIELD_REDACTED]`, except the `net use` and `net user` password, which the scrub's own rules for it turn into `[WINDOWS_NET_USE_PASSWORD_REDACTED]` or `[WINDOWS_NET_USER_PASSWORD_REDACTED]`. A quoted value goes whole, through escapes and casts, and so does one that starts with `/` or `-`. Short flags such as `-p` and `-u` mean too many other things to mask.
 
@@ -89,7 +93,9 @@ filters:
 
 Filters on a sink inside `routes` run on what that route sends. One that doesn't compile is left out with a warning. The scrub runs last at each source, on a record its drops let through, after the Windows masks. A scrub rule in `sink.filters` scrubs a record once more before it's sent, so it adds scrubbing, as where `scrub.mode` is `off`, and `mode: off` there is rejected. The agent's own records, such as the heartbeat, see only the sink's rules.
 
-`except_fields` leaves field paths alone, dotted under `event`, exact or ending `.*`. The default is the Windows logon ids, GUIDs and SIDs and Sysmon's process GUIDs and hashes, and setting it replaces that list. `allow_values` leaves a value alone where a regex matches it or a stopword is in it. With no `rules` it covers a secret or personal data, and with `rules` what those gitleaks or grippo rules or personal data checks find. `exclude_rules` takes gitleaks and grippo rule ids, personal data checks such as `email`, or `credential-field` for field names and pairs in text, and those never run.
+## Exceptions and hashing
+
+`except_fields` leaves field paths alone, dotted under `event`, exact or ending `.*`. The default is the Windows logon ids, GUIDs and SIDs, Sysmon's process GUIDs and hashes, and harmless fields that sound secret, such as `ElevatedToken`. Setting it replaces that list. `allow_values` leaves a value alone where a regex matches it or a stopword is in it. With no `rules` it covers a secret or personal data, and with `rules` what those gitleaks or grippo rules or personal data checks find. `exclude_rules` takes gitleaks and grippo rule ids, personal data checks such as `email`, or `credential-field` for field names and pairs in text, and those never run.
 
 `redaction: hash` writes a keyed HMAC-SHA384 of the value, so hosts sharing `hash_key_file`, which only the agent's account may read, write one token for one value. The key is at least 16 bytes, and a shorter one stops the agent loading. Without it each install generates its own key into `scrub-hash-key` under `state_dir`. The Group Policy template and the Jamf schema carry `mode`, `redaction` and `hash_key_file`.
 

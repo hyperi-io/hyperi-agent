@@ -66,6 +66,38 @@ pub fn from_xpath(channel: &str, xpath: Option<&str>) -> ChannelQuery {
     }
 }
 
+/// The document of `text`, a `QueryList`.
+fn parse(text: &str) -> Result<roxmltree::Document<'_>, QueryError> {
+    let doc = roxmltree::Document::parse(text).map_err(|e| QueryError(e.to_string()))?;
+    let root = doc.root_element().tag_name().name();
+    if root != "QueryList" {
+        return Err(QueryError(format!(
+            "the root element is {root}, not QueryList"
+        )));
+    }
+    Ok(doc)
+}
+
+/// The elements of a `QueryList` that select and suppress nothing, such as a misspelt `Suppress`.
+#[must_use]
+pub fn unread_elements(text: &str) -> Vec<String> {
+    let Ok(doc) = parse(text) else {
+        return Vec::new();
+    };
+    let elements = |node: roxmltree::Node<'_, '_>, known: &[&str]| {
+        let children = node.children().filter(roxmltree::Node::is_element);
+        let names = children.map(|child| child.tag_name().name().to_owned());
+        names
+            .filter(|name| !known.contains(&name.as_str()))
+            .collect::<Vec<String>>()
+    };
+    let root = doc.root_element();
+    let queries = root.children().filter(|n| n.has_tag_name("Query"));
+    let mut unread = elements(root, &["Query"]);
+    unread.extend(queries.flat_map(|query| elements(query, &["Select", "Suppress"])));
+    unread
+}
+
 /// One query per channel from a WEF-format `QueryList`, in the order channels first appear.
 ///
 /// # Errors
@@ -73,14 +105,8 @@ pub fn from_xpath(channel: &str, xpath: Option<&str>) -> ChannelQuery {
 /// Returns [`QueryError`] for XML that does not parse, a root that is not `QueryList`, a
 /// select with no channel or no `XPath` (naming its query id), or a list that selects nothing.
 pub fn from_query_list(text: &str) -> Result<Vec<ChannelQuery>, QueryError> {
-    let doc = roxmltree::Document::parse(text).map_err(|e| QueryError(e.to_string()))?;
+    let doc = parse(text)?;
     let root = doc.root_element();
-    if root.tag_name().name() != "QueryList" {
-        return Err(QueryError(format!(
-            "the root element is {}, not QueryList",
-            root.tag_name().name()
-        )));
-    }
     let mut channels: Vec<(String, Vec<Group>)> = Vec::new();
     let queries = root
         .children()
@@ -100,7 +126,10 @@ pub fn from_query_list(text: &str) -> Result<Vec<ChannelQuery>, QueryError> {
                     "query {query_id}: a select names no channel"
                 )));
             };
-            let xpath = part.text().map_or_default(str::trim);
+            // A comment splits the text, and the first piece alone could suppress far more.
+            let pieces = part.children().filter(roxmltree::Node::is_text);
+            let xpath: String = pieces.filter_map(|piece| piece.text()).collect();
+            let xpath = xpath.trim();
             if xpath.is_empty() {
                 return Err(QueryError(format!(
                     "query {query_id}: the select for {channel} has no XPath"
@@ -158,15 +187,9 @@ pub fn merge(lists: &[&str]) -> Result<(String, usize), QueryError> {
     let mut xml = String::from("<QueryList>\n");
     let mut count = 0;
     for text in lists {
-        let doc = roxmltree::Document::parse(text).map_err(|e| QueryError(e.to_string()))?;
-        let root = doc.root_element();
-        if root.tag_name().name() != "QueryList" {
-            return Err(QueryError(format!(
-                "the root element is {}, not QueryList",
-                root.tag_name().name()
-            )));
-        }
-        for query in root
+        let doc = parse(text)?;
+        for query in doc
+            .root_element()
             .children()
             .filter(|n| n.is_element() && n.tag_name().name() == "Query")
         {
@@ -219,7 +242,7 @@ fn escape(text: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{from_query_list, from_xpath, merge};
+    use super::{from_query_list, from_xpath, merge, unread_elements};
 
     const WEF: &str = r#"<QueryList>
   <Query Id="0" Path="Security">
@@ -232,6 +255,38 @@ mod tests {
     <Suppress Path="Security">*</Suppress>
   </Query>
 </QueryList>"#;
+
+    #[test]
+    fn a_comment_inside_an_xpath_leaves_the_rest_of_it() {
+        let list = "<QueryList><Query Path=\"Security\"><Select><!-- all -->*</Select>\
+                    <Suppress>*[System[EventID=4688]]<!-- x --> and *[EventData[Data=5]]</Suppress>\
+                    </Query></QueryList>";
+        let xml = &from_query_list(list).unwrap()[0].xml;
+        for xpath in [
+            ">*</Select>",
+            ">*[System[EventID=4688]] and *[EventData[Data=5]]</Suppress>",
+        ] {
+            assert!(xml.contains(xpath), "{xml}");
+        }
+    }
+
+    #[test]
+    fn a_misspelt_element_is_named_and_the_shipped_lists_have_none() {
+        let list = "<QueryList><Querry/><Query Path=\"Security\"><Select>*</Select>\
+                    <Supress>*[System[EventID=4688]]</Supress><!-- Select --></Query></QueryList>";
+        assert_eq!(unread_elements(list), ["Querry", "Supress"]);
+        assert_eq!(from_query_list(list).unwrap().len(), 1);
+        let assets = std::fs::read_dir(concat!(env!("CARGO_MANIFEST_DIR"), "/assets")).unwrap();
+        let mut lists = 0;
+        for path in assets.map(|entry| entry.unwrap().path()) {
+            if path.extension().is_some_and(|e| e == "xml") {
+                let text = std::fs::read_to_string(&path).unwrap();
+                assert!(unread_elements(&text).is_empty(), "{}", path.display());
+                lists += 1;
+            }
+        }
+        assert!(lists > 0, "no shipped list was read");
+    }
 
     #[test]
     fn a_query_list_becomes_one_query_per_channel_keeping_each_suppress_with_its_select() {

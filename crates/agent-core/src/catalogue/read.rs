@@ -12,7 +12,7 @@ use std::fs::{File, OpenOptions};
 use std::io::{ErrorKind, Read};
 use std::path::Path;
 
-use super::Unread;
+use super::{Unread, conf};
 use crate::checks::facts::Unreadable;
 use crate::secret::{check_trusted_path, check_trusted_path_owned_by, is_file_at};
 
@@ -21,6 +21,8 @@ const MAX_CONFIG_BYTES: u64 = 4 << 20;
 
 /// A config file of at most 4 MiB that passes the file trust check, with the account `owner`
 /// trusted in place of the agent's own when given.
+///
+/// A link to `/dev/null` is an empty file, as systemd masks a unit's drop-in that way.
 ///
 /// # Errors
 ///
@@ -132,6 +134,12 @@ type Failed = (Unreadable, String);
 fn read(path: &Path, place: Place, trust: impl Fn(&Path) -> Trust) -> Result<Vec<u8>, Failed> {
     let failed = |e: std::io::Error| (reason(&e), format!("cannot be opened: {e}"));
     if !std::fs::metadata(path).map_err(failed)?.is_file() {
+        let leads_to = |device: &str| path.canonicalize().is_ok_and(|to| to == Path::new(device));
+        if place == Place::Any && leads_to("/dev/null") {
+            // Anyone may write to the device, so its link's folder is what's checked.
+            let trusted = trust(conf::dir_of(path)).map_err(|e| (Unreadable::Untrusted, e));
+            return trusted.map(|()| Vec::new());
+        }
         return Err(not_a_file());
     }
     let file = match place {

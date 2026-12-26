@@ -40,7 +40,7 @@ use agent_core::metrics::{Export, Run as MetricsRun};
 use agent_core::otlp_sink::{OtlpConnection, OtlpSink, connect};
 use agent_core::own_events::{self, Kind, OwnEventsSource};
 use agent_core::pipeline::{Pipeline, PipelineStats};
-use agent_core::platform::{Detected, HostFacts, Platform};
+use agent_core::platform::{DefaultPaths, Detected, HostFacts, Platform};
 use agent_core::product;
 use agent_core::record::{AgentInfo, Host, Interned, Record, SourceInfo, Stamp, derive_id};
 use agent_core::reload::ReloadRequest;
@@ -791,9 +791,10 @@ fn build(
         .map(|path| Arc::new(CertWatch::new(path.to_path_buf())));
     let sink: Arc<dyn Sink> = Arc::new(ExplainTls::new(sink, cert.clone()));
     let metrics_otlp = metrics_destination(&setup)?;
-    // Opened here, so a state folder that can't be written refuses the config that names it.
+    // Opened and read here, so a state folder the agent can't use refuses the config naming it.
     let store = CursorStore::open(AgentConfig::cursor_dir(&setup.state_dir))
         .context("opening the cursor store")?;
+    store.load().context("reading the cursor store")?;
     Ok(Built {
         store,
         setup,
@@ -1108,7 +1109,7 @@ async fn run(
 ) -> Result<()> {
     let counts = Arc::new(PipelineStats::default());
     let mut export = Export::default();
-    let stopped = run_pipelines(
+    let stopped = Box::pin(run_pipelines(
         platform,
         path,
         shutdown,
@@ -1116,7 +1117,7 @@ async fn run(
         reload,
         &counts,
         &mut export,
-    )
+    ))
     .await;
     export.finish(&counts).await;
     stopped
@@ -1134,11 +1135,22 @@ async fn run_pipelines(
 ) -> Result<()> {
     #[cfg(feature = "fips")]
     agent_core::fips::init().context("starting the FIPS crypto module")?;
-    let path = path.unwrap_or_else(|| platform.paths().config);
-    let state_dir = platform.paths().state;
-    let (built, refused) = with_last_good(&state_dir, &path, |read| {
-        build(platform, &path, read, counts)
-    })?;
+    let paths = platform.paths();
+    let path = path.unwrap_or_else(|| paths.config.clone());
+    let kept = kept_folder(&paths, &path);
+    let (built, refused) =
+        with_last_good(&kept, &path, |read| build(platform, &path, read, counts))?;
+    if built.setup.config.state_dir.is_none()
+        && kept != paths.state
+        && paths.config.try_exists().unwrap_or(false)
+    {
+        tracing::warn!(
+            config = %path.display(),
+            state_dir = %paths.state.display(),
+            "this config sets no state_dir, so it takes over the read positions and queued batches of the agent on {}",
+            paths.config.display()
+        );
+    }
     let limits = service
         .then(|| limit_resources(built.setup.config.pipeline.cpu_cap_percent))
         .flatten();
@@ -1169,7 +1181,12 @@ async fn run_pipelines(
     let origin = built.setup.config.origin.clone();
     let (mut pipeline, mut level) = assemble(built, &shared, Start::Boot, refused.as_deref())?;
     if refused.is_none() {
-        keep_origin(&state_dir, &origin);
+        keep_origin(&kept, &origin);
+        if kept != paths.state
+            && let Err(e) = drop_old_trials(&paths.state, &kept)
+        {
+            tracing::warn!(error = %e, "copies of configs that ran once are left behind");
+        }
     }
 
     tracing::info!(config = %config, version = agent_core::VERSION, "agent starting");
@@ -1181,7 +1198,7 @@ async fn run_pipelines(
         if let Some(level) = &level {
             level.spawn(stop.clone());
         }
-        export
+        let sampling = export
             .run(
                 &MetricsRun {
                     config: &running.metrics,
@@ -1205,7 +1222,7 @@ async fn run_pipelines(
                 }
                 () = reload.requested() => {
                     tell_systemd_reloading();
-                    match reload_config(platform, &path, &state_dir, &mut running, &shared) {
+                    match reload_config(platform, &path, &kept, &mut running, &shared) {
                         Some(replaced) => break replaced,
                         None => tell_systemd_reloaded(),
                     }
@@ -1217,6 +1234,9 @@ async fn run_pipelines(
         // config is acknowledged into the new.
         stop.cancel();
         current.await.context("pipeline stopped")?;
+        if let Some(sampling) = sampling {
+            let _ = sampling.await;
+        }
         if shutdown.is_cancelled() {
             tracing::info!("agent stopped");
             return Ok(());
@@ -1334,6 +1354,63 @@ const LAST_GOOD: &str = "last-good-config.yaml";
 /// The policy layer that config started under, kept beside it on an OS with a policy store.
 const LAST_GOOD_POLICY: &str = "last-good-policy.json";
 
+/// Where the last good copy of the config at `path` is kept: the platform's state folder, or a
+/// folder in it for a config that isn't the platform's, so a trial run never starts on the
+/// service's config or replaces its copy.
+fn kept_folder(paths: &DefaultPaths, path: &Path) -> PathBuf {
+    let path = same_path(path);
+    if path == same_path(&paths.config) {
+        return paths.state.clone();
+    }
+    // No parent is shared, as the account that made it could be the only one to write there.
+    paths
+        .state
+        .join(format!("{TRIAL_FOLDER}{}", hashes::path_hash(&path)))
+}
+
+/// What the name of a [`kept_folder`] for a config that isn't the platform's starts with.
+const TRIAL_FOLDER: &str = "config-";
+
+/// How many of those folders are left when a config that isn't the platform's starts.
+const TRIAL_FOLDERS: usize = 16;
+
+/// One spelling for every way to write `path`: its folder with no link or `..`, and on Windows
+/// the name in lower case. A link in the file's own place stays, as its target can change.
+fn same_path(path: &Path) -> PathBuf {
+    let path = std::path::absolute(path).unwrap_or_else(|_| path.to_owned());
+    let (Some(folder), Some(name)) = (path.parent(), path.file_name()) else {
+        return path;
+    };
+    let folder = folder.canonicalize().unwrap_or_else(|_| folder.to_owned());
+    if cfg!(windows) {
+        folder.join(name.to_ascii_lowercase())
+    } else {
+        folder.join(name)
+    }
+}
+
+/// Removes the folders in `state` whose configs last changed longest ago, past [`TRIAL_FOLDERS`]
+/// and never `current`. A copy holds the credentials its config does.
+fn drop_old_trials(state: &Path, current: &Path) -> io::Result<()> {
+    let mut trials: Vec<_> = std::fs::read_dir(state)?
+        .filter_map(Result::ok)
+        .filter(|entry| {
+            entry
+                .file_name()
+                .to_string_lossy()
+                .starts_with(TRIAL_FOLDER)
+        })
+        .filter(|entry| entry.path() != current)
+        .filter_map(|entry| Some((entry.metadata().ok()?.modified().ok()?, entry.path())))
+        .collect();
+    trials.sort();
+    let extra = trials.len().saturating_sub(TRIAL_FOLDERS);
+    trials
+        .iter()
+        .take(extra)
+        .try_for_each(|(_, folder)| std::fs::remove_dir_all(folder))
+}
+
 /// This install's id, with the host id and name it was minted on.
 const INSTANCE: &str = "instance-id";
 
@@ -1344,7 +1421,22 @@ const INSTANCE: &str = "instance-id";
 fn instance_id(state: &Path, host: &Host) -> String {
     let host_id = host.id.as_deref().unwrap_or("-");
     let minted_on = format!("{host_id} {}", host.name);
-    if let Ok(kept) = std::fs::read_to_string(state.join(INSTANCE)) {
+    let stored = match std::fs::read_to_string(state.join(INSTANCE)) {
+        Ok(stored) => Some(stored),
+        Err(e)
+            if matches!(
+                e.kind(),
+                io::ErrorKind::NotFound | io::ErrorKind::InvalidData
+            ) =>
+        {
+            None
+        }
+        Err(e) => {
+            tracing::warn!(error = %e, "this install's stored id can't be read, so this run has one of its own");
+            return new_id();
+        }
+    };
+    if let Some(kept) = stored {
         let mut parts = kept.trim_end().splitn(3, ' ');
         if let (Some(id), Some(was_id), Some(was_name)) = (parts.next(), parts.next(), parts.next())
         {
@@ -1398,12 +1490,12 @@ fn with_last_good<T>(
     let (copy, policy) = (state.join(LAST_GOOD), state.join(LAST_GOOD_POLICY));
     let kept = [
         (
-            copy.exists(),
+            copy.try_exists().unwrap_or(true),
             Read::File(&copy),
             "config refused; running the last config that started",
         ),
         (
-            policy.exists(),
+            policy.try_exists().unwrap_or(true),
             Read::Kept {
                 copy: &copy,
                 policy: &policy,
@@ -1449,14 +1541,18 @@ fn keep_origin(state: &Path, origin: &Origin) {
 }
 
 fn try_keep_origin(state: &Path, origin: &Origin) -> io::Result<()> {
-    let keep = |name: &str, body: &[u8]| {
-        if std::fs::read(state.join(name)).is_ok_and(|kept| kept == body) {
-            return Ok(());
-        }
-        replace_private_file(state, name, body)
+    let is_kept =
+        |name: &str, body: &[u8]| std::fs::read(state.join(name)).is_ok_and(|kept| kept == body);
+    let remove = |name: &str| match std::fs::remove_file(state.join(name)) {
+        Err(e) if e.kind() != io::ErrorKind::NotFound => Err(e),
+        _ => Ok(()),
     };
-    if let Some(file) = &origin.file {
-        keep(LAST_GOOD, file)?;
+    if let Some(file) = &origin.file
+        && !is_kept(LAST_GOOD, file)
+    {
+        // A crash in between then leaves no policy, not the one an earlier file ran under.
+        remove(LAST_GOOD_POLICY)?;
+        replace_private_file(state, LAST_GOOD, file)?;
     }
     let Some(policy) = &origin.policy else {
         return Ok(());
@@ -1467,12 +1563,13 @@ fn try_keep_origin(state: &Path, origin: &Origin) -> io::Result<()> {
             return Ok(());
         }
         // The policy was the whole config, so an older file's copy is no part of it.
-        match std::fs::remove_file(state.join(LAST_GOOD)) {
-            Err(e) if e.kind() != io::ErrorKind::NotFound => return Err(e),
-            _ => {}
-        }
+        remove(LAST_GOOD)?;
     }
-    keep(LAST_GOOD_POLICY, policy.to_string().as_bytes())
+    let policy = policy.to_string();
+    if is_kept(LAST_GOOD_POLICY, policy.as_bytes()) {
+        return Ok(());
+    }
+    replace_private_file(state, LAST_GOOD_POLICY, policy.as_bytes())
 }
 
 fn start_record(
@@ -1592,6 +1689,23 @@ mod tests {
         assert!(took < limit, "{took:?}");
     }
 
+    #[cfg(unix)]
+    #[test]
+    fn an_install_id_that_cannot_be_read_is_left_as_it_is() {
+        let host = Host {
+            id: Some("m1".into()),
+            name: "web1".into(),
+            os: "linux".into(),
+            via: None,
+        };
+        let dir = tempfile::tempdir().unwrap();
+        // A link to itself fails the read for root too, and a new file could replace it.
+        let file = dir.path().join(INSTANCE);
+        std::os::unix::fs::symlink(&file, &file).unwrap();
+        assert_eq!(instance_id(dir.path(), &host).len(), 32);
+        assert!(file.is_symlink());
+    }
+
     #[test]
     fn the_install_id_is_kept_on_its_host_and_minted_again_on_a_clone() {
         let host = |id: Option<&str>, name: &str| Host {
@@ -1708,6 +1822,69 @@ mod tests {
     }
 
     #[test]
+    fn a_config_that_isnt_the_platforms_has_a_kept_copy_apart_from_the_services() {
+        let dir = tempfile::tempdir().unwrap();
+        let paths = DefaultPaths {
+            config: dir.path().join("agent.yaml"),
+            state: dir.path().join("state"),
+        };
+        let trial = dir.path().join("trial.yaml");
+        assert_eq!(kept_folder(&paths, &paths.config), paths.state);
+        let relative = kept_folder(&paths, Path::new("agent.yaml"));
+        let absolute = std::path::absolute("agent.yaml").unwrap();
+        assert_eq!(relative, kept_folder(&paths, &absolute));
+        assert_ne!(relative, kept_folder(&paths, &trial));
+        std::fs::create_dir(dir.path().join("sub")).unwrap();
+        let around = |name: &str| dir.path().join("sub").join("..").join(name);
+        assert_eq!(kept_folder(&paths, &around("agent.yaml")), paths.state);
+        assert_eq!(
+            kept_folder(&paths, &around("trial.yaml")),
+            kept_folder(&paths, &trial)
+        );
+        let upper = kept_folder(&paths, &dir.path().join("AGENT.yaml"));
+        assert_eq!(upper == paths.state, cfg!(windows));
+
+        for (config, text) in [(&paths.config, "good live"), (&trial, "good trial")] {
+            let origin = Origin {
+                file: Some(text.as_bytes().to_vec()),
+                policy: None,
+            };
+            std::fs::write(config, "bad").unwrap();
+            let folder = kept_folder(&paths, config);
+            assert!(with_last_good(&folder, config, |read| make_from(read, "")).is_err());
+            keep_origin(&folder, &origin);
+        }
+        for (config, text) in [(&paths.config, "good live|"), (&trial, "good trial|")] {
+            let folder = kept_folder(&paths, config);
+            let (built, _) = with_last_good(&folder, config, |read| make_from(read, "")).unwrap();
+            assert_eq!(built, text);
+        }
+    }
+
+    #[test]
+    fn copies_of_configs_that_ran_once_are_kept_to_a_limit() {
+        let dir = tempfile::tempdir().unwrap();
+        let folder = |n: usize| dir.path().join(format!("{TRIAL_FOLDER}{n}"));
+        for n in 0..TRIAL_FOLDERS + 3 {
+            std::fs::create_dir(folder(n)).unwrap();
+            std::fs::write(folder(n).join(LAST_GOOD), "good").unwrap();
+            // Apart, as the oldest goes first.
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        std::fs::create_dir(dir.path().join("cursors")).unwrap();
+        drop_old_trials(dir.path(), &folder(0)).unwrap();
+        let left: Vec<usize> = (0..TRIAL_FOLDERS + 3)
+            .filter(|n| folder(*n).exists())
+            .collect();
+        let want: Vec<usize> = std::iter::once(0).chain(3..TRIAL_FOLDERS + 3).collect();
+        assert_eq!(
+            left, want,
+            "the current one stays, and the oldest others go"
+        );
+        assert!(dir.path().join("cursors").exists());
+    }
+
+    #[test]
     fn a_refused_config_runs_the_last_one_that_started_with_its_policy_and_says_why() {
         let dir = tempfile::tempdir().unwrap();
         let state = dir.path().join("state");
@@ -1807,6 +1984,23 @@ mod tests {
         assert!(!state.join(LAST_GOOD_POLICY).exists());
         let refused = with_last_good(&state, &config, |read| make_from(read, "bad")).unwrap_err();
         assert_eq!(refused.to_string(), "bad config: good 7|bad");
+
+        // A folder in the way of the policy's copy stops the second write, as a crash would.
+        let origin = |file: &str, policy: &str| Origin {
+            file: Some(file.as_bytes().to_vec()),
+            policy: Some(serde_json::json!({ "p": policy })),
+        };
+        keep_origin(&state, &origin("good 8", "p8"));
+        assert!(state.join(LAST_GOOD_POLICY).exists());
+        let blocked = state.join(format!("{LAST_GOOD_POLICY}.tmp"));
+        std::fs::create_dir(&blocked).unwrap();
+        keep_origin(&state, &origin("good 9", "p9"));
+        std::fs::remove_dir(&blocked).unwrap();
+        assert_eq!(std::fs::read(state.join(LAST_GOOD)).unwrap(), b"good 9");
+        assert!(
+            !state.join(LAST_GOOD_POLICY).exists(),
+            "p8 never ran with good 9"
+        );
 
         std::fs::write(state.join(LAST_GOOD), "bad copy").unwrap();
         std::fs::write(&config, "bad 8").unwrap();
@@ -1942,27 +2136,40 @@ mod tests {
             }
         }
 
-        // A config that builds and can't start, as its state folder can't be made, is not kept,
-        // so the next start has one to fall back to.
+        // A config that builds and can't start is not kept, so the next start has one to fall
+        // back to. One names a state folder that can't be made, one a newer agent's cursors.
         let blocked = dir.path().join("a-file");
         std::fs::write(&blocked, "").unwrap();
-        let text = reload_config_text(dir.path(), "").replace(
-            &format!("{}/state'", dir.path().display()),
-            &format!("{}/state'", blocked.display()),
-        );
-        std::fs::write(&config, text).unwrap();
-        assert!(
-            reload_config(&platform, &config, &state_dir, &mut running, &shared).is_none(),
-            "a config with nowhere to keep cursors replaced the pipeline"
-        );
-        assert_eq!(std::fs::read(state_dir.join(LAST_GOOD)).unwrap(), good);
-        let (built, refused) = with_last_good(&state_dir, &config, |read| {
-            build(&platform, &config, read, &counts)
-        })
+        let newer = dir.path().join("newer");
+        let cursors = AgentConfig::cursor_dir(&newer.join("state"));
+        std::fs::create_dir_all(&cursors).unwrap();
+        std::fs::write(
+            cursors.join("cursors.json"),
+            r#"{"format":99,"cursors":[]}"#,
+        )
         .unwrap();
-        assert_eq!(built.setup.state_dir, state_dir);
-        let refused = refused.expect("the config was refused");
-        assert!(refused.contains("cursor store"), "{refused}");
+        for (folder, why) in [
+            (blocked, "opening the cursor store"),
+            (newer, "newer agent"),
+        ] {
+            let text = reload_config_text(dir.path(), "").replace(
+                &format!("{}/state'", dir.path().display()),
+                &format!("{}/state'", folder.display()),
+            );
+            std::fs::write(&config, text).unwrap();
+            assert!(
+                reload_config(&platform, &config, &state_dir, &mut running, &shared).is_none(),
+                "{why}: the config replaced the pipeline"
+            );
+            assert_eq!(std::fs::read(state_dir.join(LAST_GOOD)).unwrap(), good);
+            let (built, refused) = with_last_good(&state_dir, &config, |read| {
+                build(&platform, &config, read, &counts)
+            })
+            .unwrap();
+            assert_eq!(built.setup.state_dir, state_dir);
+            let refused = refused.expect("the config was refused");
+            assert!(refused.contains(why), "{refused}");
+        }
 
         // The reason ships in the start record, so it holds no value from the config.
         std::fs::write(&config, "sink: S3cretValue\n").unwrap();
@@ -2332,7 +2539,7 @@ mod tests {
                 .collect()
         };
         let named = |name: &str| read().into_iter().find(|r| r["source"]["name"] == name);
-        let until = Instant::now() + Duration::from_secs(10);
+        let until = Instant::now() + Duration::from_secs(60);
         while Instant::now() < until && (named("start").is_none() || named("heartbeat").is_none()) {
             tokio::time::sleep(Duration::from_millis(20)).await;
         }

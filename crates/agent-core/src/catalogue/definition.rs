@@ -25,7 +25,7 @@ use crate::config::{EncodingSection, FilterSection, FormatSection, MultilineSect
 #[derive(Debug, Clone, Deserialize, Serialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Definition {
-    /// Used in config and in source names: lower case letters, digits and `-`.
+    /// Used in config and in source names: lower case letters, digits and `-`, with no `-` first.
     pub id: String,
     /// For people.
     pub name: String,
@@ -35,7 +35,8 @@ pub struct Definition {
     /// decides.
     #[serde(default)]
     pub installed: Vec<InstallCheck>,
-    /// Several installs of one service, each read as its own source.
+    /// Several installs of one service, each read as its own source. Windows takes only
+    /// `registry_values`.
     #[serde(default)]
     pub copies: Option<Copies>,
     /// Step 2: the first of these that resolves is the config. Left out, there is none.
@@ -43,20 +44,22 @@ pub struct Definition {
     pub config: Vec<ConfigLookup>,
     /// Linux accounts besides root and the agent's own that may own the config and the folders
     /// above it, such as the account the service runs as. A file the strict check refuses is
-    /// tried once for each, in order, and an account the host does not have is passed over.
+    /// tried once for each, in order, and an account the host doesn't have is passed over.
     #[serde(default)]
     pub config_owners: Vec<String>,
-    /// Which shared parser reads the config.
+    /// Which shared parser reads the config. Windows takes only `none`, `xml` or `json`.
     #[serde(default)]
     pub format: ConfigFormat,
-    /// Values read once per copy, used as `{name}` in templates.
+    /// Values read once per copy, used as `{name}` in templates. A template also has `{value}`,
+    /// what `each` read, `{copy}`, the copy being read, `{config}`, its config, and
+    /// `{config_dir}`, the folder of that.
     #[serde(default)]
     pub values: BTreeMap<String, Lookup>,
     /// Code this build holds that reads the logs in place of `logs`, and may list the copies and
-    /// find their configs where `installed` and `config` cannot.
+    /// find their configs where `installed` and `config` can't.
     #[serde(default)]
     pub handler: Option<String>,
-    /// Step 3: the logs.
+    /// Step 3: the logs. Needed unless `handler` is given, and left out when it is.
     #[serde(default)]
     pub logs: Vec<Log>,
     /// The profile a part's `profiles` apply when `discover.overrides.<id>.profile` names none.
@@ -104,9 +107,9 @@ impl Os {
 #[derive(Debug, Clone, Deserialize, Serialize, JsonSchema)]
 #[serde(rename_all = "snake_case", deny_unknown_fields)]
 pub enum InstallCheck {
-    /// A file exists.
+    /// A file or folder exists at this path.
     File(String),
-    /// A folder exists.
+    /// A folder or file exists at this path.
     Dir(String),
     /// A systemd unit file exists.
     Unit(String),
@@ -139,7 +142,8 @@ pub enum Copies {
     RegistryValues(String),
 }
 
-/// A step 2 lookup. Every string here is a template, rendered as it is.
+/// A step 2 lookup. Only `{copy}` is filled in: in a path, a unit name, a registry key and the
+/// `file` of `unit_arg`.
 #[derive(Debug, Clone, Deserialize, Serialize, JsonSchema)]
 #[serde(rename_all = "snake_case", deny_unknown_fields)]
 pub enum ConfigLookup {
@@ -194,7 +198,7 @@ pub enum ConfigFormat {
     None,
     /// Brace blocks and `include`, as nginx writes them. Read by `directive`.
     Nginx,
-    /// `name = value`, `name: value` or `name value` lines, `#` comments, and `include`,
+    /// `name = value`, `name: value` or `name value` lines, comments that start a line with `#`, and `include`,
     /// `!include` or `!include_try` lines. A line inside a `{ }` block is not read. Read by
     /// `setting`.
     Keyvalue,
@@ -213,14 +217,16 @@ pub enum ConfigFormat {
     /// A JSON object: each string, number or boolean in it, at any depth, is a setting named
     /// by the nearest key above it. Read by `setting`.
     Json,
-    /// A YAML mapping, read as `json` is. Read by `setting`.
+    /// A YAML mapping, read as `json` is, then each `.yaml` and `.yml` file in `<config>.d` by
+    /// name. A key there replaces an earlier one, and `key+` adds to it. Read by `setting`.
     Yaml,
 }
 
 /// A selector, what is done with what it reads, and in a `when`, the test.
 ///
 /// Exactly one selector is given: `directive`, `setting`, `registry`, `registry_matching`,
-/// `registry_dword`, `env`, `const`, `path`, `value` or `host`. A `setting` name matches without regard to case, `-`, `_` and spaces,
+/// `registry_dword`, `env`, `const`, `path`, `value` or `host`. `value` is for `each`, `when` and
+/// `when_any`, and its default and transforms go on the named value. A `setting` name matches without regard to case, `-`, `_` and spaces,
 /// and a `section` name without regard to case.
 #[derive(Debug, Clone, Default, Deserialize, Serialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
@@ -264,12 +270,14 @@ pub struct Lookup {
     pub documented: bool,
     /// Keep only this word of the value, counting from 1 and honouring quotes. A value with
     /// fewer words becomes empty.
+    #[schemars(range(min = 1))]
     pub word: Option<usize>,
     /// Prefixes the value may start with, the first that does is removed.
     #[serde(default)]
     pub strip_prefix: Vec<String>,
     /// Prefixes the value must start with: the first that does is removed, and a value that
-    /// starts with none becomes empty, so a list of arguments yields only one flag's value.
+    /// starts with none becomes empty, so a list of arguments yields only one flag's value. A
+    /// value that starts with a `strip_prefix` is kept too.
     #[serde(default)]
     pub require_prefix: Vec<String>,
     /// Template or templates: a relative path is read against the first one that sets a value.
@@ -364,7 +372,8 @@ impl Scalar {
 #[derive(Debug, Clone, Deserialize, Serialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Log {
-    /// The label in the source name, `<id>-<part>`.
+    /// The label in the source name, `<id>-<part>`, or `<id>-<instance>-<part>` for a copy:
+    /// lower case letters, digits, `-` and `_`.
     pub part: String,
     /// Selects the values the log is built from, in the config's order.
     pub each: Option<Lookup>,
@@ -385,10 +394,10 @@ pub struct Log {
     pub journal: bool,
     /// An Event Log channel.
     pub eventlog: Option<EventLog>,
-    /// With a file: keep only lines matching one of these.
+    /// With a file: keep only lines matching one of these regular expressions.
     #[serde(default)]
     pub include: Vec<String>,
-    /// With a file: drop lines matching any of these.
+    /// With a file: drop lines matching any of these regular expressions.
     #[serde(default)]
     pub exclude: Vec<String>,
     /// With a file: lines joined into records.
@@ -455,7 +464,7 @@ pub struct EventLog {
     pub optional: bool,
 }
 
-/// Maps a value to an outcome. Exactly one of `file`, `journal` and `skip`.
+/// Maps a value to an outcome. Exactly one of `file`, `journal`, `skip` and `quiet_skip`.
 #[derive(Debug, Clone, Deserialize, Serialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Rule {
@@ -471,7 +480,7 @@ pub struct Rule {
     pub journal: bool,
     /// Read nothing: `true` says nothing, text says why.
     pub skip: Option<Skip>,
-    /// Read nothing, and say why only when the log finds nothing else, for values that are never
+    /// Read nothing, and say why only when the definition finds no log at all, for values that are never
     /// logs, such as a service's other startup arguments.
     pub quiet_skip: Option<String>,
     /// Variables in the value become `*` in `file`.

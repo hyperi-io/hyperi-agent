@@ -6,7 +6,8 @@
 # Copyright: (c) 2026 HYPERI PTY LIMITED
 #
 # Read from the kubelet's pod logs, found on any node that runs kubelet, k3s or RKE2.
-# The operator install uses calico-system and the plain manifest kube-system.
+# The operator install uses calico-system and the plain manifest kube-system. Canal runs
+# calico-node in its canal pods, rke2-canal on RKE2.
 
 id: calico
 name: Calico
@@ -23,4 +24,9 @@ logs:
     fields: cri
   - part: manifest
     file: /var/log/pods/kube-system_calico-node-*_*/calico-node/*.log
+    fields: cri
+  - part: canal
+    file:
+      - /var/log/pods/kube-system_canal-*_*/calico-node/*.log
+      - /var/log/pods/kube-system_rke2-canal-*_*/calico-node/*.log
     fields: cri

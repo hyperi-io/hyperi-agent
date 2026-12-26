@@ -19,7 +19,7 @@
       <string id="Category_Scrub">Secrets and personal data</string>
       <string id="Category_Checks">Checks</string>
       <string id="SinkType">Sink type</string>
-      <string id="SinkType_Help">Where records go, and so which of the other Sink policies apply.
+      <string id="SinkType_Help">Where records go, and so which of the other Sink policies apply. The file and routes types also need sink.path or sink.routes, which only the config file sets.
 
 http: HTTPS intake.
 syslog: Syslog over TLS or TCP.
@@ -78,6 +78,8 @@ Registry: HKLM\Software\Policies\HyperI\Agent\sink, value address (REG_SZ). Conf
 
 Applies when the sink type is syslog.
 
+tcp to another host also needs sink.allow_insecure_transport set to true in the config file.
+
 tls: TLS, the same trust rules as the HTTPS sink.
 tcp: Plain TCP.
 
@@ -126,6 +128,8 @@ Registry: HKLM\Software\Policies\HyperI\Agent\sink, value protocol (REG_SZ). Con
       <string id="SinkTlsExtraCa">Extra trusted CA files</string>
       <string id="SinkTlsExtraCa_Help">Absolute paths of PEM files with roots added to the OS's. Each holds a certificate.
 
+Applies when the sink type is http or syslog or grpc or otlp.
+
 One per line.
 
 Example: C:\ProgramData\HyperI\Agent\intake-ca.pem
@@ -136,6 +140,8 @@ Registry: HKLM\Software\Policies\HyperI\Agent\sink\tls, value extra_ca (REG_MULT
       <string id="SinkTlsExclusive">Trust only the extra CA files</string>
       <string id="SinkTlsExclusive_Help">Trust only extra_ca, which then needs at least one file.
 
+Applies when the sink type is http or syslog or grpc or otlp.
+
 Default: false
 
 Enabled sets it true and Disabled sets it false. Not configured leaves the config file's value.
@@ -143,6 +149,8 @@ Enabled sets it true and Disabled sets it false. Not configured leaves the confi
 Registry: HKLM\Software\Policies\HyperI\Agent\sink\tls, value exclusive (REG_SZ). Config key: sink.tls.exclusive.</string>
       <string id="SinkTlsClientIdentity">Client certificate file</string>
       <string id="SinkTlsClientIdentity_Help">Absolute path of a PEM file with a client certificate chain and key.
+
+Applies when the sink type is http or syslog or grpc or otlp.
 
 The file holds a private key, so only the agent's service account may read it.
 
@@ -154,9 +162,11 @@ Registry: HKLM\Software\Policies\HyperI\Agent\sink\tls, value client_identity (R
       <string id="SinkTlsProfile">TLS profile</string>
       <string id="SinkTlsProfile_Help">The TLS profile: cnsa2, cnsa2-strict or public-web. See &lt;https://github.com/hyperi-io/scalo-rs/blob/main/docs/tls-profiles.md&gt;.
 
+Applies when the sink type is http or syslog or grpc or otlp.
+
 cnsa2: TLS 1.3 on AES-256-GCM, ML-KEM-1024 then SecP384r1MLKEM1024 then P-384 key exchange, and ECDSA P-384 or ML-DSA-87 certificates.
 cnsa2-strict: TLS 1.3 on AES-256-GCM, ML-KEM-1024 key exchange and ML-DSA-87 certificates alone. Takes no exception.
-public-web: cnsa2, then TLS 1.2, AES-128-GCM, X25519 and P-256 key exchange, and the RSA and ECDSA certificates public CAs issue: for a receiver on a public site.
+public-web: cnsa2, then TLS 1.2, AES-128-GCM, X25519MLKEM768, X25519 and P-256 key exchange, and the RSA and ECDSA certificates public CAs issue: for a receiver on a public site.
 
 Default: cnsa2
 
@@ -168,6 +178,8 @@ Registry: HKLM\Software\Policies\HyperI\Agent\sink\tls, value profile (REG_SZ). 
       <string id="SinkTlsProfile_public_web">public-web</string>
       <string id="SinkTlsException">TLS exception</string>
       <string id="SinkTlsException_Help">What this sink adds to cnsa2 or public-web for a receiver that can't meet it, such as TLS 1.2 for a receiver with no TLS 1.3. Logged at start with its reason.
+
+Applies when the sink type is http or syslog or grpc or otlp.
 
 The text is read as an environment variable's value is: a list in [ ], and a section in { } of key=value pairs. Quote a value that holds a comma or a bracket, and double each backslash inside quotes: "C:\\Logs\\*.log".
 
@@ -237,7 +249,7 @@ Registry: HKLM\Software\Policies\HyperI\Agent\pipeline, value heartbeat_secs (RE
       <string id="MetricsEnabled">Send metrics</string>
       <string id="MetricsEnabled_Help">Turns metrics on or off. Left out, metrics are on when otlp is set and off otherwise. True sends them to otlp when that is set, else over the OTLP log sink's connection, and true with neither is a config error. False turns them off even with otlp set, so a site can switch them off and keep the destination. An OTLP log sink alone sends none.
 
-Turns on host and agent metrics, sent to the collector URL below, else over the OTLP sink. A collector URL turns metrics on without this, and Disabled turns them off even with one. Enabled with neither, the agent refuses the config.
+Turns on host and agent metrics, sent to the collector URL below, else over the OTLP sink. A collector URL turns metrics on without this, and false turns them off even with one. Set to true with neither, the agent refuses the config.
 
 Enabled sets it true and Disabled sets it false. Not configured leaves the config file's value.
 
@@ -261,7 +273,7 @@ Registry: HKLM\Software\Policies\HyperI\Agent\metrics, value interval_secs (REG_
       <string id="MetricsOtlpEndpoint">Metrics collector URL</string>
       <string id="MetricsOtlpEndpoint_Help">The collector's base URL: https://, or http:// to a loopback host. With protocol: http, /v1/logs and /v1/metrics are added to it, and a URL that ends in one of them is read as the base.
 
-Sends host and agent metrics to this OTLP collector, whatever the sink is. Headers are not set here: Group Policy rejects them, so set them in the config file.
+Sends host and agent metrics to this OTLP collector, whatever the sink is. Headers are not set here: managed policy rejects them, so set them in the config file.
 
 Example: https://collector.example.com:4317
 
@@ -316,7 +328,7 @@ Registry: HKLM\Software\Policies\HyperI\Agent\metrics\otlp\tls, value client_ide
 
 cnsa2: TLS 1.3 on AES-256-GCM, ML-KEM-1024 then SecP384r1MLKEM1024 then P-384 key exchange, and ECDSA P-384 or ML-DSA-87 certificates.
 cnsa2-strict: TLS 1.3 on AES-256-GCM, ML-KEM-1024 key exchange and ML-DSA-87 certificates alone. Takes no exception.
-public-web: cnsa2, then TLS 1.2, AES-128-GCM, X25519 and P-256 key exchange, and the RSA and ECDSA certificates public CAs issue: for a receiver on a public site.
+public-web: cnsa2, then TLS 1.2, AES-128-GCM, X25519MLKEM768, X25519 and P-256 key exchange, and the RSA and ECDSA certificates public CAs issue: for a receiver on a public site.
 
 Default: cnsa2
 

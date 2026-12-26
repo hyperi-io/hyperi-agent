@@ -46,6 +46,9 @@ const MAX_PUBLISHERS: usize = 512;
 /// How long a provider with no message tables is left before they are looked for again, as one
 /// can be installed or repaired while the agent runs.
 const PUBLISHER_RETRY: Duration = Duration::from_secs(600);
+/// Events a provider's en-US tables give no text for, before any they do, until the host's own
+/// language is all that is tried. A host in another language has no en-US text of most providers.
+const ENGLISH_TRIES: u8 = 8;
 
 /// The `Name` of the `Provider` element in an event's XML.
 fn provider_name(xml: &str) -> Option<&str> {
@@ -55,12 +58,13 @@ fn provider_name(xml: &str) -> Option<&str> {
     rest.get(..rest.find(quote)?)
 }
 
-/// The batch after a read: halved on a 1734, doubled back towards [`BATCH`] after a good read.
+/// The batch after a read: halved on a 1734, then one more a good read up to [`BATCH`], so a
+/// backlog of large events fails a read now and then and not every other one.
 fn next_batch(batch: usize, too_many: bool) -> usize {
     if too_many {
         (batch / 2).max(1)
     } else {
-        batch.saturating_mul(2).min(BATCH)
+        batch.saturating_add(1).min(BATCH)
     }
 }
 
@@ -95,12 +99,22 @@ pub fn build(
         name: section.name.clone(),
         message,
     };
+    let parse = |text: &str| {
+        let unread = query::unread_elements(text);
+        if !unread.is_empty() {
+            tracing::warn!(
+                source = %section.name,
+                elements = %unread.join(", "),
+                "query list elements passed over: only Query, Select and Suppress are read"
+            );
+        }
+        query::from_query_list(text)
+    };
     let channels = if let Some(text) = &section.query_list_text {
-        query::from_query_list(text).map_err(|e| invalid(e.to_string()))?
+        parse(text).map_err(|e| invalid(e.to_string()))?
     } else if let Some(path) = &section.query_list {
         let text = crate::read_query_list(path).map_err(|e| invalid(format!("query_list {e}")))?;
-        query::from_query_list(&text)
-            .map_err(|e| invalid(format!("query_list {}: {e}", path.display())))?
+        parse(&text).map_err(|e| invalid(format!("query_list {}: {e}", path.display())))?
     } else if let Some(channel) = &section.channel {
         vec![query::from_xpath(channel, section.query.as_deref())]
     } else {
@@ -202,6 +216,8 @@ enum Stop {
 enum Waiting {
     Missing,
     Denied,
+    /// It was missing first.
+    DeniedSinceMissing,
 }
 
 struct Pending {
@@ -221,6 +237,8 @@ struct Stream {
     drained: bool,
     /// Events asked for per read.
     batch: usize,
+    /// A read of fewer has been logged at warn, and the next ones go to debug.
+    warned: bool,
 }
 
 struct Reader {
@@ -240,6 +258,8 @@ struct Reader {
 /// own language for an event the en-US tables lack. `None` where it has none here.
 struct Publisher {
     english: Option<EvtHandle>,
+    /// Events the en-US tables gave no text for, or `None` once they gave one.
+    english_misses: Option<u8>,
     /// Opened the first time the en-US tables give no text.
     local: Option<EvtHandle>,
     local_tried: bool,
@@ -334,7 +354,12 @@ impl Reader {
                 opened
             }
             Some(_) => oldest(&signal, &query),
-            None if self.config.start == StartSection::Now && retried != Some(Waiting::Missing) => {
+            None if self.config.start == StartSection::Now
+                && !matches!(
+                    retried,
+                    Some(Waiting::Missing | Waiting::DeniedSinceMissing)
+                ) =>
+            {
                 self.after_newest(&signal, &query)
                     .map(|(subscription, bookmark, cursor)| {
                         marker = Some(cursor);
@@ -375,6 +400,7 @@ impl Reader {
             query,
             drained: false,
             batch: BATCH,
+            warned: false,
         });
         Ok(())
     }
@@ -413,7 +439,12 @@ impl Reader {
         {
             Waiting::Missing
         } else if code.is_denied() {
-            Waiting::Denied
+            // A channel that was missing starts at its oldest event, whatever it answers since.
+            if retried == Some(Waiting::Missing) {
+                Waiting::DeniedSinceMissing
+            } else {
+                retried.unwrap_or(Waiting::Denied)
+            }
         } else if code.is_bad_query() {
             return Err(self.failed(&format!(
                 "query {} for channel {}: the Event Log refused the XPath ({code})",
@@ -433,7 +464,7 @@ impl Reader {
                 "optional channel not on this host; looking again every {}s",
                 RETRY.as_secs()
             ),
-            (false, Waiting::Denied) => tracing::warn!(
+            (false, Waiting::Denied | Waiting::DeniedSinceMissing) => tracing::warn!(
                 agent_event = Kind::ChannelDenied.name(),
                 source = %self.config.name,
                 channel = %query.channel,
@@ -504,8 +535,15 @@ impl Reader {
             return Ok(());
         };
         stream.batch = next_batch(stream.batch, true);
+        // A restart reads on from the stored cursor, and the oldest event would send all again.
         let positioned = ffi::render_bookmark(&stream.bookmark, &mut self.buffer)
-            .is_ok_and(|xml| xml.contains("RecordId"));
+            .map_err(|c| {
+                Stop::Failed(error(
+                    &self.config.name,
+                    &format!("channel {}: bookmark: {c}", stream.query.channel),
+                ))
+            })?
+            .contains("RecordId");
         let start = if positioned {
             StartAt::After(&stream.bookmark)
         } else {
@@ -519,13 +557,12 @@ impl Reader {
                 ))
             })?;
         stream.drained = false;
-        tracing::warn!(
-            source = %self.config.name,
-            channel = %stream.query.channel,
-            batch = stream.batch,
-            error = %code,
-            "events too large for one read; reading fewer at a time"
-        );
+        let (source, channel, batch) = (&self.config.name, &stream.query.channel, stream.batch);
+        if std::mem::replace(&mut stream.warned, true) {
+            tracing::debug!(%source, %channel, batch, error = %code, "reading fewer events at a time");
+        } else {
+            tracing::warn!(%source, %channel, batch, error = %code, "events too large for one read; reading fewer at a time");
+        }
         Ok(())
     }
 
@@ -575,6 +612,7 @@ impl Reader {
             .entry(provider.to_owned())
             .or_insert_with(|| Publisher {
                 english: open_publisher(provider, ffi::EN_US),
+                english_misses: Some(0),
                 local: None,
                 local_tried: false,
                 opened: now,
@@ -582,6 +620,7 @@ impl Reader {
         if let Some(english) = &publisher.english
             && let Ok(text) = ffi::render_event_text(english, event, &mut self.buffer)
         {
+            publisher.english_misses = None;
             return text;
         }
         if !publisher.local_tried {
@@ -593,8 +632,10 @@ impl Reader {
         };
         match ffi::render_event_text(local, event, &mut self.buffer) {
             Ok(text) => {
-                // A provider with no en-US text installed goes straight to the host's.
-                publisher.english = None;
+                publisher.english_misses = publisher.english_misses.map(|n| n.saturating_add(1));
+                if publisher.english_misses >= Some(ENGLISH_TRIES) {
+                    publisher.english = None;
+                }
                 text
             }
             Err(_) => xml,
@@ -721,14 +762,14 @@ mod tests {
     }
 
     #[test]
-    fn a_1734_halves_the_batch_to_one_and_good_reads_double_it_back() {
+    fn a_1734_halves_the_batch_to_one_and_each_good_read_adds_one() {
         let cases = [
             (31, true, 15),
             (15, true, 7),
             (2, true, 1),
             (1, true, 1),
             (1, false, 2),
-            (15, false, 30),
+            (15, false, 16),
             (30, false, 31),
             (31, false, 31),
         ];
@@ -740,6 +781,7 @@ mod tests {
     fn no_tables(opened: Instant) -> Publisher {
         Publisher {
             english: None,
+            english_misses: Some(0),
             local: None,
             local_tried: true,
             opened,

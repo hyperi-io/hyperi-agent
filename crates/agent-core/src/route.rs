@@ -55,7 +55,7 @@ pub struct RoutesSection {
     /// agent holds.
     pub routes: Vec<RouteSection>,
     /// On a network the OS reports as metered: `hold` keeps bulk records until it is not, while
-    /// heartbeats and the gap records in the held batch still go, and `send` sends everything.
+    /// gap records and the agent's own records still go, and `send` sends everything.
     #[serde(default)]
     pub metered: MeteredPolicy,
     /// Filter rules every record passes before a route is chosen, each dropping, masking or keeping a matching record.
@@ -241,6 +241,13 @@ impl Proven {
 
     fn set(&self, address: Option<SocketAddr>) {
         *self.address.lock().unwrap_or_else(PoisonError::into_inner) = address;
+    }
+
+    /// Clears the slot if it still holds `refused`. False when a round has proven another
+    /// address since, which stands.
+    fn clear_if(&self, refused: SocketAddr) -> bool {
+        let mut slot = self.address.lock().unwrap_or_else(PoisonError::into_inner);
+        slot.take_if(|now| *now == refused).is_some()
     }
 }
 
@@ -451,7 +458,7 @@ struct Choice {
     version: u64,
     route: Option<usize>,
     proof: Option<ProofLevel>,
-    /// The network is metered, so only heartbeats and gap records go.
+    /// The network is metered, so only gap records and the agent's own records go.
     bulk_held: bool,
 }
 
@@ -560,9 +567,10 @@ impl RoutedSink {
     /// runs beside a signal, watching the clock for a wake the OS may not report.
     fn start(&self) {
         self.watching.get_or_init(|| {
-            tokio::spawn(prove_forever(Arc::clone(&self.shared)));
             let (net, changed) = (&self.shared.net, &self.shared.changed);
             let watch = net.watch(Arc::clone(changed));
+            // After the watch, which is where macOS learns whether the network is metered.
+            tokio::spawn(prove_forever(Arc::clone(&self.shared)));
             let poll = poll(
                 Arc::clone(net),
                 Arc::clone(changed),
@@ -574,7 +582,7 @@ impl RoutedSink {
         });
     }
 
-    /// On a metered network: sends the heartbeats and gap records in `batch` not sent yet, and
+    /// On a metered network: sends the gap records and the agent's own in `batch` not sent yet, and
     /// holds the batch.
     async fn send_essential(&self, route: &Route, batch: &[Record], deadline: Instant) -> Delivery {
         let fresh: Vec<Record> = {
@@ -632,8 +640,8 @@ impl Sink for RoutedSink {
                 if let Some(proven) = &route.proven
                     && let Some(address) = proven.address()
                     && refuses(address, limit, deadline).await
+                    && proven.clear_if(address)
                 {
-                    proven.set(None);
                     let why = format!("{address} stopped accepting connections");
                     lock(&self.shared.state).drop_route(i, why, Instant::now());
                 }
@@ -746,7 +754,7 @@ fn log_choice(shared: &Shared, choice: Choice, why: &str, link: Link) {
         (Some(i), _) if choice.bulk_held => tracing::warn!(
             route = %shared.routes[i].name,
             source = link.source,
-            "the network is metered: bulk records wait for one that is not, and heartbeats and gap records still go"
+            "the network is metered: bulk records wait for one that is not, and gap records and the agent's own records still go"
         ),
         (Some(i), Some(ProofLevel::Checked)) => tracing::warn!(
             route = %shared.routes[i].name,
@@ -797,6 +805,8 @@ async fn prove_all(shared: &Arc<Shared>, facts: Option<Facts>, link: Link) -> Ve
         let Some(at) = failed
             .tls_at
             .filter(|_| !verified && !route.fallback.is_empty())
+            // A route to an address has no name to ask about.
+            .filter(|_| route.host.parse::<IpAddr>().is_err())
         else {
             continue;
         };
@@ -1532,6 +1542,49 @@ mod tests {
 
     fn names(n: usize) -> Vec<String> {
         Vec::from_fn(n, |i| format!("r{i}"))
+    }
+
+    #[test]
+    fn a_refused_address_is_cleared_and_one_proven_since_stands() {
+        let [old, new]: [SocketAddr; 2] =
+            [([10, 0, 0, 1], 443).into(), ([10, 0, 0, 2], 443).into()];
+        for (now, cleared, left) in [
+            (Some(old), true, None),
+            (Some(new), false, Some(new)),
+            (None, false, None),
+        ] {
+            let proven = Proven::new("c.test");
+            proven.set(now);
+            assert_eq!(proven.clear_if(old), cleared, "{now:?}");
+            assert_eq!(proven.address(), left, "{now:?}");
+        }
+    }
+
+    #[test]
+    fn a_checked_route_needs_a_listed_gateway_and_a_listed_subnet() {
+        let checked = Checked {
+            macs: vec![[2, 0, 0, 0, 0, 1]],
+            subnets: vec!["10.1.0.0/16".parse().unwrap()],
+        };
+        let facts = |last: u8, local: [u8; 4]| {
+            Some(Facts {
+                gateway: Gateway {
+                    address: [10, 1, 0, 1].into(),
+                    mac: [2, 0, 0, 0, 0, last],
+                },
+                local: local.into(),
+            })
+        };
+        for (facts, want) in [
+            (facts(1, [10, 1, 2, 3]), None),
+            (facts(1, [10, 2, 2, 3]), Some("is in no listed subnet")),
+            (facts(2, [10, 1, 2, 3]), Some("not a listed MAC")),
+            (None, Some("no default gateway")),
+        ] {
+            let said = checked.matches(facts).err();
+            assert_eq!(said.is_some(), want.is_some(), "{said:?}");
+            assert!(said.unwrap_or_default().contains(want.unwrap_or("")));
+        }
     }
 
     #[test]

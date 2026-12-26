@@ -299,7 +299,12 @@ pub fn newest_bookmark(channel: &str) -> Result<Option<EvtHandle>, Code> {
         )
     };
     let results = owned(handle)?;
-    let Some(event) = next(&results, 1)?.into_iter().next() else {
+    // A channel slow to answer is an error, as one taken for empty is read from its oldest event.
+    let newest = match take(&results, 1, NEWEST_WAIT_MS) {
+        Err(code) if code.0 == ERROR_NO_MORE_ITEMS => return Ok(None),
+        events => events?.into_iter().next(),
+    };
+    let Some(event) = newest else {
         return Ok(None);
     };
     let marker = bookmark(None)?;
@@ -314,19 +319,34 @@ pub fn newest_bookmark(channel: &str) -> Result<Option<EvtHandle>, Code> {
 ///
 /// Returns the Win32 error: [`Code::is_gap`] when the log was cleared or wrapped under it.
 pub fn next(results: &EvtHandle, max: usize) -> Result<Vec<EvtHandle>, Code> {
+    match take(results, max, 0) {
+        Err(code) if code.0 == ERROR_NO_MORE_ITEMS || code.0 == ERROR_TIMEOUT => Ok(Vec::new()),
+        events => events,
+    }
+}
+
+/// Milliseconds a channel's newest event is waited for.
+const NEWEST_WAIT_MS: u32 = 10_000;
+
+/// Up to `max` events, waiting `wait_ms` for the first.
+fn take(results: &EvtHandle, max: usize, wait_ms: u32) -> Result<Vec<EvtHandle>, Code> {
     let mut raw: [EVT_HANDLE; MAX_WAIT] = [0; MAX_WAIT];
     let max = u32::try_from(max.min(MAX_WAIT)).unwrap_or(1);
     let mut returned: u32 = 0;
     #[allow(unsafe_code)]
     // SAFETY: raw has room for max handles and returned is a live u32 for the call.
-    let ok = unsafe { EvtNext(results.0, max, raw.as_mut_ptr(), 0, 0, &raw mut returned) };
+    let ok = unsafe {
+        EvtNext(
+            results.0,
+            max,
+            raw.as_mut_ptr(),
+            wait_ms,
+            0,
+            &raw mut returned,
+        )
+    };
     if ok == 0 {
-        let code = Code::last();
-        return if code.0 == ERROR_NO_MORE_ITEMS || code.0 == ERROR_TIMEOUT {
-            Ok(Vec::new())
-        } else {
-            Err(code)
-        };
+        return Err(Code::last());
     }
     let count = usize::try_from(returned).unwrap_or(0).min(MAX_WAIT);
     Ok(raw[..count].iter().map(|&h| EvtHandle(h)).collect())

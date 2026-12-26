@@ -29,12 +29,14 @@ use std::os::windows::fs::OpenOptionsExt;
 use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle, RawHandle};
 use std::path::{Path, PathBuf};
 use std::ptr;
-use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError, Weak};
+use std::time::{Duration, Instant};
 
 use agent_core::file_tail::{Lease, Links};
 use windows_sys::Win32::Foundation::{
     ERROR_ACCESS_DENIED, ERROR_FILE_NOT_FOUND, ERROR_HANDLE_EOF, ERROR_IO_PENDING,
     ERROR_PATH_NOT_FOUND, ERROR_SHARING_VIOLATION, GENERIC_READ, HANDLE, INVALID_HANDLE_VALUE,
+    WAIT_TIMEOUT,
 };
 use windows_sys::Win32::Storage::FileSystem::{
     CREATEFILE2_EXTENDED_PARAMETERS, CreateFile2, ExtendedFileIdType, FILE_ATTRIBUTE_NORMAL,
@@ -61,6 +63,9 @@ use crate::links::wide_path;
 /// How often between two polls a lock that a write ended is asked for again at once. A script's
 /// few writes stay covered, and a busy log doesn't cost a request a line.
 const REARMS: u32 = 10;
+/// Milliseconds before a lock past [`REARMS`], or refused, is asked for again with no poll, as a
+/// tail held up by a full queue makes none.
+const UNLOCKED_MS: u32 = 500;
 
 /// The lock on opens that the agent's handle would refuse.
 const SHARED: u32 = OPLOCK_LEVEL_CACHE_READ | OPLOCK_LEVEL_CACHE_HANDLE;
@@ -138,27 +143,41 @@ impl Leased {
         Ok(())
     }
 
-    /// Acts on what ended the request.
-    #[expect(
-        clippy::significant_drop_tightening,
-        reason = "the tail must not use or close the file until this is done with it"
-    )]
-    fn answer(self: &Arc<Self>, ended_well: bool) {
+    /// Asks for the lock again where no request is pending.
+    fn renew(self: &Arc<Self>, state: &mut State) -> io::Result<()> {
+        state.rearmed = 0;
+        if state.asked.is_some() {
+            return Ok(());
+        }
+        self.ask(state)
+    }
+
+    /// Whether the file still has no lock after asking again. One being read waits for the next
+    /// time, as a read that stalls would hold up every other file here.
+    fn is_unlocked(self: &Arc<Self>) -> bool {
+        self.state
+            .try_lock()
+            .map_or(true, |mut state| self.renew(&mut state).is_err())
+    }
+
+    /// Acts on what ended the request. `true` leaves the file open with no lock on it.
+    // The lock is kept to the end, as the tail must not use or close the file meanwhile.
+    fn answer(self: &Arc<Self>, ended_well: bool) -> bool {
         let mut state = self.lock();
         #[allow(unsafe_code)]
         // SAFETY: the request has completed, so Windows is done with the output.
         let output = unsafe { *self.output.get() };
         let lock = state.asked.take();
         let Some(file) = &state.file else {
-            return;
+            return false;
         };
         if !ended_well {
-            return;
+            return true;
         }
         if lock == Some(ALONE) || output.Flags & REQUEST_OPLOCK_OUTPUT_FLAG_MODES_PROVIDED != 0 {
             // Another program's open waits, and closing the file lets it go ahead.
             state.file = None;
-            return;
+            return false;
         }
         if output.Flags & REQUEST_OPLOCK_OUTPUT_FLAG_ACK_REQUIRED != 0 {
             // A rename or delete waits to be told it may go ahead, with the file still open.
@@ -166,9 +185,10 @@ impl Leased {
         }
         if state.rearmed < REARMS {
             state.rearmed += 1;
-            // Refused, it is asked for again at the tail's next poll.
+            // Refused, it is asked for again by `serve` or the tail's next poll.
             let _ = self.ask(&mut state);
         }
+        state.asked.is_none()
     }
 
     /// Gives up the lock and keeps the file.
@@ -263,11 +283,8 @@ impl Lease for Reader {
     }
 
     fn renew(&self) {
-        let mut state = self.leased.lock();
-        state.rearmed = 0;
-        if state.asked.is_none()
-            && let Err(e) = self.leased.ask(&mut state)
-        {
+        let renewed = self.leased.renew(&mut self.leased.lock());
+        if let Err(e) = renewed {
             tracing::debug!(error = %e, "cannot lock the file for other programs yet; will retry");
         }
     }
@@ -512,7 +529,19 @@ fn port() -> io::Result<HANDLE> {
 
 /// Answers each lock request as Windows ends it, for as long as the agent runs.
 fn serve(port: RawHandle) {
+    let mut unlocked: Vec<Weak<Leased>> = Vec::new();
+    let mut renewed = Instant::now();
     loop {
+        if renewed.elapsed() >= Duration::from_millis(UNLOCKED_MS.into()) {
+            unlocked.retain(|file| file.upgrade().is_some_and(|file| file.is_unlocked()));
+            renewed = Instant::now();
+        }
+        let wait = if unlocked.is_empty() {
+            INFINITE
+        } else {
+            let waited = u32::try_from(renewed.elapsed().as_millis()).unwrap_or(UNLOCKED_MS);
+            UNLOCKED_MS.saturating_sub(waited)
+        };
         let mut bytes = 0;
         let mut key = 0;
         let mut overlapped: *mut OVERLAPPED = ptr::null_mut();
@@ -525,11 +554,15 @@ fn serve(port: RawHandle) {
                 &raw mut bytes,
                 &raw mut key,
                 &raw mut overlapped,
-                INFINITE,
+                wait,
             )
         };
         if overlapped.is_null() {
-            tracing::error!(error = %io::Error::last_os_error(), "stopped lending files to other programs");
+            let error = io::Error::last_os_error();
+            if is(&error, WAIT_TIMEOUT) {
+                continue;
+            }
+            tracing::error!(%error, "stopped lending files to other programs");
             return;
         }
         #[allow(unsafe_code)]
@@ -537,6 +570,14 @@ fn serve(port: RawHandle) {
         // bit set. Each completes once, with the address of the OVERLAPPED that starts a Leased
         // whose count `ask` left for this.
         let leased = unsafe { Arc::from_raw(overlapped.cast_const().cast::<Leased>()) };
-        leased.answer(ended_well != 0);
+        if leased.answer(ended_well != 0) {
+            let file = Arc::downgrade(&leased);
+            if unlocked.is_empty() {
+                renewed = Instant::now();
+            }
+            if !unlocked.iter().any(|held| held.ptr_eq(&file)) {
+                unlocked.push(file);
+            }
+        }
     }
 }

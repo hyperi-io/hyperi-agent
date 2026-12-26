@@ -18,17 +18,20 @@
 //! gap record and reads from now.
 //!
 //! `log` reports records it dropped as a `lossEvent`, which is sent as the integration sends it,
-//! with a gap record ahead of it. macOS drops live records while nobody reads the stream, and
-//! `log show` still holds them. So a loss the stream reports, or a send that waited 5 seconds for
-//! the pipeline, ends the stream, and reading resumes as after a restart. The agent's own records
-//! are dropped: its TLS checks log through securityd, which the default predicate reads.
+//! with a gap record ahead of it. macOS drops live records without a word while nobody reads the
+//! stream, and `log show` still holds them. So the stream is read into memory as it comes, and a
+//! loss it reports, or more of it than there is room for, ends it, and reading resumes as after a
+//! restart. The agent's own records are dropped: its TLS checks log through securityd, which the
+//! default predicate reads.
 
 use std::cell::{Cell, RefCell};
 use std::collections::HashSet;
 use std::ffi::{OsStr, OsString};
-use std::io::BufReader;
+use std::io::{self, BufReader};
 use std::process::{ChildStdout, Command, Stdio};
-use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::{Arc, mpsc};
+use std::thread;
 use std::time::{Duration, Instant};
 
 use agent_core::child::Running;
@@ -45,8 +48,8 @@ use time::format_description::well_known::Rfc3339;
 use tokio::runtime::Handle;
 use tokio::task::JoinHandle;
 
-use crate::is_own;
 use crate::tls::local_host_name;
+use crate::{Skipped, is_own};
 
 /// The predicate the macOS endpoint integration reads when its config sets none, copied from its
 /// `pipeline/syslog.sh` at tag v0.2.1.
@@ -76,8 +79,11 @@ const RESUME_MICROS: i64 = 2_000_000;
 /// some of them a second time.
 const HELD_MAX: usize = 10_000;
 
-/// How long a send waits for the pipeline before the live stream is taken to have dropped records.
-const STALL: Duration = Duration::from_secs(5);
+/// The most bytes of them held.
+const HELD_BYTES_MAX: usize = 16 << 20;
+
+/// The most bytes of the live stream held for sending. Past it `log show` reads the rest again.
+const LIVE_ROOM: usize = 8 << 20;
 
 /// The first wait before the live stream is opened again. It doubles up to [`REOPEN_MAX`].
 const REOPEN_MIN: Duration = Duration::from_secs(1);
@@ -129,7 +135,7 @@ impl UnifiedLogConfig {
 pub struct UnifiedLogSource {
     config: Arc<UnifiedLogConfig>,
     stream: StreamId,
-    stall: Duration,
+    live_room: usize,
 }
 
 impl UnifiedLogSource {
@@ -158,7 +164,7 @@ impl UnifiedLogSource {
         Ok(Self {
             config: Arc::new(config),
             stream,
-            stall: STALL,
+            live_room: LIVE_ROOM,
         })
     }
 }
@@ -184,8 +190,10 @@ impl Source for UnifiedLogSource {
             ),
             ctx,
             last: RefCell::new(Position::Oldest),
-            stall: self.stall,
+            too_long: Cell::new(0),
+            live_room: self.live_room,
             stale: Cell::new(false),
+            skipped: Skipped::default(),
         };
         let handle = Handle::current();
         tokio::task::spawn_blocking(move || run.run(&handle))
@@ -236,6 +244,8 @@ impl Position {
 /// which the stream may send again.
 struct Overlap {
     opened: i64,
+    /// Records `log show` reads from before this are left out, as it starts on a whole second.
+    from: i64,
     ids: HashSet<String>,
     /// Until `log show` reaches the last record sent before a restart.
     resume: Option<Resume>,
@@ -248,6 +258,74 @@ struct Resume {
     id: String,
     /// The records read ahead of it, with their times, sent if it is never read.
     held: Vec<(i64, Vec<u8>)>,
+    /// How much of the log they take.
+    bytes: usize,
+}
+
+/// What `log stream` prints, read as it comes: it drops records without a word when its reader
+/// falls behind.
+struct Live {
+    /// `None` is a line over [`MAX_RECORD_BYTES`].
+    lines: mpsc::Receiver<io::Result<Option<Vec<u8>>>>,
+    held: Arc<AtomicUsize>,
+    /// The lines held passed the room for them, so the rest was left unread.
+    full: Arc<AtomicBool>,
+}
+
+impl Live {
+    /// # Errors
+    ///
+    /// Returns the error from starting the thread that reads.
+    fn read(mut stdout: BufReader<ChildStdout>, room: usize) -> io::Result<Self> {
+        let (sender, lines) = mpsc::channel();
+        let reader = Self {
+            lines,
+            held: Arc::default(),
+            full: Arc::default(),
+        };
+        let (held, full) = (Arc::clone(&reader.held), Arc::clone(&reader.full));
+        // It ends with the child, or once `lines` is dropped.
+        let work = move || {
+            loop {
+                let mut line = Vec::new();
+                let read = match read_capped_line(&mut stdout, &mut line, MAX_RECORD_BYTES) {
+                    Ok(Line::End) => return,
+                    Ok(Line::Complete) => Ok(Some(line)),
+                    Ok(Line::TooLong) => Ok(None),
+                    Err(e) => Err(e),
+                };
+                let bytes = held_bytes(&read);
+                let failed = read.is_err();
+                if held.fetch_add(bytes, Ordering::Relaxed) + bytes > room && !failed {
+                    full.store(true, Ordering::Relaxed);
+                    return;
+                }
+                if sender.send(read).is_err() || failed {
+                    return;
+                }
+            }
+        };
+        thread::Builder::new()
+            .name("unified-log".into())
+            .spawn(work)
+            .map(|_| reader)
+    }
+
+    /// The next line, or `None` when the stream has ended or `full` is set.
+    fn next(&self) -> Option<io::Result<Option<Vec<u8>>>> {
+        let read = self.lines.recv().ok()?;
+        self.held.fetch_sub(held_bytes(&read), Ordering::Relaxed);
+        Some(read)
+    }
+}
+
+/// What one line holds in memory, its place in the queue included.
+const fn held_bytes(read: &io::Result<Option<Vec<u8>>>) -> usize {
+    let line = match read {
+        Ok(Some(line)) => line.capacity(),
+        _ => 0,
+    };
+    line + size_of_val(read)
 }
 
 struct Run {
@@ -256,10 +334,13 @@ struct Run {
     ctx: SourceCtx,
     /// The position last sent, or stored before a restart, which a dropped record keeps.
     last: RefCell<Position>,
-    /// How long a send may wait before the live stream is `stale`.
-    stall: Duration,
-    /// The live stream lost records after `last`, or may have.
+    /// How many records too long were dropped since a record moved `last`.
+    too_long: Cell<u64>,
+    /// The bytes of the live stream held before it is `stale`.
+    live_room: usize,
+    /// The live stream lost records after `last`.
     stale: Cell<bool>,
+    skipped: Skipped,
 }
 
 impl Run {
@@ -294,37 +375,38 @@ impl Run {
     /// Catches up from `catch_up`, then follows the live stream until a shutdown or until the
     /// stream is stale.
     fn read(&self, catch_up: Option<&Position>, handle: &Handle) -> Result<(), Halt> {
-        let mut stream = self.start(&self.stream_args(), handle)?;
-        let mut line = Vec::new();
-        // `log stream` prints a line of its own once the stream is open.
-        let mut first = match read_capped_line(&mut stream.stdout, &mut line, MAX_RECORD_BYTES) {
-            Ok(Line::Complete) => Some(line.clone()),
-            _ => None,
+        let (stream, stdout) = self.start(&self.stream_args(), handle)?;
+        let live = match Live::read(stdout, self.live_room) {
+            Ok(live) => live,
+            Err(e) => {
+                let _ = stream.finish();
+                return Err(Halt::Failed(format!("no thread to read log: {e}")));
+            }
         };
+        // `log stream` prints a line of its own once the stream is open.
+        let first = live.next();
         let resume = match catch_up {
             Some(Position::After(after, Some(id))) => Some(Resume {
                 after: *after,
                 id: id.clone(),
                 held: Vec::new(),
+                bytes: 0,
             }),
             _ => None,
         };
+        let from = match catch_up {
+            Some(Position::After(after, None)) => *after,
+            _ => i64::MIN,
+        };
         let mut overlap = Overlap {
             opened: micros(OffsetDateTime::now_utc()),
+            from,
             ids: HashSet::new(),
             resume,
         };
         let outcome = catch_up
             .map_or(Ok(()), |from| self.show(from, &mut overlap, handle))
-            .and_then(|()| {
-                if self.stale.get() {
-                    return Ok(());
-                }
-                if let Some(line) = first.take() {
-                    self.entry(&line, None, Some(&mut overlap))?;
-                }
-                self.forward(&mut stream.stdout, None, Some(&mut overlap))
-            });
+            .and_then(|()| self.follow_live(first, &live, &mut overlap));
         let ended = stream.finish();
         outcome?;
         if self.ctx.shutdown.is_cancelled() {
@@ -343,6 +425,34 @@ impl Run {
         )))
     }
 
+    /// Sends what the live stream holds, `first` ahead of the rest, until it ends or is stale.
+    fn follow_live(
+        &self,
+        first: Option<io::Result<Option<Vec<u8>>>>,
+        stream: &Live,
+        overlap: &mut Overlap,
+    ) -> Result<(), Halt> {
+        let mut next = first;
+        while let Some(read) = next {
+            // What is held would store a cursor past what a shutdown left `log show` to read.
+            if self.ctx.shutdown.is_cancelled() {
+                return Ok(());
+            }
+            match read.map_err(|e| Halt::Failed(format!("reading log: {e}")))? {
+                Some(line) => self.entry(&line, None, Some(&mut *overlap))?,
+                None => self.oversize()?,
+            }
+            if self.stale.get() {
+                return Ok(());
+            }
+            next = stream.next();
+        }
+        if stream.full.load(Ordering::Relaxed) {
+            self.stale.set(true);
+        }
+        Ok(())
+    }
+
     /// Fixes the starting point of a stream with no cursor and sends it as a position marker.
     /// Returns where `log show` catches up from, if it does.
     fn starting_position(&self) -> Result<Option<Position>, Halt> {
@@ -352,7 +462,8 @@ impl Run {
                 StartSection::Oldest => Position::Oldest,
             };
             self.send(None, &position)?;
-            return Ok((position == Position::Oldest).then_some(position));
+            // The stream opens some time after this, and `log show` reads what comes meanwhile.
+            return Ok(Some(position));
         };
         match Position::decode(stored) {
             Ok(Position::After(after, _))
@@ -376,8 +487,9 @@ impl Run {
                         "lost_before_time": log_time(now),
                     }),
                 );
-                self.send(Some(gap), &Position::After(now, None))?;
-                Ok(None)
+                let now = Position::After(now, None);
+                self.send(Some(gap), &now)?;
+                Ok(Some(now))
             }
             Ok(position) => {
                 self.last.replace(position.clone());
@@ -393,11 +505,9 @@ impl Run {
                     &text,
                     serde_json::json!({ "lost_after_cursor": text }),
                 );
-                self.send(
-                    Some(gap),
-                    &Position::After(micros(OffsetDateTime::now_utc()), None),
-                )?;
-                Ok(None)
+                let now = Position::After(micros(OffsetDateTime::now_utc()), None);
+                self.send(Some(gap), &now)?;
+                Ok(Some(now))
             }
         }
     }
@@ -421,6 +531,8 @@ impl Run {
             "show",
             "--style",
             "ndjson",
+            // Left out unless asked for.
+            "--loss",
             "--predicate",
             &self.config.predicate,
         ]
@@ -442,26 +554,25 @@ impl Run {
     /// Sends what `log show` holds from `from` up to the moment the stream opened, noting the ids
     /// of records near that moment.
     fn show(&self, from: &Position, overlap: &mut Overlap, handle: &Handle) -> Result<(), Halt> {
-        let mut show = self.start(&self.show_args(from, overlap.opened), handle)?;
-        let outcome = self
-            .forward(&mut show.stdout, Some(&mut *overlap), None)
-            .and_then(|()| {
-                // A shutdown cut `log show` short, so what it held may still come before the
-                // last record sent.
-                if self.ctx.shutdown.is_cancelled() {
-                    return Ok(());
-                }
-                self.release(overlap, i64::MIN)
-            });
+        let (show, mut stdout) = self.start(&self.show_args(from, overlap.opened), handle)?;
+        let outcome = self.forward(&mut stdout, overlap);
         let ended = show.finish();
         outcome?;
-        if !ended.success && !self.ctx.shutdown.is_cancelled() {
+        // Cut short, what it held may come before the last record sent, and the next one reads it.
+        if self.ctx.shutdown.is_cancelled() {
+            return Ok(());
+        }
+        if !ended.success {
             return Err(Halt::Failed(format!("log show ended with {}", ended.text)));
         }
-        Ok(())
+        self.release(overlap, i64::MIN)
     }
 
-    fn start(&self, args: &[String], handle: &Handle) -> Result<Running, Halt> {
+    fn start(
+        &self,
+        args: &[String],
+        handle: &Handle,
+    ) -> Result<(Running, BufReader<ChildStdout>), Halt> {
         Running::spawn(
             log_command(&self.config.program).args(args),
             &self.ctx.shutdown,
@@ -475,24 +586,17 @@ impl Run {
         })
     }
 
-    /// Sends every record `stdout` carries, until it closes or the live stream is stale.
+    /// Sends every record `log show` prints on `stdout`.
     fn forward(
         &self,
         stdout: &mut BufReader<ChildStdout>,
-        mut noting: Option<&mut Overlap>,
-        mut skipping: Option<&mut Overlap>,
+        overlap: &mut Overlap,
     ) -> Result<(), Halt> {
         let mut line = Vec::new();
         loop {
-            // `log show` reads what is stored, so it runs to its end.
-            if noting.is_none() && self.stale.get() {
-                return Ok(());
-            }
             match read_capped_line(stdout, &mut line, MAX_RECORD_BYTES) {
                 Ok(Line::End) => return Ok(()),
-                Ok(Line::Complete) => {
-                    self.entry(&line, noting.as_deref_mut(), skipping.as_deref_mut())?;
-                }
+                Ok(Line::Complete) => self.entry(&line, Some(&mut *overlap), None)?,
                 Ok(Line::TooLong) => self.oversize()?,
                 Err(e) => return Err(Halt::Failed(format!("reading log: {e}"))),
             }
@@ -526,25 +630,33 @@ impl Run {
             Ok(None) => return Ok(()),
             Err(why) => {
                 let text = format!("skipping a record log printed: {why}");
-                tracing::warn!(source = %self.config.name, "{text}");
+                self.skipped.warn(&self.config.name, &text);
                 self.emit.stats.note_read();
                 self.emit.stats.note_dropped();
                 self.emit.stats.note_error(&text);
                 return Ok(());
             }
         };
+        if (noting.as_ref()).is_some_and(|overlap| entry.micros < overlap.from) {
+            return Ok(());
+        }
         let id = self.id(&entry);
         if let Some(overlap) = noting.as_deref_mut()
             && let Some(resume) = overlap.resume.as_mut()
         {
             if resume.id == id {
+                if entry.micros >= overlap.opened - OVERLAP_MICROS {
+                    overlap.ids.insert(id);
+                }
                 // Sent before the restart, with every record ahead of it but those within
                 // REORDER_MICROS.
                 return self.release(overlap, entry.micros.saturating_sub(REORDER_MICROS));
             }
             if entry.micros <= resume.after.saturating_add(RESUME_MICROS)
                 && resume.held.len() < HELD_MAX
+                && resume.bytes < HELD_BYTES_MAX
             {
+                resume.bytes += line.len();
                 resume.held.push((entry.micros, line.to_vec()));
                 return Ok(());
             }
@@ -554,6 +666,8 @@ impl Run {
             && !overlap.ids.is_empty()
         {
             if overlap.ids.contains(&id) {
+                // `log show` told of the loss, and has yet to read what the stream lost.
+                self.stale.set(self.stale.get() || entry.loss);
                 return Ok(());
             }
             if entry.micros > overlap.opened + OVERLAP_MICROS {
@@ -572,9 +686,11 @@ impl Run {
         }
         let mut position = Position::After(entry.micros, Some(id.clone()));
         if entry.loss {
+            // The gap comes first, and a stop between the two must read the record again.
+            let before = self.last.borrow().clone();
             if streamed {
                 // What was lost lies after the last record sent.
-                position = self.last.borrow().clone();
+                position = before.clone();
                 self.stale.set(true);
             }
             let message = entry.event["message"].as_str().unwrap_or("records lost");
@@ -584,7 +700,7 @@ impl Run {
                 &id,
                 serde_json::json!({ "lost_before_time": entry.event["time"] }),
             );
-            self.send(Some(gap), &position)?;
+            self.send(Some(gap), &before)?;
         }
         let record = self.emit.record(id, Some(entry.time), entry.event);
         self.send(Some(record), &position)
@@ -600,26 +716,28 @@ impl Run {
     fn oversize(&self) -> Result<(), Halt> {
         self.emit.stats.note_read();
         self.emit.stats.note_dropped();
-        let now = micros(OffsetDateTime::now_utc());
+        // Not the time now: during a catch-up that would skip what is still to read.
+        let position = self.last.borrow().clone();
+        // The same gaps when they are read again from there, so each keeps its id.
+        let mut place = String::from_utf8_lossy(&position.encode().0).into_owned();
+        let before = self.too_long.replace(self.too_long.get() + 1);
+        if before > 0 {
+            place = format!("{place}#{before}");
+        }
         let gap = self.emit.gap(
             "record_too_long",
             &format!("a unified log record over {MAX_RECORD_BYTES} bytes was dropped"),
-            &now.to_string(),
+            &place,
             serde_json::json!({}),
         );
-        // Not the time now: during a catch-up that would skip what is still to read.
-        let position = self.last.borrow().clone();
         self.send(Some(gap), &position)
     }
 
     fn send(&self, record: Option<Record>, position: &Position) -> Result<(), Halt> {
-        self.last.replace(position.clone());
-        let asked = Instant::now();
-        self.emit.send(record, position.encode())?;
-        if asked.elapsed() >= self.stall {
-            self.stale.set(true);
+        if self.last.replace(position.clone()) != *position {
+            self.too_long.set(0);
         }
-        Ok(())
+        self.emit.send(record, position.encode())
     }
 }
 
@@ -804,8 +922,10 @@ mod tests {
             config: Arc::new(config),
             ctx,
             last: RefCell::new(Position::Oldest),
-            stall: STALL,
+            too_long: Cell::new(0),
+            live_room: LIVE_ROOM,
             stale: Cell::new(false),
+            skipped: Skipped::default(),
         };
         (run, receiver)
     }
@@ -982,6 +1102,7 @@ mod tests {
         let entry = parse_entry(SSHD.as_bytes(), "mac").unwrap().unwrap();
         let mut overlap = Overlap {
             opened: entry.micros,
+            from: i64::MIN,
             ids: HashSet::new(),
             resume: None,
         };
@@ -1052,11 +1173,13 @@ mod tests {
             let id = run.id(&parse_entry(last.as_bytes(), "mac").unwrap().unwrap());
             let mut overlap = Overlap {
                 opened: t + 10_000_000,
+                from: i64::MIN,
                 ids: HashSet::new(),
                 resume: Some(Resume {
                     after: t + 40_000,
                     id,
                     held: Vec::new(),
+                    bytes: 0,
                 }),
             };
             for line in &show {
@@ -1091,7 +1214,6 @@ mod tests {
                 assert!(envelopes.is_empty());
                 continue;
             }
-            assert_eq!(from, None, "no catch-up from a time ahead of the clock");
             let [envelope] = envelopes.as_slice() else {
                 panic!("one gap, not {envelopes:?}")
             };
@@ -1102,7 +1224,46 @@ mod tests {
                 panic!("the cursor moves to the time now: {:?}", envelope.cursor)
             };
             assert!((now..now + 5_000_000).contains(&at), "{at}");
+            assert_eq!(from, Some(Position::After(at, None)));
         }
+    }
+
+    #[test]
+    fn a_catch_up_from_a_time_sends_what_came_after_it_and_a_loss_keeps_its_place_until_sent() {
+        let (run, mut rx) = run(config(), Cursors::new());
+        let parsed = |line: &str| parse_entry(line.as_bytes(), "mac").unwrap().unwrap();
+        let sshd = parsed(SSHD);
+        let loss = with_all(&[
+            ("eventType", r#""lossEvent""#),
+            ("timestamp", r#""2026-11-20 13:33:10.000000+1100""#),
+        ]);
+        let mut overlap = Overlap {
+            opened: sshd.micros,
+            from: sshd.micros,
+            ids: HashSet::new(),
+            resume: None,
+        };
+        let early = with_all(&[("timestamp", r#""2026-11-20 13:33:08.000000+1100""#)]);
+        for line in [&early, SSHD, &loss] {
+            run.entry(line.as_bytes(), Some(&mut overlap), None)
+                .unwrap();
+        }
+        let cursors: Vec<Position> = sent(&mut rx)
+            .iter()
+            .map(|e| Position::decode(&e.cursor).unwrap())
+            .collect();
+        let after = |line: &str| {
+            let entry = parsed(line);
+            Position::After(entry.micros, Some(run.id(&entry)))
+        };
+        assert_eq!(cursors, [after(SSHD), after(SSHD), after(&loss)]);
+        assert!(!run.stale.get());
+
+        // The stream prints the loss that was read, which still stands for records it lost.
+        run.entry(loss.as_bytes(), None, Some(&mut overlap))
+            .unwrap();
+        assert!(sent(&mut rx).is_empty());
+        assert!(run.stale.get());
     }
 
     #[test]
@@ -1129,6 +1290,20 @@ mod tests {
         );
         assert_eq!(Position::decode(&envelopes[0].cursor), Ok(stored));
         assert_eq!(envelopes[2].cursor, envelopes[1].cursor);
+        let id = |envelope: &Envelope| envelope.record.as_ref().unwrap().id.clone();
+        assert_ne!(id(&envelopes[0]), id(&envelopes[2]));
+        run.oversize().unwrap();
+        let next = id(&sent(&mut rx)[0]);
+        assert_ne!(next, id(&envelopes[2]), "the next one is another gap");
+
+        let stream = StreamId("unified_log:syslog".into());
+        let stored = Cursors::from([(stream, envelopes[1].cursor.clone())]);
+        let (again, mut rx) = super::tests::run(config(), stored);
+        again.starting_position().unwrap();
+        again.oversize().unwrap();
+        again.oversize().unwrap();
+        let ids: Vec<_> = sent(&mut rx).iter().map(id).collect();
+        assert_eq!(ids, [id(&envelopes[2]), next], "read again");
     }
 
     #[test]
@@ -1137,18 +1312,32 @@ mod tests {
         let opened = 1_795_227_121_796_318;
         let args = run.show_args(&Position::After(opened - 60_000_000, None), opened);
         assert_eq!(
-            args[5..],
+            args,
             [
+                "show",
+                "--style",
+                "ndjson",
+                "--loss",
+                "--predicate",
+                DEFAULT_PREDICATE,
                 "--start",
                 "2026-11-21 02:11:00+0000",
                 "--end",
                 "2026-11-21 02:12:03+0000"
             ]
         );
-        assert_eq!(&run.show_args(&Position::Oldest, opened)[5..6], ["--end"]);
+        assert_eq!(&run.show_args(&Position::Oldest, opened)[6..7], ["--end"]);
         assert_eq!(
-            run.stream_args()[..5],
-            ["stream", "--style", "ndjson", "--level", "default"]
+            run.stream_args(),
+            [
+                "stream",
+                "--style",
+                "ndjson",
+                "--level",
+                "default",
+                "--predicate",
+                DEFAULT_PREDICATE,
+            ]
         );
     }
 
@@ -1163,14 +1352,15 @@ mod tests {
         );
     }
 
-    /// A stand-in for `log` whose nth `show` prints `show.<n>`, and whose nth `stream` prints the
-    /// banner then `stream.<n>`, noting each call's arguments and the names in its environment.
+    /// A stand-in for `log` whose nth `show` prints `show.<n>`, then takes a second where
+    /// `slow.<n>` is and hangs where `hang.<n>` is, and whose nth `stream` prints the banner then `stream.<n>`. It notes each call's arguments
+    /// and the names in its environment.
     #[cfg(unix)]
     fn fake_log(dir: &std::path::Path) -> OsString {
         use std::os::unix::fs::PermissionsExt;
         let script = dir.join("log");
         let text = format!(
-            "#!/bin/sh\necho \"$@\" >> '{d}/calls'\nenv | cut -d= -f1 >> '{d}/env'\nn=$(grep -c \"^$1\" '{d}/calls')\ncase \"$1\" in\n  help) exit 64 ;;\n  show) [ ! -e '{d}/show.'$n ] || cat '{d}/show.'$n ;;\n  stream) echo 'Filtering the log data'; cat '{d}/stream.'$n 2>/dev/null; exec sleep 30 ;;\nesac\n",
+            "#!/bin/sh\necho \"$@\" >> '{d}/calls'\nenv | cut -d= -f1 >> '{d}/env'\nn=$(grep -c \"^$1\" '{d}/calls')\ncase \"$1\" in\n  help) exit 64 ;;\n  show) [ ! -e '{d}/show.'$n ] || cat '{d}/show.'$n; [ ! -e '{d}/slow.'$n ] || sleep 1; [ ! -e '{d}/hang.'$n ] || exec sleep 30 ;;\n  stream) echo 'Filtering the log data'; cat '{d}/stream.'$n 2>/dev/null; exec sleep 30 ;;\nesac\n",
             d = dir.display()
         );
         std::fs::write(&script, text).unwrap();
@@ -1216,7 +1406,7 @@ mod tests {
     }
 
     /// A source on the `fake_log` in `dir`, over a pipeline with room for `room` records, resuming
-    /// from 5 seconds before `now`. A send that waits `stall` makes the stream stale.
+    /// from 5 seconds before `now`, holding `live_room` bytes of the stream.
     #[cfg(unix)]
     struct Started {
         rx: mpsc::Receiver<Envelope>,
@@ -1227,11 +1417,11 @@ mod tests {
 
     #[cfg(unix)]
     impl Started {
-        fn new(dir: &std::path::Path, now: OffsetDateTime, room: usize, stall: Duration) -> Self {
+        fn new(dir: &std::path::Path, now: OffsetDateTime, room: usize, live_room: usize) -> Self {
             let mut config = config();
             config.program = fake_log(dir);
             let mut source = UnifiedLogSource::try_new(config).unwrap();
-            source.stall = stall;
+            source.live_room = live_room;
             let cursor = Position::After(micros(now) - 5_000_000, None).encode();
             let (out, rx) = mpsc::channel(room);
             let shutdown = CancellationToken::new();
@@ -1290,7 +1480,7 @@ mod tests {
             let text: String = lines.into_iter().flat_map(|l| [l.as_str(), "\n"]).collect();
             std::fs::write(dir.path().join(name), text).unwrap();
         }
-        let mut source = Started::new(dir.path(), now, 64, STALL);
+        let mut source = Started::new(dir.path(), now, 64, LIVE_ROOM);
         let got = source.take(6).await;
         source.stop().await;
         let shown: Vec<&Value> = got
@@ -1320,24 +1510,24 @@ mod tests {
 
     #[cfg(unix)]
     #[tokio::test(flavor = "multi_thread")]
-    async fn a_blocked_send_ends_the_stream_and_show_reads_what_it_dropped() {
+    async fn a_stream_past_its_room_ends_and_show_reads_the_rest() {
         let dir = tempfile::tempdir().unwrap();
         let now = OffsetDateTime::now_utc();
         let ago = |millis: i64| stamp(now - time::Duration::milliseconds(millis));
-        let (first, second, dropped) = (at(&ago(900), 1), at(&ago(600), 2), at(&ago(300), 3));
-        let stream = format!("{first}\n{second}\n");
-        std::fs::write(dir.path().join("stream.1"), &stream).unwrap();
-        let show = format!("{stream}{dropped}\n");
-        std::fs::write(dir.path().join("show.2"), show).unwrap();
-        // The first record fills the pipeline, so the second waits.
-        let mut source = Started::new(dir.path(), now, 1, Duration::from_millis(50));
+        let (first, second, over) = (at(&ago(900), 1), at(&ago(600), 2), at(&ago(300), 3));
+        let lines = format!("{first}\n{second}\n{over}\n");
+        std::fs::write(dir.path().join("stream.1"), &lines).unwrap();
+        std::fs::write(dir.path().join("show.2"), &lines).unwrap();
+        // The catch-up holds the stream until all three lines have come, and two fit.
+        std::fs::write(dir.path().join("slow.1"), "").unwrap();
+        let mut source = Started::new(dir.path(), now, 1, first.len() * 2 + 300);
         let queued = tokio::time::timeout(WAIT, async {
             while source.registry.source("syslog").snapshot("syslog").depth < 2 {
                 tokio::time::sleep(Duration::from_millis(10)).await;
             }
         });
         queued.await.unwrap();
-        // Past the stall, and past the first wait before the stream opens again.
+        // Past the first wait before the stream opens again.
         tokio::time::sleep(REOPEN_MIN * 2).await;
         assert_eq!(
             calls(dir.path())[1..],
@@ -1354,7 +1544,34 @@ mod tests {
             times,
             [rfc3339(&ago(900)), rfc3339(&ago(600)), rfc3339(&ago(300))]
         );
+        let reopened = tokio::time::timeout(WAIT, async {
+            while calls(dir.path())[1..] != ["stream", "show", "stream", "show"] {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        });
+        assert!(reopened.await.is_ok(), "the third line passed the room");
         source.stop().await;
+    }
+
+    #[cfg(unix)]
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_stop_during_the_catch_up_sends_nothing_from_the_stream() {
+        let dir = tempfile::tempdir().unwrap();
+        let now = OffsetDateTime::now_utc();
+        let (old, live) = (stamp(now - time::Duration::SECOND), stamp(now));
+        std::fs::write(dir.path().join("show.1"), format!("{}\n", at(&old, 1))).unwrap();
+        std::fs::write(dir.path().join("hang.1"), "").unwrap();
+        std::fs::write(dir.path().join("stream.1"), format!("{}\n", at(&live, 2))).unwrap();
+        let mut source = Started::new(dir.path(), now, 64, LIVE_ROOM);
+        let sent = source.take(1).await.remove(0).record.unwrap();
+        assert_eq!(sent.event["time"], rfc3339(&old));
+        source.shutdown.cancel();
+        let after = tokio::time::timeout(WAIT, source.rx.recv()).await.unwrap();
+        assert!(
+            after.is_none(),
+            "its cursor is past what `log show` had left: {after:?}"
+        );
+        source.task.await.unwrap().unwrap();
     }
 
     #[cfg(unix)]
@@ -1365,12 +1582,13 @@ mod tests {
         let second = time::Duration::SECOND;
         let (older, both, newer) = (
             stamp(now - second * 2),
-            stamp(now - second),
+            // Ahead, so it is near the moment the stream opens however long that takes.
             stamp(now + second * 60),
+            stamp(now + second * 90),
         );
         let show = format!("{}\n{}\n", at(&older, 1), at(&both, 2));
         std::fs::write(dir.path().join("show.1"), show).unwrap();
-        let both_streamed = stamp(now - second + time::Duration::milliseconds(40));
+        let both_streamed = stamp(now + second * 60 + time::Duration::milliseconds(40));
         let stream = format!("{}\n{}\n", at(&both_streamed, 2), at(&newer, 3));
         std::fs::write(dir.path().join("stream.1"), stream).unwrap();
         let mut config = config();
@@ -1586,13 +1804,14 @@ mod on_macos {
 
     #[tokio::test(flavor = "multi_thread")]
     async fn every_record_logged_while_the_pipeline_is_blocked_still_arrives() {
-        // More lines than the pipeline, the pipe and the read buffer hold between them.
+        // More lines than the pipeline, the pipe and the live reader hold between them.
         const LINES: usize = 400;
         if !readable() {
             return;
         }
         let tag = format!("hyperi-agent-blocked-{}", std::process::id());
-        let source = source(&tag);
+        let mut source = source(&tag);
+        source.live_room = 64 << 10;
         let (mut rx, shutdown, mut task) = start(&source, Cursors::new());
         let _stop = shutdown.clone().drop_guard();
         let writer = tokio::spawn({
@@ -1610,7 +1829,7 @@ mod on_macos {
         for n in 0..LINES {
             write(&format!("{tag} {filler} line-{n}"));
         }
-        tokio::time::sleep(STALL * 2).await;
+        tokio::time::sleep(Duration::from_secs(5)).await;
         let mut missing: HashSet<String> = (0..LINES).map(|n| format!("line-{n}")).collect();
         while !missing.is_empty() {
             let envelope = tokio::time::timeout(Duration::from_secs(120), rx.recv()).await;

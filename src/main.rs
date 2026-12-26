@@ -43,7 +43,10 @@ fn main() -> ExitCode {
         if let Err(e) = hyperi_agent::logging::init(args.command.default_log_level()) {
             eprintln!("logger: {e:#}");
         }
-        match Box::pin(hyperi_agent::dispatch(args)).await {
+        let outcome = Box::pin(hyperi_agent::dispatch(args)).await;
+        // Off Unix the logger doesn't write its queued lines at exit.
+        agent_core::flush_log();
+        match outcome {
             Ok(()) => ExitCode::SUCCESS,
             Err(e) => {
                 eprintln!("hyperi-agent: {e:#}");

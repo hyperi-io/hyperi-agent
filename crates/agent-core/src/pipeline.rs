@@ -21,13 +21,13 @@
 //! the order the batches left. A batch the spool could not keep sends its streams back to their
 //! stored cursors.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::future::Future;
 use std::hash::{BuildHasher, RandomState};
 use std::io::Write;
 use std::path::PathBuf;
 use std::pin::pin;
-use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU32, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -176,7 +176,8 @@ pub struct PipelineStats {
     pub rejected: AtomicU64,
     /// Delivery attempts answered with a retry.
     pub retries: AtomicU64,
-    /// Source restarts after a failure.
+    /// Restarts after a failure of the sources the pipeline runs itself. [`SourceRegistry`] counts
+    /// those of a source another one runs.
     pub restarts: AtomicU64,
     /// Times reading paused because memory reached its limit.
     pub memory_pauses: AtomicU64,
@@ -329,7 +330,7 @@ impl PipelineStats {
             delivered: self.delivered.load(Ordering::Relaxed),
             rejected: self.rejected.load(Ordering::Relaxed),
             retries: self.retries.load(Ordering::Relaxed),
-            restarts: self.restarts.load(Ordering::Relaxed),
+            restarts: self.restarts.load(Ordering::Relaxed) + self.sources.restarts(),
             memory_pauses: self.memory_pauses.load(Ordering::Relaxed),
             memory_paused: self.memory_paused.load(Ordering::Relaxed),
             filtered: self.filtered.load(Ordering::Relaxed),
@@ -399,6 +400,9 @@ impl Pipeline {
     /// Returns [`PipelineError::Cursors`] when the stored cursors cannot be read at start.
     pub async fn run(self, shutdown: CancellationToken) -> Result<(), PipelineError> {
         self.stats.sources.begin_run();
+        self.stats
+            .sources
+            .set_waits(self.config.backoff_min, self.config.backoff_max);
         let acked = StoredCursors::shared(Arc::new(Mutex::new(self.store.load()?)));
         let sequences = self.store.sequences()?;
         let spool = match &self.config.spool {
@@ -407,7 +411,6 @@ impl Pipeline {
         };
         let spool_unavailable = self.config.spool.is_some() && spool.is_none();
         let (tx, mut rx) = mpsc::channel(self.config.channel_capacity.max(1));
-        let start_counter = Arc::new(AtomicU32::new(0));
         let (restart, restarts) = watch::channel(0_u64);
 
         let mut supervisors = JoinSet::new();
@@ -419,7 +422,6 @@ impl Pipeline {
                     out: tx.clone(),
                     shutdown: shutdown.clone(),
                     restarts: restarts.clone(),
-                    start_counter: Arc::clone(&start_counter),
                     config: self.config.clone(),
                     stats: Arc::clone(&self.stats),
                 },
@@ -437,7 +439,6 @@ impl Pipeline {
                     spool,
                     unsettled: Unsettled::default(),
                     restart,
-                    start_counter,
                     floor: 0,
                 }),
             );
@@ -532,6 +533,7 @@ impl Pipeline {
             stats: Arc::clone(&self.stats),
             transport: self.config.transport,
             attempt_timeout: self.config.attempt_timeout,
+            backoff_min: self.config.backoff_min,
             backoff_max: self.config.backoff_max,
             max_events: self.config.max_events,
             max_bytes: self.config.max_bytes,
@@ -548,7 +550,6 @@ struct Supervisor {
     shutdown: CancellationToken,
     /// Changes when the pipeline sends every source back to its stored cursors.
     restarts: watch::Receiver<u64>,
-    start_counter: Arc<AtomicU32>,
     config: PipelineConfig,
     stats: Arc<PipelineStats>,
 }
@@ -561,7 +562,6 @@ async fn supervise(source: Arc<dyn Source>, shared: Supervisor) {
         out,
         shutdown,
         mut restarts,
-        start_counter,
         config,
         stats,
     } = shared;
@@ -569,7 +569,10 @@ async fn supervise(source: Arc<dyn Source>, shared: Supervisor) {
     loop {
         restarts.borrow_and_update();
         let cursors = acked.matching(|stream| source.owns(stream)).await;
-        let start_no = start_counter.fetch_add(1, Ordering::Relaxed) + 1;
+        if shutdown.is_cancelled() {
+            return;
+        }
+        let start_no = stats.sources.next_start();
         let run = shutdown.child_token();
         let ctx = SourceCtx {
             cursors,
@@ -660,6 +663,11 @@ struct Batcher<'p> {
     in_flight_oldest: Option<i64>,
     first_at: Option<Instant>,
     latest_start: HashMap<StreamId, u32>,
+    /// Cursors and record numbers a failed write left out, which the next commit stores.
+    unstored: (HashMap<StreamId, Cursor>, HashMap<StreamId, u64>),
+    /// Where each new stream starts, until it has a stored cursor. Kept only with a spool, which
+    /// can lose the batch a start waits in.
+    starts: HashMap<StreamId, Cursor>,
     confirmed: bool,
     rejects_in_a_row: u32,
     /// Whether the last cursor commit failed, so a failure is logged once and its end noted.
@@ -682,7 +690,6 @@ struct Spooling<'p> {
     unsettled: Unsettled,
     /// Sends every source back to its stored cursors.
     restart: watch::Sender<u64>,
-    start_counter: Arc<AtomicU32>,
     /// Envelopes from a start at or below this number were read before a restart, and are
     /// read again after it.
     floor: u32,
@@ -769,6 +776,8 @@ impl<'p> Batcher<'p> {
             in_flight_oldest: None,
             first_at: None,
             latest_start: HashMap::new(),
+            unstored: (HashMap::new(), HashMap::new()),
+            starts: HashMap::new(),
             confirmed: false,
             rejects_in_a_row: 0,
             store_failing: AtomicBool::new(false),
@@ -898,7 +907,17 @@ impl<'p> Batcher<'p> {
                 continue;
             }
             // Through the spool it waits its turn, or it could pass a batch not yet settled.
-            if self.spooling.is_some() || !self.is_start_marker(&envelope) {
+            if self.spooling.is_some() {
+                if !self.latest_start.contains_key(&envelope.stream)
+                    && self.is_start_marker(&envelope)
+                {
+                    self.starts
+                        .insert(envelope.stream.clone(), envelope.cursor.clone());
+                }
+                self.push(envelope);
+                continue;
+            }
+            if !self.is_start_marker(&envelope) {
                 self.push(envelope);
                 continue;
             }
@@ -1181,6 +1200,12 @@ impl<'p> Batcher<'p> {
         self.recount();
         self.first_at = None;
         self.publish_oldest();
+        // The starts are stored first: a source with none takes the file for new and may start at
+        // its end.
+        let starts = std::mem::take(&mut self.starts);
+        // What a failed write left behind is read again too, and numbered again as it is.
+        self.unstored = (HashMap::new(), HashMap::new());
+        self.commit(starts, HashMap::new()).await;
         let store = self.store.clone();
         match tokio::task::spawn_blocking(move || store.sequences()).await {
             Ok(Ok(stored)) => self.sequences = stored,
@@ -1192,7 +1217,7 @@ impl<'p> Batcher<'p> {
             }
         }
         if let Some(spooling) = &mut self.spooling {
-            spooling.floor = spooling.start_counter.load(Ordering::Relaxed);
+            spooling.floor = self.stats.sources.last_start();
             spooling.restart.send_modify(|n| *n += 1);
         }
     }
@@ -1432,51 +1457,52 @@ impl<'p> Batcher<'p> {
         }
     }
 
-    /// Stores `cursors` with the record numbers they stand at and records them as acknowledged.
-    /// False when any was not stored.
+    /// Stores `newer` cursors and their record numbers, with those an earlier write failed to
+    /// store, then marks them all acknowledged. False when they were not stored.
     async fn commit(
-        &self,
-        cursors: HashMap<StreamId, Cursor>,
-        sequences: HashMap<StreamId, u64>,
+        &mut self,
+        newer: HashMap<StreamId, Cursor>,
+        numbers: HashMap<StreamId, u64>,
     ) -> bool {
-        if cursors.is_empty() {
+        if newer.is_empty() {
             return true;
         }
+        let (mut cursors, mut sequences) = std::mem::take(&mut self.unstored);
+        sequences.retain(|stream, _| newer.get(stream).is_none_or(|c| !c.is_forget()));
+        cursors.extend(newer);
+        sequences.extend(numbers);
         let _commit = self.acked.committing().await;
         let store = self.store.clone();
-        let to_save = cursors.clone();
+        let to_save = (cursors.clone(), sequences.clone());
         let stored =
-            tokio::task::spawn_blocking(move || store.commit_sequenced(&to_save, &sequences)).await;
-        let failed: HashSet<StreamId> = match stored {
-            Ok(Ok(())) => {
-                if self.store_failing.swap(false, Ordering::Relaxed) {
-                    tracing::info!(path = %self.store.dir().display(), "cursor store recovered; cursors are stored again");
-                }
-                HashSet::new()
-            }
-            Ok(Err(e)) => {
-                if !self.store_failing.swap(true, Ordering::Relaxed) {
-                    tracing::error!(error = %e, "cursors not stored; delivery carries on, and the streams replay from their last stored cursors if the agent stops before the store recovers");
-                }
-                cursors.keys().cloned().collect()
-            }
-            Err(_) => cursors.keys().cloned().collect(),
+            tokio::task::spawn_blocking(move || store.commit_sequenced(&to_save.0, &to_save.1))
+                .await;
+        let error = match stored {
+            Ok(Ok(())) => None,
+            Ok(Err(e)) => Some(e.to_string()),
+            Err(e) => Some(e.to_string()),
         };
+        if let Some(error) = error {
+            if !self.store_failing.swap(true, Ordering::Relaxed) {
+                tracing::error!(%error, "cursors not stored; delivery carries on, and the streams replay from their last stored cursors if the agent stops before the store recovers");
+            }
+            self.unstored = (cursors, sequences);
+            return false;
+        }
+        if self.store_failing.swap(false, Ordering::Relaxed) {
+            tracing::info!(path = %self.store.dir().display(), "cursor store recovered; cursors are stored again");
+        }
 
-        {
-            let mut acked = self.acked.lock();
-            for (stream, cursor) in cursors {
-                if failed.contains(&stream) {
-                    continue;
-                }
-                if cursor.is_forget() {
-                    acked.remove(&stream);
-                } else {
-                    acked.insert(stream, cursor);
-                }
+        let mut acked = self.acked.lock();
+        for (stream, cursor) in cursors {
+            self.starts.remove(&stream);
+            if cursor.is_forget() {
+                acked.remove(&stream);
+            } else {
+                acked.insert(stream, cursor);
             }
         }
-        failed.is_empty()
+        true
     }
 }
 
@@ -1555,14 +1581,14 @@ const RETRY_AFTER_CEILING: Duration = Duration::from_secs(3600);
 
 /// Doubling waits between a floor and a ceiling, or what the receiver asked for up to an hour.
 #[derive(Debug, Clone)]
-struct Backoff {
+pub(crate) struct Backoff {
     min: Duration,
     max: Duration,
     current: Duration,
 }
 
 impl Backoff {
-    const fn new(min: Duration, max: Duration) -> Self {
+    pub(crate) const fn new(min: Duration, max: Duration) -> Self {
         Self {
             min,
             max,
@@ -1572,7 +1598,7 @@ impl Backoff {
 
     /// The next wait: [`asked_wait`] when the receiver named a time, else the grown backoff with
     /// jitter. A zero ask is no ask, so a receiver answering `Retry-After: 0` is not hammered.
-    fn next(&mut self, asked: Option<Duration>) -> Duration {
+    pub(crate) fn next(&mut self, asked: Option<Duration>) -> Duration {
         let pause = asked
             .filter(|d| !d.is_zero())
             .map_or_else(|| jittered(self.current), asked_wait);
@@ -1582,15 +1608,21 @@ impl Backoff {
 
     /// The wait before restarting a source that ran for `ran`. A run longer than the ceiling
     /// was healthy, so the doubling starts again from the floor.
-    fn after_run(&mut self, ran: Duration) -> Duration {
+    pub(crate) fn after_run(&mut self, ran: Duration) -> Duration {
         if ran > self.max {
             self.reset();
         }
         self.next(None)
     }
 
-    const fn reset(&mut self) {
+    pub(crate) const fn reset(&mut self) {
         self.current = self.min;
+    }
+
+    /// The longest the next wait can be when the receiver names none.
+    #[cfg(test)]
+    pub(crate) const fn current(&self) -> Duration {
+        self.current
     }
 }
 
@@ -1617,6 +1649,8 @@ mod tests {
     use super::*;
     use crate::cursor::Cursors;
     use crate::source::SourceError;
+    use std::collections::HashSet;
+    use std::sync::atomic::AtomicU32;
     use tokio::task::JoinHandle;
 
     /// Panics on its first start, then runs until shutdown.
@@ -1654,7 +1688,6 @@ mod tests {
             out: mpsc::channel(1).0,
             shutdown: shutdown.clone(),
             restarts: watch::channel(0).1,
-            start_counter: Arc::new(AtomicU32::new(0)),
             config,
             stats: Arc::clone(stats),
         }
@@ -1813,6 +1846,25 @@ mod tests {
 
         shutdown.cancel();
         supervisor.await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn a_source_waiting_for_a_commit_is_not_started_once_the_agent_stops() {
+        let source = Arc::new(NotesStarts {
+            starts: Mutex::new(Vec::new()),
+        });
+        let stats = Arc::new(PipelineStats::default());
+        let shutdown = CancellationToken::new();
+        let shared = supervisor(&shutdown, PipelineConfig::default(), &stats);
+        let acked = shared.acked.clone();
+        let commit = acked.committing().await;
+        let supervisor = tokio::spawn(supervise(source.clone(), shared));
+        tokio::task::yield_now().await;
+
+        shutdown.cancel();
+        drop(commit);
+        supervisor.await.unwrap();
+        assert!(source.starts.lock().unwrap().is_empty());
     }
 
     /// Sends three records collected 120, 119 and 118 seconds ago, then waits for shutdown.
@@ -2224,6 +2276,7 @@ mod tests {
             assert!(sent < 1000, "the spool never filled");
         }
 
+        pipeline.stats.sources.next_start();
         let (restart, restarts) = watch::channel(0_u64);
         let mut batcher = Batcher::new(
             &pipeline,
@@ -2234,7 +2287,6 @@ mod tests {
                 spool: &spool,
                 unsettled: Unsettled::default(),
                 restart,
-                start_counter: Arc::new(AtomicU32::new(1)),
                 floor: 0,
             }),
         );
@@ -2274,6 +2326,7 @@ mod tests {
         let cursor = |n: u8| Cursor(bytes::Bytes::copy_from_slice(&[n]));
         let at = |n: u8| HashMap::from([(stream.clone(), cursor(n))]);
 
+        pipeline.stats.sources.next_start();
         // Whether the lost batch reports as the drain starts, or only as the last sync does.
         for reports_late in [false, true] {
             let shutdown = CancellationToken::new();
@@ -2286,7 +2339,6 @@ mod tests {
                     spool: &spool,
                     unsettled: Unsettled::default(),
                     restart: watch::channel(0_u64).0,
-                    start_counter: Arc::new(AtomicU32::new(1)),
                     floor: 0,
                 }),
             );
@@ -2339,6 +2391,92 @@ mod tests {
         running.await.unwrap().unwrap();
         let from = source.starts.lock().unwrap()[0].get(&stream).cloned();
         assert_eq!(from, Some(cursor(1)), "the next start skips the lost batch");
+    }
+
+    #[tokio::test]
+    async fn cursors_a_failed_write_left_out_are_stored_with_the_next() {
+        let dir = tempfile::tempdir().unwrap();
+        let rejects = dir.path().join("rejects");
+        let pipeline = sourceless(dir.path(), rejects, PipelineConfig::default());
+        let mut batcher = batcher(&pipeline);
+        let stream = |name: &str| StreamId(name.into());
+        let at = |streams: &[(&str, &'static [u8])]| -> HashMap<StreamId, Cursor> {
+            (streams.iter())
+                .map(|(s, at)| (stream(s), Cursor(bytes::Bytes::from_static(at))))
+                .collect()
+        };
+        let blocker = dir.path().join("cursors").join("cursors.tmp");
+        std::fs::create_dir_all(&blocker).unwrap();
+        let numbers = HashMap::from([(stream("quiet"), 4), (stream("busy"), 7)]);
+        let failed = at(&[("quiet", b"q1"), ("busy", b"b1")]);
+        assert!(!batcher.commit(failed, numbers).await, "it was written");
+
+        std::fs::remove_dir(&blocker).unwrap();
+        let numbers = HashMap::from([(stream("busy"), 8)]);
+        assert!(batcher.commit(at(&[("busy", b"b2")]), numbers).await);
+        let store = CursorStore::open(dir.path().join("cursors")).unwrap();
+        assert_eq!(
+            store.load().unwrap(),
+            at(&[("quiet", b"q1"), ("busy", b"b2")])
+        );
+        assert_eq!(
+            store.sequences().unwrap(),
+            HashMap::from([(stream("quiet"), 4), (stream("busy"), 8)])
+        );
+    }
+
+    #[tokio::test]
+    async fn a_batch_the_spool_loses_leaves_each_new_stream_at_its_start() {
+        let dir = tempfile::tempdir().unwrap();
+        let rejects = dir.path().join("rejects");
+        let pipeline = sourceless(dir.path(), rejects, PipelineConfig::default());
+        let spool = SpoolConfig::left_over(dir.path().join("spool"));
+        let spool = Spool::open(&spool, || pipeline.sink_sender(Duration::ZERO))
+            .await
+            .unwrap();
+        let mut batcher = Batcher::new(
+            &pipeline,
+            StoredCursors::default(),
+            HashMap::new(),
+            CancellationToken::new(),
+            Some(Spooling {
+                spool: &spool,
+                unsettled: Unsettled::default(),
+                restart: watch::channel(0_u64).0,
+                floor: 0,
+            }),
+        );
+        let cursor = |at: &'static [u8]| Cursor(bytes::Bytes::from_static(at));
+        let read = |name: &str, at: &'static [u8], record| Envelope {
+            stream: StreamId(name.into()),
+            record,
+            cursor: cursor(at),
+            start_no: 1,
+        };
+        let line = || Some(record("file", OffsetDateTime::now_utc()));
+        let (_tx, mut rx) = mpsc::channel(1);
+        for envelope in [
+            read("settled", b"start", None),
+            read("lost", b"start", None),
+            read("lost", b"read", line()),
+            // A record came first, so where the stream starts is not known.
+            read("no-start", b"read", line()),
+            read("no-start", b"filtered", None),
+        ] {
+            batcher.accept(envelope, &mut rx).await;
+        }
+        let settled = HashMap::from([(StreamId("settled".into()), cursor(b"sent"))]);
+        assert!(batcher.commit(settled, HashMap::new()).await);
+
+        batcher.read_again(DeliveryStatus::Errored).await;
+        let stored = CursorStore::open(dir.path().join("cursors")).unwrap();
+        let want = HashMap::from([
+            (StreamId("settled".into()), cursor(b"sent")),
+            (StreamId("lost".into()), cursor(b"start")),
+        ]);
+        assert_eq!(stored.load().unwrap(), want);
+        drop(batcher);
+        spool.close(Duration::from_secs(5)).await;
     }
 
     /// Room in the spool and a reject file that can be written have nothing to do with the sink,

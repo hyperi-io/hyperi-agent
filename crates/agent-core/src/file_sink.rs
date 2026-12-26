@@ -9,10 +9,11 @@
 //! NDJSON file sink, also used for the reject file.
 
 use std::fs::{self, File};
-use std::io::{self, Read, Seek, SeekFrom, Write};
+use std::io::{self, BufRead, BufReader, Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
 
+use file_id::{FileId, get_file_id};
 use serde::Serialize;
 use tokio::time::Instant;
 
@@ -39,8 +40,12 @@ pub struct NdjsonFile {
 struct Inner {
     path: PathBuf,
     rotation: Rotation,
-    file: Mutex<Option<File>>,
+    /// The open file and the id it had, to notice one deleted or replaced.
+    file: Mutex<Option<(File, Option<FileId>)>>,
 }
+
+/// The most bytes [`NdjsonFile::copy_lines`] holds of one line.
+const COPIED_LINE_MAX: u64 = 1 << 20;
 
 impl NdjsonFile {
     /// A writer for `path`. Nothing is opened until the first write.
@@ -86,24 +91,60 @@ impl NdjsonFile {
     pub fn append_raw_blocking(&self, body: &[u8]) -> io::Result<()> {
         self.inner.write(body)
     }
+
+    /// Appends each line `from` gives until it ends, blocking the calling thread. Lines that come
+    /// together share one sync. A line the file can't take goes to `refused` with why, and one over
+    /// [`COPIED_LINE_MAX`] is cut into lines of that length.
+    pub fn copy_lines(&self, from: impl Read, mut refused: impl FnMut(&io::Error, &[u8])) {
+        let mut reader = BufReader::new(from);
+        let mut lines = Vec::new();
+        loop {
+            match (&mut reader)
+                .take(COPIED_LINE_MAX)
+                .read_until(b'\n', &mut lines)
+            {
+                Ok(0) => return,
+                Ok(_) => {}
+                Err(e) => return refused(&e, &lines),
+            }
+            if !lines.ends_with(b"\n") {
+                lines.push(b'\n');
+            }
+            if let Some(last) = memchr::memrchr(b'\n', reader.buffer()) {
+                lines.extend_from_slice(&reader.buffer()[..=last]);
+                reader.consume(last + 1);
+            }
+            if self.append_raw_blocking(&lines).is_err() {
+                // None of them were kept, and the file can have room for some.
+                for line in lines.split_inclusive(|byte| *byte == b'\n') {
+                    if let Err(e) = self.append_raw_blocking(line) {
+                        refused(&e, line);
+                    }
+                }
+            }
+            lines.clear();
+        }
+    }
 }
 
 impl Inner {
     fn write(&self, body: &[u8]) -> io::Result<()> {
         let mut slot = self.file.lock().unwrap_or_else(PoisonError::into_inner);
-        let mut file = match slot.take() {
-            Some(file) => file,
+        let same = |id: &Option<FileId>| id.is_some() && get_file_id(&self.path).ok() == *id;
+        let mut live = match slot.take().filter(|(_, id)| same(id)) {
+            Some(live) => live,
             None => self.open()?,
         };
-        let mut len = file.metadata()?.len();
+        // Its end, not where the last write stopped: someone may have emptied it since.
+        let mut len = live.0.seek(SeekFrom::End(0))?;
         if len >= self.rotation.max_bytes {
-            drop(file);
+            drop(live);
             self.rotate()?;
-            file = self.open()?;
+            live = self.open()?;
             len = 0;
         }
-        append_whole(&mut file, body, len)?;
-        *slot = Some(file);
+        append_whole(&mut live.0, body, len)?;
+        *slot = Some(live);
         drop(slot);
         Ok(())
     }
@@ -113,7 +154,7 @@ impl Inner {
     /// again.
     /// It is opened for writing, not appending, because Windows refuses `set_len` on an
     /// append-only handle, and this sink is the file's only writer.
-    fn open(&self) -> io::Result<File> {
+    fn open(&self) -> io::Result<(File, Option<FileId>)> {
         let parent = self.path.parent().filter(|p| !p.as_os_str().is_empty());
         if let Some(parent) = parent {
             create_private_dir(parent)?;
@@ -126,12 +167,12 @@ impl Inner {
         let len = file.metadata()?.len();
         let whole = whole_lines_end(&mut file, len)?;
         if whole < len {
-            tracing::warn!(path = %self.path.display(), bytes = len - whole, "cut a partial line from the end of the file");
+            tracing::info!(path = %self.path.display(), bytes = len - whole, "cut a partial line from the end of the file");
             file.set_len(whole)?;
         }
         file.seek(SeekFrom::End(0))?;
         sync_dir(parent.unwrap_or_else(|| Path::new(".")))?;
-        Ok(file)
+        Ok((file, get_file_id(&self.path).ok()))
     }
 
     fn rotate(&self) -> io::Result<()> {
@@ -245,6 +286,34 @@ mod tests {
             .collect()
     }
 
+    #[test]
+    fn copied_lines_all_land_and_those_the_file_refuses_are_handed_back() {
+        let dir = tempfile::tempdir().unwrap();
+        // Longer than one read of the source, with an end that has no newline and gets one, as the
+        // next open cuts a line without.
+        let text = "a line of the log\n".repeat(1000) + "cut";
+        let want = format!("{text}\n");
+        let roomy = Rotation {
+            max_bytes: u64::MAX,
+            keep: 0,
+        };
+        for (name, taken) in [("agent.log", true), ("folder", false)] {
+            let path = dir.path().join(name);
+            fs::create_dir_all(dir.path().join("folder")).unwrap();
+            let mut refused = Vec::new();
+            NdjsonFile::new(&path, roomy)
+                .copy_lines(text.as_bytes(), |_, lines| refused.extend_from_slice(lines));
+            let written = fs::read(&path).unwrap_or_default();
+            let (all, none) = if taken {
+                (written, refused)
+            } else {
+                (refused, written)
+            };
+            assert!(none.is_empty(), "{name}");
+            assert_eq!(all, want.as_bytes(), "{name}");
+        }
+    }
+
     #[tokio::test]
     async fn appends_one_line_per_value_and_rotates_past_the_limit() {
         let dir = tempfile::tempdir().unwrap();
@@ -275,10 +344,46 @@ mod tests {
             lines(&dir.path().join("out/events.ndjson.2")),
             vec![r#""aaaaaaaaaa""#, r#""bbbbbbbbbb""#]
         );
+
+        file.append(&["ffffffffffffffffffff"]).await.unwrap();
+        file.append(&["g"]).await.unwrap();
+        assert_eq!(
+            lines(&dir.path().join("out/events.ndjson.2")),
+            vec![r#""c""#, r#""dddddddddddddddddddd""#]
+        );
         assert!(
             !dir.path().join("out/events.ndjson.3").exists(),
             "kept more than 2 rotated files"
         );
+    }
+
+    #[tokio::test]
+    async fn a_live_file_deleted_moved_or_emptied_by_someone_else_is_written_from_its_start() {
+        type Meddle = fn(&Path) -> io::Result<()>;
+        let meddles: [(&str, Meddle); 3] = [
+            ("deleted", |path| fs::remove_file(path)),
+            ("moved", |path| fs::rename(path, path.with_extension("old"))),
+            ("emptied", |path| File::create(path).map(drop)),
+        ];
+        for (name, meddle) in meddles {
+            let dir = tempfile::tempdir().unwrap();
+            let path = dir.path().join("events.ndjson");
+            let rotation = Rotation {
+                max_bytes: u64::MAX,
+                keep: 1,
+            };
+            let file = NdjsonFile::new(&path, rotation);
+            file.append(&["before"]).await.unwrap();
+            meddle(&path).unwrap();
+            for line in ["one", "two"] {
+                file.append(&[line]).await.unwrap();
+            }
+            assert_eq!(
+                fs::read_to_string(&path).unwrap(),
+                "\"one\"\n\"two\"\n",
+                "{name}"
+            );
+        }
     }
 
     #[tokio::test]
@@ -312,6 +417,7 @@ mod tests {
     struct Filling {
         data: Vec<u8>,
         room: usize,
+        syncs: bool,
     }
 
     impl Write for Filling {
@@ -332,7 +438,11 @@ mod tests {
 
     impl Appendable for Filling {
         fn sync(&mut self) -> io::Result<()> {
-            Ok(())
+            if self.syncs {
+                Ok(())
+            } else {
+                Err(io::Error::other("input/output error"))
+            }
         }
 
         fn cut_to(&mut self, len: u64) -> io::Result<()> {
@@ -346,11 +456,17 @@ mod tests {
         let mut file = Filling {
             data: b"one\n".to_vec(),
             room: 5,
+            syncs: true,
         };
         assert!(append_whole(&mut file, b"two two two\n", 4).is_err());
         assert_eq!(file.data, b"one\n", "the partial line stayed");
 
         file.room = 100;
+        file.syncs = false;
+        assert!(append_whole(&mut file, b"two two two\n", 4).is_err());
+        assert_eq!(file.data, b"one\n", "a line that may not be on disk stayed");
+
+        file.syncs = true;
         append_whole(&mut file, b"two two two\n", 4).unwrap();
         assert_eq!(file.data, b"one\ntwo two two\n");
     }
@@ -363,7 +479,7 @@ mod tests {
             max_bytes: u64::MAX,
             keep: 1,
         };
-        let mut file = NdjsonFile::new(&path, rotation).inner.open().unwrap();
+        let (mut file, _) = NdjsonFile::new(&path, rotation).inner.open().unwrap();
         file.write_all(b"kept\npartial").unwrap();
         file.cut_to(5).unwrap();
         file.write_all(b"next\n").unwrap();
@@ -415,5 +531,34 @@ mod tests {
         let mode = |p: &Path| fs::metadata(p).unwrap().permissions().mode() & 0o777;
         assert_eq!(mode(path.parent().unwrap()), 0o700, "folder");
         assert_eq!(mode(&path), 0o600, "file");
+    }
+
+    #[test]
+    fn copied_lines_are_cut_at_a_length_and_refused_one_by_one() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("agent.log");
+        let rotation = Rotation {
+            max_bytes: 10 << 20,
+            keep: 1,
+        };
+        let file = NdjsonFile::new(&path, rotation);
+        let most = usize::try_from(COPIED_LINE_MAX).unwrap();
+        let mut text = vec![b'x'; most + 5];
+        text.extend_from_slice(b"\nshort\nno newline");
+        file.copy_lines(text.as_slice(), |e, _| panic!("{e}"));
+        let lengths: Vec<usize> = fs::read_to_string(&path)
+            .unwrap()
+            .lines()
+            .map(str::len)
+            .collect();
+        assert_eq!(lengths, [most, 5, 5, 10]);
+
+        // A folder in the file's place takes no line.
+        let file = NdjsonFile::new(dir.path(), rotation);
+        let mut refused = Vec::new();
+        file.copy_lines(b"one\ntwo\n".as_slice(), |_, line| {
+            refused.push(line.to_vec());
+        });
+        assert_eq!(refused, [b"one\n", b"two\n"]);
     }
 }

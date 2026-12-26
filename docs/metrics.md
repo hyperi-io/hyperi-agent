@@ -7,7 +7,7 @@ metrics:
   enabled: true
 ```
 
-Once on, the agent measures the host and itself every `metrics.interval_secs` seconds, 60 by default and 10 at least. Each value goes through the `metrics` crate's facade, the one scalo's metrics use. The name, type, unit and attributes of every series the agent defines are in [metrics-manifest.json](metrics-manifest.json), in the format scalo's `/metrics/manifest` serves. scalo's own series, such as the process gauges and `tls_client_handshakes_total`, aren't in it.
+Once on, the agent measures the host and itself every `metrics.interval_secs` seconds, 60 by default and 10 at least. Each value goes through the `metrics` crate's facade, the one scalo's metrics use, except the filesystem and paging gauges and `agent_source_queue_depth`, which go to OpenTelemetry so a series ends with what it measures. The name, type, unit and attributes of every series the agent defines are in [metrics-manifest.json](metrics-manifest.json), in the format scalo's `/metrics/manifest` serves. scalo's own series, such as the process gauges and `tls_client_handshakes_total`, aren't in it.
 
 ## Where they go
 
@@ -48,7 +48,7 @@ Both routes name the same resource as the OTLP logs do: `service.name`, `service
 - Filesystem `free` is the space an unprivileged user can use, so blocks held back for root count as `used`. A filesystem's `type` is the name the OS gives it, such as `ext4`, `apfs` or `NTFS`.
 - The network counters run from the host's start, per interface, and `direction` is `receive` or `transmit`. Dropped packets are the OS's count of packets an interface discarded with no error: `/proc/net/dev` on Linux, `InDiscards` and `OutDiscards` on Windows. macOS counts receive drops only, so `direction=transmit` has no series there.
 - Linux, macOS and Windows report the same series, with the modes and the macOS drops above the only differences.
-- The host is read on a separate thread, apart from the agent series. A pass that hangs, such as a `statvfs` on a dead network mount, is skipped until it returns, with one warning for the stall. A read that never returns doesn't hold up a stop.
+- The host is read apart from the agent series, and its filesystems apart from the rest. While a filesystem read hangs, such as on a dead network mount, no filesystem is reported and one warning says so. A read that never returns doesn't hold up a stop. An unmounted filesystem leaves no gauge behind.
 
 ## Which filesystems and interfaces
 
@@ -94,7 +94,7 @@ The pipeline series come from the counts the heartbeat reports, so a counter and
 | `records_received_total` | counter | - | `source` | Records a source read, dropped and reread ones included |
 | `records_filtered_total` | counter | - | `source` | Records a source read and did not send |
 | `records_delivered_total` | counter | - | `transport` | Records the sink stored |
-| `records_dlq_total` | counter | - | `transport` | Records refused for good, sent to the reject file |
+| `records_dlq_total` | counter | - | `transport` | Records rejected for good, sent to the reject file |
 | `agent_sink_filtered_total` | counter | - | `transport` | Records the sink's filter rules dropped |
 | `pipeline_retries_total` | counter | - | `stage` | Source restarts, and delivery retries or holds |
 | `transport_send_duration_seconds` | histogram | seconds | `transport` | One delivery attempt, failed or timed out included |
@@ -104,7 +104,7 @@ The pipeline series come from the counts the heartbeat reports, so a counter and
 | `agent_pipeline_memory_paused` | gauge | - | - | 1 while reading is paused at the memory limit |
 | `agent_pipeline_memory_pauses_total` | counter | - | - | Times reading paused at that limit |
 | `agent_source_errors_total` | counter | - | `source` | Errors a source has hit, as the heartbeat counts them |
-| `agent_source_gaps_total` | counter | - | `source` | Gap records a source has sent |
+| `agent_source_gaps_total` | counter | - | `source` | Gap records sent, for what a source couldn't read |
 | `agent_source_undecodable_total` | counter | - | `source` | Records sent with bytes that didn't decode |
 | `agent_held_deleted_bytes` | gauge | bytes | - | Bytes in deleted files that sources still hold open |
 | `agent_tls_client_cert_expiry_timestamp_seconds` | gauge | seconds | - | Unix time the sink's client certificate expires |
@@ -116,7 +116,6 @@ The pipeline series come from the counts the heartbeat reports, so a counter and
 - `pipeline_retries_total` has `stage` `source` for source restarts and `sink` for delivery attempts answered with a retry or a hold.
 - `agent_source_queue_depth` counts records a source has sent into the pipeline's channel that it has not taken out yet.
 - `agent_pipeline_memory_paused` and `agent_pipeline_memory_pauses_total` track pauses at `pipeline.memory_limit_mb`.
-- Each gap record marks records a source could not read.
 - `agent_pipeline_oldest_unread_age_seconds` counts a record in the disk queue from when it was queued.
 - `agent_source_undecodable_total` counts records from a file source with bytes that didn't decode in the file's encoding, each written as U+FFFD.
 - `agent_tls_client_cert_expiry_timestamp_seconds` is the certificate the sink loaded. It's absent when the sink has none, and 0 after a reload removes it, so an expiry alert needs `> 0`.

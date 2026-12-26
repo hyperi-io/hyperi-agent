@@ -272,13 +272,15 @@ fn addresses(reply: &Message) -> Result<Vec<IpAddr>, String> {
     }
 }
 
-/// Both answers' addresses, unless neither came.
+/// Both answers' addresses. One that failed is an error unless the other found an address, as
+/// the name may well have the kind that was not answered.
 fn either<E: ToString>(
     v4: Result<Vec<IpAddr>, E>,
     v6: Result<Vec<IpAddr>, E>,
 ) -> Result<Vec<IpAddr>, String> {
     match (v4, v6) {
         (Err(e), Err(_)) => Err(e.to_string()),
+        (Ok(found), Err(e)) | (Err(e), Ok(found)) if found.is_empty() => Err(e.to_string()),
         (v4, v6) => Ok(v4
             .unwrap_or_default()
             .into_iter()
@@ -305,6 +307,25 @@ mod tests {
         assert_eq!(addresses(&reply), Ok(Vec::new()), "no such name");
         reply.metadata.response_code = ResponseCode::ServFail;
         assert!(addresses(&reply).unwrap_err().contains("Server Failure"));
+    }
+
+    #[test]
+    fn a_failed_query_is_an_error_unless_the_other_found_an_address() {
+        type Answer = Result<Vec<IpAddr>, String>;
+        let (v4, v6) = (IpAddr::from([192, 0, 2, 1]), IpAddr::from([0; 16]));
+        let failed = || -> Answer { Err("SERVFAIL".into()) };
+        let cases: [(Answer, Answer, Answer); 7] = [
+            (Ok(vec![v4]), Ok(vec![v6]), Ok(vec![v4, v6])),
+            (Ok(vec![v4]), Ok(vec![]), Ok(vec![v4])),
+            (Ok(vec![v4]), failed(), Ok(vec![v4])),
+            (Ok(vec![]), Ok(vec![]), Ok(vec![])),
+            (Ok(vec![]), failed(), failed()),
+            (failed(), Ok(vec![]), failed()),
+            (failed(), failed(), failed()),
+        ];
+        for (a, aaaa, want) in cases {
+            assert_eq!(either(a.clone(), aaaa.clone()), want, "{a:?} {aaaa:?}");
+        }
     }
 
     #[test]

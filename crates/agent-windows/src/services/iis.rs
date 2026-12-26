@@ -19,7 +19,7 @@ use agent_core::config::{FormatSection, SourceSection};
 use agent_core::discover::{Installed, LogSource, Logs, escape_glob};
 use roxmltree::{Document, Node};
 
-use super::{absolute_dir, expand, file_log, join};
+use super::{absolute_dir, file_log, join};
 
 const HTTP_KEY: &str = r"SYSTEM\CurrentControlSet\Services\HTTP\Parameters";
 const HTTPERR_DEFAULT: &str = r"%SystemRoot%\System32\LogFiles";
@@ -39,22 +39,35 @@ impl Handler for IisLogs {
             &config.to_string_lossy(),
             r"config\applicationHost.config",
         ));
-        if !probe.exists(&file) {
-            return Err(format!("{} does not exist", file.display()));
-        }
-        let xml = probe.read_text(&file)?;
-        let mut logs = logs_from_application_host(&xml, &env)?;
-        if let Some(dir) = httperr_dir(
+        // Users may read HTTPERR, so it is read where the agent's account can't open IIS's config.
+        let sites = probe
+            .read_text(&file)
+            .map_err(String::from)
+            .and_then(|xml| logs_from_application_host(&xml, &env))
+            .map_err(|why| format!("{}: {why}", file.display()));
+        let (mut logs, mut refused) = match sites {
+            Ok(logs) => (logs.sources, logs.refused),
+            Err(why) => (Vec::new(), vec![why]),
+        };
+        match httperr_dir(
             probe.dword(HTTP_KEY, "EnableErrorLogging"),
             probe.string(HTTP_KEY, "ErrorLoggingDir").as_deref(),
             &env,
-        )? {
-            logs.push(file_log(
+        ) {
+            Ok(Some(dir)) => logs.push(file_log(
                 "httperr",
                 vec![join(&escape_glob(&dir), r"HTTPERR\httperr*.log")],
-            ));
+            )),
+            Ok(None) => {}
+            Err(why) => refused.push(why),
         }
-        Ok(logs.into())
+        if logs.is_empty() && !refused.is_empty() {
+            return Err(refused.join("; "));
+        }
+        Ok(Logs {
+            sources: logs,
+            refused,
+        })
     }
 }
 
@@ -103,12 +116,18 @@ impl Kind {
         }
     }
 
-    const fn prefix(self) -> &'static str {
+    /// The file names in UTF-8, then those IIS writes with `logInUTF8` off.
+    const fn names(self) -> [&'static str; 2] {
         match self {
-            Self::W3c => "u_ex",
-            Self::Iis => "u_in",
-            Self::Ncsa => "u_nc",
+            Self::W3c => ["u_ex*.log", "ex*.log"],
+            Self::Iis => ["u_in*.log", "in*.log"],
+            Self::Ncsa => ["u_nc*.log", "nc*.log"],
         }
+    }
+
+    /// The patterns that match this kind's files in `folder`.
+    fn patterns(self, folder: &str) -> [String; 2] {
+        self.names().map(|name| join(folder, name))
     }
 }
 
@@ -137,7 +156,8 @@ fn writes_files(target: Option<&str>) -> bool {
 /// The site logs `applicationHost.config` names.
 ///
 /// A site on the default directory is covered by one `W3SVC*` pattern, so a site added later is
-/// read without a rescan finding it. A site with its own directory gets its own pattern.
+/// read without a rescan finding it. A site with its own directory gets its own pattern. One the
+/// agent can't read is named in `refused`, unless its logging is off.
 ///
 /// # Errors
 ///
@@ -145,7 +165,7 @@ fn writes_files(target: Option<&str>) -> bool {
 pub fn logs_from_application_host(
     xml: &str,
     env: &dyn Fn(&str) -> Option<String>,
-) -> Result<Vec<LogSource>, String> {
+) -> Result<Logs, String> {
     let doc = Document::parse(xml.trim_start_matches('\u{feff}'))
         .map_err(|e| format!("it is not valid XML: {e}"))?;
     let host = doc
@@ -164,15 +184,14 @@ pub fn logs_from_application_host(
             let central = log.and_then(|l| child(l, "centralW3CLogFile"));
             let dir = central
                 .and_then(|c| c.attribute("directory"))
-                .ok_or("centralLogFileMode is CentralW3C but centralW3CLogFile has no directory")?;
+                .unwrap_or(LOG_DIR);
             if is_off(central.and_then(|c| c.attribute("enabled"))) {
                 return Err("centralW3CLogFile is disabled".into());
             }
             let dir = absolute_dir(dir, env).map_err(|why| format!("centralW3CLogFile: {why}"))?;
-            Ok(vec![w3c_source(
-                Kind::W3c,
-                [join(&escape_glob(&dir), "u_ex*.log")].into(),
-            )])
+            let folder = join(&escape_glob(&dir), "W3SVC");
+            let central = w3c_source(Kind::W3c, Kind::W3c.patterns(&folder).into());
+            Ok(vec![central].into())
         }
         _ => site_logs(host, env),
     }
@@ -186,23 +205,25 @@ fn w3c_source(kind: Kind, patterns: BTreeSet<String>) -> LogSource {
     log
 }
 
-fn site_logs(
-    host: Node<'_, '_>,
-    env: &dyn Fn(&str) -> Option<String>,
-) -> Result<Vec<LogSource>, String> {
+/// Where IIS logs when its config names no directory.
+const LOG_DIR: &str = r"%SystemDrive%\inetpub\logs\LogFiles";
+
+/// What a line about `siteDefaults` starts with.
+const SITE_DEFAULTS: &str = "the site defaults";
+
+fn site_logs(host: Node<'_, '_>, env: &dyn Fn(&str) -> Option<String>) -> Result<Logs, String> {
     let sites = child(host, "sites");
     let defaults = sites
         .and_then(|s| child(s, "siteDefaults"))
         .and_then(|d| child(d, "logFile"));
-    let default_dir = defaults
-        .and_then(|d| d.attribute("directory"))
-        .and_then(|raw| expand(raw, env).ok());
+    let default_dir = absolute_dir(attr(None, defaults, "directory").unwrap_or(LOG_DIR), env).ok();
     let mut patterns: BTreeMap<Kind, BTreeSet<String>> = BTreeMap::new();
+    let mut off: Vec<String> = Vec::new();
     let mut passed_over: Vec<String> = Vec::new();
 
     let mut add = |label: &str, site: Option<Node<'_, '_>>, id: Option<&str>| {
         if is_off(attr(site, defaults, "enabled")) {
-            passed_over.push(format!("{label} has logging off"));
+            off.push(format!("{label} has logging off"));
             return;
         }
         let format = attr(site, defaults, "logFormat").unwrap_or("W3C");
@@ -216,10 +237,7 @@ fn site_logs(
             passed_over.push(format!("{label} writes W3C logs to ETW, not to files"));
             return;
         }
-        let Some(raw) = attr(site, defaults, "directory") else {
-            passed_over.push(format!("{label} has no log directory"));
-            return;
-        };
+        let raw = attr(site, defaults, "directory").unwrap_or(LOG_DIR);
         let dir = match absolute_dir(raw, env) {
             Ok(dir) => dir,
             Err(why) => {
@@ -238,13 +256,13 @@ fn site_logs(
             }
             (false, _) => "W3SVC*".to_owned(),
         };
-        patterns.entry(kind).or_default().insert(join(
-            &join(&escape_glob(&dir), &folder),
-            &format!("{}*.log", kind.prefix()),
-        ));
+        patterns
+            .entry(kind)
+            .or_default()
+            .extend(kind.patterns(&join(&escape_glob(&dir), &folder)));
     };
 
-    add("the site defaults", None, None);
+    add(SITE_DEFAULTS, None, None);
     for site in sites
         .into_iter()
         .flat_map(|s| s.children())
@@ -255,14 +273,20 @@ fn site_logs(
     }
 
     if patterns.is_empty() {
-        return Err(if passed_over.is_empty() {
+        off.append(&mut passed_over);
+        return Err(if off.is_empty() {
             "it names no site log".into()
         } else {
-            passed_over.join("; ")
+            off.join("; ")
         });
     }
-    Ok(patterns
-        .into_iter()
-        .map(|(kind, set)| w3c_source(kind, set))
-        .collect())
+    // The defaults write no log themselves, and a site that takes them is named itself.
+    passed_over.retain(|why| !why.starts_with(SITE_DEFAULTS));
+    Ok(Logs {
+        sources: patterns
+            .into_iter()
+            .map(|(kind, set)| w3c_source(kind, set))
+            .collect(),
+        refused: passed_over,
+    })
 }

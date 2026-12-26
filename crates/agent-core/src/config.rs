@@ -18,7 +18,7 @@ use std::fmt;
 use std::net::IpAddr;
 use std::num::NonZeroU32;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, LazyLock};
 use std::time::Duration;
 
 use regex::Regex;
@@ -457,8 +457,8 @@ enum ReportingProfileSchema {
 #[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize, Serialize, JsonSchema)]
 #[serde(default, deny_unknown_fields)]
 pub struct LogSection {
-    /// The least severe message the agent logs. `LOG_LEVEL` or `RUST_LOG` in the environment
-    /// overrides it. A reload applies a change at once, with no restart.
+    /// The least severe message the agent logs. In the environment `LOG_LEVEL`, or a `RUST_LOG`
+    /// that names a level alone, overrides it. A reload applies a change at once, with no restart.
     pub level: LogLevel,
 }
 
@@ -512,7 +512,7 @@ pub struct PipelineSection {
     /// Longest wait between attempts, in seconds. At least 1.
     #[schemars(range(min = MIN_BACKOFF_MAX_SECS))]
     pub backoff_max_secs: u64,
-    /// Seconds the sink may keep failing before the agent warns of it, and again each time that long passes while it still fails. The warning is written to the Windows Application log and sent as a record once the sink is back. 0 turns it off.
+    /// Seconds the sink may keep failing before the agent warns of it, and again each time that long passes while it still fails. The warning goes to the agent's log (on Windows the Application log too) and is sent as a record once the sink is back. 0 turns it off.
     pub sink_failing_secs: u64,
     /// Seconds between heartbeat records. 0 turns them off.
     pub heartbeat_secs: u64,
@@ -556,7 +556,7 @@ pub struct SpoolSection {
     /// Milliseconds between syncs of the queue to disk. A queued batch's position in its log is stored once a sync covers it, so a power cut loses none of it. At least 10.
     #[schemars(range(min = MIN_SPOOL_SYNC_MS))]
     pub sync_interval_ms: u64,
-    /// What a full queue does.
+    /// What a full queue does. `block` stops the sources until the sink takes some of it, and drops nothing.
     pub when_full: WhenFullSection,
 }
 
@@ -678,7 +678,8 @@ pub struct DiscoverSection {
     /// Seconds between looks for services installed, changed or removed since the last. At least 10.
     #[schemars(range(min = 10))]
     pub rescan_secs: u64,
-    /// Per service: a config file or log paths that replace what discovery reads.
+    /// Per service: the config file, log paths, filter rules or rule profile that replace what
+    /// discovery or the definition gives.
     pub overrides: BTreeMap<String, ServiceOverride>,
     /// Service definition files, absolute paths or globs, read beside `services.d/*.yaml` in
     /// the config's folder. Each is held to the config's trust check.
@@ -736,7 +737,7 @@ pub struct CollectionSection {
     pub budget: BudgetSection,
     /// Overlays to add to, or remove from, the ones this host's roles pick.
     pub overlays: OverlaysSection,
-    /// Turn off the Windows credential masks. Off, so the default Windows selection masks
+    /// `true` turns off the Windows credential masks. By default the Windows selection masks
     /// passwords and tokens in process command lines (Security 4688, Sysmon 1), PowerShell script
     /// blocks and pipeline output (4104, 4103), and Windows PowerShell's 400, 403, 600 and 800,
     /// in the event's fields and its message text alike, whatever `scrub.mode` says. The scrub
@@ -984,10 +985,10 @@ pub struct FileSection {
     pub name: String,
     /// Glob patterns.
     pub paths: Vec<String>,
-    /// Keep only lines matching one of these, when any are given.
+    /// Regular expressions. When any are given, only a line that matches one is kept.
     #[serde(default)]
     pub include: Vec<String>,
-    /// Drop lines matching any of these.
+    /// Regular expressions. A line that matches any is dropped.
     #[serde(default)]
     pub exclude: Vec<String>,
     /// Where a file found at the first listing, with no stored position, starts. A file
@@ -1041,8 +1042,7 @@ pub struct FileSection {
     /// lines. Those two add `event.fields` and keep the line as `event.message`. `cri` and
     /// `docker-json` unwrap container logs, and join the pieces of a long line first.
     /// `windows-dns-debug` reads a Windows DNS Server debug log, one record per `PACKET`
-    /// line. Its local times need the host's UTC offset, which the agent reads only on
-    /// Windows, so elsewhere their times don't parse.
+    /// line. Its times are read in the time zone of the host the agent runs on.
     #[serde(default)]
     pub format: FormatSection,
     /// Filter rules, each dropping, masking or keeping a matching record, run after `format` has split the fields.
@@ -1091,7 +1091,9 @@ pub enum FormatSection {
     /// and `stream` are fields, and a file under `pods/<namespace>_<pod>_<uid>/<container>/`
     /// adds `namespace`, `pod`, `pod_uid`, `container` and `restart`.
     Cri,
-    /// Docker json-file lines: `log` is `event.message`, and `time` and `stream` are fields.
+    /// Docker json-file lines: `log` is `event.message`, and `time` and `stream` are fields. A
+    /// file under `containers/<id>/` adds `container_id`, and its `config.v2.json` the
+    /// `container` and `image`.
     #[serde(rename = "docker-json")]
     DockerJson,
     /// Windows DNS Server debug log (`dns.log`): each `PACKET` line is a record, with ECS
@@ -1167,7 +1169,7 @@ pub enum EncodingSection {
     /// Cyrillic.
     #[serde(rename = "windows-1251")]
     Windows1251,
-    /// Western European, also read for `iso-8859-1`.
+    /// Western European. It reads ISO-8859-1 files too, though that name isn't accepted.
     #[serde(rename = "windows-1252")]
     Windows1252,
     /// Greek.
@@ -1254,9 +1256,9 @@ pub enum IdentitySection {
 /// `event.level == "debug"` or `source.name == "dns" && event.dns.question.type == "PTR"`.
 ///
 /// Mask rules run first, in order, each on the record the one before left. Then drop rules run
-/// in order, and the first that matches drops the record. Keep rules run on a record that is
-/// sent, and then the first scrub rule that matches says how it is scrubbed. A rule that fails
-/// on a record lets it through unchanged.
+/// in order, and the first that matches drops the record. Keep and scrub rules each read a record
+/// that is sent as it was before any keep rule cut it. The first scrub rule that matches says how
+/// it is scrubbed. A rule that fails on a record lets it through unchanged.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct FilterSection {
@@ -1344,6 +1346,10 @@ pub const DEFAULT_SCRUB_EXCEPTIONS: &[&str] = &[
     "event.event_data.TargetProcessGUID",
     "event.event_data.Hashes",
     "event.event_data.Hash",
+    "event.event_data.ElevatedToken",
+    "event.event_data.PasswordProperties",
+    "event.event_data.TerminalSessionId",
+    "event.user_data.EventXML.SessionID",
 ];
 
 /// Secrets and personal data replaced in each record a source reads, by grippo's scrubber.
@@ -1363,9 +1369,9 @@ pub struct ScrubSection {
     pub redaction: RedactionSection,
     /// With `redaction: hash`: an absolute path to a file holding the key, at least 16 bytes, read at load under the trust check, so every host given the file writes the same token for the same value. Left out, each install generates its own key into `scrub-hash-key` under `state_dir`.
     pub hash_key_file: Option<PathBuf>,
-    /// Field paths never scrubbed, dotted under `event`, exact or ending `.*` for every field below. What would have been found there is still counted. The default is the Windows logon ids, GUIDs and SIDs, and Sysmon's process GUIDs and hashes. Setting it replaces that list.
+    /// Field paths never scrubbed, dotted under `event`, exact or ending `.*` for every field below. What would have been found there is still counted. The default is the Windows logon ids, GUIDs and SIDs, Sysmon's process GUIDs and hashes, and the session numbers and flags whose names sound secret, such as `ElevatedToken`. Setting it replaces that list.
     pub except_fields: Vec<String>,
-    /// Values a scrub leaves alone, each counted as allowlisted: secrets, and with no `rules`, personal data too.
+    /// Values a scrub leaves alone, each counted as allowlisted. An entry with no `rules` covers every secret rule and personal data check.
     pub allow_values: Vec<AllowValuesSection>,
     /// Rules never run, by id: a gitleaks or grippo rule such as `generic-api-key`, a personal data check such as `email` or `credit-card`, or `credential-field` for credential field names and the credential pairs in free text.
     pub exclude_rules: Vec<String>,
@@ -1436,9 +1442,9 @@ pub struct AllowValuesSection {
 pub struct WindowsEventLogSection {
     /// Unique among sources.
     pub name: String,
-    /// One channel, with `query` as its `XPath` filter.
+    /// One channel, with `query` as its `XPath` filter. Give this or `query_list`, never both.
     pub channel: Option<String>,
-    /// `XPath` filter for `channel`.
+    /// `XPath` filter for `channel`. It does nothing with `query_list`.
     pub query: Option<String>,
     /// A WEF-format `QueryList` file, in place of `channel`. An absolute path.
     pub query_list: Option<PathBuf>,
@@ -1478,6 +1484,9 @@ pub struct JournaldSection {
     /// Filter rules, each dropping, masking or keeping a matching record.
     #[serde(default)]
     pub filters: Vec<FilterSection>,
+    /// Read only while nothing writes this file, in its place. Only the Linux default sets it.
+    #[serde(skip)]
+    pub in_place_of: Option<PathBuf>,
 }
 
 impl JournaldSection {
@@ -1826,6 +1835,7 @@ pub struct HttpSection {
     pub gzip: bool,
     /// Statuses that mean stored, each 200 to 599.
     #[serde(default = "default_delivered_status")]
+    #[schemars(length(min = 1), inner(range(min = 200, max = 599)))]
     pub delivered_status: Vec<u16>,
     /// Sent on every request.
     #[serde(default)]
@@ -1999,7 +2009,7 @@ pub struct TlsSection {
     #[serde(default)]
     pub profile: TlsProfile,
     /// What this sink adds to `cnsa2` or `public-web` for a receiver that can't meet it, such as TLS 1.2 for a receiver with no TLS 1.3. Logged at start with its reason.
-    #[schemars(with = "Option<TlsExceptionSchema>")]
+    #[schemars(with = "Option<TlsExceptionForms>")]
     pub exception: Option<scalo::tls::TlsException>,
 }
 
@@ -2012,7 +2022,7 @@ pub enum TlsProfile {
     Cnsa2,
     /// TLS 1.3 on AES-256-GCM, ML-KEM-1024 key exchange and ML-DSA-87 certificates alone. Takes no exception.
     Cnsa2Strict,
-    /// `cnsa2`, then TLS 1.2, AES-128-GCM, X25519 and P-256 key exchange, and the RSA and ECDSA certificates public CAs issue: for a receiver on a public site.
+    /// `cnsa2`, then TLS 1.2, AES-128-GCM, X25519MLKEM768, X25519 and P-256 key exchange, and the RSA and ECDSA certificates public CAs issue: for a receiver on a public site.
     PublicWeb,
 }
 
@@ -2047,8 +2057,7 @@ impl<'de> Deserialize<'de> for TlsProfile {
     }
 }
 
-/// The schema of `tls.exception`, which scalo's `TlsException` reads: a named widening of the
-/// profile for one sink. Each axis adds names after the profile's own.
+/// A named widening of the TLS profile for one sink. Each axis adds names after the profile's own.
 #[derive(JsonSchema)]
 #[schemars(deny_unknown_fields)]
 #[expect(dead_code, reason = "read only by schemars")]
@@ -2065,6 +2074,15 @@ struct TlsExceptionSchema {
     groups: Option<Names>,
     /// Signature schemes, or `public_pki` for a public CA's RSA or ECDSA chain.
     signatures: Option<Names>,
+}
+
+/// The name of a built-in exception, `public-rest`, or an exception of the site's.
+#[derive(JsonSchema)]
+#[serde(untagged)]
+#[expect(dead_code, reason = "read only by schemars")]
+enum TlsExceptionForms {
+    BuiltIn(String),
+    Own(TlsExceptionSchema),
 }
 
 /// One name, a comma-separated list, or a list.
@@ -2344,6 +2362,19 @@ fn is_loopback_host(host: &str) -> bool {
 /// The prefix of environment variables that override the config file.
 pub const ENV_PREFIX: &str = "HYPERI_AGENT";
 
+/// [`ENV_PREFIX`] as scalo takes it: it adds one `_`, so only `HYPERI_AGENT__` names a setting.
+const CASCADE_PREFIX: &str = "HYPERI_AGENT_";
+
+/// The prefix a config file is read with: [`CASCADE_PREFIX`], or [`ENV_PREFIX`] where a
+/// variable has the one `_` form, which scalo then reads beside the documented one.
+fn file_prefix() -> &'static str {
+    if one_underscore_variables().is_empty() {
+        CASCADE_PREFIX
+    } else {
+        ENV_PREFIX
+    }
+}
+
 /// Where an administrator's pushed settings live.
 ///
 /// Group Policy writes `HKLM\SOFTWARE\Policies\HyperI\Agent`, and macOS managed preferences use
@@ -2361,7 +2392,7 @@ pub fn managed_source() -> scalo::config::ManagedSource {
 pub enum KeySource {
     /// Group Policy on Windows, managed preferences on macOS.
     Policy,
-    /// A `HYPERI_AGENT__<SECTION>__<KEY>` variable.
+    /// A `HYPERI_AGENT__<SECTION>__<KEY>` variable, or over a file one with a single `_` there.
     Environment,
 }
 
@@ -2375,7 +2406,8 @@ impl fmt::Display for KeySource {
     }
 }
 
-/// Overrides arrive only in the nested `HYPERI_AGENT__SECTION__KEY` form scalo merges itself.
+/// scalo merges the nested `HYPERI_AGENT__SECTION__KEY` form itself, and over a file the form with
+/// one `_` after the prefix.
 impl scalo::config::flat_env::ApplyFlatEnv for AgentConfig {
     fn apply_flat_env(&mut self, _prefix: &str) {}
 }
@@ -2405,12 +2437,20 @@ impl AgentConfig {
         let bytes = match read_trusted_file(read, Readers::Anyone) {
             Ok(bytes) => bytes,
             Err(missing) if !read.exists() => {
-                return Self::from_policy(path)?.ok_or_else(|| missing.into());
+                let Some(mut config) = Self::from_policy(path)? else {
+                    return Err(missing.into());
+                };
+                if read.try_exists().is_err() {
+                    config.warnings.push(format!(
+                        "{missing}: policy and the environment are the whole config"
+                    ));
+                }
+                return Ok(config);
             }
             Err(e) => return Err(e.into()),
         };
         let (text, strict, sink_type) = Self::read_strictly(bytes.clone(), &file)?;
-        let mut config = Self::finish(&text, &file, path, &managed_source(), sink_type)?;
+        let mut config = Self::finish(&text, &file, path, &managed_source(), sink_type.as_ref())?;
         // A set policy or environment key drops the section on the way through the cascade.
         if strict.tls.is_some() {
             config.warnings.push(format!("tls: {RETIRED_TLS}"));
@@ -2436,10 +2476,15 @@ impl AgentConfig {
             key: String::new(),
             message,
         };
-        let layer: serde_json::Value =
+        let mut layer: serde_json::Value =
             serde_json::from_slice(&read_trusted_file(policy, Readers::Anyone)?)
                 .map_err(|_| invalid("not JSON".into()))?;
-        let mut whole = if copy.exists() {
+        // The agent started on this policy with a warning for each section it does not have.
+        if let Some(set) = layer.as_object_mut() {
+            let schema = serde_json::to_value(schemars::schema_for!(Self)).unwrap_or_default();
+            set.retain(|key, _| schema["properties"].get(key).is_some());
+        }
+        let mut whole = if copy.try_exists().unwrap_or(true) {
             let bytes = read_trusted_file(copy, Readers::Anyone)?;
             let (_, config, _) = Self::read_strictly(bytes, &copy.display().to_string())?;
             serde_json::to_value(&config).map_err(|_| invalid("the copy can't be merged".into()))?
@@ -2454,7 +2499,7 @@ impl AgentConfig {
             &file,
             path,
             &scalo::config::ManagedSource::default(),
-            sink_type,
+            sink_type.as_ref(),
         )
     }
 
@@ -2504,7 +2549,7 @@ impl AgentConfig {
         file: &str,
         path: &Path,
         managed: &scalo::config::ManagedSource,
-        sink_type: Option<serde_json::Value>,
+        sink_type: Option<&serde_json::Value>,
     ) -> Result<Self, ConfigError> {
         let invalid = |e| cascade_error(file, e);
         // scalo's `get_app_env` reads the global cascade, which the first call sets up and the
@@ -2512,40 +2557,22 @@ impl AgentConfig {
         let _ = scalo::config::setup(policy_options(Some(managed.clone())));
         // The text the trust check read, so the file is never reopened by path.
         let mut config =
-            scalo::config::load_typed_managed_text::<Self>(text, file, ENV_PREFIX, managed)
+            scalo::config::load_typed_managed_text::<Self>(text, file, file_prefix(), managed)
                 .map_err(invalid)?;
-        // Serde reads a sink leniently, so the keys policy and the environment set are checked
-        // against the sink type they leave, theirs or the file's.
-        let overrides =
-            scalo::config::Config::new(policy_options(Some(managed.clone()))).map_err(invalid)?;
-        if overrides.contains("sink") {
-            let mut sink = overrides
-                .unmarshal_key::<serde_json::Value>("sink")
-                .map_err(invalid)?;
-            if let (Some(set), Some(kind)) = (sink.as_object_mut(), sink_type) {
-                set.entry("type").or_insert(kind);
-            }
-            let keys = unknown_sink_keys(&sink, "sink");
-            if !keys.is_empty() {
-                return Err(ConfigError::UnknownKeys {
-                    file: file.to_owned(),
-                    keys,
-                });
-            }
-        }
-        if overrides.contains("metrics") {
-            let metrics = overrides
-                .unmarshal_key::<serde_json::Value>("metrics")
-                .map_err(invalid)?;
-            let keys = unknown_metrics_otlp_keys(&metrics);
-            if !keys.is_empty() {
-                return Err(ConfigError::UnknownKeys {
-                    file: file.to_owned(),
-                    keys,
-                });
-            }
+        let keys = unknown_override_keys(file, CASCADE_PREFIX, managed, sink_type)?;
+        if !keys.is_empty() {
+            return Err(ConfigError::UnknownKeys {
+                file: file.to_owned(),
+                keys,
+            });
         }
         config.check_whole(file, path)?;
+        if file_prefix() == ENV_PREFIX {
+            let keys = unknown_override_keys(file, ENV_PREFIX, managed, sink_type)?;
+            config.warnings.extend(keys.into_iter().map(|key| {
+                format!("{key}: set in the environment and ignored, as there is no such key")
+            }));
+        }
         Ok(config)
     }
 
@@ -2612,13 +2639,19 @@ impl AgentConfig {
     /// Returns [`ConfigError`] when the config doesn't load.
     pub fn key_sources(path: &Path) -> Result<Vec<(String, KeySource)>, ConfigError> {
         let file = path.display().to_string();
+        // As the load has it: a file that can't be looked into isn't there.
+        let has_file = path.exists();
         // The raw cascades, with and without policy, so a default is in both and never differs.
         let invalid = |e| cascade_error(&file, e);
         let cascade = |managed: Option<scalo::config::ManagedSource>| {
-            let built = if path.exists() {
-                scalo::config::load_typed_cascade::<Self>(Some(&file), ENV_PREFIX, managed.as_ref())
-                    .map_err(invalid)?
-                    .cascade
+            let built = if has_file {
+                scalo::config::load_typed_cascade::<Self>(
+                    Some(&file),
+                    file_prefix(),
+                    managed.as_ref(),
+                )
+                .map_err(invalid)?
+                .cascade
             } else {
                 scalo::config::Config::new(policy_options(managed)).map_err(invalid)?
             };
@@ -2626,10 +2659,18 @@ impl AgentConfig {
         };
         let (with, without) = (cascade(Some(managed_source()))?, cascade(None)?);
         let env_prefix = format!("{ENV_PREFIX}__");
+        let short_forms = if has_file {
+            one_underscore_variables()
+        } else {
+            Vec::new()
+        };
         let mut sources: BTreeMap<String, KeySource> = std::env::vars_os()
             .filter_map(|(name, value)| {
                 let name = name.into_string().ok()?;
-                let key = name.strip_prefix(&env_prefix)?;
+                let key = name.strip_prefix(&env_prefix).or_else(|| {
+                    let short = short_forms.contains(&name);
+                    name.strip_prefix(CASCADE_PREFIX).filter(|_| short)
+                })?;
                 (!value.is_empty()).then(|| {
                     (
                         key.split("__")
@@ -2740,16 +2781,43 @@ impl AgentConfig {
         }
         if let Some(otlp) = &self.metrics.otlp {
             found.extend(proxy_warning("metrics.otlp", &otlp.proxy));
+            found.extend(profile_warning(
+                "metrics.otlp",
+                &otlp.tls,
+                is_https(&otlp.endpoint),
+            ));
         }
         self.sink_warnings("sink", &self.sink, &mut found);
         found.extend(self.checks.mistakes());
+        found.extend(
+            (crate::scrub::empty_allow_values(&self.scrub).iter())
+                .map(|key| format!("scrub.{key}: an empty string is ignored: remove it")),
+        );
+        found.extend(one_underscore_variables().iter().map(|name| {
+            let key = name.strip_prefix(CASCADE_PREFIX).unwrap_or(name);
+            format!("{name}: write it {ENV_PREFIX}__{key}, as one `_` is read only over a file")
+        }));
         found
     }
 
     fn sink_warnings(&self, key: &str, sink: &SinkSection, found: &mut Vec<String>) {
         match sink {
-            SinkSection::Http(http) => found.extend(proxy_warning(key, &http.proxy)),
-            SinkSection::Otlp(otlp) => found.extend(proxy_warning(key, &otlp.proxy)),
+            SinkSection::Http(http) => {
+                found.extend(proxy_warning(key, &http.proxy));
+                let has_tls = http.endpoints.iter().any(|one| is_https(&one.url));
+                found.extend(profile_warning(key, &http.tls, has_tls));
+            }
+            SinkSection::Otlp(otlp) => {
+                found.extend(proxy_warning(key, &otlp.proxy));
+                found.extend(profile_warning(key, &otlp.tls, is_https(&otlp.endpoint)));
+            }
+            SinkSection::Grpc(grpc) => {
+                found.extend(profile_warning(key, &grpc.tls, is_https(&grpc.url)));
+            }
+            SinkSection::Syslog(syslog) => {
+                let has_tls = syslog.transport != SyslogTransport::Tcp;
+                found.extend(profile_warning(key, &syslog.tls, has_tls));
+            }
             SinkSection::Routes(routes) => {
                 for (i, route) in routes.routes.iter().enumerate() {
                     let key = format!("{key}.routes[{i}].sink");
@@ -2763,7 +2831,7 @@ impl AgentConfig {
                     self.sink_warnings(&key, &route.sink, found);
                 }
             }
-            SinkSection::Syslog(_) | SinkSection::Grpc(_) | SinkSection::File(_) => {}
+            SinkSection::File(_) => {}
         }
     }
 
@@ -3202,7 +3270,7 @@ impl AgentConfig {
             Ok(url) if url.scheme() == "https" && url.host_str().is_some() => {
                 check.tls(&format!("{sink}.tls"), &g.tls)?;
             }
-            Ok(url) if url.scheme() == "http" && is_loopback(&url) && url.port().is_some() => {
+            Ok(url) if url.scheme() == "http" && is_loopback(&url) && names_port(&url, &g.url) => {
                 if !g.tls.is_default() {
                     return Err(
                         check.invalid(format!("{sink}.tls"), "applies only to an https:// URL")
@@ -3714,6 +3782,24 @@ fn reads_back(pattern: &str, sink: &FileSinkSection) -> bool {
     })
 }
 
+fn is_https(url: &str) -> bool {
+    Url::parse(url).is_ok_and(|url| url.scheme() == "https")
+}
+
+/// Whether `text`, which parses as the http:// `url`, gives a port. The parser drops a `:80`.
+fn names_port(url: &Url, text: &str) -> bool {
+    let after = text.split_once("://").map_or(text, |(_, after)| after);
+    let host = after.split(['/', '?', '#']).next().unwrap_or(after);
+    url.port().is_some() || host.trim_end().ends_with(":80")
+}
+
+/// Why the TLS profile at `key` does nothing, where the sink has no TLS.
+fn profile_warning(key: &str, tls: &TlsSection, has_tls: bool) -> Option<String> {
+    (!has_tls && tls.profile != TlsProfile::default()).then(|| {
+        format!("{key}.tls.profile: it does nothing, as this connection has no TLS: remove it")
+    })
+}
+
 /// Why `proxy` at `key` may not be what was meant. The value can hold a password, so it is not
 /// shown.
 fn proxy_warning(key: &str, proxy: &str) -> Option<String> {
@@ -3743,14 +3829,65 @@ fn section<T: serde::de::DeserializeOwned>(
         .map_err(|e| cascade_error(file, e))
 }
 
+/// The variables that name a setting with one `_` after the prefix, not the documented two. A
+/// name with no `__` counts only where it is a key of the config, as the installer has its own.
+fn one_underscore_variables() -> Vec<String> {
+    let mut found: Vec<String> = std::env::vars_os()
+        .filter_map(|(name, value)| {
+            let name = name.into_string().ok()?;
+            let key = name.strip_prefix(CASCADE_PREFIX)?;
+            let set = !value.is_empty()
+                && !key.starts_with('_')
+                && (key.contains("__") || is_top_level_key(&key.to_lowercase()));
+            set.then_some(name)
+        })
+        .collect();
+    found.sort();
+    found
+}
+
+/// Whether the config has `key` at its top level.
+fn is_top_level_key(key: &str) -> bool {
+    static SCHEMA: LazyLock<serde_json::Value> = LazyLock::new(|| {
+        serde_json::to_value(schemars::schema_for!(AgentConfig)).unwrap_or_default()
+    });
+    SCHEMA["properties"].get(key).is_some()
+}
+
+/// The `sink` and `metrics.otlp` keys policy and the environment under `prefix` set that the
+/// agent does not have. Serde reads a sink leniently, so its keys are checked against the type
+/// they leave: theirs, or `sink_type` from the file.
+fn unknown_override_keys(
+    file: &str,
+    prefix: &str,
+    managed: &scalo::config::ManagedSource,
+    sink_type: Option<&serde_json::Value>,
+) -> Result<Vec<String>, ConfigError> {
+    let overrides = scalo::config::Config::new(scalo::config::ConfigOptions {
+        env_prefix: prefix.to_owned(),
+        ..policy_options(Some(managed.clone()))
+    })
+    .map_err(|e| cascade_error(file, e))?;
+    let mut keys = Vec::new();
+    if let Some(mut sink) = section::<serde_json::Value>(&overrides, "sink", file)? {
+        if let (Some(set), Some(kind)) = (sink.as_object_mut(), sink_type) {
+            set.entry("type").or_insert_with(|| kind.clone());
+        }
+        keys.extend(unknown_sink_keys(&sink, "sink"));
+    }
+    if let Some(metrics) = section::<serde_json::Value>(&overrides, "metrics", file)? {
+        keys.extend(unknown_metrics_otlp_keys(&metrics));
+    }
+    Ok(keys)
+}
+
 /// A warning for each section policy or the environment sets that the agent does not have.
 fn unknown_sections(cascade: &scalo::config::Config) -> Vec<String> {
-    let schema = serde_json::to_value(schemars::schema_for!(AgentConfig)).unwrap_or_default();
     let set = cascade
         .unmarshal::<serde_json::Value>()
         .map_or_else(|_| serde_json::Map::new(), without_defaults);
     set.keys()
-        .filter(|key| schema["properties"].get(key.as_str()).is_none())
+        .filter(|key| !is_top_level_key(key))
         .map(|key| match key.as_str() {
             "tls" => format!("tls: {RETIRED_TLS}"),
             _ => format!("{key}: the agent has no such section, so check its spelling"),
@@ -3811,8 +3948,7 @@ const APP_ENV: &str = "production";
 /// or `.env`, and the agent's default app environment.
 fn policy_options(managed: Option<scalo::config::ManagedSource>) -> scalo::config::ConfigOptions {
     scalo::config::ConfigOptions {
-        // figment strips `<prefix>_`, so this leaves `SINK__TYPE` for the nested form.
-        env_prefix: format!("{ENV_PREFIX}_"),
+        env_prefix: CASCADE_PREFIX.to_owned(),
         app_env: Some(APP_ENV.to_owned()),
         search_standard_paths: false,
         load_dotenv: false,
@@ -4002,7 +4138,13 @@ sink:
             section.to_sink_config().connect_timeout,
             Duration::from_secs(10)
         );
-        load(&grpc("  url: https://receiver.example:6000\n")).unwrap();
+        for url in [
+            "https://receiver.example:6000",
+            "http://127.0.0.1:80",
+            "http://[::1]:80/",
+        ] {
+            load(&grpc(&format!("  url: '{url}'\n"))).unwrap_or_else(|e| panic!("{url}: {e}"));
+        }
         for (rest, key) in [
             (
                 "  url: https://receiver.example\n  tls: { exclusive: true }\n",
@@ -4014,6 +4156,7 @@ sink:
             ),
             ("  url: http://receiver.example:6000\n", "sink.url"),
             ("  url: http://127.0.0.1\n", "sink.url"),
+            ("  url: http://127.0.0.1/a:80\n", "sink.url"),
             ("  url: not a url\n", "sink.url"),
             (
                 "  url: http://[::1]:6000\n  connect_timeout_ms: 10\n",
@@ -4882,8 +5025,26 @@ sink:
                  sink: {{ type: http, endpoints: [{{ url: 'https://hub.example/x' }}], filters: [{filters}] }}\n"
             )
         };
+        let sink = |sink: &str| {
+            let head = GOOD.split("sink:\n").next().unwrap();
+            format!("{head}sink: {{ {sink}, tls: {{ profile: public-web }} }}\n")
+        };
+        let idle: &[&str] = &["sink.tls.profile: it does nothing"];
         // (config, what each warning starts with)
-        let cases: [(String, &[&str]); 14] = [
+        let cases: [(String, &[&str]); 21] = [
+            (sink("type: http, endpoints: [{ url: 'http://127.0.0.1:1/x' }]"), idle),
+            (sink("type: http, endpoints: [{ url: 'https://hub.example/x' }]"), &[]),
+            (sink("type: grpc, url: 'http://127.0.0.1:6000'"), idle),
+            (sink("type: otlp, endpoint: 'http://127.0.0.1:4317'"), idle),
+            (sink("type: syslog, address: '127.0.0.1:514', transport: tcp"), idle),
+            (sink("type: syslog, address: 'a.example:6514', transport: tls"), &[]),
+            (
+                GOOD.replace(
+                    "state_dir:",
+                    "metrics: { otlp: { endpoint: 'http://127.0.0.1:4317', tls: { profile: public-web } } }\nstate_dir:",
+                ),
+                &["metrics.otlp.tls.profile: it does nothing"],
+            ),
             (GOOD.to_owned(), &[]),
             (
                 source("'/a/*.log', 'logs/*.log', '~/x.log'"),
@@ -4972,6 +5133,12 @@ sink:
         assert_eq!(config.sink.kind(), "syslog");
         assert_eq!(config.sources.as_ref().map(Vec::len), Some(2));
 
+        // A section the agent does not have was only warned of when it started.
+        let mut stray = layer.clone();
+        stray["tls"] = serde_json::json!({ "a": 1 });
+        stray["spoool"] = serde_json::json!({ "enabled": true });
+        assert_eq!(kept(&copy, &stray).unwrap().sink.kind(), "syslog");
+
         // With no copy the kept policy is the whole config.
         let absent = file("absent.yaml");
         assert_eq!(kept(&absent, &layer).unwrap().sink.kind(), "syslog");
@@ -4989,7 +5156,10 @@ sink:
     fn a_load_remembers_the_bytes_it_read_and_never_shows_them() {
         let config = load(GOOD).unwrap();
         assert_eq!(config.origin.file.as_deref(), Some(GOOD.as_bytes()));
-        assert!(!format!("{:?}", config.origin).contains("hub"));
+        let shown = format!("{:?}", config.origin);
+        assert!(!shown.contains("hub"), "{shown}");
+        let bytes = format!("{:?}", &GOOD.as_bytes()[..8]);
+        assert!(!shown.contains(bytes.trim_end_matches(']')), "{shown}");
     }
 
     #[test]

@@ -98,7 +98,7 @@ CHOICES = (
         "Sink",
         "Sink type",
         "Type",
-        note="Where records go, and so which of the other Sink policies apply.",
+        note="Where records go, and so which of the other Sink policies apply. The file and routes types also need sink.path or sink.routes, which only the config file sets.",
     ),
     Choice(
         "sink.endpoints",
@@ -125,7 +125,13 @@ CHOICES = (
         "Address",
         example="siem.example.com:6514",
     ),
-    Choice("sink.transport", "Sink", "Syslog transport", "Transport"),
+    Choice(
+        "sink.transport",
+        "Sink",
+        "Syslog transport",
+        "Transport",
+        note="tcp to another host also needs sink.allow_insecure_transport set to true in the config file.",
+    ),
     Choice(
         "sink.url", "Sink", "gRPC URL", "URL", example="https://vector.example.com:6000"
     ),
@@ -192,7 +198,7 @@ CHOICES = (
         "metrics.enabled",
         "Metrics",
         "Send metrics",
-        note="Turns on host and agent metrics, sent to the collector URL below, else over the OTLP sink. A collector URL turns metrics on without this, and Disabled turns them off even with one. Enabled with neither, the agent refuses the config.",
+        note="Turns on host and agent metrics, sent to the collector URL below, else over the OTLP sink. A collector URL turns metrics on without this, and false turns them off even with one. Set to true with neither, the agent refuses the config.",
     ),
     Choice("metrics.host.enabled", "Metrics", "Measure the host"),
     Choice("metrics.interval_secs", "Metrics", "Metrics interval", "Seconds"),
@@ -202,9 +208,11 @@ CHOICES = (
         "Metrics collector URL",
         "URL",
         example="https://collector.example.com:4317",
-        note="Sends host and agent metrics to this OTLP collector, whatever the sink is. Headers are not set here: Group Policy rejects them, so set them in the config file.",
+        note="Sends host and agent metrics to this OTLP collector, whatever the sink is. Headers are not set here: managed policy rejects them, so set them in the config file.",
     ),
-    Choice("metrics.otlp.protocol", "Metrics", "Metrics collector protocol", "Protocol"),
+    Choice(
+        "metrics.otlp.protocol", "Metrics", "Metrics collector protocol", "Protocol"
+    ),
     Choice(
         "metrics.otlp.tls.extra_ca",
         "MetricsTls",
@@ -263,6 +271,15 @@ CHOICES = (
     ),
     Choice("checks.interval_secs", "Checks", "Checks interval", "Seconds"),
 )
+
+# The `type` of each source the agent has on another OS alone.
+NOT_ON_MACOS = {"windows_event_log", "journald"}
+
+# How many entries the agent takes in a list, where the schema doesn't say.
+ENTRIES = {
+    "sources": {"minItems": 1},
+    "metrics.otlp.tls.extra_ca": {"maxItems": 1},
+}
 
 # Text read as a list or section, so its explanation says how to write one.
 INLINE_PATHS = {
@@ -337,22 +354,20 @@ class Schema:
         return [node]
 
     def lookup(self, path: str) -> tuple[list[dict], list[str]]:
-        """The schemas at `path`, one per object variant that has the key, and those variants' types."""
-        nodes, tags = [self.doc], []
+        """The schemas at `path`, one per object variant that has the key, and the type of each variant or of the nearest one above it."""
+        nodes: list[tuple[dict, str]] = [(self.doc, "")]
         for segment in path.split("."):
-            found, tags = [], []
-            for node in nodes:
+            found = []
+            for node, above in nodes:
                 for variant in self.variants(node):
                     props = variant.get("properties", {})
-                    if segment not in props:
-                        continue
-                    found.append(props[segment])
-                    if tag := props.get("type", {}).get("const"):
-                        tags.append(tag)
+                    if segment in props:
+                        tag = props.get("type", {}).get("const", above)
+                        found.append((props[segment], tag))
             if not found:
                 raise SystemExit(f"{path}: no such key in {SCHEMA.name}")
             nodes = found
-        return nodes, tags
+        return [node for node, _ in nodes], [tag for _, tag in nodes if tag]
 
     def tagged(self, path: str) -> dict[str, dict]:
         """The variants of the section at `path` by their `type`."""
@@ -381,7 +396,7 @@ class Schema:
         node = self.resolve(nodes[0])
         section = choice.path.rpartition(".")[0]
         variants = ()
-        if tags and section and set(tags) < set(self.tagged(section)):
+        if tags and set(tags) < set(self.tagged(segments[0])):
             variants = tuple(dict.fromkeys(tags))
         common = {
             "choice": choice,
@@ -585,8 +600,12 @@ def adml(settings: list[Setting]) -> str:
     return "\n".join(out)
 
 
-def plain(schema: Schema, node: dict) -> dict:
-    """`node` as Jamf's form editor reads it: references resolved, secret keys left out."""
+def plain(schema: Schema, node: dict, whole: bool = False) -> dict:
+    """`node` as Jamf's form editor reads it: references resolved, secret keys left out.
+
+    `whole` is for an entry of a list, which replaces the file's list. A section merges over the
+    file's own, so its required keys can come from there.
+    """
     node = schema.resolve(node)
     out: dict = {}
     if "description" in node:
@@ -600,20 +619,41 @@ def plain(schema: Schema, node: dict) -> dict:
     if "const" in node:
         out["enum"] = [node["const"]]
     for key in ("enum", "default", "minimum", "maximum"):
-        if key in node:
+        # A property list has no null, so a default of null is no default.
+        if node.get(key) is not None:
             out[key] = node[key]
     if "properties" in node:
         out["properties"] = {
-            k: plain(schema, v)
+            k: plain(schema, v, whole)
             for k, v in node["properties"].items()
             if not is_secret(k)
         }
+        required = [k for k in node.get("required", []) if not is_secret(k)]
+        if whole and required:
+            out["required"] = required
     if "items" in node:
-        out["items"] = plain(schema, node["items"])
+        out["items"] = plain(schema, node["items"], whole=True)
     for key in ("oneOf", "anyOf"):
         if key in node:
-            out["anyOf"] = [plain(schema, v) for v in node[key]]
+            branches = [
+                plain(schema, v, whole) for v in node[key] if on_macos(schema, v)
+            ]
+            if len(branches) == 1:
+                out = {**branches[0], **out}
+            else:
+                out["anyOf"] = branches
     return out
+
+
+def on_macos(schema: Schema, node: dict) -> bool:
+    """Whether a branch is a value the agent takes on macOS, which null is not."""
+    node = schema.resolve(node)
+    if node.get("type") == "null":
+        return False
+    props = node.get("properties", {})
+    # A format with options is a section under its own name.
+    kinds = {*props, props.get("type", node).get("const")}
+    return not kinds & NOT_ON_MACOS
 
 
 def jamf_explain(s: Setting) -> str:
@@ -656,6 +696,7 @@ def jamf(schema: Schema, settings: list[Setting]) -> str:
             "description": jamf_explain(s),
             "property_order": order,
             **{k: v for k, v in prop.items() if k != "description"},
+            **ENTRIES.get(s.choice.path, {}),
             "options": {"infoText": f"Config key: {s.choice.path}"},
         }
         if s.kind == "enum":

@@ -173,7 +173,11 @@ pub(super) fn parse(
         return None;
     }
     let mut rest = line;
-    let date = word(&mut rest)?;
+    let mut date = word(&mut rest)?;
+    // A short date format with the day's name in it puts that first.
+    if is_day_name(date) {
+        date = word(&mut rest)?;
+    }
     if !is_date(date) {
         return None;
     }
@@ -265,7 +269,10 @@ fn packet<'a>(
         if !is_token(kind) {
             return Err(format!("the question type {kind:?} is not a type"));
         }
-        Some((kind, decode_name(name.trim())?))
+        // The client chose the name, so one that doesn't decode is kept as written: it must not
+        // cost the record its other fields.
+        let name = name.trim();
+        Some((kind, decode_name(name).unwrap_or_else(|_| name.to_owned())))
     };
 
     Ok(Packet {
@@ -338,6 +345,12 @@ fn is_date(text: &str) -> bool {
         && text
             .bytes()
             .all(|b| b.is_ascii_digit() || matches!(b, b'/' | b'-' | b'.'))
+}
+
+/// Whether `text` can be a day's name, short or long, in any language.
+fn is_day_name(text: &str) -> bool {
+    let name = text.trim_end_matches(['.', ',']);
+    name.chars().nth(1).is_some() && name.chars().all(char::is_alphabetic)
 }
 
 fn is_clock(text: &str) -> bool {
@@ -473,12 +486,26 @@ fn instant(
     Ok(first.unwrap_or_else(|| civil.assume_offset(before)))
 }
 
+/// Where a label of `len` bytes ends in `text`. Windows writes a name's bytes as they came, and
+/// the tail has put U+FFFD for each one that is not UTF-8, so that counts as one.
+fn label_end(text: &str, len: usize) -> Option<usize> {
+    let mut bytes = 0;
+    for (at, c) in text.char_indices() {
+        if bytes >= len {
+            return (bytes == len).then_some(at);
+        }
+        bytes += if c == '\u{fffd}' { 1 } else { c.len_utf8() };
+    }
+    (bytes == len).then_some(text.len())
+}
+
 /// A question name written as `(3)www(6)google(3)com(0)`, as `www.google.com`. The root,
 /// `(0)` alone, is `.`.
 fn decode_name(encoded: &str) -> Result<String, String> {
     let bad = || format!("the question name {encoded:?} is not in (length)label form");
     let mut rest = encoded;
     let mut name = String::new();
+    let mut bytes = 0;
     loop {
         let (len, after) = rest
             .strip_prefix('(')
@@ -503,15 +530,19 @@ fn decode_name(encoded: &str) -> Result<String, String> {
         if len > MAX_LABEL_BYTES {
             return Err(format!("a label of {len} bytes is over {MAX_LABEL_BYTES}"));
         }
-        let label = after.get(..len).ok_or_else(bad)?;
+        let (label, next) = after
+            .split_at_checked(label_end(after, len).ok_or_else(bad)?)
+            .ok_or_else(bad)?;
         if !name.is_empty() {
             name.push('.');
+            bytes += 1;
         }
         name.push_str(label);
-        if name.len() > MAX_NAME_BYTES {
+        bytes += len;
+        if bytes > MAX_NAME_BYTES {
             return Err(format!("the question name is over {MAX_NAME_BYTES} bytes"));
         }
-        rest = after.get(len..).ok_or_else(bad)?;
+        rest = next;
     }
 }
 
@@ -812,6 +843,8 @@ mod tests {
             ("11/04/2026 8:33:36 a. m.", Dmy, "2026-04-11T08:33:36+10:00"),
             ("11/04/2026 8:33:36 p.m.", Dmy, "2026-04-11T20:33:36+10:00"),
             ("4/11/2026 8:33:36 pm", Mdy, "2026-04-11T20:33:36+10:00"),
+            ("Sat 4/11/2026 8:33:36 AM", Mdy, "2026-04-11T08:33:36+10:00"),
+            ("sam. 11/04/2026 20:33:36", Dmy, "2026-04-11T20:33:36+10:00"),
         ];
         for (written, order, time) in cases {
             let line = query(date, written);
@@ -877,24 +910,29 @@ mod tests {
                 "response code",
             ),
             (query("A      (7)example(3)com(0)", "A"), Mdy, "no name"),
-            (
-                query("(7)example(3)com(0)", "example.com"),
-                Mdy,
-                "length)label",
-            ),
-            (query("(7)example", "(9)example"), Mdy, "length)label"),
-            (query("(3)com(0)", "(3)com"), Mdy, "length)label"),
-            (
-                query("(3)com(0)", "(3)com(0)(3)net(0)"),
-                Mdy,
-                "text follows",
-            ),
         ];
         for (line, order, reason) in cases {
             match parse(&line, order, sydney) {
                 Some(Err(got)) => assert!(got.contains(reason), "{line}: {got:?}"),
                 got => panic!("{line}: {got:?}, wanted an error with {reason:?}"),
             }
+        }
+    }
+
+    #[test]
+    fn a_name_that_does_not_decode_is_kept_as_written_with_the_other_fields() {
+        for name in [
+            "example.com",
+            "(9)example(3)com(0)",
+            "(7)example(3)com",
+            "(7)example(3)com(0)(3)net(0)",
+        ] {
+            let line = query("(7)example(3)com(0)", name);
+            let packet = parse(&line, DateOrder::Mdy, sydney).unwrap().unwrap();
+            let mut event = json!({});
+            packet.add_to(&mut event);
+            assert_eq!(event["dns"]["question"]["name"], name);
+            assert_eq!(event["source"]["ip"], "192.168.56.1", "{event}");
         }
     }
 
@@ -925,6 +963,7 @@ mod tests {
             "  QUESTION SECTION:",
             "  Offset = 0x000c, RR count = 0",
             "a line about a PACKET in the middle",
+            "Sat the 09B8 PACKET  0000022041EED460 UDP Rcv 10.0.0.2",
             "4/11/2026 8:33:36 AM",
             "4/11/2026 8:33:36 AM 09B8",
             "4/11/2026 8:33:36 AM 09B8 PACKE",
@@ -952,12 +991,22 @@ mod tests {
         let long = format!("(63){}", "a".repeat(63));
         let too_long = format!("(64){}(0)", "a".repeat(64));
         let over_name = long.repeat(5) + "(0)";
+        // 128 bytes on the wire and 384 as text, which is no reason to refuse it.
+        let raw = "\u{fffd}".repeat(63);
+        let raw_name = format!("(63){raw}(63){raw}(0)");
+        let raw_text = format!("{raw}.{raw}");
         let cases: Vec<(&str, Result<&str, &str>)> = vec![
             ("(3)www(6)google(3)com(0)", Ok("www.google.com")),
             ("(0)", Ok(".")),
             ("(1)a(0)", Ok("a")),
             ("(4)a b.(3)com(0)", Ok("a b..com")),
             ("(2)(1(0)", Ok("(1")),
+            // Bytes 61 FF 63, as the tail decodes them, and a label of two bytes in UTF-8.
+            ("(3)a\u{fffd}c(2)zz(0)", Ok("a\u{fffd}c.zz")),
+            ("(2)\u{fffd}\u{fffd}(0)", Ok("\u{fffd}\u{fffd}")),
+            ("(2)\u{e9}(0)", Ok("\u{e9}")),
+            ("(1)\u{e9}(0)", Err("length)label")),
+            (&raw_name, Ok(&raw_text)),
             ("", Err("length)label")),
             ("www", Err("length)label")),
             ("(x)a(0)", Err("length)label")),

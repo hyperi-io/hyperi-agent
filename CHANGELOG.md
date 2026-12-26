@@ -3,6 +3,18 @@
 Rendered by CI and committed back at the end of a release -- do not edit by
 hand. Release notes also appear on the GitHub Releases page, one per tag.
 
+## [0.3.12](https://github.com/hyperi-io/hyperi-agent/compare/v0.3.11...v0.3.12) (2026-12-25)
+
+### Bug Fixes
+
+* read more services in full and lose fewer logs when storage fails ([e51e43c](https://github.com/hyperi-io/hyperi-agent/commit/e51e43c1cb182401e54050060c09000dcbcab671))
+* **security:** fix log loss, install rights and secrets in errors ([54fc1d7](https://github.com/hyperi-io/hyperi-agent/commit/54fc1d7214b78b0c1def050d6a5fb72b3b980113))
+* **security:** fix Windows rollback, repair and token gaps ([af9033c](https://github.com/hyperi-io/hyperi-agent/commit/af9033c93d7cd7dbb3b8af71afcead3d032e34b7))
+* start a restarted source from the cursor on disk ([8207237](https://github.com/hyperi-io/hyperi-agent/commit/8207237b3305065ce31904fc8dddbccc57bdb2d0))
+* start the agent's own metric names with agent_ ([84e4020](https://github.com/hyperi-io/hyperi-agent/commit/84e4020d4ee2bd99d4d2d9e6bbba321583d4fb84))
+* warn on an unknown log level and name masked credentials ([751e077](https://github.com/hyperi-io/hyperi-agent/commit/751e077cd7591543b9010371cdb77c27a6d98eaf))
+* watch a Windows update installed just after a crash ([7417084](https://github.com/hyperi-io/hyperi-agent/commit/7417084cde49af13d9abdffc2f62dec1189cf940))
+
 ## [0.3.11](https://github.com/hyperi-io/hyperi-agent/compare/v0.3.10...v0.3.11) (2026-12-24)
 
 ### Bug Fixes

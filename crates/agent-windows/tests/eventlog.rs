@@ -361,24 +361,23 @@ fn a_channel_or_xpath_the_event_log_cannot_serve_is_refused_at_build() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_restart_after_the_log_was_cleared_sends_a_gap_then_reads_what_is_new() {
-    let query = format!("*[System[Provider[@Name='{PROVIDER}']]]");
-    let source = build(&section("Application", Some(&query), &[])).unwrap();
+    let log = "HyperClearTest";
+    new_log(log);
+    let source = build(&section(log, None, &[])).unwrap();
     let before = token("before-clear");
-    write_event(&before);
+    write_to_log(log, &before);
     let seen = read_until(&source, Cursors::new(), &before).await;
     let last = seen.last().unwrap();
 
-    let cleared = Command::new("wevtutil")
-        .args(["cl", "Application"])
-        .status()
-        .unwrap();
+    let cleared = Command::new("wevtutil").args(["cl", log]).status().unwrap();
     assert!(cleared.success(), "wevtutil cl failed: {cleared}");
     let after = token("after-clear");
-    write_event(&after);
+    write_to_log(log, &after);
 
     let mut cursors = Cursors::new();
     cursors.insert(last.stream.clone(), last.cursor.clone());
     let resumed = read_until(&source, cursors, &after).await;
+    remove_log(log);
     let records: Vec<_> = resumed.iter().filter_map(|e| e.record.as_ref()).collect();
     assert_eq!(
         records.first().unwrap().event["gap"],

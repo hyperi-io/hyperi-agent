@@ -143,6 +143,10 @@
         <File Id="ChannelAccessScript" Source="installer\Set-ChannelAccess.ps1" KeyPath="yes" />
       </Component>
 
+      <Component Id="IisAccessScript" Directory="INSTALLFOLDER">
+        <File Id="IisAccessScript" Source="installer\Set-IisAccess.ps1" KeyPath="yes" />
+      </Component>
+
       <Component Id="WriteConfigScript" Directory="INSTALLFOLDER">
         <File Id="WriteConfigScript" Source="installer\Write-AgentConfig.ps1" KeyPath="yes" />
       </Component>
@@ -204,12 +208,16 @@
     <!-- 0 to 99, the host's place in a staged rollout: 0 installs first. -->
     <Property Id="UPDATERING" Secure="yes" />
 
+    <!-- 1 lets the agent's account read IIS's config and log folders, which Windows opens to
+         administrators alone. The entries stay through upgrades, and a full uninstall removes them. -->
+    <Property Id="IISACCESS" Secure="yes" />
+
     <!-- A standard user can start a repair of an installed product, which runs elevated and takes
          the Secure properties from them. So a repair takes no site value, and any other change to
          an installed product takes one only from an administrator or SYSTEM. AdminUser and
          Privileged are 1 for every caller there. NoValue is never set, so the braces give an empty
          string, and its lower case keeps it off the command line. -->
-    <?foreach SiteValue in ENDPOINT;TOKENFILE;UPDATEFEED;UPDATEKEY;UPDATERING ?>
+    <?foreach SiteValue in ENDPOINT;TOKENFILE;UPDATEFEED;UPDATEKEY;UPDATERING;IISACCESS ?>
     <SetProperty Id="$(SiteValue)" Action="Ignore$(SiteValue)" Sequence="execute"
                  Before="CostInitialize" Value="{[NoValue]}"
                  Condition="Installed AND (REINSTALL OR NOT (MsiTrueAdminUser OR UserSID = &quot;S-1-5-18&quot;))" />
@@ -264,6 +272,16 @@
     <CustomAction Id="RevokeChannelAccess" BinaryRef="Wix4UtilCA_$(sys.BUILDARCHSHORT)"
                   DllEntry="WixQuietExec" Execute="deferred" Return="ignore" Impersonate="no" />
 
+    <!-- A failure leaves the agent warning at start for IIS's logs, not a failed install. -->
+    <SetProperty Id="GrantIisAccess" Sequence="execute" Before="GrantIisAccess"
+                 Value="&quot;[System64Folder]WindowsPowerShell\v1.0\powershell.exe&quot; -NoProfile -NonInteractive -ExecutionPolicy Bypass -File &quot;[INSTALLFOLDER]Set-IisAccess.ps1&quot; -Grant -Sid $(ServiceSid)" />
+    <CustomAction Id="GrantIisAccess" BinaryRef="Wix4UtilCA_$(sys.BUILDARCHSHORT)"
+                  DllEntry="WixQuietExec" Execute="deferred" Return="ignore" Impersonate="no" />
+    <SetProperty Id="RevokeIisAccess" Sequence="execute" Before="RevokeIisAccess"
+                 Value="&quot;[System64Folder]WindowsPowerShell\v1.0\powershell.exe&quot; -NoProfile -NonInteractive -ExecutionPolicy Bypass -File &quot;[INSTALLFOLDER]Set-IisAccess.ps1&quot; -Revoke -Sid $(ServiceSid)" />
+    <CustomAction Id="RevokeIisAccess" BinaryRef="Wix4UtilCA_$(sys.BUILDARCHSHORT)"
+                  DllEntry="WixQuietExec" Execute="deferred" Return="ignore" Impersonate="no" />
+
     <!-- A failed write fails the install, rather than leave a service with no config. -->
     <SetProperty Id="WriteAgentConfig" Sequence="execute" Before="WriteAgentConfig"
                  Value="&quot;[System64Folder]WindowsPowerShell\v1.0\powershell.exe&quot; -NoProfile -NonInteractive -ExecutionPolicy Bypass -File &quot;[INSTALLFOLDER]Write-AgentConfig.ps1&quot; -Path &quot;[DATAFOLDER]agent.yaml&quot; -Endpoint &quot;[ENDPOINT]&quot; -TokenFile &quot;[TOKENFILE]&quot;" />
@@ -284,7 +302,9 @@
     <CustomAction Id="UnregisterUpdateTask" BinaryRef="Wix4UtilCA_$(sys.BUILDARCHSHORT)"
                   DllEntry="WixQuietExec" Execute="deferred" Return="ignore" Impersonate="no" />
 
-    <!-- What a failed first install puts back. In an upgrade the old product still needs them. -->
+    <!-- What a failed install puts back. In an upgrade the old product still needs the first two,
+         IIS loses the entries this package added alone, and the update task gets back the settings
+         it replaced. -->
     <SetProperty Id="UndoJoinEventLogReaders" Sequence="execute" Before="UndoJoinEventLogReaders"
                  Value="[LeaveEventLogReaders]" />
     <CustomAction Id="UndoJoinEventLogReaders" BinaryRef="Wix4UtilCA_$(sys.BUILDARCHSHORT)"
@@ -293,28 +313,41 @@
                  Value="[RevokeChannelAccess]" />
     <CustomAction Id="UndoGrantChannelAccess" BinaryRef="Wix4UtilCA_$(sys.BUILDARCHSHORT)"
                   DllEntry="WixQuietExec" Execute="rollback" Return="ignore" Impersonate="no" />
+    <SetProperty Id="UndoGrantIisAccess" Sequence="execute" Before="UndoGrantIisAccess"
+                 Value="&quot;[System64Folder]WindowsPowerShell\v1.0\powershell.exe&quot; -NoProfile -NonInteractive -ExecutionPolicy Bypass -File &quot;[INSTALLFOLDER]Set-IisAccess.ps1&quot; -Undo -Sid $(ServiceSid)" />
+    <CustomAction Id="UndoGrantIisAccess" BinaryRef="Wix4UtilCA_$(sys.BUILDARCHSHORT)"
+                  DllEntry="WixQuietExec" Execute="rollback" Return="ignore" Impersonate="no" />
     <SetProperty Id="UndoRegisterUpdateTask" Sequence="execute" Before="UndoRegisterUpdateTask"
-                 Value="[UnregisterUpdateTask]" />
+                 Value="&quot;[System64Folder]WindowsPowerShell\v1.0\powershell.exe&quot; -NoProfile -NonInteractive -ExecutionPolicy Bypass -File &quot;[INSTALLFOLDER]Update-HyperIAgent.ps1&quot; -Undo" />
     <CustomAction Id="UndoRegisterUpdateTask" BinaryRef="Wix4UtilCA_$(sys.BUILDARCHSHORT)"
                   DllEntry="WixQuietExec" Execute="rollback" Return="ignore" Impersonate="no" />
+    <SetProperty Id="KeepRegisterUpdateTask" Sequence="execute" Before="KeepRegisterUpdateTask"
+                 Value="&quot;[System64Folder]cmd.exe&quot; /c del &quot;[INSTALLFOLDER]update-settings.json.replaced&quot;" />
+    <CustomAction Id="KeepRegisterUpdateTask" BinaryRef="Wix4UtilCA_$(sys.BUILDARCHSHORT)"
+                  DllEntry="WixQuietExec" Execute="commit" Return="ignore" Impersonate="no" />
 
     <InstallExecuteSequence>
       <Custom Action="CheckDataFolders" Before="CreateFolders" Condition="$(FirstInstall)" />
       <Custom Action="SetAsideState" After="CreateFolders" Condition="$(FirstInstall)" />
       <Custom Action="UndoJoinEventLogReaders" Before="JoinEventLogReaders" Condition="$(FirstInstall)" />
       <Custom Action="UndoGrantChannelAccess" Before="GrantChannelAccess" Condition="$(FirstInstall)" />
-      <Custom Action="UndoRegisterUpdateTask" Before="RegisterUpdateTask"
-              Condition="$(FirstInstall) AND &amp;UpdateTask=3" />
+      <Custom Action="UndoRegisterUpdateTask" Before="RegisterUpdateTask" Condition="&amp;UpdateTask=3" />
       <Custom Action="RestartOnErrorStop" After="InstallServices" Condition="NOT REMOVE" />
       <Custom Action="JoinEventLogReaders" After="InstallServices" Condition="NOT REMOVE" />
       <Custom Action="LeaveEventLogReaders" Before="DeleteServices"
               Condition="REMOVE~=&quot;ALL&quot; AND NOT UPGRADINGPRODUCTCODE" />
       <Custom Action="GrantChannelAccess" After="InstallServices" Condition="NOT REMOVE" />
+      <Custom Action="UndoGrantIisAccess" Before="GrantIisAccess" Condition="IISACCESS = &quot;1&quot; AND NOT REMOVE" />
+      <Custom Action="GrantIisAccess" After="GrantChannelAccess" Condition="IISACCESS = &quot;1&quot; AND NOT REMOVE" />
+      <!-- First, as RevokeChannelAccess removes the registry key above both once it is empty. -->
+      <Custom Action="RevokeIisAccess" Before="RevokeChannelAccess"
+              Condition="REMOVE~=&quot;ALL&quot; AND NOT UPGRADINGPRODUCTCODE" />
       <Custom Action="RevokeChannelAccess" Before="RemoveFiles"
               Condition="REMOVE~=&quot;ALL&quot; AND NOT UPGRADINGPRODUCTCODE" />
       <Custom Action="WriteAgentConfig" Before="StartServices"
-              Condition="ENDPOINT AND NOT CONFIGPRESENT AND NOT REMOVE" />
+              Condition="ENDPOINT AND NOT REMOVE AND (NOT CONFIGPRESENT OR ($(FirstInstall)))" />
       <Custom Action="RegisterUpdateTask" After="InstallFiles" Condition="&amp;UpdateTask=3" />
+      <Custom Action="KeepRegisterUpdateTask" After="RegisterUpdateTask" Condition="&amp;UpdateTask=3" />
       <Custom Action="UnregisterUpdateTask" Before="RemoveFiles"
               Condition="&amp;UpdateTask=2 AND NOT UPGRADINGPRODUCTCODE" />
     </InstallExecuteSequence>

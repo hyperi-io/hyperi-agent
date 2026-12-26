@@ -5,6 +5,9 @@ target/
 *.profraw
 *.profdata
 
+# Python
+__pycache__/
+
 # Coverage
 coverage/
 coverage-html/
@@ -71,3 +74,5 @@ docs/superpowers/
 .playwright-mcp/
 .tmp/
 tmp/
+
+__pycache__/

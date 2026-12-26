@@ -43,7 +43,7 @@ use opentelemetry_proto::tonic::collector::metrics::v1::{
 };
 use opentelemetry_proto::tonic::common::v1::KeyValue;
 use opentelemetry_proto::tonic::common::v1::any_value::Value;
-use opentelemetry_proto::tonic::metrics::v1::{Metric, metric, number_data_point};
+use opentelemetry_proto::tonic::metrics::v1::{Metric, NumberDataPoint, metric, number_data_point};
 use prost::Message as _;
 use tokio::time::Instant;
 use tokio_util::sync::CancellationToken;
@@ -373,6 +373,61 @@ async fn metrics_go_to_their_own_collector(protocol: OtlpProtocol) {
         "the HTTP sink took its log batch and no metrics"
     );
     assert_eq!(intake.stored().len(), 1);
+}
+
+/// The host's series reach the collector, and a source's queue depth goes with the source. Each
+/// round waits for an export, which is ten seconds away at most.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_reload_ends_the_queue_depth_of_a_source_it_removes() {
+    let (url, seen) = collector(OtlpProtocol::Grpc).await;
+    let connection = connect(&otlp_config(url, OtlpProtocol::Grpc), &host(), &agent()).unwrap();
+    let config = MetricsSection {
+        interval_secs: 10,
+        ..MetricsSection::default()
+    };
+    let mut export = Export::default();
+    let labelled = |name: &str, label: (&str, &str)| {
+        let metric = metric_named(&seen, name)?;
+        let Some(metric::Data::Gauge(gauge)) = metric.data else {
+            return None;
+        };
+        let of = |p: &NumberDataPoint| text(&p.attributes, label.0).as_deref() == Some(label.1);
+        Some((metric.unit, gauge.data_points.iter().any(of)))
+    };
+    let depth = |source: &str| labelled("agent_source_queue_depth", ("source", source));
+    let there = |unit: &str| Some((unit.to_owned(), true));
+    for (source, gone) in [("logs", None), ("web", Some("logs"))] {
+        let stats = Arc::new(PipelineStats::default());
+        stats.sources.source(source).note_read();
+        let run = Run {
+            config: &config,
+            transport: "otlp",
+            otlp: Some(&connection),
+            destination: None,
+            cert: None,
+            platform: None,
+        };
+        let stop = CancellationToken::new();
+        let sampling = export.run(&run, &stats, stop.clone()).await.unwrap();
+        let is_sent = || {
+            let is_used = labelled(
+                "system.filesystem.usage",
+                ("system.filesystem.state", "used"),
+            );
+            depth(source) == there("1") && is_used == there("By")
+        };
+        assert!(
+            eventually(Duration::from_secs(40), is_sent).await,
+            "{source}: {:?}",
+            depth(source)
+        );
+        if let Some(gone) = gone {
+            assert_eq!(depth(gone), Some(("1".to_owned(), false)), "{gone}");
+        }
+        stop.cancel();
+        sampling.await.unwrap();
+    }
+    export.finish(&PipelineStats::default()).await;
 }
 
 /// The value of a gauge's one data point.

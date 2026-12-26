@@ -335,10 +335,13 @@ fn policy(rules: &ScrubRules, section: &ScrubSection) -> PolicyBuilder {
     let except = (section.except_fields.iter()).map(|path| below_event(path).unwrap_or(path));
     let start = rules.policy().except_fields(except);
     section.allow_values.iter().fold(start, |policy, allow| {
-        if allow.rules.is_empty() {
-            policy.allow(allowlist(allow))
+        let list = allowlist(allow);
+        if list.regexes.is_empty() && list.stopwords.is_empty() {
+            policy
+        } else if allow.rules.is_empty() {
+            policy.allow(list)
         } else {
-            policy.allow_rules(&allow.rules, allowlist(allow))
+            policy.allow_rules(&allow.rules, list)
         }
     })
 }
@@ -356,12 +359,25 @@ fn layers(section: &ScrubSection) -> Option<Layers> {
     on
 }
 
-/// `allow` as the scrubber takes it.
+/// `allow` as the scrubber takes it. An empty string matches every value, so it is left out.
 fn allowlist(allow: &AllowValuesSection) -> AllowlistConfig {
+    let filled = |list: &[String]| list.iter().filter(|s| !s.is_empty()).cloned().collect();
     let mut config = AllowlistConfig::default();
-    config.regexes.clone_from(&allow.regexes);
-    config.stopwords.clone_from(&allow.stopwords);
+    config.regexes = filled(&allow.regexes);
+    config.stopwords = filled(&allow.stopwords);
     config
+}
+
+/// The keys of `section` that hold an empty string in a value allowlist.
+pub fn empty_allow_values(section: &ScrubSection) -> Vec<String> {
+    let mut keys = Vec::new();
+    for (i, allow) in section.allow_values.iter().enumerate() {
+        for (name, list) in [("regexes", &allow.regexes), ("stopwords", &allow.stopwords)] {
+            let empty = (list.iter().enumerate()).filter(|(_, s)| s.is_empty());
+            keys.extend(empty.map(|(j, _)| format!("allow_values[{i}].{name}[{j}]")));
+        }
+    }
+    keys
 }
 
 /// `path` without its leading `event.`, or `None` when it isn't under `event`.
@@ -586,6 +602,27 @@ mod tests {
     }
 
     #[test]
+    fn windows_fields_that_only_sound_secret_are_sent_as_they_are() {
+        let scrubbers = Scrubbers::new(&ScrubSection::default(), None, Arc::default()).unwrap();
+        let mut event = json!({
+            "event_data": {
+                "ElevatedToken": "%%1842",
+                "PasswordProperties": "1",
+                "TerminalSessionId": "2",
+            },
+            "user_data": { "EventXML": { "SessionID": "3" } },
+        });
+        let read = event.clone();
+        scrubbers.scrub(ScrubModeSection::Enforce, &mut event, &mut Work::default());
+        assert_eq!(event, read);
+
+        let mut event = json!({ "event_data": { "AccessToken": "%%1842" } });
+        let read = event.clone();
+        scrubbers.scrub(ScrubModeSection::Enforce, &mut event, &mut Work::default());
+        assert_ne!(event, read, "a token field is masked");
+    }
+
+    #[test]
     fn a_password_masked_inside_json_text_leaves_the_json_readable() {
         let scrubbers = Scrubbers::new(&ScrubSection::default(), None, Arc::default()).unwrap();
         for text in [
@@ -692,6 +729,38 @@ mod tests {
         scrubbers.scrub(ScrubModeSection::Enforce, &mut event, &mut Work::default());
         let after = json!({ "MESSAGE": "mailed ops@corp.internal and [EMAIL_REDACTED]" });
         assert_eq!(event, after);
+    }
+
+    #[test]
+    fn an_empty_allow_value_spares_nothing() {
+        let list = |entries: &[&str]| entries.iter().map(|s| (*s).to_owned()).collect();
+        for (regexes, stopwords, named) in [
+            (list(&[""]), Vec::new(), "allow_values[0].regexes[0]"),
+            (
+                Vec::new(),
+                list(&["corp", ""]),
+                "allow_values[0].stopwords[1]",
+            ),
+        ] {
+            let section = ScrubSection {
+                allow_values: vec![AllowValuesSection {
+                    regexes,
+                    stopwords,
+                    rules: Vec::new(),
+                }],
+                ..ScrubSection::default()
+            };
+            check(&section).unwrap();
+            assert_eq!(empty_allow_values(&section), [named]);
+            let scrubbers = Scrubbers::new(&section, None, Arc::default()).unwrap();
+            let mut event = json!({ "MESSAGE": "mailed bob@example.com" });
+            scrubbers.scrub(ScrubModeSection::Enforce, &mut event, &mut Work::default());
+            assert_eq!(
+                event,
+                json!({ "MESSAGE": "mailed [EMAIL_REDACTED]" }),
+                "{named}"
+            );
+        }
     }
 
     #[cfg(unix)]

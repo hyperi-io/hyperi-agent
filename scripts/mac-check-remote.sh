@@ -26,20 +26,22 @@ stop_groups() {
 }
 
 # run <seconds> <script>: the script in the folder, in its own process group, which is ended
-# after the seconds with anything the script left running.
+# after the seconds with anything the script left running. SIGKILL follows SIGTERM by 10 s.
 run_bounded() {
     local seconds="${1:?run needs a time limit in seconds}" script="${2:?run needs a script}"
     local group watchdog status=0
+    [[ "${seconds}" =~ ^[1-9][0-9]*$ ]] || { echo "run needs a time limit of 1 second or more" >&2; return 2; }
     cd "${dir}"
     set -m
     bash -c "${script}" &
     group=$!
-    set +m
     echo "${group}" >> "${pids}"
-    (sleep "${seconds}"; kill -TERM -- "-${group}" 2>/dev/null) &
+    # Its own group and no hold on ssh's output, so a run that ends early takes the sleep with it.
+    (sleep "${seconds}"; kill -TERM -- "-${group}"; sleep 10; kill -KILL -- "-${group}") </dev/null >/dev/null 2>&1 &
     watchdog=$!
+    set +m
     wait "${group}" || status=$?
-    kill "${watchdog}" 2>/dev/null || true
+    kill -- "-${watchdog}" 2>/dev/null || true
     wait "${watchdog}" 2>/dev/null || true
     stop_groups
     return "${status}"

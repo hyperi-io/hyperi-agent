@@ -1,41 +1,44 @@
 # macOS lab
 
-Root-only macOS tests (install the agent, run `installer/macos/test-install.sh`, kill it, read its daemon state, sleep and wake) from a machine with no sudo. A root helper on the Mac runs a fixed list of verbs, and an ssh key that can only reach that helper calls them.
+Run root-only macOS tests from a machine with no sudo: install the agent, run `installer/macos/test-install.sh`, kill the agent, read its daemon state, sleep and wake. A root helper on the Mac runs a fixed list of verbs. An ssh key that reaches only that helper calls them.
 
-The risk is plain. `install` and `test-install` run the staged scripts as root, so the key is as strong as root on that Mac. Run setup only on a disposable Mac or a VM, NEVER on a Mac you work from.
+After setup the ssh user can run the helper as root with no password and no key. `test-install`, `install` and `uninstall` run scripts that user can write, so any process running as them can get root, and so can anyone with the lab key. Run setup only on a disposable Mac or a VM, NEVER on a Mac you work from.
 
 - `helper.sh` is the root helper, installed as `/usr/local/libexec/hyperi-agent-lab`.
 - `setup.sh` installs the helper, a sudoers drop-in for it and the forced-command key line. `--remove` undoes all three.
-- `mac-lab.sh` is the verb runner, and `lab-env.sh` is where it and `vm.sh` read their settings.
+- `mac-lab.sh` runs the verbs. It and `vm.sh` load the connection settings from `lab-env.sh`.
 - `host-setup.sh` and `vm.sh` install tart on a Mac and run a macOS VM on it.
 - `test-helper.sh` checks that the helper accepts only its verbs. It needs no Mac and no root.
 
 ## Settings
 
-Environment variables, or `KEY=value` lines in `.hyperi-ai/lab/mac.conf` beside the main checkout (or the file `HYPERI_AGENT_MAC_CONF` names):
+Set these in the environment, or as `KEY=value` lines in `.hyperi-ai/lab/mac.conf` in the main checkout. `HYPERI_AGENT_MAC_CONF` names a different file:
 
-- `HYPERI_AGENT_MAC_HOST` and `HYPERI_AGENT_MAC_HOST_USER`: the Mac and its normal ssh login.
+- `HYPERI_AGENT_MAC_HOST` and `HYPERI_AGENT_MAC_HOST_USER`: the Mac and its normal ssh login, which must work without a password prompt.
 - `HYPERI_AGENT_MAC_VM_NAME` and `HYPERI_AGENT_MAC_VM_USER`: a tart VM on that Mac. Leave both out and the Mac itself is the lab.
-- `HYPERI_AGENT_MAC_KEY`: the forced-command key, default `~/.ssh/hyperi-agent-mac-lab`.
+- `HYPERI_AGENT_MAC_KEY`: the forced-command key as an absolute path, default `$HOME/.ssh/hyperi-agent-mac-lab`.
+
+`vm.sh` also reads `HYPERI_AGENT_MAC_VM_IMAGE`, `HYPERI_AGENT_MAC_VM_CPU`, `HYPERI_AGENT_MAC_VM_MEMORY_MB` and `HYPERI_AGENT_MAC_VM_DISK_GB`, from the environment alone.
 
 ## Use
 
-For a tart VM, run `sh host-setup.sh` once on the host Mac as its user. Then:
+For a tart VM, run `sh host-setup.sh` once on the Apple silicon host Mac as its user. Run the rest from this folder on your own machine:
 
-- `sh vm.sh up` clones the image if the VM is missing, sizes it, boots it and waits for it. The first run returns while the clone downloads, so run it again after.
+- `sh vm.sh up` clones the image if the VM is missing, sizes it, boots it and waits for it. The first run returns while the clone downloads. Run it again once the clone finishes.
 - `sh mac-lab.sh setup` makes the key, pins the VM's host key and runs `setup.sh` inside the VM. It needs passwordless sudo there and stops if the VM user doesn't have it.
 - `sh vm.sh down` stops the VM and `sh vm.sh destroy` deletes it.
-- The disk is sparse on the host and grows to 64 GB at most. The guest needs `diskutil apfs resizeContainer` to use the space.
+- The disk is sparse on the host. `vm.sh up` grows a stopped VM's disk to 64 GB, or the size set, and never shrinks it. The guest needs `diskutil apfs resizeContainer` to use the space.
 
-For a Mac without a VM, `sh mac-lab.sh setup` uploads `setup.sh` and prints the one sudo command the Mac's owner runs. Remote Login must be on.
+For a Mac without a VM, `sh mac-lab.sh setup` uploads `setup.sh` and `helper.sh`, then prints a sudo command. Run it on the Mac from the `HYPERI_AGENT_MAC_HOST_USER` login. Remote Login must be on.
 
-The verbs, the same either way:
+Both setups take the same verbs:
 
-- `mac-lab.sh stage <repo> <dist> [agent.yaml]` sends `installer/` from the repo, the folder holding `hyperi-agent-macos-<arch>.tar.gz` and an optional config to `~/hyperi-agent-lab` in the lab. `unstage` deletes that folder.
+- `mac-lab.sh stage <repo> <dist> [agent.yaml]` copies the repo's `installer/`, the folder holding `hyperi-agent-macos-aarch64.tar.gz` and an optional config to `~/hyperi-agent-lab` in the lab.
+- `unstage` deletes that folder, `setup.sh` included, and every root verb then fails until the next `stage`. To take the lab off a Mac, run `sudo sh ~/hyperi-agent-lab/setup/setup.sh --remove` there first.
 - `test-install`, `install` and `uninstall` run the staged scripts. `config` copies the staged `agent.yaml` to the agent's config path.
-- `status` prints `launchctl print system/io.hyperi.agent`, and `logs [N]` tails the agent log (N up to 1000, default 50).
+- `status` prints `launchctl print system/io.hyperi.agent`. `logs [N]` tails the agent log (N up to 1000, default 50).
 - `hup` and `kill` signal the agent's pid from launchctl.
 - `sleep-wake SECONDS` schedules a wake 30 to 600 s out and sleeps the lab Mac or VM.
-- `ping` runs `uname` and `id` through the normal login.
+- `ping` runs `uname` and `id`. It, `stage` and `unstage` use the Mac's normal ssh login and reach a VM through `tart exec`, never the lab key.
 
-Anything else exits 2.
+An unknown verb exits 2.

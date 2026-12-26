@@ -166,7 +166,11 @@
           "event.event_data.SourceProcessGUID",
           "event.event_data.TargetProcessGUID",
           "event.event_data.Hashes",
-          "event.event_data.Hash"
+          "event.event_data.Hash",
+          "event.event_data.ElevatedToken",
+          "event.event_data.PasswordProperties",
+          "event.event_data.TerminalSessionId",
+          "event.user_data.EventXML.SessionID"
         ],
         "exclude_rules": [],
         "hash_key_file": null,
@@ -471,7 +475,7 @@
           }
         },
         "keep_credentials": {
-          "description": "Turn off the Windows credential masks. Off, so the default Windows selection masks\npasswords and tokens in process command lines (Security 4688, Sysmon 1), PowerShell script\nblocks and pipeline output (4104, 4103), and Windows PowerShell's 400, 403, 600 and 800,\nin the event's fields and its message text alike, whatever `scrub.mode` says. The scrub\nstill masks the credentials it finds.",
+          "description": "`true` turns off the Windows credential masks. By default the Windows selection masks\npasswords and tokens in process command lines (Security 4688, Sysmon 1), PowerShell script\nblocks and pipeline output (4104, 4103), and Windows PowerShell's 400, 403, 600 and 800,\nin the event's fields and its message text alike, whatever `scrub.mode` says. The scrub\nstill masks the credentials it finds.",
           "type": "boolean",
           "default": false
         },
@@ -552,7 +556,7 @@
           }
         },
         "overrides": {
-          "description": "Per service: a config file or log paths that replace what discovery reads.",
+          "description": "Per service: the config file, log paths, filter rules or rule profile that replace what\ndiscovery or the definition gives.",
           "type": "object",
           "additionalProperties": {
             "$ref": "#/$defs/ServiceOverride"
@@ -652,7 +656,7 @@
           "const": "windows-1251"
         },
         {
-          "description": "Western European, also read for `iso-8859-1`.",
+          "description": "Western European. It reads ISO-8859-1 files too, though that name isn't accepted.",
           "type": "string",
           "const": "windows-1252"
         },
@@ -841,7 +845,7 @@
       ]
     },
     "FilterSection": {
-      "description": "One filter rule, in [CEL](https://cel.dev/overview/cel-overview), read against the record as it stands where the rule runs, such as\n`event.level == \"debug\"` or `source.name == \"dns\" && event.dns.question.type == \"PTR\"`.\n\nMask rules run first, in order, each on the record the one before left. Then drop rules run\nin order, and the first that matches drops the record. Keep rules run on a record that is\nsent, and then the first scrub rule that matches says how it is scrubbed. A rule that fails\non a record lets it through unchanged.",
+      "description": "One filter rule, in [CEL](https://cel.dev/overview/cel-overview), read against the record as it stands where the rule runs, such as\n`event.level == \"debug\"` or `source.name == \"dns\" && event.dns.question.type == \"PTR\"`.\n\nMask rules run first, in order, each on the record the one before left. Then drop rules run\nin order, and the first that matches drops the record. Keep and scrub rules each read a record\nthat is sent as it was before any keep rule cut it. The first scrub rule that matches says how\nit is scrubbed. A rule that fails on a record lets it through unchanged.",
       "type": "object",
       "properties": {
         "action": {
@@ -930,7 +934,7 @@
           "const": "cri"
         },
         {
-          "description": "Docker json-file lines: `log` is `event.message`, and `time` and `stream` are fields.",
+          "description": "Docker json-file lines: `log` is `event.message`, and `time` and `stream` are fields. A\nfile under `containers/<id>/` adds `container_id`, and its `config.v2.json` the\n`container` and `image`.",
           "type": "string",
           "const": "docker-json"
         },
@@ -1153,7 +1157,7 @@
       "type": "object",
       "properties": {
         "level": {
-          "description": "The least severe message the agent logs. `LOG_LEVEL` or `RUST_LOG` in the environment\noverrides it. A reload applies a change at once, with no restart.",
+          "description": "The least severe message the agent logs. In the environment `LOG_LEVEL`, or a `RUST_LOG`\nthat names a level alone, overrides it. A reload applies a change at once, with no restart.",
           "$ref": "#/$defs/LogLevel",
           "default": "info"
         }
@@ -1501,7 +1505,7 @@
           "minimum": 0
         },
         "sink_failing_secs": {
-          "description": "Seconds the sink may keep failing before the agent warns of it, and again each time that long passes while it still fails. The warning is written to the Windows Application log and sent as a record once the sink is back. 0 turns it off.",
+          "description": "Seconds the sink may keep failing before the agent warns of it, and again each time that long passes while it still fails. The warning goes to the agent's log (on Windows the Application log too) and is sent as a record once the sink is back. 0 turns it off.",
           "type": "integer",
           "format": "uint64",
           "default": 300,
@@ -1649,7 +1653,7 @@
       "type": "object",
       "properties": {
         "allow_values": {
-          "description": "Values a scrub leaves alone, each counted as allowlisted: secrets, and with no `rules`, personal data too.",
+          "description": "Values a scrub leaves alone, each counted as allowlisted. An entry with no `rules` covers every secret rule and personal data check.",
           "type": "array",
           "default": [],
           "items": {
@@ -1657,7 +1661,7 @@
           }
         },
         "except_fields": {
-          "description": "Field paths never scrubbed, dotted under `event`, exact or ending `.*` for every field below. What would have been found there is still counted. The default is the Windows logon ids, GUIDs and SIDs, and Sysmon's process GUIDs and hashes. Setting it replaces that list.",
+          "description": "Field paths never scrubbed, dotted under `event`, exact or ending `.*` for every field below. What would have been found there is still counted. The default is the Windows logon ids, GUIDs and SIDs, Sysmon's process GUIDs and hashes, and the session numbers and flags whose names sound secret, such as `ElevatedToken`. Setting it replaces that list.",
           "type": "array",
           "default": [
             "event.system.user_id",
@@ -1679,7 +1683,11 @@
             "event.event_data.SourceProcessGUID",
             "event.event_data.TargetProcessGUID",
             "event.event_data.Hashes",
-            "event.event_data.Hash"
+            "event.event_data.Hash",
+            "event.event_data.ElevatedToken",
+            "event.event_data.PasswordProperties",
+            "event.event_data.TerminalSessionId",
+            "event.user_data.EventXML.SessionID"
           ],
           "items": {
             "type": "string"
@@ -1820,9 +1828,10 @@
               "items": {
                 "type": "integer",
                 "format": "uint16",
-                "maximum": 65535,
-                "minimum": 0
-              }
+                "maximum": 599,
+                "minimum": 200
+              },
+              "minItems": 1
             },
             "endpoints": {
               "description": "Tried in order.",
@@ -2109,7 +2118,7 @@
               }
             },
             "metered": {
-              "description": "On a network the OS reports as metered: `hold` keeps bulk records until it is not, while\nheartbeats and the gap records in the held batch still go, and `send` sends everything.",
+              "description": "On a network the OS reports as metered: `hold` keeps bulk records until it is not, while\ngap records and the agent's own records still go, and `send` sends everything.",
               "$ref": "#/$defs/MeteredPolicy",
               "default": "hold"
             },
@@ -2153,7 +2162,7 @@
               "default": "auto"
             },
             "exclude": {
-              "description": "Drop lines matching any of these.",
+              "description": "Regular expressions. A line that matches any is dropped.",
               "type": "array",
               "default": [],
               "items": {
@@ -2174,7 +2183,7 @@
               "default": false
             },
             "format": {
-              "description": "How a record is split into fields. `plain` (the default) leaves the line as the\nmessage. `w3c` reads the `#Fields:` lines of IIS style logs. `csv` splits RFC 4180\nlines. Those two add `event.fields` and keep the line as `event.message`. `cri` and\n`docker-json` unwrap container logs, and join the pieces of a long line first.\n`windows-dns-debug` reads a Windows DNS Server debug log, one record per `PACKET`\nline. Its local times need the host's UTC offset, which the agent reads only on\nWindows, so elsewhere their times don't parse.",
+              "description": "How a record is split into fields. `plain` (the default) leaves the line as the\nmessage. `w3c` reads the `#Fields:` lines of IIS style logs. `csv` splits RFC 4180\nlines. Those two add `event.fields` and keep the line as `event.message`. `cri` and\n`docker-json` unwrap container logs, and join the pieces of a long line first.\n`windows-dns-debug` reads a Windows DNS Server debug log, one record per `PACKET`\nline. Its times are read in the time zone of the host the agent runs on.",
               "$ref": "#/$defs/FormatSection",
               "default": "plain"
             },
@@ -2194,7 +2203,7 @@
               "minimum": 0
             },
             "include": {
-              "description": "Keep only lines matching one of these, when any are given.",
+              "description": "Regular expressions. When any are given, only a line that matches one is kept.",
               "type": "array",
               "default": [],
               "items": {
@@ -2277,7 +2286,7 @@
           "type": "object",
           "properties": {
             "channel": {
-              "description": "One channel, with `query` as its `XPath` filter.",
+              "description": "One channel, with `query` as its `XPath` filter. Give this or `query_list`, never both.",
               "type": [
                 "string",
                 "null"
@@ -2304,7 +2313,7 @@
               }
             },
             "query": {
-              "description": "`XPath` filter for `channel`.",
+              "description": "`XPath` filter for `channel`. It does nothing with `query_list`.",
               "type": [
                 "string",
                 "null"
@@ -2479,7 +2488,7 @@
           "minimum": 10
         },
         "when_full": {
-          "description": "What a full queue does.",
+          "description": "What a full queue does. `block` stops the sources until the sink takes some of it, and drops nothing.",
           "$ref": "#/$defs/WhenFullSection",
           "default": "block"
         }
@@ -2550,8 +2559,19 @@
       },
       "additionalProperties": false
     },
+    "TlsExceptionForms": {
+      "description": "The name of a built-in exception, `public-rest`, or an exception of the site's.",
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "$ref": "#/$defs/TlsExceptionSchema"
+        }
+      ]
+    },
     "TlsExceptionSchema": {
-      "description": "The schema of `tls.exception`, which scalo's `TlsException` reads: a named widening of the\nprofile for one sink. Each axis adds names after the profile's own.",
+      "description": "A named widening of the TLS profile for one sink. Each axis adds names after the profile's own.",
       "type": "object",
       "properties": {
         "ciphers": {
@@ -2627,7 +2647,7 @@
           "const": "cnsa2-strict"
         },
         {
-          "description": "`cnsa2`, then TLS 1.2, AES-128-GCM, X25519 and P-256 key exchange, and the RSA and ECDSA certificates public CAs issue: for a receiver on a public site.",
+          "description": "`cnsa2`, then TLS 1.2, AES-128-GCM, X25519MLKEM768, X25519 and P-256 key exchange, and the RSA and ECDSA certificates public CAs issue: for a receiver on a public site.",
           "type": "string",
           "const": "public-web"
         }
@@ -2648,7 +2668,7 @@
           "description": "What this sink adds to `cnsa2` or `public-web` for a receiver that can't meet it, such as TLS 1.2 for a receiver with no TLS 1.3. Logged at start with its reason.",
           "anyOf": [
             {
-              "$ref": "#/$defs/TlsExceptionSchema"
+              "$ref": "#/$defs/TlsExceptionForms"
             },
             {
               "type": "null"

@@ -181,13 +181,26 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           Copy-Item hyperi-agent.cdx.json "hyperi-agent-$env:VERSION.cdx.json"
 
+      # The three test steps take about 8 minutes. The watcher ends one that hangs, which a step's
+      # limit doesn't. A runner that stops loses the log of the step it was in, so each stage has one.
+      - name: Watch for a hang
+        shell: powershell
+        run: Start-Process powershell.exe -WindowStyle Hidden -ArgumentList '-NoProfile -ExecutionPolicy Bypass -File installer\test-watch.ps1 -Minutes 18'
+
       - name: Install, upgrade and uninstall
         shell: powershell
-        # The test takes about 7 minutes. The watcher ends one that hangs, which this limit doesn't.
-        timeout-minutes: 25
-        run: |
-          Start-Process powershell.exe -WindowStyle Hidden -ArgumentList '-NoProfile -ExecutionPolicy Bypass -File installer\test-watch.ps1 -Minutes 18'
-          .\installer\test-msi.ps1 -First "$env:FIRST" -Second "$env:SECOND"
+        timeout-minutes: 15
+        run: .\installer\test-msi.ps1 -First "$env:FIRST" -Second "$env:SECOND" -Stage install
+
+      - name: Update task
+        shell: powershell
+        timeout-minutes: 15
+        run: .\installer\test-msi.ps1 -First "$env:FIRST" -Second "$env:SECOND" -Stage update
+
+      - name: Config from ENDPOINT
+        shell: powershell
+        timeout-minutes: 15
+        run: .\installer\test-msi.ps1 -First "$env:FIRST" -Second "$env:SECOND" -Stage endpoint
 
       - name: Keep the MSI and the installer logs
         if: always()
@@ -198,6 +211,7 @@ jobs:
             *.msi
             *.log
             hyperi-agent-*.cdx.json
+          overwrite: true
           if-no-files-found: ignore
 
 
@@ -220,6 +234,7 @@ jobs:
         with:
           name: msi-unsigned-${{ inputs.release-version }}
           path: msi/${{ needs.msi.outputs.first }}
+          overwrite: true
           if-no-files-found: error
 
       # Waits for a maintainer to approve the request in SignPath.
@@ -239,6 +254,7 @@ jobs:
         env:
           FIRST: ${{ needs.msi.outputs.first }}
         run: |
+          sudo apt-get update -qq
           sudo apt-get install -y -qq osslsigncode
           osslsigncode verify -in "signed/$FIRST"
           cp "signed/$FIRST" "msi/$FIRST"
@@ -276,6 +292,7 @@ jobs:
             installer/admx/en-US/hyperi-agent.adml
             installer/jamf/io.hyperi.agent.json
             installer/jamf/io.hyperi.agent.example.mobileconfig
+          overwrite: true
           if-no-files-found: error
 
   # Holds the signing key and runs nothing but the signing, on the MSI the msi job tested. A
@@ -292,13 +309,12 @@ jobs:
         with:
           name: msi-${{ inputs.release-version }}
 
-      # The arc-vanilla image has no PowerShell. 7.6 is its LTS line.
+      # The arc-vanilla image has no PowerShell, and the feed step needs 7.5. 7.6 is its LTS line.
       - name: Install PowerShell
         env:
           PWSH_VERSION: 7.6.10
           PWSH_SHA256: e261cabc91c78a9afe8d1e5f24731ab0d38204735ab2ec94b0af55102652e10d
         run: |
-          command -v pwsh >/dev/null && exit 0
           curl -fsSL -o "$RUNNER_TEMP/pwsh.tar.gz" "https://github.com/PowerShell/PowerShell/releases/download/v${PWSH_VERSION}/powershell-${PWSH_VERSION}-linux-x64.tar.gz"
           echo "${PWSH_SHA256}  $RUNNER_TEMP/pwsh.tar.gz" | sha256sum -c -
           mkdir -p "$RUNNER_TEMP/pwsh"
@@ -332,17 +348,26 @@ jobs:
           $sha384Name = [Security.Cryptography.HashAlgorithmName]::SHA384
           $padding = [Security.Cryptography.RSASignaturePadding]::Pkcs1
           $base = "https://downloads.hyperi.io/$env:PREFIX/latest"
-          $minimumSafe = $null
-          $live = Invoke-WebRequest -Uri "$base/feed.json" -OutFile live.json -PassThru -SkipHttpErrorCheck
+          $keep = @{}
+          # The query keeps a cache from answering with an older feed.
+          $fresh = "run=$env:GITHUB_RUN_ID-$env:GITHUB_RUN_ATTEMPT"
+          $live = Invoke-WebRequest -Uri "$base/feed.json?$fresh" -OutFile live.json -PassThru -SkipHttpErrorCheck
           if ($live.StatusCode -eq 200) {
-            Invoke-WebRequest -Uri "$base/feed.json.sig" -OutFile live.json.sig
+            Invoke-WebRequest -Uri "$base/feed.json.sig?$fresh" -OutFile live.json.sig
             $liveBytes = [IO.File]::ReadAllBytes("$PWD/live.json")
             $liveSignature = [Convert]::FromBase64String((Get-Content -Raw live.json.sig).Trim())
             if (-not $rsa.VerifyData($liveBytes, $liveSignature, $sha384Name, $padding)) {
               throw "$base/feed.json is not signed by this key. Run the Feed workflow, which signs it again, then run this job again."
             }
-            $minimumSafe = ([Text.Encoding]::UTF8.GetString($liveBytes) | ConvertFrom-Json -AsHashtable).minimum_safe
-          } elseif ($live.StatusCode -ne 404) {
+            $liveFeed = [Text.Encoding]::UTF8.GetString($liveBytes) | ConvertFrom-Json -AsHashtable -DateKind String
+            # A release published again stays held or staged.
+            $kept = if ($liveFeed.version -eq $env:VERSION) { 'minimum_safe', 'hold', 'rollout' } else { 'minimum_safe' }
+            foreach ($name in $kept) {
+              if ($liveFeed[$name]) { $keep[$name] = $liveFeed[$name] }
+            }
+          } elseif ($live.StatusCode -eq 404) {
+            Set-Content -NoNewline -Path live.json -Value ''
+          } else {
             throw "$base/feed.json answered $($live.StatusCode), so its minimum_safe could not be kept."
           }
           $sha384 = (Get-FileHash -LiteralPath $env:FIRST -Algorithm SHA384).Hash
@@ -350,8 +375,8 @@ jobs:
           $sha256 = (Get-FileHash -LiteralPath $env:FIRST -Algorithm SHA256).Hash
           $expires = [DateTime]::UtcNow.AddDays(90).ToString("yyyy-MM-dd'T'HH:mm:ss'Z'", [Globalization.CultureInfo]::InvariantCulture)
           $feed = @{ version = $env:VERSION; msi = $env:FIRST; sha384 = $sha384; sha256 = $sha256; channel = $env:CHANNEL; expires = $expires }
-          if ($minimumSafe) { $feed.minimum_safe = $minimumSafe }
-          $feed | ConvertTo-Json | Set-Content -Encoding ascii feed.json
+          $feed += $keep
+          $feed | ConvertTo-Json -Depth 4 -EscapeHandling EscapeNonAscii | Set-Content -Encoding ascii feed.json
           $signature = $rsa.SignData([IO.File]::ReadAllBytes("$PWD/feed.json"), $sha384Name, $padding)
           [Convert]::ToBase64String($signature) | Set-Content -Encoding ascii -NoNewline feed.json.sig
 
@@ -361,6 +386,8 @@ jobs:
           path: |
             feed.json
             feed.json.sig
+            live.json
+          overwrite: true
           if-no-files-found: error
 
   # Holds the R2 keys and runs nothing but the upload, of the MSI that was tested and the feed
@@ -425,6 +452,9 @@ jobs:
           AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
           AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
           AWS_DEFAULT_REGION: auto
+          # A feed without its new signature is one every host rejects.
+          AWS_RETRY_MODE: standard
+          AWS_MAX_ATTEMPTS: 10
           R2_ENDPOINT: https://98d20454e2af7a9397ad9366a1641659.r2.cloudflarestorage.com
           VERSION: ${{ needs.msi.outputs.version }}
           FIRST: ${{ needs.msi.outputs.first }}
@@ -435,21 +465,31 @@ jobs:
           if ($feed.msi -ne $env:FIRST -or $feed.sha384 -ne (Get-FileHash -LiteralPath $env:FIRST -Algorithm SHA384).Hash) {
             throw "feed.json does not describe $env:FIRST."
           }
-          # A Feed run since the sign job read the live feed can have changed its minimum_safe.
+          # The Feed workflow can have changed the live feed since the sign job read it.
           $live = "$env:PREFIX/latest/feed.json"
-          $count = aws s3api list-objects-v2 --bucket bin-repo --prefix $live --query KeyCount --output text --endpoint-url $env:R2_ENDPOINT
+          # The CLI drops KeyCount from a listing it pages through, so the keys are counted here.
+          $count = aws s3api list-objects-v2 --bucket bin-repo --prefix $live --query "length(Contents[?Key=='$live'] || ``[]``)" --output text --endpoint-url $env:R2_ENDPOINT
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           if ([int]$count -gt 0) {
-            aws s3 cp "s3://bin-repo/$live" live.json --endpoint-url $env:R2_ENDPOINT --only-show-errors
+            aws s3 cp "s3://bin-repo/$live" now.json --endpoint-url $env:R2_ENDPOINT --only-show-errors
             if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-            $minimumSafe = (Get-Content -Raw live.json | ConvertFrom-Json).minimum_safe
-            if ("$minimumSafe" -ne "$($feed.minimum_safe)") {
-              throw "The live feed's minimum_safe is '$minimumSafe' and the signed one has '$($feed.minimum_safe)'. Run the sign job again, which runs this one after it."
-            }
+          } else {
+            Set-Content -NoNewline -Path now.json -Value ''
+          }
+          # The live feed may already be this one, when an earlier upload stopped before its signature.
+          if ((Get-FileHash now.json).Hash -notin (Get-FileHash live.json, feed.json).Hash) {
+            throw 'The live feed changed after the sign job read it. Run the sign job again, which runs this one after it.'
+          }
+          $dirs = @("v$env:VERSION")
+          $offered = (Get-Content -Raw now.json | ConvertFrom-Json).version
+          if ($offered -and [version]$offered -gt [version]$env:VERSION) {
+            Write-Host "::warning::latest/ has $offered, so $env:VERSION goes to its own folder alone."
+          } else {
+            $dirs += 'latest'
           }
           $sbom = "hyperi-agent-$env:VERSION.cdx.json"
           $files = @($env:FIRST, $sbom, 'feed.json', 'feed.json.sig')
-          foreach ($dir in "v$env:VERSION", 'latest') {
+          foreach ($dir in $dirs) {
             foreach ($file in $files) {
               aws s3 cp $file "s3://bin-repo/$env:PREFIX/$dir/$file" --endpoint-url $env:R2_ENDPOINT --only-show-errors
               if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
@@ -457,4 +497,4 @@ jobs:
             aws s3 cp policy "s3://bin-repo/$env:PREFIX/$dir/policy/" --recursive --endpoint-url $env:R2_ENDPOINT --only-show-errors
             if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           }
-          Write-Host "Published https://downloads.hyperi.io/$env:PREFIX/latest/feed.json for $env:VERSION"
+          Write-Host "Published $env:VERSION to $($dirs -join ' and ') under https://downloads.hyperi.io/$env:PREFIX/"

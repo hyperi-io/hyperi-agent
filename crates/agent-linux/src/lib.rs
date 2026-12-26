@@ -21,6 +21,7 @@ pub mod notify;
 pub mod packages;
 #[cfg(target_os = "linux")]
 mod processes;
+pub mod quiet;
 pub mod services;
 #[cfg(unix)]
 mod site;
@@ -29,7 +30,7 @@ mod tls;
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::time::{Duration, SystemTime};
+use std::time::Duration;
 
 use agent_core::catalogue::Catalogue;
 #[cfg(target_os = "linux")]
@@ -49,6 +50,7 @@ use agent_core::record::{AgentInfo, Host};
 use agent_core::source::Source;
 
 use crate::journald::{JournaldConfig, JournaldSource};
+use crate::quiet::{Quiet, QuietSource};
 
 /// Authentication logs, by distribution family.
 const AUTH_LOGS: &[&str] = &["/var/log/auth.log", "/var/log/secure"];
@@ -74,12 +76,22 @@ const JOURNALD_RUNNING: &str = "/run/systemd/journal";
 /// only in the journal.
 const AUTH_FACILITIES: &[&str] = &["SYSLOG_FACILITY=4", "SYSLOG_FACILITY=10"];
 
+/// The auth facility alone. RHEL's syslog config writes authpriv to `secure` and auth, such as
+/// systemd-logind's sessions, to `messages`.
+const NOT_IN_SECURE: &[&str] = &["SYSLOG_FACILITY=4"];
+
+/// What `secure` holds of the two.
+const IN_SECURE: &[&str] = &["SYSLOG_FACILITY=10"];
+
 /// The agent's own unit, so its logs never feed back into what it sends.
 const OWN_UNIT: &str = "hyperi-agent.service";
 
 /// How long an auth log goes unwritten before nothing is taken to write it. A host's own cron
 /// jobs and logins write a live one well inside that.
 const AUTH_LOG_DEAD_AFTER: Duration = Duration::from_hours(24);
+
+/// How often a live auth log is looked at for that.
+const AUTH_LOG_CHECK: Duration = Duration::from_mins(5);
 
 /// cron's PAM session lines for root, one pair a job a minute on most hosts. The program field is
 /// matched where a syslog daemon writes it, after a traditional or ISO time and the host, because
@@ -150,7 +162,18 @@ impl Platform for LinuxPlatform {
         match section {
             SourceSection::Journald(journal) => {
                 let config = JournaldConfig::from_section(journal, host, agent);
-                Ok(Arc::new(JournaldSource::try_new(config)?))
+                Ok(match &journal.in_place_of {
+                    // The log file is there to read, so no journalctl is no reason to refuse.
+                    Some(file) => Arc::new(QuietSource::new(
+                        JournaldSource::unchecked(config),
+                        Quiet {
+                            file: file.clone(),
+                            after: AUTH_LOG_DEAD_AFTER,
+                            check: AUTH_LOG_CHECK,
+                        },
+                    )),
+                    None => Arc::new(JournaldSource::try_new(config)?),
+                })
             }
             _ => Err(UnsupportedSource::new(section).into()),
         }
@@ -286,6 +309,7 @@ fn system_journal(level: Level, audit_log: bool) -> JournaldSection {
         units: Vec::new(),
         start: StartSection::default(),
         filters,
+        in_place_of: None,
     }
 }
 
@@ -293,8 +317,8 @@ fn system_journal(level: Level, audit_log: bool) -> JournaldSection {
 /// facilities while `journald` exists. Rotated copies are left out, as `auth.log.2.gz` is not
 /// text. Either way cron's root sessions are dropped.
 ///
-/// A syslog daemon that was removed leaves its file behind, so one nothing writes is read beside
-/// the journal, as `auth-journal`, and a quiet host sends a record twice rather than not at all.
+/// The journal is read beside the file for what a `secure` file leaves out, and in place of a file
+/// nothing writes, which a removed syslog daemon leaves behind.
 fn detect_auth(candidates: &[&str], journald: &Path) -> Vec<Detected> {
     let path = candidates.iter().find(|p| Path::new(p).exists());
     let mut found = Vec::new();
@@ -306,46 +330,46 @@ fn detect_auth(candidates: &[&str], journald: &Path) -> Vec<Detected> {
             reason: format!("{p} exists"),
         });
     }
-    let dead = path.filter(|p| unwritten_for(Path::new(p), AUTH_LOG_DEAD_AFTER));
-    if (path.is_none() || dead.is_some()) && journald.exists() {
-        let hours = AUTH_LOG_DEAD_AFTER.as_secs() / 3600;
-        found.push(Detected {
-            section: SourceSection::Journald(JournaldSection {
-                name: dead.map_or("auth", |_| "auth-journal").into(),
-                matches: AUTH_FACILITIES.iter().map(|m| (*m).to_owned()).collect(),
-                units: Vec::new(),
-                start: StartSection::default(),
-                filters: vec![FilterSection::drop(
-                    r#"event.SYSLOG_IDENTIFIER == "CRON" && event.MESSAGE.startsWith("pam_unix(cron:session): session ") && (event.MESSAGE.endsWith("for user root") || event.MESSAGE.contains("for user root("))"#,
-                )],
-            }),
-            reason: dead.map_or_else(
-                || {
-                    format!(
-                        "no {} but {} exists",
-                        candidates.join(" or "),
-                        journald.display()
-                    )
-                },
-                |p| {
-                    format!(
-                        "nothing has written {p} for {hours} h and {} exists",
-                        journald.display()
-                    )
-                },
-            ),
-        });
+    if !journald.exists() {
+        return found;
     }
+    let journal = journald.display();
+    let Some(p) = path else {
+        found.push(Detected {
+            section: auth_journal("auth", AUTH_FACILITIES, None),
+            reason: format!("no {} but {journal} exists", candidates.join(" or ")),
+        });
+        return found;
+    };
+    let (name, facilities) = if Path::new(p).ends_with("secure") {
+        found.push(Detected {
+            section: auth_journal("auth-journal", NOT_IN_SECURE, None),
+            reason: format!("{p} leaves out the auth facility and {journal} exists"),
+        });
+        ("auth-journal-secure", IN_SECURE)
+    } else {
+        ("auth-journal", AUTH_FACILITIES)
+    };
+    let hours = AUTH_LOG_DEAD_AFTER.as_secs() / 3600;
+    found.push(Detected {
+        section: auth_journal(name, facilities, Some(p.into())),
+        reason: format!("read only while nothing has written {p} for {hours} h"),
+    });
     found
 }
 
-/// Whether the file at `path` was last modified more than `limit` ago.
-fn unwritten_for(path: &Path, limit: Duration) -> bool {
-    std::fs::metadata(path)
-        .and_then(|meta| meta.modified())
-        .ok()
-        .and_then(|at| SystemTime::now().duration_since(at).ok())
-        .is_some_and(|age| age > limit)
+/// The journal's auth entries of `facilities`, read all the time or in place of a file.
+fn auth_journal(name: &str, facilities: &[&str], in_place_of: Option<PathBuf>) -> SourceSection {
+    SourceSection::Journald(JournaldSection {
+        name: name.into(),
+        matches: facilities.iter().map(|m| (*m).to_owned()).collect(),
+        units: Vec::new(),
+        start: StartSection::default(),
+        filters: vec![FilterSection::drop(
+            r#"event.SYSLOG_IDENTIFIER == "CRON" && event.MESSAGE.startsWith("pam_unix(cron:session): session ") && (event.MESSAGE.endsWith("for user root") || event.MESSAGE.contains("for user root("))"#,
+        )],
+        in_place_of,
+    })
 }
 
 #[cfg(test)]
@@ -356,32 +380,46 @@ mod tests {
     fn auth_is_the_first_existing_log_by_exact_name() {
         let dir = std::env::temp_dir().join(format!("agent-linux-auth-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
-        let (secure, other) = (dir.join("secure"), dir.join("other"));
-        std::fs::write(&secure, "").unwrap();
-        std::fs::write(&other, "").unwrap();
-        let (secure, other) = (secure.display().to_string(), other.display().to_string());
+        let path = |name: &str| dir.join(name).display().to_string();
+        let (debian, secure, other) = (path("auth.log"), path("secure"), path("other"));
+        for file in [&debian, &secure, &other] {
+            std::fs::write(file, "").unwrap();
+        }
 
-        let found = detect_auth(&["/no/such/auth.log", &secure, &other], &dir);
-        assert_eq!(found.len(), 1);
+        let found = detect_auth(&["/no/such/auth.log", &debian, &other], &dir);
         let SourceSection::File(file) = &found[0].section else {
             panic!("a file beats the journal")
         };
         assert_eq!(
             file.paths,
-            vec![secure.clone()],
+            vec![debian.clone()],
             "no glob, no rotated copies"
         );
 
-        // A file a removed syslog daemon left behind, with journald and without.
-        let old = SystemTime::now() - AUTH_LOG_DEAD_AFTER - Duration::from_mins(1);
-        let left = std::fs::File::options().write(true).open(&secure).unwrap();
-        left.set_modified(old).unwrap();
-        let names = |journald: &Path| -> Vec<String> {
-            let found = detect_auth(&[&secure], journald);
-            found.iter().map(|d| d.section.name().to_owned()).collect()
+        // What the journal is read for beside each file, and whether only while it goes unwritten.
+        let beside = |file: &str| -> Vec<(String, String, bool)> {
+            assert_eq!(detect_auth(&[file], Path::new("/no/such/journal")).len(), 1);
+            let found = detect_auth(&[file], &dir);
+            let journals = found[1..].iter().map(|d| match &d.section {
+                SourceSection::Journald(j) => {
+                    let waits = j.in_place_of.as_deref();
+                    assert!(waits.is_none_or(|p| p == Path::new(file)), "{waits:?}");
+                    (j.name.clone(), j.all_matches().join(" "), waits.is_some())
+                }
+                other => panic!("{other:?}"),
+            });
+            journals.collect()
         };
-        assert_eq!(names(&dir), ["auth", "auth-journal"]);
-        assert_eq!(names(Path::new("/no/such/journal")), ["auth"]);
+        let row = |name: &str, matches: &str, waits| (name.to_owned(), matches.to_owned(), waits);
+        let both = "SYSLOG_FACILITY=4 SYSLOG_FACILITY=10";
+        assert_eq!(beside(&debian), [row("auth-journal", both, true)]);
+        assert_eq!(
+            beside(&secure),
+            [
+                row("auth-journal", "SYSLOG_FACILITY=4", false),
+                row("auth-journal-secure", "SYSLOG_FACILITY=10", true)
+            ]
+        );
 
         let none = ["/no/such/auth.log", "/no/such/secure"];
         let found = detect_auth(&none, &dir);
@@ -453,16 +491,23 @@ mod tests {
                 &syslog,
                 &journal,
                 Level::Low,
-                vec!["auth", "audit"],
+                vec!["auth", "auth-journal", "audit"],
                 &none,
             ),
-            (&absent, &syslog, &journal, Level::Low, vec!["auth"], &none),
+            (
+                &absent,
+                &syslog,
+                &journal,
+                Level::Low,
+                vec!["auth", "auth-journal"],
+                &none,
+            ),
             (
                 &audit,
                 &syslog,
                 &journal,
                 Level::Medium,
-                vec!["auth", "audit", "system", "packages"],
+                vec!["auth", "auth-journal", "audit", "system", "packages"],
                 &notice,
             ),
             (
@@ -470,7 +515,7 @@ mod tests {
                 &syslog,
                 &journal,
                 Level::High,
-                vec!["auth", "audit", "system", "packages"],
+                vec!["auth", "auth-journal", "audit", "system", "packages"],
                 &info,
             ),
             (

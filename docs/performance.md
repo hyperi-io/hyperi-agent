@@ -1,6 +1,6 @@
 # Performance
 
-Instruction counts for the paths every record takes through the agent: the file read, the scrub, the filter rules and the encoding for a sink. [grippo](https://github.com/hyperi-io/grippo-rs) counts the pattern matching and [scalo](https://github.com/hyperi-io/scalo-rs) counts the wire.
+Instruction counts for the paths every record takes through the agent: the file read, the scrub, the filter rules and the encoding for a sink. They compare one revision with another and don't size a host. Pattern matching is benched in [grippo](https://github.com/hyperi-io/grippo-rs) and wire encoding in [scalo](https://github.com/hyperi-io/scalo-rs).
 
 Every count is `instructions:u` on x86_64, read by [Gungraun](https://github.com/gungraun/gungraun)'s perf backend. The build is cargo's `bench` profile with jemalloc. It takes the settings in `[profile.release]`.
 
@@ -47,7 +47,7 @@ W2 is the scrub (`crates/agent-core/src/scrub.rs`).
 | `secrets_b64` | then scrubs with `pii: false` | 44,284 | 0.14 |
 | `default_b64` | then scrubs as shipped, for secrets and personal data | 61,919 | 0.03 |
 
-W3 is the filter rules (`crates/agent-core/src/filter.rs`). The rules are alternatives.
+W3 is the filter rules (`crates/agent-core/src/filter.rs` and `record.rs`). The rules are alternatives.
 
 | Arm | What it does | Instructions a line | Noise [%] |
 | --- | --- | ---: | ---: |
@@ -55,7 +55,7 @@ W3 is the filter rules (`crates/agent-core/src/filter.rs`). The rules are altern
 | `drop_b64` | then drops debug lines with one CEL rule | 13,151 | 1.15 |
 | `mask_b64` | then masks each request id with one CEL rule | 22,927 | 0.00 |
 
-W4 is the encoding. It stops where a sink hands the batch to its transport (`crates/agent-core/src/sink.rs`, `http_sink.rs` and `otlp_sink.rs`). OTLP is an alternative to HTTP.
+W4 is the encoding. It stops where a sink hands the batch to its transport (`crates/agent-core/src/sink.rs`, `record.rs`, `http_sink.rs` and `otlp_sink.rs`). OTLP is an alternative to HTTP.
 
 | Arm | What it does | Instructions a line | Noise [%] |
 | --- | --- | ---: | ---: |

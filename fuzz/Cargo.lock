@@ -14,7 +14,6 @@ version = "0.1.0"
 dependencies = [
  "bytes",
  "file-id",
- "flate2",
  "fs-mistrust",
  "glob",
  "hickory-proto",
@@ -23,6 +22,7 @@ dependencies = [
  "libc",
  "memchr",
  "metrics",
+ "opentelemetry",
  "pwd-grp",
  "ratelimit",
  "regex",

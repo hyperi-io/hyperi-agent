@@ -303,18 +303,26 @@ fn mask(rule: &FilterSection, allow_complex: bool) -> Result<Mask, String> {
 /// `-Password`.
 const FLAG: &str = r"(?:[-\x{2013}-\x{2015}]{1,2}|/)(?:passw(?:ord|or|o|d)?|pass|pwd|pw|secret|token|apikey|api-key)";
 /// `password=` as `sc.exe` takes it. A value joined by `=` or `:` may start with `/` or `-`.
-const PASSWORD_EQUALS: &str = r"(?:^|\s)(?:password|passwd|pwd)=\s*";
+const PASSWORD_EQUALS: &str = r"(?:^|\s)(?:password|passwd|pwd)=[^\S\r\n]*";
+/// What may sit between a flag and its value: not a line break, unless a backtick carries the
+/// line on, or the next line's command is masked as the value.
+const GAP: &str = r"(?:[^\S\r\n]|`\r?\n)+";
+/// Any quote PowerShell reads.
+const QUOTE: &str = r#"["\x{201C}-\x{201E}'\x{2018}-\x{201B}]"#;
 /// `ConvertTo-SecureString` up to its text, past any switches and a key. The arguments skipped
 /// before `-String` are capped, or a line repeating the command is read again from each one.
 const SECURE_STRING: &str = concat!(
-    r"convertto-securestring[^\S\r\n]+[-\x{2013}-\x{2015}]\w+(?:[^\S\r\n]+[^\s|;]+){0,8}?[^\S\r\n]+[-\x{2013}-\x{2015}]string(?:\s+|:)",
-    r"|convertto-securestring(?:\s+[-\x{2013}-\x{2015}](?:k|se)\w*(?:\s+|:)(?:\([^()\r\n]*\)|\S+)|\s+[-\x{2013}-\x{2015}]\w+(?::\$\w+)?)*(?:\s+|:)",
+    r"convertto-securestring[^\S\r\n]+[-\x{2013}-\x{2015}]\w+(?:[^\S\r\n]+[^\s|;]+){0,8}?[^\S\r\n]+[-\x{2013}-\x{2015}]string(?:(?:[^\S\r\n]|`\r?\n)+|:)",
+    r"|convertto-securestring(?:(?:[^\S\r\n]|`\r?\n)+[-\x{2013}-\x{2015}](?:k|se)\w*(?:[^\S\r\n]+|:)(?:\([^()\r\n]*\)|\S+)|(?:[^\S\r\n]|`\r?\n)+[-\x{2013}-\x{2015}]\w+(?::\$\w+)?)*(?:(?:[^\S\r\n]|`\r?\n)+|:)",
 );
 /// A `$name = ` assignment, `$env:` and `$obj.` included, whose name is a credential's.
 const SCRIPT_ASSIGNMENT: &str = r"\$[\w:.]*(?:password|passwd|pwd|secret|token|apikey)\w*\s*=\s*";
-/// A parameter binding in a pipeline output event (4103) whose name is a credential's.
-const PARAMETER_BINDING: &str =
-    r#"name="\w*(?:password|passwd|pwd|secret|token|apikey|credential)\w*";\s*value="#;
+/// A parameter binding in a pipeline output event (4103) whose name is a credential's, or the
+/// text `ConvertTo-SecureString` was given.
+const PARAMETER_BINDING: &str = concat!(
+    r#"name="\w*(?:password|passwd|pwd|secret|token|apikey|credential)\w*";\s*value="#,
+    r#"|parameterbinding\(convertto-securestring\):\s*name="string";\s*value="#,
+);
 /// A quoted value. An unclosed quote runs to the end of the line.
 const QUOTED_VALUE: &str = concat!(
     // quotes doubled inside a command quoted the same way
@@ -351,16 +359,33 @@ const URL_PASSWORD: &str =
 
 /// The credential mask, for `prefixes` before a value besides the flags every command line has.
 ///
-/// Each group is text to keep: 1 and 2 a flag quoted with its value, as `"--password=hunter 2"`,
-/// 3 and 4 what comes before a value, 5 and 6 a URL around its password.
+/// Each group is text to keep: 1 a quoted flag up to its value on a later line, 2 and 3 a flag
+/// quoted with its value, as `"--password=hunter 2"`, 4 and 5 what comes before a value, 6 and 7
+/// a URL around its password, 8 what a quoted value is piped into.
 fn credential_pattern(prefixes: &[&str]) -> String {
-    let next: String = [format!(r"(?:^|\s){FLAG}\s+"), SECURE_STRING.to_owned()]
+    let flags = [
+        // `-pw x`, and `"-pw x y"` as one quoted argument
+        format!(r"(?:^|\s|{QUOTE}){FLAG}{GAP}"),
+        // `"-pw" "x"` and `'-pw','x'`
+        format!(r"{QUOTE}{FLAG}{QUOTE}(?:[^\S\r\n]*,[^\S\r\n]*|{GAP})"),
+    ];
+    let next: String = flags
         .into_iter()
+        .chain([SECURE_STRING.to_owned()])
         .chain(prefixes.iter().map(|p| (*p).to_owned()))
         .collect::<Vec<_>>()
         .join("|");
     [
-        "(?i)",
+        "(?i)(",
+        // `'-pw'` in a list, its value quoted on a later line
+        QUOTE,
+        FLAG,
+        QUOTE,
+        r"[^\S\r\n]*,?(?:[^\S\r\n]*(?:#[^\r\n]*)?\r?\n)+[^\S\r\n]*)(?:",
+        DOUBLE_QUOTED,
+        "|",
+        SINGLE_QUOTED,
+        ")|",
         // quoted by an escaped or doubled quote, whose next quote closes the value
         r#"((?:^|\s)[\\`"\x{201C}-\x{201E}]+["\x{201C}-\x{201E}]"#,
         FLAG,
@@ -391,6 +416,11 @@ fn credential_pattern(prefixes: &[&str]) -> String {
         BARE_REST,
         ")|",
         URL_PASSWORD,
+        "|(?:",
+        DOUBLE_QUOTED,
+        "|",
+        SINGLE_QUOTED,
+        r")((?:\s*\))*\s*\|\s*convertto-securestring)",
     ]
     .concat()
 }
@@ -415,7 +445,7 @@ pub fn credential_masks() -> Vec<FilterSection> {
         action: FilterActionSection::Mask,
         field: Some(field.to_owned()),
         pattern: Some(pattern.to_owned()),
-        replace: Some("${1}${2}${3}${4}${5}[CREDENTIAL_FIELD_REDACTED]${6}".to_owned()),
+        replace: Some("${1}${2}${3}${4}${5}${6}[CREDENTIAL_FIELD_REDACTED]${7}${8}".to_owned()),
         net_passwords: true,
         ..FilterSection::drop(expression)
     };
@@ -644,16 +674,12 @@ impl RecordFilter {
             (self.on_drop)();
             return Verdict::Dropped;
         }
-        let mut cut = false;
         for keep in &self.keeps {
             if keep.when.matches(json) {
                 record.event = keep.project(&record.event);
-                cut = true;
             }
         }
-        if self.scrubs.is_empty() || (cut && !write_json(record, json)) {
-            return Verdict::Sent(None);
-        }
+        // `json` still has the fields a keep rule cut, so a scrub rule can read them.
         Verdict::Sent(
             self.scrubs
                 .iter()
@@ -1350,6 +1376,120 @@ mod tests {
     }
 
     #[test]
+    fn the_credential_masks_take_quoted_flags_piped_text_and_bindings_and_stop_at_the_line() {
+        let powershell = "Microsoft-Windows-PowerShell";
+        let (script, payload) = ("ScriptBlockText", "Payload");
+        let masked = "[CREDENTIAL_FIELD_REDACTED]";
+        // (event id, field, text, masked text with `@` for the mask)
+        let cases = [
+            (
+                4103,
+                payload,
+                r#"ParameterBinding(ConvertTo-SecureString): name="String"; value="hunter2""#,
+                r#"ParameterBinding(ConvertTo-SecureString): name="String"; value=@"#,
+            ),
+            (
+                4103,
+                payload,
+                r#"ParameterBinding(Write-Host): name="String"; value="hello""#,
+                r#"ParameterBinding(Write-Host): name="String"; value="hello""#,
+            ),
+            (
+                4104,
+                script,
+                "'hunter2' | ConvertTo-SecureString -AsPlainText -Force",
+                "@ | ConvertTo-SecureString -AsPlainText -Force",
+            ),
+            (
+                4104,
+                script,
+                r#"$s = "hun ter2"|ConvertTo-SecureString -AsPlainText -Force"#,
+                "$s = @|ConvertTo-SecureString -AsPlainText -Force",
+            ),
+            (
+                4104,
+                script,
+                "'x' | Out-File a; 'hunter2' | ConvertTo-SecureString -Force",
+                "'x' | Out-File a; @ | ConvertTo-SecureString -Force",
+            ),
+            (
+                4104,
+                script,
+                r#"Start-Process plink -ArgumentList "-pw hunter2 bob""#,
+                r#"Start-Process plink -ArgumentList "-pw @ bob""#,
+            ),
+            (
+                4104,
+                script,
+                r#"tool.exe "-Password" "hunter2" -v"#,
+                r#"tool.exe "-Password" @ -v"#,
+            ),
+            (
+                4104,
+                script,
+                "Start-Process plink -ArgumentList '-pw', 'hunter2', 'bob'",
+                "Start-Process plink -ArgumentList '-pw', @, 'bob'",
+            ),
+            (
+                4104,
+                script,
+                "Start-Process plink -ArgumentList '-pw',\r\n  'hunter2'",
+                "Start-Process plink -ArgumentList '-pw',\r\n  @",
+            ),
+            (
+                4104,
+                script,
+                "$a = (\n  '-pw'\n\n  \"hunter2\"\n)",
+                "$a = (\n  '-pw'\n\n  @\n)",
+            ),
+            (
+                4104,
+                script,
+                "$a = '-pw', # plink password\n  'hunter2'",
+                "$a = '-pw', # plink password\n  @",
+            ),
+            (
+                4104,
+                script,
+                "$f = '-pw'\nInvoke-Thing",
+                "$f = '-pw'\nInvoke-Thing",
+            ),
+            (
+                4104,
+                script,
+                "('hunter2') | ConvertTo-SecureString -AsPlainText -Force",
+                "(@) | ConvertTo-SecureString -AsPlainText -Force",
+            ),
+            (
+                4104,
+                script,
+                "tool -Password `\r\n  hunter2 -v",
+                "tool -Password `\r\n  @ -v",
+            ),
+            // The next line is a command, not the value.
+            (
+                4104,
+                script,
+                "$x | ConvertTo-SecureString -AsPlainText -Force\nInvoke-Thing",
+                "$x | ConvertTo-SecureString -AsPlainText -Force\nInvoke-Thing",
+            ),
+            (
+                4104,
+                script,
+                "# the flag is -pw\r\nInvoke-Thing",
+                "# the flag is -pw\r\nInvoke-Thing",
+            ),
+        ];
+        let wanted: Vec<String> = cases.iter().map(|c| c.3.replace('@', masked)).collect();
+        let cases: Vec<_> = cases
+            .iter()
+            .zip(&wanted)
+            .map(|(&(id, field, text, _), want)| (id, powershell, field, text, want.as_str()))
+            .collect();
+        assert_masked_in_field_and_message(&cases);
+    }
+
+    #[test]
     fn the_credential_masks_read_powershell_dashes_nested_quotes_and_parameter_prefixes() {
         let security = "Microsoft-Windows-Security-Auditing";
         let powershell = "Microsoft-Windows-PowerShell";
@@ -1863,6 +2003,19 @@ mod tests {
                 true,
                 json!({"message": "x", "parse_error": "bad"}),
             ),
+            // `!=` on a missing field is no match, so the rule passes over the record.
+            (
+                vec![rule(r#"event.dns.type != """#)],
+                json!({"message": "x"}),
+                true,
+                json!({"message": "x"}),
+            ),
+            (
+                vec![rule(r#"!has(event.dns.type) || event.dns.type == "a""#)],
+                json!({"message": "x"}),
+                false,
+                json!({"message": "x"}),
+            ),
         ];
         for (rules, event, kept, after) in cases {
             let filter = RecordFilter::new(&rules, false, Arc::new(|| {}))
@@ -2202,6 +2355,39 @@ mod tests {
                 .is_none(),
             "nothing to do builds no filter"
         );
+    }
+
+    #[test]
+    fn a_scrub_rule_reads_a_field_that_a_keep_rule_removes() {
+        let rules = [
+            FilterSection {
+                action: FilterActionSection::Keep,
+                fields: vec!["event.message".into()],
+                ..rule("true")
+            },
+            scrub_rule(r#"event.kind == "secret""#, None),
+        ];
+        let scrub = crate::config::ScrubSection::default();
+        let scrubbing = Scrubbing {
+            scrubbers: Arc::new(
+                crate::scrub::Scrubbers::new(&scrub, None, Arc::default()).unwrap(),
+            ),
+            fallback: Some(ScrubModeSection::Off),
+        };
+        let filter = RecordFilter::with_scrubbing(&rules, false, Arc::new(|| {}), Some(scrubbing))
+            .unwrap()
+            .unwrap();
+        for (kind, message) in [
+            ("secret", "pushed with [GITHUB_PAT_REDACTED]".to_owned()),
+            ("other", format!("pushed with {PAT}")),
+        ] {
+            let mut record = record(
+                "app",
+                &json!({ "message": format!("pushed with {PAT}"), "kind": kind }),
+            );
+            assert!(filter.apply(&mut record), "{kind}");
+            assert_eq!(record.event, json!({ "message": message }), "{kind}");
+        }
     }
 
     /// The log lines written while a test holds the subscriber.

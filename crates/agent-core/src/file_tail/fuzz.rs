@@ -56,8 +56,13 @@ pub fn dns(data: &[u8]) {
     let mut event = json!({});
     packet.add_to(&mut event);
     if let Some(name) = event["dns"]["question"]["name"].as_str() {
-        assert!(name.len() <= MAX_NAME_BYTES);
-        assert!(name.split('.').all(|label| label.len() <= MAX_LABEL_BYTES));
+        // One that doesn't decode is kept as written, and a decoded byte is at most one character.
+        let within = |text: &str, bytes| text.chars().count() <= bytes;
+        assert!(
+            line.contains(name)
+                || within(name, MAX_NAME_BYTES)
+                    && name.split('.').all(|label| within(label, MAX_LABEL_BYTES))
+        );
     }
 }
 

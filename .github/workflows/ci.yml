@@ -120,6 +120,12 @@ jobs:
     if: github.event_name != 'pull_request'
     uses: ./.github/workflows/linux-packages.yml # zizmor: ignore[self-repository] actionlint 1.7.12 rejects the $/ form
 
+  # Outside hyperi-ci: the macOS tarball, installed on the org runner map's macOS runner before a
+  # release depends on it.
+  macos:
+    if: github.event_name != 'pull_request'
+    uses: ./.github/workflows/macos.yml # zizmor: ignore[self-repository] actionlint 1.7.12 rejects the $/ form
+
   # A run that released builds the packages from its tag and tests them.
   linux-packages-release:
     needs: ci
@@ -151,7 +157,8 @@ jobs:
   linux-publish:
     needs: [ci, linux-packages-release, linux-repo]
     if: needs.ci.outputs.will-release == 'true'
-    runs-on: ${{ fromJSON(vars.HYPERCI_RUNNERS || '{}')[(github.event.pull_request.head.repo.fork || github.event.repository.visibility == 'public') && 'public' || 'private']['linux-x64'].light }}
+    # GitHub gives a fork's pull request no variables, so the default names its runner.
+    runs-on: ${{ fromJSON(vars.HYPERCI_RUNNERS || '{"public":{"linux-x64":{"light":"ubuntu-24.04"} } }')[(github.event.pull_request.head.repo.fork || github.event.repository.visibility == 'public') && 'public' || 'private']['linux-x64'].light }}
     timeout-minutes: 10
     steps:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
@@ -170,6 +177,7 @@ jobs:
           AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
           AWS_DEFAULT_REGION: auto
           R2_ENDPOINT: https://98d20454e2af7a9397ad9366a1641659.r2.cloudflarestorage.com
+          GH_TOKEN: ${{ github.token }}
           VERSION: ${{ needs.ci.outputs.next-version }}
           CHANNEL: ${{ needs.linux-packages-release.outputs.channel }}
         run: |
@@ -177,10 +185,18 @@ jobs:
           test -s dist/SHA256SUMS.asc
           prefix=hyperi-agent/linux
           [ "$CHANNEL" = release ] || prefix="hyperi-agent/$CHANNEL/linux"
-          for dir in "v$VERSION" latest; do
+          # A failed publish run again must not move latest/ back from a newer release.
+          newest=$(curl -fsSL -H "Authorization: Bearer $GH_TOKEN" "$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/releases/latest" | jq -re .tag_name)
+          dirs="v$VERSION"
+          if [ "$(printf '%s\n' "$newest" "v$VERSION" | sort -V | tail -n 1)" = "v$VERSION" ]; then
+            dirs="$dirs latest"
+          else
+            echo "::warning::$newest is out, so $VERSION goes to its own folder alone."
+          fi
+          for dir in $dirs; do
             aws s3 cp dist "s3://bin-repo/$prefix/$dir/" --recursive --endpoint-url "$R2_ENDPOINT" --only-show-errors
           done
-          echo "Published https://downloads.hyperi.io/$prefix/latest/install.sh for $VERSION"
+          echo "Published $VERSION to $dirs under https://downloads.hyperi.io/$prefix/"
 
   # Runs the published install.sh as a customer does, under a strict umask. Ubuntu, Rocky 10 and
   # Alpine take the signed package repos, and Rocky 8's rpm sends it to the signed tarball.
@@ -200,7 +216,7 @@ jobs:
             tools: "true"
           - image: alpine:3.24
             tools: apk add -q curl
-    runs-on: ${{ fromJSON(vars.HYPERCI_RUNNERS || '{}')[(github.event.pull_request.head.repo.fork || github.event.repository.visibility == 'public') && 'public' || 'private']['linux-x64'].light }}
+    runs-on: ${{ fromJSON(vars.HYPERCI_RUNNERS || '{"public":{"linux-x64":{"light":"ubuntu-24.04"} } }')[(github.event.pull_request.head.repo.fork || github.event.repository.visibility == 'public') && 'public' || 'private']['linux-x64'].light }}
     timeout-minutes: 30
     steps:
       # A repo index or `latest` can be served from a cache for some minutes after the publish.
@@ -240,7 +256,7 @@ jobs:
   github-assets:
     needs: [ci, msi-release, linux-publish, macos-release]
     if: needs.ci.outputs.will-release == 'true' && needs.ci.outputs.next-version != ''
-    runs-on: ${{ fromJSON(vars.HYPERCI_RUNNERS || '{}')[(github.event.pull_request.head.repo.fork || github.event.repository.visibility == 'public') && 'public' || 'private']['linux-x64'].light }}
+    runs-on: ${{ fromJSON(vars.HYPERCI_RUNNERS || '{"public":{"linux-x64":{"light":"ubuntu-24.04"} } }')[(github.event.pull_request.head.repo.fork || github.event.repository.visibility == 'public') && 'public' || 'private']['linux-x64'].light }}
     timeout-minutes: 15
     permissions:
       contents: write
@@ -270,7 +286,7 @@ jobs:
 
   # Checks which commands the macOS lab's root helper accepts, which needs no Mac.
   lab-helper:
-    runs-on: ${{ fromJSON(vars.HYPERCI_RUNNERS || '{}')[(github.event.pull_request.head.repo.fork || github.event.repository.visibility == 'public') && 'public' || 'private']['linux-x64'].light }}
+    runs-on: ${{ fromJSON(vars.HYPERCI_RUNNERS || '{"public":{"linux-x64":{"light":"ubuntu-24.04"} } }')[(github.event.pull_request.head.repo.fork || github.event.repository.visibility == 'public') && 'public' || 'private']['linux-x64'].light }}
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

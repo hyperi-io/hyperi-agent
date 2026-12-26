@@ -20,6 +20,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 use std::time::Duration;
 
+use agent_core::cursor::replace_private_file;
 use agent_core::file_sink::{NdjsonFile, Rotation};
 use agent_core::own_events::{Kind, LocalWriter, Severity};
 use agent_core::reload::ReloadRequest;
@@ -100,9 +101,9 @@ pub fn event_log_writer() -> LocalWriter {
 
 /// Sends what the log writer itself traces straight to the Application log, because stderr is
 /// the pipe the writer drains and a line traced there would be written back through the file
-/// that just failed. Reports once, as the writer does.
+/// that just failed. Reports once, apart from the writer's own report of why a write failed.
 struct ToEventLog {
-    reported: Arc<AtomicBool>,
+    reported: AtomicBool,
 }
 
 struct Fields<'a>(&'a mut String);
@@ -147,44 +148,41 @@ impl tracing::Subscriber for ToEventLog {
 /// Copies what is written to stderr from now on, which is where the logger writes, into
 /// `path`. A service's stderr goes nowhere otherwise.
 fn stderr_to_file(path: &Path) -> std::io::Result<ServiceLog> {
-    use std::io::BufRead;
     use std::os::windows::io::AsRawHandle;
     use windows_sys::Win32::System::Console::{STD_ERROR_HANDLE, SetStdHandle};
 
     let (reader, writer) = std::io::pipe()?;
-    // SAFETY: the handle stays open while `writer` lives, and dropping the log detaches it first.
-    if unsafe { SetStdHandle(STD_ERROR_HANDLE, writer.as_raw_handle()) } == 0 {
-        return Err(std::io::Error::last_os_error());
-    }
+    let handle = writer.as_raw_handle();
     let file = NdjsonFile::new(path, LOG_ROTATION);
     let thread = std::thread::Builder::new()
         .name("service-log".into())
         .spawn(move || {
-            let reported = Arc::new(AtomicBool::new(false));
             let to_event_log = tracing::Dispatch::new(ToEventLog {
-                reported: Arc::clone(&reported),
+                reported: AtomicBool::new(false),
             });
             tracing::dispatcher::with_default(&to_event_log, || {
-                let mut reader = std::io::BufReader::new(reader);
-                let mut line = Vec::new();
-                while matches!(reader.read_until(b'\n', &mut line), Ok(n) if n > 0) {
-                    if let Err(e) = file.append_raw_blocking(&line)
-                        && !reported.swap(true, Ordering::SeqCst)
-                    {
+                let mut reported = false;
+                file.copy_lines(reader, |e, _| {
+                    if !std::mem::replace(&mut reported, true) {
                         report(
                             Kind::LogUnwritable,
                             Severity::Warning,
                             &format!("cannot write {}: {e}", file.path().display()),
                         );
                     }
-                    line.clear();
-                }
+                });
             });
         })?;
-    Ok(ServiceLog {
+    let log = ServiceLog {
         writer: Some(writer),
         thread: Some(thread),
-    })
+    };
+    // SAFETY: the handle stays open while `log` holds the writer, and dropping it detaches it first.
+    if unsafe { SetStdHandle(STD_ERROR_HANDLE, handle) } == 0 {
+        let error = std::io::Error::last_os_error();
+        return Err(error);
+    }
+    Ok(log)
 }
 
 /// Reports what stopped the service before it could run, to the Application log as stderr
@@ -216,6 +214,10 @@ const HEALTH_KINDS: [Kind; 4] = [
     Kind::ConfigRefused,
 ];
 
+/// How often a health event's time is tried, and the wait between two tries.
+const HEALTH_TRIES: u32 = 50;
+const HEALTH_RETRY: Duration = Duration::from_millis(20);
+
 /// Writes when `kind` last happened to `<state>\events\<id>.last`, for the update task.
 ///
 /// The time is in seconds since 1970. The task reads it here, as any local user can write the
@@ -228,15 +230,33 @@ pub fn note_health(state: &Path, kind: Kind, at: std::time::SystemTime) {
     let Ok(since) = at.duration_since(std::time::UNIX_EPOCH) else {
         return;
     };
-    let folder = state.join("events");
-    let written = std::fs::create_dir_all(&folder).and_then(|()| {
-        std::fs::write(
-            folder.join(format!("{}.last", kind.id())),
-            since.as_secs().to_string(),
-        )
-    });
-    if let Err(e) = written {
-        tracing::debug!(error = %e, "the event time for the update task was not written");
+    let (folder, name) = (state.join("events"), format!("{}.last", kind.id()));
+    let seconds = since.as_secs().to_string();
+    let write = move || replace_private_file(&folder, &name, seconds.as_bytes());
+    if write().is_ok() {
+        return;
+    }
+    // The task's read holds the file for a moment, and Windows refuses to replace it meanwhile.
+    let retry = move || {
+        for tries_left in (0..HEALTH_TRIES).rev() {
+            std::thread::sleep(HEALTH_RETRY);
+            match write() {
+                Ok(()) => return,
+                Err(e) if tries_left == 0 => {
+                    tracing::warn!(error = %e, "the event time for the update task was not written");
+                }
+                Err(_) => {}
+            }
+        }
+    };
+    if kind == Kind::ServiceFailed {
+        // The process ends next, and a thread with it.
+        retry();
+    } else {
+        // The caller can be in the middle of a delivery.
+        let _ = std::thread::Builder::new()
+            .name("event-time".into())
+            .spawn(retry);
     }
 }
 
@@ -413,6 +433,28 @@ mod tests {
         assert_eq!(written, ["10.last", "11.last", "3.last", "30.last"]);
         let text = std::fs::read_to_string(state.path().join("events").join("3.last")).unwrap();
         assert_eq!(text, "1700000000");
+    }
+
+    #[test]
+    fn a_health_time_is_written_once_the_update_task_lets_go_of_the_last_one() {
+        use std::os::windows::fs::OpenOptionsExt;
+        const FILE_SHARE_READ: u32 = 1;
+
+        let state = tempfile::tempdir().unwrap();
+        let at = |seconds| std::time::UNIX_EPOCH + Duration::from_secs(seconds);
+        note_health(state.path(), Kind::ServiceFailed, at(1));
+        let name = format!("{}.last", Kind::ServiceFailed.id());
+        let path = state.path().join("events").join(name);
+        // As `[IO.File]::ReadAllText` opens it.
+        let mut options = std::fs::OpenOptions::new();
+        let reader = options.read(true).share_mode(FILE_SHARE_READ).open(&path);
+        let held = std::thread::spawn(move || {
+            std::thread::sleep(HEALTH_RETRY * 2);
+            drop(reader.unwrap());
+        });
+        note_health(state.path(), Kind::ServiceFailed, at(2));
+        held.join().unwrap();
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "2");
     }
 
     #[tokio::test]

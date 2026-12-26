@@ -25,13 +25,13 @@ bench-internals = []
 [dependencies]
 bytes.workspace = true
 file-id.workspace = true
-flate2.workspace = true
 glob.workspace = true
 hickory-proto.workspace = true
 hostname.workspace = true
 ipnet.workspace = true
 memchr.workspace = true
 metrics.workspace = true
+opentelemetry.workspace = true
 ratelimit.workspace = true
 regex.workspace = true
 reqwest.workspace = true
@@ -64,6 +64,7 @@ rustix = { workspace = true, features = ["fs"] }
 
 [dev-dependencies]
 axum.workspace = true
+flate2.workspace = true
 metrics-util.workspace = true
 opentelemetry-proto.workspace = true
 proptest.workspace = true

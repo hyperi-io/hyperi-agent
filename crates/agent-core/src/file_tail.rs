@@ -29,7 +29,7 @@ use std::cell::RefCell;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::ffi::{OsStr, OsString};
 use std::fs::{self, File, OpenOptions};
-use std::io::{self, Read, Seek, SeekFrom};
+use std::io::{self, Read, Seek, SeekFrom, Write as _};
 use std::num::NonZeroU32;
 use std::path::{Component, Path, PathBuf};
 use std::sync::Arc;
@@ -122,11 +122,18 @@ const MAX_REWRITE_PAUSE: Duration = Duration::from_hours(1);
 /// How long past its pause a file goes without a rewrite before the next counts as the first.
 const REWRITE_RUN: Duration = Duration::from_mins(10);
 
+/// How many bytes are read at each step of the search for where a file's padding begins.
+const TEXT_END_STEP: u64 = 4096;
+
 /// The longest byte order mark: a file shorter than this may still be growing into one.
 const MAX_BOM: usize = 3;
 
 /// How much of a file's head is read to find field names a stream was resumed past.
 const NAMES_SCAN_BYTES: usize = 64 * 1024;
+
+/// Lines one CSV record may span. Each line added reads the record again, so a stray quote
+/// must not hold the lines after it for long.
+const MAX_CSV_LINES: usize = 500;
 
 /// How long pieces of a container line wait for the rest when no multiline wait is set. The
 /// same as the default `max_wait_ms` of `multiline`.
@@ -336,7 +343,10 @@ impl Text {
     }
 
     /// The layout and the length of the byte order mark at the head of a file.
+    ///
+    /// NULs after the text are padding, which says nothing of the encoding.
     fn settle(encoding: Encoding, head: &[u8]) -> (Self, u64) {
+        let head = &head[..text_len(head)];
         let fixed = match encoding {
             Encoding::Auto => None,
             Encoding::Utf8 => Some(Self::Utf8),
@@ -557,9 +567,8 @@ fn encode_position(position: &Position) -> Cursor {
         let (tag, list) = names
             .split_first()
             .map_or((0, names), |(&t, list)| (t, list));
-        let text = format!("{rewrites:08x}{}{tag}", u8::from(skipping));
         bytes.extend_from_slice(&STATE_LEAD);
-        bytes.extend_from_slice(text.as_bytes());
+        let _ = write!(bytes, "{rewrites:08x}{}{tag}", u8::from(skipping));
         bytes.extend_from_slice(list);
     } else {
         bytes.extend_from_slice(names);
@@ -1245,12 +1254,23 @@ impl Tail {
                 folders.extend(watched.clone());
             }
         }
+        let mut left = MAX_SCAN_ENTRIES;
         for (folder, real) in folders {
-            if wanted.is_empty() {
-                break;
-            }
             let entries = fs::read_dir(readable(&folder)).into_iter().flatten();
-            for entry in entries.filter_map(Result::ok).take(MAX_SCAN_ENTRIES) {
+            for entry in entries.filter_map(Result::ok) {
+                if wanted.is_empty() {
+                    return Ok(());
+                }
+                if left == 0 {
+                    tracing::warn!(
+                        limit = MAX_SCAN_ENTRIES,
+                        "too many files to look through for the renamed ones; the unread end of some may not be sent"
+                    );
+                    self.stats
+                        .note_error("too many files to look through for the renamed ones");
+                    return Ok(());
+                }
+                left -= 1;
                 let path = folder.join(entry.file_name());
                 if moved.listed.contains_key(&path)
                     || !entry.file_type().is_ok_and(|kind| kind.is_file())
@@ -1559,8 +1579,15 @@ impl Tail {
             }
             Err(Unresolved::Missing) => {
                 self.refused.remove(fixed);
-                let known = self.canonical.get(fixed);
-                Some(known.map_or_else(|| fixed.to_path_buf(), |known| known.real.clone()))
+                if let Some(known) = self.canonical.get(fixed) {
+                    return Some(known.real.clone());
+                }
+                // A file that is gone still has a folder, where it may lie under another name.
+                let folder = fixed.parent().zip(fixed.file_name());
+                let real = folder.and_then(|(folder, name)| {
+                    Some(resolve_prefix(folder, own_uid()).ok()?.real.join(name))
+                });
+                Some(real.unwrap_or_else(|| fixed.to_path_buf()))
             }
             Err(Unresolved::Untrusted(link)) => {
                 if self.refused.insert(fixed.to_path_buf()) {
@@ -1630,8 +1657,14 @@ impl Tail {
             return Some((stream, Some(Opened { file, index })));
         }
         let head = read_head(&mut file, FINGERPRINT_BYTES).ok()?;
-        // Padding is filled in later, which would give the file another identity.
-        if before_padding(&head, 0, 2) < FINGERPRINT_BYTES {
+        // Padding is filled in later, which would give the file another identity. A hole with
+        // text after it stays.
+        let (text, _) = Text::settle(self.config.encoding, &head);
+        let ends_in_nuls = before_padding(&head, 0, text.unit()) < FINGERPRINT_BYTES;
+        let size = file.metadata().ok()?.len();
+        if head.len() < FINGERPRINT_BYTES
+            || (ends_in_nuls && !text_after(&mut file, head.len() as u64, size).ok()?)
+        {
             tracing::trace!(path = %path.display(), "file shorter than its fingerprint; waiting for it to grow");
             return None;
         }
@@ -1688,18 +1721,23 @@ impl Tail {
         let from_end = first_scan
             && self.config.start == Start::Now
             && !self.listed.is_some_and(|l| l.is_new(&meta));
-        if stored.is_none() && self.is_too_old(&meta) {
-            if from_end {
-                self.dormant.insert(stream, size);
+        let too_old = stored.is_none() && self.is_too_old(&meta);
+        if too_old && !from_end {
+            return Ok(());
+        }
+        let Ok(head_bytes) = read_head(&mut file, FINGERPRINT_BYTES) else {
+            return Ok(());
+        };
+        let (text, bom) = Text::settle(self.config.encoding, &head_bytes);
+        if too_old {
+            // Left out after a failed read, it is read whole once written.
+            if let Ok(end) = text_end(&mut file, size, bom, text) {
+                self.dormant.insert(stream, end);
             }
             return Ok(());
         }
         let dormant = self.dormant.get(&stream).copied();
-        let Ok(head_bytes) = read_head(&mut file, FINGERPRINT_BYTES) else {
-            return Ok(());
-        };
         let head = Head::of(unpadded(&head_bytes));
-        let (text, bom) = Text::settle(self.config.encoding, &head_bytes);
         let had_cursor = stored.is_some();
         let mut rewrites = stored.as_ref().map_or_default(|p| p.rewrites);
         let mut skipping = false;
@@ -1743,7 +1781,8 @@ impl Tail {
             }) if offset <= size => {
                 names = stored_names.filter(|n| format.accepts(n)).or(names);
                 skipping = inside_long_line;
-                offset
+                // A file first seen empty got its byte order mark since.
+                offset.max(bom)
             }
             Some(Position { offset, .. }) => {
                 tracing::warn!(path = %path.display(), offset, size, "file is shorter than its cursor; reading from the start");
@@ -1762,7 +1801,11 @@ impl Tail {
                 // A file shorter than a byte order mark may be growing into one, so it is read
                 // from the head and settled again.
                 _ if from_end && size >= MAX_BOM as u64 => {
-                    align(text_end(&mut file, size, bom, text).max(bom), bom, text)
+                    // The next listing reads a file that failed here from its start.
+                    let Ok(end) = text_end(&mut file, size, bom, text) else {
+                        return Ok(());
+                    };
+                    align(end.max(bom), bom, text)
                 }
                 _ => bom,
             },
@@ -1795,7 +1838,7 @@ impl Tail {
             file,
             text,
             head,
-            settled_len: head_bytes.len(),
+            settled_len: text_len(&head_bytes),
             read_at: offset,
             consumed: offset,
             partial: Vec::new(),
@@ -2099,7 +2142,9 @@ impl Tail {
             stream,
         )
         .lines(tracked, lines, before)?;
-        Ok(if full { Growth::Full } else { Growth::Grew })
+        // What NULs cut short is most often padded, with nothing after it to go straight on to.
+        let more = chunk.len() as u64 >= READ_CHUNK;
+        Ok(if more { Growth::Full } else { Growth::Grew })
     }
 
     /// Reports a read that failed, once a cause. After several in a row the file is closed, so
@@ -2377,7 +2422,7 @@ impl Shaper<'_> {
     }
 
     /// Joins a CSV line whose quoted field holds a newline to the lines after it, until the
-    /// quote closes, the record fills, or no line comes in the wait.
+    /// quote closes, the record fills or has [`MAX_CSV_LINES`], or no line comes in the wait.
     fn feed_csv_line(&self, tracked: &mut Tracked, line: Line) -> Result<Option<u64>, Closed> {
         let text = self.line_text(tracked);
         let open = |bytes: &[u8]| bytes.contains(&b'"') && format::unclosed(&text.decode(bytes));
@@ -2392,7 +2437,7 @@ impl Shaper<'_> {
         let done = tracked
             .pending
             .as_ref()
-            .is_some_and(|pending| pending.full || !open(&pending.joined));
+            .is_some_and(|p| p.full || p.lines >= MAX_CSV_LINES || !open(&p.joined));
         if done {
             return self.take_pending(tracked);
         }
@@ -2745,6 +2790,12 @@ fn unpadded(bytes: &[u8]) -> &[u8] {
     &bytes[..end]
 }
 
+/// How much of `head` comes before the NULs it is padded with, less the one a UTF-16 character
+/// may end in.
+fn text_len(head: &[u8]) -> usize {
+    before_padding(head, 0, 2)
+}
+
 /// Where the NULs `chunk` ends with begin, on a character of `unit` bytes. `chunk` was read
 /// `past` bytes after the first line of the file. The length of `chunk` when it ends with none.
 fn before_padding(chunk: &[u8], past: u64, unit: usize) -> usize {
@@ -2766,24 +2817,30 @@ fn text_after<F: Read + Seek>(file: &mut F, from: u64, size: u64) -> io::Result<
     Ok(false)
 }
 
-/// Where the text of a file of `size` bytes ends, before any NULs it is padded with.
-fn text_end<F: Read + Seek>(file: &mut F, size: u64, first: u64, text: Text) -> u64 {
-    // Most files end in text, so a few bytes say whether the rest is worth reading.
-    for len in [16, READ_CHUNK] {
-        let start = size.saturating_sub(len);
-        let Ok(bytes) = usize::try_from(size - start)
-            .map_err(io::Error::other)
-            .and_then(|len| read_span(file, start, len))
-        else {
-            return size;
-        };
-        let written = unpadded(&bytes);
-        if !written.is_empty() {
-            let past = (start + written.len() as u64).saturating_sub(first);
-            return (first + past.next_multiple_of(text.unit() as u64)).min(size);
+/// Where the text of a file of `size` bytes ends, before any NULs it is padded with: `first` when
+/// it holds only those. A hole can make this too early, and nothing makes it too late.
+fn text_end<F: Read + Seek>(file: &mut F, size: u64, first: u64, text: Text) -> io::Result<u64> {
+    let mut ends = |from: u64, to: u64| -> io::Result<Option<u64>> {
+        let span = usize::try_from(to.saturating_sub(from)).map_err(io::Error::other)?;
+        let written = unpadded(&read_span(file, from, span)?).len() as u64;
+        Ok((written > 0).then_some(from + written))
+    };
+    // Most files end in text, so a few bytes settle it.
+    let end = if let Some(end) = ends(size.saturating_sub(16).max(first), size)? {
+        end
+    } else {
+        let (mut from, mut to) = (first, size);
+        while to.saturating_sub(from) > READ_CHUNK {
+            let middle = from.midpoint(to);
+            match ends(middle, middle + TEXT_END_STEP)? {
+                Some(end) => from = end,
+                None => to = middle,
+            }
         }
-    }
-    size
+        ends(from, to)?.unwrap_or(from)
+    };
+    let past = end.saturating_sub(first);
+    Ok((first + past.next_multiple_of(text.unit() as u64)).min(size))
 }
 
 /// How many bytes [`is_binary`] needs.
@@ -3375,7 +3432,7 @@ fn restart(tracked: &mut Tracked, config: &FileTailConfig) -> io::Result<()> {
     tracked.file.seek(SeekFrom::Start(bom))?;
     tracked.text = text;
     tracked.head = Head::of(unpadded(&head));
-    tracked.settled_len = head.len();
+    tracked.settled_len = text_len(&head);
     tracked.read_at = bom;
     tracked.consumed = bom;
     tracked.partial.clear();
@@ -3399,6 +3456,12 @@ fn resettle(tracked: &mut Tracked, config: &FileTailConfig, read_to: u64) -> boo
         || tracked.consumed != 0
         || read_to <= tracked.settled_len as u64
     {
+        return false;
+    }
+    // A head that is still a hole settles as it did, and would drop every read.
+    let grown = read_head(&mut tracked.file, MAX_BOM)
+        .is_ok_and(|head| text_len(&head) > tracked.settled_len);
+    if !grown {
         return false;
     }
     match restart(tracked, config) {
@@ -4371,7 +4434,7 @@ mod tests {
         }
         let ends = |bytes: &[u8], first: u64, text: Text| {
             let mut file = io::Cursor::new(bytes.to_vec());
-            text_end(&mut file, bytes.len() as u64, first, text)
+            text_end(&mut file, bytes.len() as u64, first, text).unwrap()
         };
         assert_eq!(ends(b"ab\n", 0, Text::Utf8), 3);
         assert_eq!(ends(b"\xff\xfea\0\n\0", 2, Text::Utf16Le), 6);
@@ -4379,7 +4442,18 @@ mod tests {
         let mut padded = b"one\n".to_vec();
         padded.resize(70_000, 0);
         assert_eq!(ends(&padded, 0, Text::Utf8), 4);
-        assert_eq!(ends(&[0; 40], 0, Text::Utf8), 40, "nothing but padding");
+        padded.resize(9 << 20, 0);
+        assert_eq!(ends(&padded, 0, Text::Utf8), 4, "padding of several reads");
+        for size in [40, 9 << 20] {
+            assert_eq!(ends(&vec![0; size], 0, Text::Utf8), 0, "only padding");
+        }
+        let mut written = vec![b'x'; 5 << 20];
+        written.resize(9 << 20, 0);
+        assert_eq!(ends(&written, 0, Text::Utf8), 5 << 20);
+        written[1 << 20..3 << 20].fill(0);
+        assert_eq!(ends(&written, 0, Text::Utf8), 5 << 20, "past the hole");
+        let mut short = io::Cursor::new(vec![0; 40]);
+        assert!(text_end(&mut short, 9 << 20, 0, Text::Utf8).is_err());
     }
 
     #[test]

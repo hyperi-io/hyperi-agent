@@ -2,7 +2,7 @@
 
 The agent runs with read access to logs other users can't read, so it checks who controls every file that steers it. Its network trust (TLS, routes, DNS) is in [delivery.md](delivery.md).
 
-The agent opens no listening port. It connects out. `hyperi-agent tap` connects from the same host only:
+The agent opens no listening port and only connects out. `hyperi-agent tap` connects from the same host only:
 
 - On Unix, a socket with mode 0600 in `<state_dir>/tap`, a folder with mode 0700. It admits a connection only when the peer's credentials are root or the agent's account.
 - On Windows, the named pipe `\\.\pipe\hyperi-agent-tap`. Its DACL grants SYSTEM, Administrators and the agent's account, and it rejects remote clients.
@@ -14,7 +14,7 @@ A viewer that falls behind misses records and is told how many, so the pipeline 
 The config, CA bundles, Windows query lists, site service definitions, client key, `password_file`, `token_file` and `scrub.hash_key_file` go through a trust check:
 
 - On Unix each file and every folder above it must be owned by root or the agent's user, and writable by nobody else. A group that shares the agent's user name counts as that user, when the agent is a member.
-- On Windows only SYSTEM, Administrators, TrustedInstaller and the agent's own account may change the file or a folder above it.
+- On Windows only SYSTEM, Administrators, TrustedInstaller and the agent's own account may change the file, or delete or rename what is in a folder above it.
 - On both, a client key, `password_file`, `token_file` or `scrub.hash_key_file` must also be readable by those accounts alone.
 - The MSI's first install renames anything in the state folder that another account owns to `<name>.<number>.untrusted`, and the agent never reads it.
 
@@ -43,4 +43,4 @@ macOS doesn't compare the opened path, so a watched folder's fixed part there sh
 
 ## Credentials in events
 
-On Windows the default selection masks passwords and tokens in process command lines and PowerShell script blocks before a record leaves the source. It masks both the event's fields and its rendered `message`, and [masking](filters.md#masking) lists what it matches. `collection.keep_credentials: true` turns them off.
+Every source is [scrubbed](filters.md#scrubbing) for credentials and personal data by default. On Windows the default selection also masks passwords and tokens in process command lines and PowerShell script blocks before a record leaves the source. It masks both the event's fields and its rendered `message`, and [filters](filters.md#masks-on-the-windows-default) lists what it matches. `collection.keep_credentials: true` turns those masks off and leaves the scrub on.

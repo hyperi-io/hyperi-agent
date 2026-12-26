@@ -13,7 +13,7 @@
       }
     },
     "config_owners": {
-      "description": "Linux accounts besides root and the agent's own that may own the config and the folders\nabove it, such as the account the service runs as. A file the strict check refuses is\ntried once for each, in order, and an account the host does not have is passed over.",
+      "description": "Linux accounts besides root and the agent's own that may own the config and the folders\nabove it, such as the account the service runs as. A file the strict check refuses is\ntried once for each, in order, and an account the host doesn't have is passed over.",
       "type": "array",
       "default": [],
       "items": {
@@ -21,7 +21,7 @@
       }
     },
     "copies": {
-      "description": "Several installs of one service, each read as its own source.",
+      "description": "Several installs of one service, each read as its own source. Windows takes only\n`registry_values`.",
       "anyOf": [
         {
           "$ref": "#/$defs/Copies"
@@ -41,12 +41,12 @@
       "default": null
     },
     "format": {
-      "description": "Which shared parser reads the config.",
+      "description": "Which shared parser reads the config. Windows takes only `none`, `xml` or `json`.",
       "$ref": "#/$defs/ConfigFormat",
       "default": "none"
     },
     "handler": {
-      "description": "Code this build holds that reads the logs in place of `logs`, and may list the copies and\nfind their configs where `installed` and `config` cannot.",
+      "description": "Code this build holds that reads the logs in place of `logs`, and may list the copies and\nfind their configs where `installed` and `config` can't.",
       "type": [
         "string",
         "null"
@@ -54,7 +54,7 @@
       "default": null
     },
     "id": {
-      "description": "Used in config and in source names: lower case letters, digits and `-`.",
+      "description": "Used in config and in source names: lower case letters, digits and `-`, with no `-` first.",
       "type": "string"
     },
     "installed": {
@@ -66,7 +66,7 @@
       }
     },
     "logs": {
-      "description": "Step 3: the logs.",
+      "description": "Step 3: the logs. Needed unless `handler` is given, and left out when it is.",
       "type": "array",
       "default": [],
       "items": {
@@ -82,7 +82,7 @@
       "$ref": "#/$defs/Os"
     },
     "values": {
-      "description": "Values read once per copy, used as `{name}` in templates.",
+      "description": "Values read once per copy, used as `{name}` in templates. A template also has `{value}`,\nwhat `each` read, `{copy}`, the copy being read, `{config}`, its config, and\n`{config_dir}`, the folder of that.",
       "type": "object",
       "additionalProperties": {
         "$ref": "#/$defs/Lookup"
@@ -111,7 +111,7 @@
           "const": "nginx"
         },
         {
-          "description": "`name = value`, `name: value` or `name value` lines, `#` comments, and `include`,\n`!include` or `!include_try` lines. A line inside a `{ }` block is not read. Read by\n`setting`.",
+          "description": "`name = value`, `name: value` or `name value` lines, comments that start a line with `#`, and `include`,\n`!include` or `!include_try` lines. A line inside a `{ }` block is not read. Read by\n`setting`.",
           "type": "string",
           "const": "keyvalue"
         },
@@ -136,14 +136,14 @@
           "const": "json"
         },
         {
-          "description": "A YAML mapping, read as `json` is. Read by `setting`.",
+          "description": "A YAML mapping, read as `json` is, then each `.yaml` and `.yml` file in `<config>.d` by\nname. A key there replaces an earlier one, and `key+` adds to it. Read by `setting`.",
           "type": "string",
           "const": "yaml"
         }
       ]
     },
     "ConfigLookup": {
-      "description": "A step 2 lookup. Every string here is a template, rendered as it is.",
+      "description": "A step 2 lookup. Only `{copy}` is filled in: in a path, a unit name, a registry key and the\n`file` of `unit_arg`.",
       "oneOf": [
         {
           "description": "A file, when it exists. On Windows `%VAR%` is filled in.",
@@ -431,7 +431,7 @@
           "const": "windows-1251"
         },
         {
-          "description": "Western European, also read for `iso-8859-1`.",
+          "description": "Western European. It reads ISO-8859-1 files too, though that name isn't accepted.",
           "type": "string",
           "const": "windows-1252"
         },
@@ -555,7 +555,7 @@
       ]
     },
     "FilterSection": {
-      "description": "One filter rule, in [CEL](https://cel.dev/overview/cel-overview), read against the record as it stands where the rule runs, such as\n`event.level == \"debug\"` or `source.name == \"dns\" && event.dns.question.type == \"PTR\"`.\n\nMask rules run first, in order, each on the record the one before left. Then drop rules run\nin order, and the first that matches drops the record. Keep rules run on a record that is\nsent, and then the first scrub rule that matches says how it is scrubbed. A rule that fails\non a record lets it through unchanged.",
+      "description": "One filter rule, in [CEL](https://cel.dev/overview/cel-overview), read against the record as it stands where the rule runs, such as\n`event.level == \"debug\"` or `source.name == \"dns\" && event.dns.question.type == \"PTR\"`.\n\nMask rules run first, in order, each on the record the one before left. Then drop rules run\nin order, and the first that matches drops the record. Keep and scrub rules each read a record\nthat is sent as it was before any keep rule cut it. The first scrub rule that matches says how\nit is scrubbed. A rule that fails on a record lets it through unchanged.",
       "type": "object",
       "properties": {
         "action": {
@@ -644,7 +644,7 @@
           "const": "cri"
         },
         {
-          "description": "Docker json-file lines: `log` is `event.message`, and `time` and `stream` are fields.",
+          "description": "Docker json-file lines: `log` is `event.message`, and `time` and `stream` are fields. A\nfile under `containers/<id>/` adds `container_id`, and its `config.v2.json` the\n`container` and `image`.",
           "type": "string",
           "const": "docker-json"
         },
@@ -682,7 +682,7 @@
       "description": "A step 1 probe: true or false.",
       "oneOf": [
         {
-          "description": "A file exists.",
+          "description": "A file or folder exists at this path.",
           "type": "object",
           "properties": {
             "file": {
@@ -695,7 +695,7 @@
           ]
         },
         {
-          "description": "A folder exists.",
+          "description": "A folder or file exists at this path.",
           "type": "object",
           "properties": {
             "dir": {
@@ -857,7 +857,7 @@
           ]
         },
         "exclude": {
-          "description": "With a file: drop lines matching any of these.",
+          "description": "With a file: drop lines matching any of these regular expressions.",
           "type": "array",
           "default": [],
           "items": {
@@ -896,7 +896,7 @@
           }
         },
         "include": {
-          "description": "With a file: keep only lines matching one of these.",
+          "description": "With a file: keep only lines matching one of these regular expressions.",
           "type": "array",
           "default": [],
           "items": {
@@ -920,7 +920,7 @@
           ]
         },
         "part": {
-          "description": "The label in the source name, `<id>-<part>`.",
+          "description": "The label in the source name, `<id>-<part>`, or `<id>-<instance>-<part>` for a copy:\nlower case letters, digits, `-` and `_`.",
           "type": "string"
         },
         "profiles": {
@@ -965,7 +965,7 @@
       ]
     },
     "Lookup": {
-      "description": "A selector, what is done with what it reads, and in a `when`, the test.\n\nExactly one selector is given: `directive`, `setting`, `registry`, `registry_matching`,\n`registry_dword`, `env`, `const`, `path`, `value` or `host`. A `setting` name matches without regard to case, `-`, `_` and spaces,\nand a `section` name without regard to case.",
+      "description": "A selector, what is done with what it reads, and in a `when`, the test.\n\nExactly one selector is given: `directive`, `setting`, `registry`, `registry_matching`,\n`registry_dword`, `env`, `const`, `path`, `value` or `host`. `value` is for `each`, `when` and\n`when_any`, and its default and transforms go on the named value. A `setting` name matches without regard to case, `-`, `_` and spaces,\nand a `section` name without regard to case.",
       "type": "object",
       "properties": {
         "const": {
@@ -1125,7 +1125,7 @@
           ]
         },
         "require_prefix": {
-          "description": "Prefixes the value must start with: the first that does is removed, and a value that\nstarts with none becomes empty, so a list of arguments yields only one flag's value.",
+          "description": "Prefixes the value must start with: the first that does is removed, and a value that\nstarts with none becomes empty, so a list of arguments yields only one flag's value. A\nvalue that starts with a `strip_prefix` is kept too.",
           "type": "array",
           "default": [],
           "items": {
@@ -1183,7 +1183,7 @@
             "null"
           ],
           "format": "uint",
-          "minimum": 0
+          "minimum": 1
         }
       },
       "additionalProperties": false
@@ -1249,7 +1249,7 @@
       ]
     },
     "Rule": {
-      "description": "Maps a value to an outcome. Exactly one of `file`, `journal` and `skip`.",
+      "description": "Maps a value to an outcome. Exactly one of `file`, `journal`, `skip` and `quiet_skip`.",
       "type": "object",
       "properties": {
         "extension": {
@@ -1283,7 +1283,7 @@
           ]
         },
         "quiet_skip": {
-          "description": "Read nothing, and say why only when the log finds nothing else, for values that are never\nlogs, such as a service's other startup arguments.",
+          "description": "Read nothing, and say why only when the definition finds no log at all, for values that are never\nlogs, such as a service's other startup arguments.",
           "type": [
             "string",
             "null"

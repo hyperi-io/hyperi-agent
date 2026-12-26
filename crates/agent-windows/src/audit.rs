@@ -63,6 +63,17 @@ const fn guid(id: u16) -> u128 {
     (0x0CCE_0000 | id as u128) << 96 | 0x69AE_11D9_BED3_5050_5450_3030
 }
 
+/// Why the audit subcategories could not be read.
+#[derive(Debug, thiserror::Error)]
+pub enum PolicyError {
+    /// This process lacks the privilege.
+    #[error("run validate --explain as an administrator to see the audit subcategories")]
+    NotAllowed,
+    /// Windows gave an error, or left a subcategory out.
+    #[error("the audit subcategories could not be read: {0}")]
+    Failed(#[source] std::io::Error),
+}
+
 /// Which outcomes a subcategory audits.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Setting {
@@ -103,18 +114,13 @@ pub fn report(dword: impl Fn(&str, &str) -> Option<u32>) -> Value {
 }
 
 /// The `validate --explain` lines. `policy` holds one setting per subcategory, in the order of
-/// `SUBCATEGORIES`, or is `None` when the caller could not read them.
+/// `SUBCATEGORIES`.
 pub fn explain_lines(
-    policy: Option<&[Setting]>,
+    policy: &Result<Vec<Setting>, PolicyError>,
     dword: impl Fn(&str, &str) -> Option<u32>,
 ) -> Vec<String> {
-    let mut lines: Vec<String> = policy.map_or_else(
-        || {
-            vec![
-                "audit: run validate --explain as an administrator to see the audit subcategories"
-                    .to_owned(),
-            ]
-        },
+    let mut lines: Vec<String> = policy.as_ref().map_or_else(
+        |e| vec![format!("audit: {e}")],
         |settings| {
             SUBCATEGORIES
                 .iter()
@@ -157,37 +163,39 @@ pub fn heartbeat() -> Value {
 #[cfg(windows)]
 #[must_use]
 pub fn explain() -> Vec<String> {
-    explain_lines(policy().as_deref(), registry_dword)
+    explain_lines(&policy(), registry_dword)
 }
 
-/// The settings of [`SUBCATEGORIES`], or `None` when this process may not read them.
+/// The settings of [`SUBCATEGORIES`].
 #[cfg(windows)]
-fn policy() -> Option<Vec<Setting>> {
+fn policy() -> Result<Vec<Setting>, PolicyError> {
+    use std::io::{Error, ErrorKind};
+
     use windows_sys::Win32::Security::Authentication::Identity::{
         AUDIT_POLICY_INFORMATION, AuditFree, AuditQuerySystemPolicy,
     };
     use windows_sys::core::GUID;
 
     if !enable_security_privilege() {
-        return None;
+        return Err(PolicyError::NotAllowed);
     }
     let guids: Vec<GUID> = SUBCATEGORIES
         .iter()
         .map(|(_, id)| GUID::from_u128(guid(*id)))
         .collect();
-    let count = u32::try_from(guids.len()).ok()?;
+    let count = u32::try_from(guids.len()).unwrap_or(u32::MAX);
     let mut found: *mut AUDIT_POLICY_INFORMATION = std::ptr::null_mut();
     #[allow(unsafe_code)]
     // SAFETY: guids holds count GUIDs, and found is a local the call points at its own buffer.
     let ok = unsafe { AuditQuerySystemPolicy(guids.as_ptr(), count, &raw mut found) };
     if ok == 0 || found.is_null() {
-        return None;
+        return Err(PolicyError::Failed(Error::last_os_error()));
     }
     #[allow(unsafe_code)]
     // SAFETY: on success found points at count entries, which stay valid until AuditFree.
     let entries = unsafe { std::slice::from_raw_parts(found, guids.len()) };
     let parts = |g: &GUID| (g.data1, g.data2, g.data3, g.data4);
-    let settings = guids
+    let settings: Option<Vec<Setting>> = guids
         .iter()
         .map(|guid| {
             let entry = entries
@@ -201,7 +209,7 @@ fn policy() -> Option<Vec<Setting>> {
     unsafe {
         AuditFree(found.cast());
     }
-    settings
+    settings.ok_or_else(|| PolicyError::Failed(ErrorKind::NotFound.into()))
 }
 
 /// Switches `SeSecurityPrivilege` on in this process's token, which reading the audit policy
@@ -328,7 +336,7 @@ mod tests {
         // 0 is unchanged and 4 is none: both audit nothing
         let bits = [0, 1, 2, 3, 4, 1, 1, 1, 1, 1, 2];
         let settings: Vec<Setting> = bits.into_iter().map(Setting::from_bits).collect();
-        let lines = explain_lines(Some(&settings), registry(&[(CMD.0, CMD.1, 1)]));
+        let lines = explain_lines(&Ok(settings), registry(&[(CMD.0, CMD.1, 1)]));
         assert_eq!(
             &lines[..5],
             [
@@ -350,14 +358,26 @@ mod tests {
     }
 
     #[test]
-    fn explain_without_the_privilege_asks_for_an_administrator_run() {
-        assert_eq!(
-            explain_lines(None, registry(&[])),
-            [
+    fn explain_says_why_the_subcategories_are_missing_and_still_prints_the_switches() {
+        let failed = std::io::Error::other("error 1722");
+        for (policy, wanted) in [
+            (
+                PolicyError::NotAllowed,
                 "audit: run validate --explain as an administrator to see the audit subcategories",
-                "audit: command lines in 4688: off",
-                "audit: script blocks in 4104: off",
-            ]
-        );
+            ),
+            (
+                PolicyError::Failed(failed),
+                "audit: the audit subcategories could not be read: error 1722",
+            ),
+        ] {
+            assert_eq!(
+                explain_lines(&Err(policy), registry(&[])),
+                [
+                    wanted,
+                    "audit: command lines in 4688: off",
+                    "audit: script blocks in 4104: off",
+                ]
+            );
+        }
     }
 }

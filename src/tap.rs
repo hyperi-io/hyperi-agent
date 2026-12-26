@@ -8,7 +8,9 @@
 
 //! `hyperi-agent tap`, and the listener the running agent opens for it.
 
-use std::io;
+use std::borrow::Cow;
+use std::fmt::Write as _;
+use std::io::{self, IsTerminal as _};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -78,16 +80,22 @@ pub async fn view(
 }
 
 /// The state folder the agent runs with: its config's, else this OS's default. A config that
-/// does not load gives the default, and the error names the path tried.
+/// does not load gives the default and says so.
 #[cfg(unix)]
 fn state_dir(platform: &dyn Platform, config: Option<PathBuf>) -> PathBuf {
     use agent_core::config::AgentConfig;
     let defaults = platform.paths();
     let path = config.unwrap_or(defaults.config);
-    AgentConfig::load(&path)
-        .ok()
-        .and_then(|loaded| loaded.state_dir)
-        .unwrap_or(defaults.state)
+    match AgentConfig::load(&path) {
+        Ok(loaded) => loaded.state_dir.unwrap_or(defaults.state),
+        Err(e) => {
+            eprintln!(
+                "tap: {e}. Trying the agent on the default state folder, {}",
+                defaults.state.display()
+            );
+            defaults.state
+        }
+    }
 }
 
 /// Opens the agent's pipe, waiting out the moment between one viewer taking the waiting
@@ -129,6 +137,24 @@ fn tap_error(e: &io::Error, at: &str) -> anyhow::Error {
     }
 }
 
+/// `json` with the control characters JSON leaves as they are, U+007F to U+009F, escaped. A
+/// terminal could act on them, and anyone who can write to a collected log can put them there.
+fn printable(json: &str) -> Cow<'_, str> {
+    let acts = |c: char| ('\u{7f}'..='\u{9f}').contains(&c);
+    if !json.contains(acts) {
+        return Cow::Borrowed(json);
+    }
+    let mut out = String::with_capacity(json.len() + 16);
+    for c in json.chars() {
+        if acts(c) {
+            let _ = write!(out, "\\u{:04x}", u32::from(c));
+        } else {
+            out.push(c);
+        }
+    }
+    Cow::Owned(out)
+}
+
 /// Sends `request` on `stream` and prints what comes back.
 async fn watch<S>(stream: S, request: &Request) -> Result<()>
 where
@@ -138,6 +164,7 @@ where
     agent_core::tap::send_line(&mut write, request).await?;
     let mut lines = BufReader::new(read).lines();
     let mut out = tokio::io::stdout();
+    let terminal = io::stdout().is_terminal();
     let mut answered = false;
     while let Some(line) = lines.next_line().await? {
         match serde_json::from_str::<Frame<Box<RawValue>>>(&line)? {
@@ -147,10 +174,14 @@ where
                 eprintln!("tap: {missed} records skipped, as the view fell behind");
             }
             Frame::Record(record) => {
-                let mut text = record.get().as_bytes().to_vec();
-                text.push(b'\n');
+                let mut text = if terminal {
+                    printable(record.get()).into_owned()
+                } else {
+                    record.get().to_owned()
+                };
+                text.push('\n');
                 let written = async {
-                    out.write_all(&text).await?;
+                    out.write_all(text.as_bytes()).await?;
                     out.flush().await
                 };
                 match written.await {
@@ -165,4 +196,25 @@ where
     }
     eprintln!("tap: the agent closed the tap");
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_terminal_gets_control_characters_escaped_and_the_same_value() {
+        for (text, escapes) in [
+            ("plain \u{e9} \u{4e2d}", false),
+            ("hide \u{9b}2J this", true),
+            ("\u{7f}\u{80}\u{9f}\u{a0}", true),
+        ] {
+            let json = serde_json::to_string(&serde_json::json!({ "event": text })).unwrap();
+            let shown = printable(&json);
+            assert_eq!(matches!(shown, Cow::Owned(_)), escapes, "{text:?}");
+            assert!(!shown.contains(|c: char| ('\u{7f}'..='\u{9f}').contains(&c)));
+            let back: serde_json::Value = serde_json::from_str(&shown).unwrap();
+            assert_eq!(back["event"], text);
+        }
+    }
 }

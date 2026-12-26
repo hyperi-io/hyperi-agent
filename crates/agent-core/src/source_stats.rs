@@ -12,12 +12,14 @@
 //! counters as they stand, so two figures can differ by the few records in flight between them.
 
 use std::collections::BTreeMap;
-use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
+use std::time::Duration;
 
 use serde::Serialize;
 use tokio::sync::mpsc;
 
+use crate::pipeline::{Backoff, PipelineConfig};
 use crate::source::Envelope;
 
 /// Sources the heartbeat lists. Those with errors or gaps come first, then the busiest, so a
@@ -190,10 +192,29 @@ pub struct SourceReport {
 
 /// Every source's [`SourceStats`], by configured name. It outlives a config reload, so a
 /// source the config keeps across it counts on from where it was.
-#[derive(Debug, Default)]
+#[derive(Debug)]
 pub struct SourceRegistry {
     sources: Mutex<BTreeMap<String, Arc<SourceStats>>>,
     checking: Arc<tokio::sync::Mutex<()>>,
+    /// Starts of any source so far.
+    starts: AtomicU32,
+    /// Restarts after a failure of the sources another source runs.
+    restarts: AtomicU64,
+    /// The shortest and longest wait before a failed source starts again.
+    waits: Mutex<(Duration, Duration)>,
+}
+
+impl Default for SourceRegistry {
+    fn default() -> Self {
+        let config = PipelineConfig::default();
+        Self {
+            sources: Mutex::default(),
+            checking: Arc::default(),
+            starts: AtomicU32::default(),
+            restarts: AtomicU64::default(),
+            waits: Mutex::new((config.backoff_min, config.backoff_max)),
+        }
+    }
 }
 
 impl SourceRegistry {
@@ -212,6 +233,39 @@ impl SourceRegistry {
         drop(all);
         stats.active.store(true, Ordering::Relaxed);
         stats
+    }
+
+    /// Sets the waits [`SourceRegistry::backoff`] grows between.
+    pub(crate) fn set_waits(&self, min: Duration, max: Duration) {
+        *self.waits.lock().unwrap_or_else(PoisonError::into_inner) = (min, max);
+    }
+
+    /// The waits before a source that keeps failing starts again, for a source that runs others.
+    pub(crate) fn backoff(&self) -> Backoff {
+        let (min, max) = *self.waits.lock().unwrap_or_else(PoisonError::into_inner);
+        Backoff::new(min, max)
+    }
+
+    /// Counts a restart of the source `name`, which stopped because of `why`.
+    pub(crate) fn note_restart(&self, name: &str, why: &str) {
+        self.restarts.fetch_add(1, Ordering::Relaxed);
+        self.source(name).note_error(why);
+    }
+
+    /// The restarts [`SourceRegistry::note_restart`] counted.
+    pub(crate) fn restarts(&self) -> u64 {
+        self.restarts.load(Ordering::Relaxed)
+    }
+
+    /// Numbers a source's start, above every earlier start of any source.
+    pub fn next_start(&self) -> u32 {
+        self.starts.fetch_add(1, Ordering::Relaxed) + 1
+    }
+
+    /// The number of the latest start, 0 before the first.
+    #[must_use]
+    pub fn last_start(&self) -> u32 {
+        self.starts.load(Ordering::Relaxed)
     }
 
     /// The counts of `name`, if a source of that name has started.

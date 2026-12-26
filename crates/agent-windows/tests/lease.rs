@@ -190,6 +190,27 @@ fn a_leased_file_goes_to_the_next_program_and_is_shared_with_one_that_has_it_alr
     assert!(lease.follow().is_err(), "a deleted file is gone");
 }
 
+#[test]
+fn a_file_that_many_writes_left_unlocked_is_let_go_again_with_no_poll() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("app.log");
+    fs::write(&path, "").unwrap();
+    let mut writer = fs::OpenOptions::new().append(true).open(&path).unwrap();
+    let lease = open(&path, Links::Skip).unwrap().unwrap();
+    for _ in 0..50 {
+        writer.write_all(b"line\n").unwrap();
+        std::thread::sleep(Duration::from_millis(2));
+    }
+    drop(writer);
+    let started = Instant::now();
+    let alone = || fs::OpenOptions::new().write(true).share_mode(0).open(&path);
+    while let Err(e) = alone() {
+        assert!(started.elapsed() < WAIT, "never let go: {e}");
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    assert!(lease.is_lent());
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_script_that_mixes_writers_and_archives_its_log_and_a_file_on_a_share_are_read() {
     set_link_check(CHECK);

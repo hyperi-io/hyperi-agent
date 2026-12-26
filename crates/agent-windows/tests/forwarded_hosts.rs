@@ -68,4 +68,10 @@ fn past_the_limit_a_forwarded_event_is_from_an_unknown_forwarder_in_every_reader
     let known = forwarded("host7", &mut second);
     assert_eq!(known.stamp.host.name, "host7");
     assert_eq!(known.stamp, forwarded("host7", &mut first).stamp);
+
+    // A source renamed by a reload takes no more room.
+    let mut renamed = Stamps::new(stamp("renamed", &host, &agent));
+    let known = forwarded("host7", &mut renamed);
+    assert_eq!(known.stamp.host.name, "host7");
+    assert_eq!(known.stamp.source.name, "renamed");
 }
