@@ -280,10 +280,11 @@ struct Publisher {
     local: Option<EvtHandle>,
     local_tried: bool,
     opened: Instant,
+    used: Instant,
 }
 
-/// Drops the entry `key` when it found no tables long enough ago to look again, and the oldest
-/// entry when there is no room for a new one.
+/// Drops the entry `key` when it found no tables long enough ago to look again, and the entry
+/// not used for longest when there is no room for a new one.
 fn make_room(publishers: &mut HashMap<String, Publisher>, key: &str, now: Instant) {
     if let Some(known) = publishers.get(key) {
         let missing = known.english.is_none() && known.local.is_none();
@@ -291,9 +292,9 @@ fn make_room(publishers: &mut HashMap<String, Publisher>, key: &str, now: Instan
             publishers.remove(key);
         }
     } else if publishers.len() >= MAX_PUBLISHERS {
-        let oldest = publishers.iter().min_by_key(|(_, known)| known.opened);
-        if let Some(oldest) = oldest.map(|(key, _)| key.clone()) {
-            publishers.remove(&oldest);
+        let idle = publishers.iter().min_by_key(|(_, known)| known.used);
+        if let Some(idle) = idle.map(|(key, _)| key.clone()) {
+            publishers.remove(&idle);
         }
     }
 }
@@ -635,12 +636,14 @@ impl Reader {
                 local: None,
                 local_tried: false,
                 opened: now,
+                used: now,
             };
             self.publishers.insert(self.key.clone(), publisher);
         }
         let Some(publisher) = self.publishers.get_mut(&self.key) else {
             return xml;
         };
+        publisher.used = now;
         if let Some(english) = &publisher.english
             && let Ok(text) = ffi::render_event_text(english, event, &mut self.buffer)
         {
@@ -823,6 +826,7 @@ mod tests {
             local: None,
             local_tried: true,
             opened,
+            used: opened,
         }
     }
 
@@ -835,12 +839,16 @@ mod tests {
         make_room(&mut known, "Later", start + PUBLISHER_RETRY);
         assert!(!known.contains_key("Later"), "never tried again");
 
+        known.insert("Busy".to_owned(), no_tables(start));
         for n in 0..MAX_PUBLISHERS * 3 {
             let name = format!("unknown-{n}");
+            let now = start + Duration::from_millis(n as u64);
+            known.get_mut("Busy").unwrap().used = now + Duration::from_millis(1);
             make_room(&mut known, &name, start);
-            known.insert(name, no_tables(start));
-            assert!(known.len() <= MAX_PUBLISHERS);
+            known.insert(name, no_tables(now));
+            assert_eq!(known.len(), MAX_PUBLISHERS.min(n + 2));
         }
+        assert!(known.contains_key("Busy"), "dropped while in use");
     }
 
     /// A reader of the System log, which always holds events, and no test clears it.

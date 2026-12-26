@@ -463,7 +463,7 @@ impl Run {
         })
     }
 
-    /// Reads through one `log show` after another until the Mac has settled after a boot. Returns
+    /// Reads through one `log show` after another while the Mac is busy after a boot. Returns
     /// where the live stream catches up from, and the ids of the records sent since then.
     fn settle(
         &self,

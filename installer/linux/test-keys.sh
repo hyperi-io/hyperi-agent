@@ -24,14 +24,7 @@ repo_key "${packaging_key}" "${work}/packaging.asc"
 # shellcheck disable=SC2154
 repo_key "${apk_key}" "${work}/apk.pub"
 
-found=$(gpg --homedir "${work}" --batch --quiet --with-colons --show-keys "${work}/packaging.asc" | awk -F: '$1 == "fpr" { print $10; exit }')
-if [ "${found}" != C08F3236AF2116E9AE2B9485A4930B5339C05336 ]; then
-	echo "packaging_key in ${installer} has the fingerprint '${found}'" >&2
-	exit 1
-fi
-openssl pkey -pubin -in "${work}/apk.pub" -outform DER -out "${work}/apk.der"
-found=$(sha256sum "${work}/apk.der" | cut -d' ' -f1)
-if [ "${found}" != 2ffb6240d2452088992393eaeed172d69291c491d754443a2a06a3d395ae8f6c ]; then
-	echo "apk_key in ${installer} has the SHA-256 '${found}'" >&2
-	exit 1
-fi
+sha256sum --check --strict --quiet <<-EOF
+	e0b9a78eafc7565ec6fa7c90dac7bf928ccda996299bd744b93266f154dd6d04  ${work}/packaging.asc
+	e0ca9f14b376c45b2a4b2d9a137bc3c2da77f470ffe3d1f832efe2c729c5c2a3  ${work}/apk.pub
+EOF
