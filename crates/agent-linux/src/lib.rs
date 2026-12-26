@@ -434,6 +434,7 @@ mod tests {
             panic!("no auth file, so the journal")
         };
         assert_eq!(journal.name, "auth");
+        assert_eq!(journal.takes_over, ["auth-journal", "auth-journal-secure"]);
         assert_eq!(
             journal.all_matches(),
             ["SYSLOG_FACILITY=4", "SYSLOG_FACILITY=10"]

@@ -1,0 +1,16 @@
+# Files a tool writes, so GitHub folds them in a diff. Review the tool named above each.
+
+# hyperi-ai docs gen
+docs/reference/*.md linguist-generated
+
+# installer/admx/generate.py
+installer/admx/hyperi-agent.admx linguist-generated
+installer/admx/en-US/hyperi-agent.adml linguist-generated
+installer/jamf/io.hyperi.agent.json linguist-generated
+
+# scripts/compliance.py --write
+compliance/compliance.json linguist-generated
+compliance/cases/*.json linguist-generated
+
+# scalo
+docs/metrics-manifest.json linguist-generated
