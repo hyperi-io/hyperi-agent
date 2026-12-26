@@ -52,29 +52,44 @@ pub fn read_for_check(path: &Path, owners: &[String]) -> Result<Vec<u8>, Unreada
     read_where(path, |path| {
         let as_root = check_trusted_path_owned_by(path, "root");
         let by_one = |owner: &String| check_trusted_path_owned_by(path, owner).is_ok();
-        #[cfg(unix)]
-        if as_root.is_ok() && !owners.is_empty() {
-            return shared(path);
-        }
         as_root.or_else(|e| {
             let is_trusted = owners.iter().any(by_one);
             is_trusted.then_some(()).ok_or_else(|| e.to_string())
-        })
+        })?;
+        #[cfg(unix)]
+        if !owners.is_empty() {
+            return shared(path, ROOT);
+        }
+        Ok(())
     })
 }
 
-/// Whether an account other than root and the agent can read root's file at `path`. A service's
-/// own config can name any file, and the agent can read ones the service can't.
 #[cfg(unix)]
-fn shared(path: &Path) -> Trust {
+const ROOT: u32 = 0;
+
+/// Whether an account other than `owner` and the agent can read the file at `path` and pass each
+/// folder above it, those `owner` doesn't own aside. A service's own config can name any file,
+/// and the agent can read ones the service can't.
+#[cfg(unix)]
+fn shared(path: &Path, owner: u32) -> Trust {
     use std::os::unix::fs::MetadataExt;
 
-    let about = std::fs::metadata(path).map_err(|e| e.to_string())?;
-    let is_ours = || pwd_grp::getgroups().map_or(true, |groups| groups.contains(&about.gid()));
-    let by_group = || about.mode() & 0o040 != 0 && !has_acl(path) && !is_ours();
-    let is_shared = about.mode() & 0o004 != 0 || by_group();
-    let why = || "can be read by root and the agent alone".to_owned();
-    is_shared.then_some(()).ok_or_else(why)
+    let real = path.canonicalize().map_err(|e| e.to_string())?;
+    let groups = pwd_grp::getgroups();
+    let is_ours = |gid: u32| {
+        // The kernel need not list the group the agent runs as.
+        gid == rustix::process::getegid().as_raw()
+            || (groups.as_ref()).map_or(true, |groups| groups.contains(&gid))
+    };
+    let rights = std::iter::once((0o040, 0o004)).chain(std::iter::repeat((0o010, 0o001)));
+    for (part, (group, others)) in real.ancestors().zip(rights) {
+        let about = std::fs::metadata(part).map_err(|e| e.to_string())?;
+        let by_group = || about.mode() & group != 0 && !has_acl(part) && !is_ours(about.gid());
+        if about.uid() == owner && about.mode() & others == 0 && !by_group() {
+            return Err("can be read by root and the agent alone".to_owned());
+        }
+    }
+    Ok(())
 }
 
 /// Whether an ACL names more accounts that can read the file at `path`, which its mode shows as
@@ -190,7 +205,7 @@ fn open_local(path: &Path) -> Result<File, Failed> {
 
 /// The `f_type` of each network, FUSE and kernel filesystem, from statfs(2) and `linux/magic.h`.
 #[cfg(target_os = "linux")]
-const NOT_LOCAL: [rustix::fs::FsWord; 14] = [
+const NOT_LOCAL: [rustix::fs::FsWord; 17] = [
     0x6969,      // NFS
     0x517b,      // SMB
     0xff53_4d42, // CIFS
@@ -205,6 +220,9 @@ const NOT_LOCAL: [rustix::fs::FsWord; 14] = [
     0x6265_6572, // sysfs
     0x6462_6720, // debugfs
     0x7472_6163, // tracefs
+    0x7375_7245, // Coda
+    0x0027_e0eb, // cgroup
+    0x6367_7270, // cgroup2
 ];
 
 #[cfg(target_os = "macos")]
@@ -245,7 +263,12 @@ fn read_checked(
 ) -> Result<Vec<u8>, Failed> {
     let failed = |e: std::io::Error| (reason(&e), format!("cannot be read: {e}"));
     trust(path).map_err(|e| (Unreadable::Untrusted, e))?;
-    if !is_file_at(&file, path).map_err(failed)? {
+    let is_same = match is_file_at(&file, path) {
+        // Gone since it was opened, which is not the same as never there.
+        Err(e) if e.kind() == ErrorKind::NotFound => false,
+        looked => looked.map_err(failed)?,
+    };
+    if !is_same {
         let why = "was replaced while it was checked".to_owned();
         return Err((Unreadable::Untrusted, why));
     }
@@ -290,6 +313,12 @@ mod tests {
             ))
         );
         assert_eq!(read_config(&link, None).unwrap(), b"second");
+
+        let opened = File::open(&link).unwrap();
+        let gone = read_checked(opened, &link, |path| {
+            fs::remove_file(path).map_err(|e| e.to_string())
+        });
+        assert_eq!(gone.unwrap_err().0, Unreadable::Untrusted);
     }
 
     #[cfg(target_os = "linux")]
@@ -330,15 +359,27 @@ mod tests {
 
     #[test]
     fn a_file_only_the_agent_may_read_is_not_one_a_service_may_name() {
-        use std::os::unix::fs::PermissionsExt;
+        use std::os::unix::fs::{MetadataExt, PermissionsExt};
 
         let dir = tempfile::tempdir().unwrap();
         let file = dir.path().join("agent.token");
         fs::write(&file, "text").unwrap();
-        // The test's own group stands for the agent's.
-        for (mode, is_shared) in [(0o600, false), (0o640, false), (0o644, true), (0o604, true)] {
+        // The test's own account and group stand for root and the agent's group.
+        let owner = file.metadata().unwrap().uid();
+        for (folder, mode, is_shared) in [
+            (0o755, 0o600, false),
+            (0o755, 0o640, false),
+            (0o755, 0o644, true),
+            (0o755, 0o604, true),
+            (0o700, 0o644, false),
+            (0o710, 0o644, false),
+        ] {
+            fs::set_permissions(dir.path(), fs::Permissions::from_mode(folder)).unwrap();
             fs::set_permissions(&file, fs::Permissions::from_mode(mode)).unwrap();
-            assert_eq!(shared(&file).is_ok(), is_shared, "{mode:o}");
+            let is_so = shared(&file, owner).is_ok();
+            assert_eq!(is_so, is_shared, "{folder:o} {mode:o}");
+            // Another account's file is one the service can have.
+            shared(&file, u32::MAX).unwrap();
         }
 
         // One account given the right to read shows as the group's.

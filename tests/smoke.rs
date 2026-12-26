@@ -33,14 +33,39 @@ fn agent(args: &[&str]) -> Output {
 
 /// `run` on `config`, logging to `agent.stderr` in `dir`. On Windows an agent whose config is
 /// refused runs the copy an earlier one kept under `ProgramData`, so each test has its own.
-fn start_agent(dir: &Path, config: &str) -> std::process::Child {
-    Command::new(env!("CARGO_BIN_EXE_hyperi-agent"))
+fn start_agent(dir: &Path, config: &str) -> Started {
+    let child = Command::new(env!("CARGO_BIN_EXE_hyperi-agent"))
         .args(["run", "--config", config])
         .env("ProgramData", dir)
         .stdout(Stdio::null())
         .stderr(fs::File::create(dir.join("agent.stderr")).unwrap())
         .spawn()
-        .unwrap()
+        .unwrap();
+    Started(child)
+}
+
+/// An agent that ends with the test, however the test ends.
+struct Started(std::process::Child);
+
+impl std::ops::Deref for Started {
+    type Target = std::process::Child;
+
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+
+impl std::ops::DerefMut for Started {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        &mut self.0
+    }
+}
+
+impl Drop for Started {
+    fn drop(&mut self) {
+        let _ = self.0.kill();
+        let _ = self.0.wait();
+    }
 }
 
 fn write_config(dir: &Path, sources: &str) -> String {
@@ -606,7 +631,9 @@ fn a_metrics_destination_from_policy_or_the_environment_is_held_to_the_otlp_keys
 #[test]
 fn a_sites_checks_are_read_from_the_environment_as_policy_writes_them() {
     let dir = tempfile::tempdir().unwrap();
-    let good = write_config(dir.path(), &file_source(dir.path()));
+    // The file's own list is broken, so only a list that replaces it says nothing.
+    let sources = file_source(dir.path()) + "checks: { site: [{ id: broken }] }\n";
+    let config = write_config(dir.path(), &sources);
     let read = r#"read={package={name="openssl"}}"#;
     // (what the check wants, what the warning says).
     for (want, says) in [
@@ -618,14 +645,16 @@ fn a_sites_checks_are_read_from_the_environment_as_policy_writes_them() {
     ] {
         let site = format!(r#"[{{id="site.openssl", title="OpenSSL", {read}, want={want}}}]"#);
         let output = Command::new(env!("CARGO_BIN_EXE_hyperi-agent"))
-            .args(["validate", "--config", &good])
+            .args(["validate", "--config", &config])
+            .env_remove("LOG_LEVEL")
+            .env_remove("RUST_LOG")
             .env("HYPERI_AGENT__CHECKS__SITE", &site)
             .output()
             .unwrap();
         let stderr = String::from_utf8_lossy(&output.stderr);
         assert!(output.status.success(), "{site}: {stderr}");
         assert!(stderr.contains(says), "{site}: {stderr}");
-        assert_eq!(stderr.contains("checks"), !says.is_empty(), "{stderr}");
+        assert_eq!(stderr.contains("checks.site"), !says.is_empty(), "{stderr}");
     }
 }
 
@@ -685,7 +714,11 @@ fn a_journald_source_is_built_on_linux_and_refused_by_name_elsewhere() {
             stderr.contains("`journal`") && stderr.contains("needs linux"),
             "{stderr}"
         );
-    } else if Command::new("journalctl").arg("--version").output().is_ok() {
+    } else if Command::new("journalctl")
+        .arg("--version")
+        .output()
+        .is_ok_and(|output| output.status.success())
+    {
         assert!(output.status.success(), "{stderr}");
     } else {
         assert!(
@@ -944,8 +977,7 @@ fn the_socket_check_sees_a_listener() {
 #[cfg(target_os = "linux")]
 fn listening_sockets(pid: u32) -> Vec<String> {
     let inodes: std::collections::HashSet<String> = fs::read_dir(format!("/proc/{pid}/fd"))
-        .into_iter()
-        .flatten()
+        .unwrap()
         .flatten()
         .filter_map(|e| fs::read_link(e.path()).ok())
         .filter_map(|link| {
@@ -955,7 +987,12 @@ fn listening_sockets(pid: u32) -> Vec<String> {
         .collect();
     let mut found = Vec::new();
     for table in ["tcp", "tcp6"] {
-        let text = fs::read_to_string(format!("/proc/net/{table}")).unwrap_or_default();
+        let path = format!("/proc/net/{table}");
+        // A host with IPv6 off has no table for it.
+        if table == "tcp6" && !Path::new(&path).exists() {
+            continue;
+        }
+        let text = fs::read_to_string(path).unwrap();
         for line in text.lines().skip(1) {
             let cols: Vec<&str> = line.split_whitespace().collect();
             // Column 3 is the state, 0A being LISTEN, and column 9 the socket's inode.
@@ -1713,7 +1750,7 @@ fn a_config_with_only_a_sink_runs_the_default_sources() {
     fs::write(
         dir.join("agent.yaml"),
         format!(
-            "state_dir: '{}'\npipeline: {{ heartbeat_secs: 1, max_wait_ms: 50 }}\nchecks: {{ tls: {{ enabled: true }} }}\nsink: {{ type: file, path: '{}' }}\n",
+            "state_dir: '{}'\npipeline: {{ heartbeat_secs: 1, max_wait_ms: 50 }}\nsink: {{ type: file, path: '{}' }}\n",
             dir.join("state").display(),
             dir.join("out.ndjson").display()
         ),
@@ -1742,20 +1779,50 @@ fn a_config_with_only_a_sink_runs_the_default_sources() {
     };
     assert!(
         wait_until(WAIT, || from("start").is_some()
-            && from("heartbeat").is_some()
-            && from("checks").is_some()),
+            && from("heartbeat").is_some()),
         "{}",
         agent.logged()
     );
-    let found = from("checks").unwrap();
-    assert_eq!(found["event"]["class_uid"], 2003, "{found}");
-    assert_eq!(found["event"]["compliance"]["control"], "tls.summary");
+    assert_eq!(from("checks"), None, "the checks are off by default");
     let beat = from("heartbeat").unwrap();
     assert_eq!(
         beat["event"]["collection"]["level"], "medium",
         "the default selection reports its level: {beat}"
     );
     assert!(agent.alive(), "{}", agent.logged());
+}
+
+/// Without root the config is the test's own account's, so the checks say so and judge nothing.
+#[cfg(unix)]
+#[test]
+fn the_checks_refuse_a_config_an_administrator_does_not_control() {
+    use std::os::unix::fs::MetadataExt;
+
+    let dir = tempfile::tempdir().unwrap();
+    let sources = file_source(dir.path()) + "checks: { tls: { enabled: true } }\n";
+    let config = write_config(dir.path(), &sources);
+    let agent = start_agent(dir.path(), &config);
+    let out = dir.path().join("out.ndjson");
+    let summary = || {
+        fs::read_to_string(&out)
+            .unwrap_or_default()
+            .lines()
+            .filter_map(|line| serde_json::from_str::<serde_json::Value>(line).ok())
+            .find(|record| record["event"]["compliance"]["control"] == "tls.summary")
+    };
+    let logged = || fs::read_to_string(dir.path().join("agent.stderr")).unwrap();
+    assert!(wait_until(WAIT, || summary().is_some()), "{}", logged());
+    let event = summary().unwrap()["event"].take();
+    if fs::metadata(&config).unwrap().uid() == 0 {
+        let code = event["compliance"]["status_code"].as_str().unwrap();
+        assert!(!["error", "profile_error"].contains(&code), "{event}");
+        return;
+    }
+    assert_eq!(event["compliance"]["status_code"], "untrusted", "{event}");
+    assert_eq!(event["report"]["checks"], 0, "{event}");
+    let message = event["message"].as_str().unwrap();
+    assert!(message.contains("agent.yaml"), "{message}");
+    drop(agent);
 }
 
 /// `hyperi-agent tap` shows a running agent's records as they are sent, and with the tap off

@@ -256,17 +256,57 @@ pub fn logical_lines(text: &str, comments: &str) -> Vec<String> {
     lines
 }
 
-/// What a file of shell settings, such as `/etc/sysconfig/apache2`, last sets `name` to. A `$` in
-/// it is left as written. None where nothing does, or where the last line to adds to it.
+/// What a file of shell settings, such as `/etc/sysconfig/apache2`, last sets `name` to.
+///
+/// A `$` in it is left as written. None where nothing does, where the last to adds to it or runs only at
+/// times, or where a quote is never closed.
 #[must_use]
 pub fn shell_setting(text: &str, name: &str) -> Option<String> {
-    let value = |line| {
-        let word = words(line).into_iter().find(|word| word != "export")?;
-        let rest = word.strip_prefix(name)?;
-        let set = rest.strip_prefix('=').map(str::to_owned);
-        (set.is_some() || rest.starts_with("+=")).then_some(set)
-    };
-    text.lines().rev().find_map(value).flatten()
+    let mut set = None;
+    for line in shell_lines(text)? {
+        let mut is_plain = true;
+        for word in words(&line) {
+            if let Some(rest) = word.strip_prefix(name)
+                && (rest.starts_with('=') || rest.starts_with("+="))
+            {
+                let value = rest.strip_prefix('=').filter(|_| is_plain);
+                set = value.map(str::to_owned);
+            }
+            is_plain &= word == "export" || word.contains('=');
+        }
+    }
+    set
+}
+
+/// The commands of a file of shell settings, with no comment or escaped line end. None where a
+/// quote is never closed.
+fn shell_lines(text: &str) -> Option<Vec<String>> {
+    let (mut lines, mut line) = (Vec::new(), String::new());
+    let mut quote: Option<char> = None;
+    let text = text.replace("\r\n", "\n");
+    let mut chars = text.chars().peekable();
+    while let Some(c) = chars.next() {
+        match (quote, c) {
+            (None | Some('"'), '\\') => match chars.next() {
+                None | Some('\n') => {}
+                Some(next) => line.extend(['\\', next]),
+            },
+            (Some(open), _) => {
+                line.push(c);
+                quote = quote.filter(|_| c != open);
+            }
+            (None, '#') if line.is_empty() || line.ends_with(char::is_whitespace) => {
+                while chars.next_if(|c| *c != '\n').is_some() {}
+            }
+            (None, '\n' | ';') => lines.push(std::mem::take(&mut line)),
+            (None, _) => {
+                quote = matches!(c, '"' | '\'').then_some(c);
+                line.push(c);
+            }
+        }
+    }
+    lines.push(line);
+    quote.is_none().then_some(lines)
 }
 
 /// The words of a line, split on white space. A word may be quoted with `"` or `'`, and a
@@ -1491,5 +1531,24 @@ mod tests {
         );
         assert_eq!(resolve(base, "../a/./b"), Path::new("/etc/a/b"));
         assert_eq!(resolve(base, "/abs"), Path::new("/abs"));
+    }
+
+    #[test]
+    fn the_last_plain_assignment_is_what_a_shell_file_sets() {
+        for (text, expected) in [
+            ("A=1\nA='2 3'\n", Some("2 3")),
+            ("export B=0 A=1 # A=2\n#A=3\n", Some("1")),
+            ("A=\"x \\\n  y\"\n", Some("x   y")),
+            ("A=\"x\ny\"\r\n", Some("x\ny")),
+            ("A=1; B=2\n", Some("1")),
+            ("A=1\nA+=2\n", None),
+            ("A+=2\nA=1\n", Some("1")),
+            ("A=1\ntest -n x && A=2\n", None),
+            ("AB=1\n", None),
+            ("A=\"1\nB=2\n", None),
+            ("A=$B\n", Some("$B")),
+        ] {
+            assert_eq!(shell_setting(text, "A").as_deref(), expected, "{text}");
+        }
     }
 }

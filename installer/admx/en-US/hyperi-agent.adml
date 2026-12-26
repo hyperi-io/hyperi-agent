@@ -443,7 +443,7 @@ Not configured or Disabled leaves the config file's value.
 
 Registry: HKLM\Software\Policies\HyperI\Agent\checks, value site (REG_SZ). Config key: checks.site.</string>
       <string id="ChecksIntervalSecs">Checks interval</string>
-      <string id="ChecksIntervalSecs_Help">Seconds between scans. Each sends a summary, and a check's own record goes at start, once a day and when its result changes. At least 300.
+      <string id="ChecksIntervalSecs_Help">Seconds between scans. Each sends a summary, and a check's own record goes at start, once a day and when its result changes. From 300 to 86400.
 
 Default: 3600
 

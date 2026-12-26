@@ -11,7 +11,7 @@
 //!
 //! It says what is reported and never what the agent's own connections accept.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 use std::fmt::Write as _;
 
 use serde::Deserialize;
@@ -30,6 +30,8 @@ use super::names::{
 const MAX_NAMES: usize = 128;
 /// Most names an axis can require, and most other spellings of one name.
 const MAX_FEW: usize = 16;
+/// What a cipher list can say that is no one suite, which a profile can't give a meaning.
+const KEYWORDS: [&str; 3] = ["default", "high", "medium"];
 /// Every key of a profile but its axes, in the schema's order.
 const KEYS: [&str; 7] = [
     "schema", "name", "version", "title", "source", "extends", "names",
@@ -78,6 +80,17 @@ impl Limits {
         }
     }
 
+    /// This axis with each name it requires accepted too.
+    fn whole(mut self) -> Self {
+        for (name, _) in &self.require {
+            let dated = self.until.iter().map(|(name, _)| name);
+            if matching(name, self.allow.iter().chain(dated)).is_none() {
+                self.allow.push(name.clone());
+            }
+        }
+        self
+    }
+
     /// This axis with `more` added, a name now allowed losing its end date.
     fn with(mut self, more: Self) -> Self {
         for name in more.allow {
@@ -113,6 +126,12 @@ fn matching<'a>(name: &str, entries: impl Iterator<Item = &'a String> + Clone) -
         .filter(|(least, _)| *least <= size)
         .max_by_key(|(least, _)| *least)
         .map(|(_, entry)| entry)
+}
+
+/// Whether the entry `entry` takes `name`.
+pub(super) fn takes(entry: &str, name: &str) -> bool {
+    let entry = entry.to_owned();
+    matching(name, std::iter::once(&entry)).is_some()
 }
 
 /// A profile with its base merged in.
@@ -163,7 +182,7 @@ impl Profile {
         Ok(Self {
             name: read.name,
             version: read.version,
-            axes,
+            axes: axes.map(|axis| axis.map(Limits::whole)),
             names: read.names,
             own,
         })
@@ -309,12 +328,20 @@ fn part<T: DeserializeOwned, U>(
         .transpose()
 }
 
-/// Whether a profile's own names for one axis keep to the schema.
+/// Whether a profile's own names for one axis keep to the schema, and each spelling is of one
+/// name.
 fn own_names_hold(rows: &BTreeMap<String, Object<Spellings>>) -> bool {
     let hex = |b: u8| b.is_ascii_digit() || matches!(b, b'A'..=b'F');
+    let mut taken = HashSet::new();
+    let mut is_free = |name: &String, row: &Spellings| {
+        let spellings = std::iter::once(name).chain(&row.also).chain(&row.code);
+        let spellings: HashSet<String> = spellings.map(|text| norm(text)).collect();
+        (spellings.into_iter()).all(|text| !KEYWORDS.contains(&text.as_str()) && taken.insert(text))
+    };
     rows.len() <= MAX_NAMES
         && rows.iter().all(|(name, Object(row))| {
             is_name(name)
+                && is_free(name, row)
                 && row.tls12.is_none()
                 && row.also.len() <= MAX_FEW
                 && row.also.iter().all(|other| is_name(other))

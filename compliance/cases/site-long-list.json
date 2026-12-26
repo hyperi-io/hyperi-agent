@@ -1,0 +1,235 @@
+{
+  "about": "A list that has to be cut leaves room for the words before it.",
+  "set": "site",
+  "now": "2026-12-28T02:00:00Z",
+  "boot": "boot-1",
+  "interval_secs": 3600,
+  "scan_uid": "scan-site-long-list",
+  "checker_hash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+  "product": {
+    "name": "hyperi-agent",
+    "version": "0.0.0-test"
+  },
+  "device": {
+    "hostname": "Web1.example",
+    "uid": "11111111111111111111111111111111",
+    "os": {
+      "name": "Ubuntu 24.04",
+      "type": "linux"
+    }
+  },
+  "checks": [
+    {
+      "id": "site.many",
+      "title": "Many",
+      "read": {
+        "setting": {
+          "file": "/etc/app.conf",
+          "format": "words",
+          "key": "mode"
+        }
+      },
+      "want": {
+        "none_of": [
+          "vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv00",
+          "vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv01",
+          "vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv02",
+          "vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv03",
+          "vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv04",
+          "vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv05",
+          "vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv06",
+          "vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv07",
+          "vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv08",
+          "vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv09",
+          "vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv10",
+          "vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv11",
+          "vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv12",
+          "vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv13",
+          "vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv14",
+          "vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv15",
+          "vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv16",
+          "vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv17",
+          "vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv18",
+          "vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv19",
+          "vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv20",
+          "vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv21",
+          "vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv22",
+          "vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv23",
+          "vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv24",
+          "vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv25",
+          "vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv26",
+          "vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv27",
+          "vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv28",
+          "vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv29",
+          "vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv30",
+          "vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv31",
+          "vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv32",
+          "vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv33",
+          "vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv34",
+          "vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv35",
+          "vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv36",
+          "vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv37",
+          "vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv38",
+          "vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv39"
+        ]
+      }
+    }
+  ],
+  "checks_hash": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+  "facts": [
+    {
+      "target": {
+        "id": "many",
+        "name": "App",
+        "kind": "site",
+        "path": ""
+      },
+      "check": "site.many",
+      "method": "config",
+      "values": [
+        "ok"
+      ]
+    }
+  ],
+  "records": [
+    {
+      "activity_id": 1,
+      "category_uid": 2,
+      "class_name": "Compliance Finding",
+      "class_uid": 2003,
+      "type_uid": 200301,
+      "time": "2026-12-28T02:00:00Z",
+      "severity_id": 1,
+      "message": "App, Many: meets Site checks",
+      "metadata": {
+        "version": "1.10.0",
+        "product": {
+          "vendor_name": "HyperI",
+          "name": "hyperi-agent",
+          "version": "0.0.0-test"
+        }
+      },
+      "device": {
+        "hostname": "Web1.example",
+        "uid": "11111111111111111111111111111111",
+        "os": {
+          "name": "Ubuntu 24.04",
+          "type": "linux"
+        }
+      },
+      "finding_info": {
+        "uid": "web1.example/11111111111111111111111111111111/many/site.many",
+        "title": "Many"
+      },
+      "compliance": {
+        "control": "site.many",
+        "standards": [
+          "Site checks"
+        ],
+        "status_id": 1,
+        "status": "Pass",
+        "status_code": "met",
+        "status_detail": ""
+      },
+      "profile": {
+        "name": "Site checks",
+        "version": "",
+        "hash": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+      },
+      "report": {
+        "schema": 1,
+        "reason": "start",
+        "scan_uid": "scan-site-long-list",
+        "checker_hash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      "target": {
+        "id": "many",
+        "name": "App",
+        "kind": "site",
+        "version": "",
+        "path": "",
+        "role": ""
+      },
+      "check": {
+        "found": "a value not shown",
+        "wanted": "none of vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv00, vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv01, vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv02, vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv03, vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv04, vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv05, vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv06, vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv07, vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv08, vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv09, vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv10, vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv11, vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv12, vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv13, vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv14, vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv15, vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv16 and 23 more",
+        "outside": "",
+        "until": "",
+        "method": "config",
+        "live": ""
+      }
+    },
+    {
+      "activity_id": 1,
+      "category_uid": 2,
+      "class_name": "Compliance Finding",
+      "class_uid": 2003,
+      "type_uid": 200301,
+      "time": "2026-12-28T02:00:00Z",
+      "severity_id": 1,
+      "message": "Site checks: 1 checked, 1 passed, 0 warned, 0 failed, 0 could not be checked, 0 not applicable",
+      "metadata": {
+        "version": "1.10.0",
+        "product": {
+          "vendor_name": "HyperI",
+          "name": "hyperi-agent",
+          "version": "0.0.0-test"
+        }
+      },
+      "device": {
+        "hostname": "Web1.example",
+        "uid": "11111111111111111111111111111111",
+        "os": {
+          "name": "Ubuntu 24.04",
+          "type": "linux"
+        }
+      },
+      "finding_info": {
+        "uid": "web1.example/11111111111111111111111111111111/summary/site.summary",
+        "title": "Site checks summary"
+      },
+      "compliance": {
+        "control": "site.summary",
+        "standards": [
+          "Site checks"
+        ],
+        "status_id": 1,
+        "status": "Pass",
+        "status_code": "met",
+        "status_detail": ""
+      },
+      "profile": {
+        "name": "Site checks",
+        "version": "",
+        "hash": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+      },
+      "report": {
+        "schema": 1,
+        "reason": "start",
+        "scan_uid": "scan-site-long-list",
+        "checker_hash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "interval_secs": 3600,
+        "checks": 1,
+        "passed": 1,
+        "warned": 0,
+        "failed": 0,
+        "unreadable": 0,
+        "not_in_use": 0
+      }
+    }
+  ],
+  "state_after": {
+    "schema": 1,
+    "boot": "boot-1",
+    "full": "2026-12-28T02:00:00Z",
+    "results": {
+      "many/site.many": {
+        "status_id": 1,
+        "status_code": "met",
+        "seen": "2689367b205c16ce32ed4200942b8b8b1e262dfc70d9bc9fbc77c49699a4f1df",
+        "name": "App",
+        "kind": "site"
+      }
+    }
+  }
+}

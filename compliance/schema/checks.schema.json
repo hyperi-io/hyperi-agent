@@ -57,7 +57,8 @@
         "id": {
           "description": "The set, then a name in it. A site's own checks are in the set site.",
           "type": "string",
-          "pattern": "^[a-z][a-z0-9-]{0,31}\\.[a-z0-9][a-z0-9-]{0,63}$"
+          "pattern": "^[a-z][a-z0-9-]{0,31}\\.[a-z0-9][a-z0-9-]{0,63}$",
+          "not": { "const": "site.summary" }
         },
         "title": { "$ref": "#/$defs/title" },
         "severity": { "enum": ["low", "medium", "high", "critical"], "default": "high" },
@@ -78,6 +79,7 @@
           "type": "object",
           "additionalProperties": false,
           "required": ["key"],
+          "not": { "required": ["section", "format"], "properties": { "format": { "enum": ["key-value", "words"] } } },
           "oneOf": [{ "required": ["file", "format"], "not": { "required": ["service"] } }, { "required": ["service"], "not": { "anyOf": [{ "required": ["file"] }, { "required": ["format"] }] } }],
           "properties": {
             "service": { "description": "An id in services/, for its files and format.", "type": "string", "pattern": "^[a-z0-9][a-z0-9-]{0,62}$" },

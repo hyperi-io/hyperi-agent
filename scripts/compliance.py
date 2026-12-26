@@ -20,7 +20,7 @@ import json
 import re
 import sys
 from collections.abc import Iterator, Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from typing import Any, Self
@@ -80,7 +80,7 @@ MAX_PART = 150
 # More values than this and a fact is too large to judge.
 MAX_VALUES = 512
 CODE = r"0x[0-9A-F]{4}"
-VERSION = r"\d{1,9}(\.\d{1,9}){0,7}"
+VERSION = r"[0-9]{1,9}(\.[0-9]{1,9}){0,7}"
 # What a config setting can say without being on the check's list and still be shown.
 PLAIN_WORDS = frozenset(
     ("yes", "no", "on", "off", "true", "false", "enabled", "disabled", "none")
@@ -125,6 +125,11 @@ def word(value: str | int | bool) -> str:
     return value if isinstance(value, str) else json.dumps(value)
 
 
+def folded(value: str) -> str:
+    """Return a value with its ASCII letters in lower case, and no others."""
+    return "".join(c.lower() if c.isascii() else c for c in value)
+
+
 def width(text: str) -> int:
     """Return the length of text in JSON, where a quote or a backslash takes two."""
     return len(text) + text.count('"') + text.count("\\")
@@ -146,6 +151,19 @@ def joined(items: Sequence[str], limit: int = MAX_TEXT) -> str:
         kept -= 1
         text = ", ".join(items[:kept]) + f" and {len(items) - kept} more"
     return text
+
+
+def labelled(value: Any, limit: int) -> str:
+    """Return a profile's name or version as a record has it, nothing for any other type."""
+    is_number = isinstance(value, int | float) and not isinstance(value, bool)
+    text = json.dumps(value) if is_number else value
+    return clean(text, limit) if isinstance(text, str) else ""
+
+
+def unknown(name: str) -> str:
+    """Return a name nothing knows, a cut one with an end that no name can have."""
+    kept = clean(name, MAX_NAME)
+    return kept if len(name) == len(kept) else clean(name, MAX_NAME - 1) + "?"
 
 
 def as_list(value: Any) -> list[Any]:
@@ -172,6 +190,14 @@ class Axis:
     def wanted(self) -> str:
         """Return each accepted name, with its last day where it has one."""
         return joined([*self.allow, *(f"{n} until {day}" for n, day in self.until)])
+
+    def whole(self) -> Self:
+        """Return the axis with each name it requires accepted too."""
+        allow = [*self.allow]
+        for name, _ in self.require:
+            if not match(name, [*allow, *(n for n, _ in self.until)]):
+                allow.append(name)
+        return replace(self, allow=tuple(allow))
 
     def accepts(self, name: str, today: date) -> bool:
         """Return whether a name passes today, with a warning or without."""
@@ -220,7 +246,7 @@ class Names:
 
     def canonical(self, axis: str, values: Sequence[str]) -> list[str]:
         """Return values by IANA name, each once, in the order found."""
-        found = (self.find(axis, v) or clean(v, MAX_NAME) for v in values)
+        found = (self.find(axis, v) or unknown(v) for v in values)
         return list(dict.fromkeys(found))
 
 
@@ -300,6 +326,15 @@ def load_profile(
         raise ProfileError(f"{where} is not valid")
     if doc["name"] in builtin and doc != builtin[doc["name"]]:
         raise ProfileError(f"name: {doc['name']} is a built-in profile's")
+    for rows in doc.get("names", {}).values():
+        spelled = [
+            {norm(s) for s in (name, *row.get("also", []), row.get("code", name))}
+            for name, row in rows.items()
+        ]
+        spellings = [spelling for of_one in spelled for spelling in of_one]
+        reserved = {norm(word) for word in KEYWORDS}
+        if len(set(spellings)) != len(spellings) or reserved & set(spellings):
+            raise ProfileError("names is not valid")
     names = Names.load(names_doc, doc.get("names", {}))
     base = doc.get("extends")
     under = builtin[base] if base else {}
@@ -308,6 +343,7 @@ def load_profile(
         axis = read_axis(key, doc[key], names)
         replaces = isinstance(doc[key], dict) and doc[key].get("replace", False)
         axes[key] = axis if replaces or key not in axes else merge(axes[key], axis)
+    axes = {key: axis.whole() for key, axis in axes.items()}
     return Profile(doc["name"], doc["version"], axes, doc.get("names", {})), names
 
 
@@ -388,7 +424,7 @@ class Verdict:
 
     def seen(self) -> str:
         """Return the SHA-256 of every value found, as a record holds one fact's and cuts it."""
-        return hashlib.sha256("\n".join(self.values).encode("ascii")).hexdigest()
+        return hashlib.sha256("\n".join(self.values).encode("utf-8")).hexdigest()
 
 
 def why_unreadable(fact: Doc) -> str | None:
@@ -448,7 +484,9 @@ def version_limited(
         return False
     available = names.canonical(key, fact["available"])
     none_fits = not any(axis.accepts(name, today) for name in available)
-    return none_fits or any(name not in available for name in absent)
+    return none_fits or any(
+        not any(match(value, [name]) for value in available) for name in absent
+    )
 
 
 def judge_axis(
@@ -490,7 +528,11 @@ def judge_axis(
     verdict.live, verdict.values = state, (*values, *extra, *seen_why)
     from_config = grade(values, key, axis, names, today)
     both = grade([*values, *extra], key, axis, names, today)
-    missing = [(n, day) for n, day in axis.require if readable and n not in values]
+    missing = [
+        (n, day)
+        for n, day in axis.require
+        if readable and not any(match(value, [n]) for value in values)
+    ]
     absent = [name for name, day in missing if day is None or today >= day]
     verdict.outside = joined([*both.refused, *both.expired])
     if both.refused or both.expired or absent:
@@ -543,13 +585,13 @@ def shown(value: str, check: Doc) -> str:
     kind, wanted = next(iter(check["want"].items()))
     if kind == "present":
         return "present"
-    listed = {word(entry).lower() for entry in as_list(wanted)}
+    listed = {folded(word(entry)) for entry in as_list(wanted)}
     safe = (
         next(iter(check["read"])) in ("package", "file", "service")
-        or value.lower() in listed | PLAIN_WORDS
+        or folded(value) in listed | PLAIN_WORDS
         or (kind == "at_least" and re.fullmatch(VERSION, value))
     )
-    return value if safe else NOT_SHOWN
+    return clean(value) if safe else NOT_SHOWN
 
 
 def judge_value(fact: Doc, check: Doc) -> Verdict:
@@ -559,25 +601,27 @@ def judge_value(fact: Doc, check: Doc) -> Verdict:
         asked = "present" if wanted else "absent"
     else:
         lead = {"one_of": "", "none_of": "none of ", "at_least": "at least "}[kind]
-        asked = lead + joined([word(entry) for entry in as_list(wanted)])
+        room = MAX_TEXT - len(lead)
+        asked = lead + joined([word(entry) for entry in as_list(wanted)], room)
     why = why_unreadable(fact)
     if why is None and kind != "present" and not fact["values"]:
         why = "not_set"
     if why is not None:
         return unreadable(why, asked)
-    values = [clean(value) for value in fact["values"]]
-    odd: list[str] = []
+    values = [*fact["values"]]
+    odd = [v for v in values if not re.fullmatch(VERSION, v)]
+    if kind != "at_least" and (kind == "present" or "package" not in check["read"]):
+        odd = []
     if kind == "present":
         outside: list[str] = []
         wrong = bool(values) != wanted
     elif kind == "at_least":
-        odd = [v for v in values if not re.fullmatch(VERSION, v)]
         floor = version_key(wanted)
         outside = [v for v in values if v not in odd and version_key(v) < floor]
         wrong = bool(outside)
     else:
-        listed = {word(entry).lower() for entry in as_list(wanted)}
-        outside = [v for v in values if (v.lower() in listed) == (kind == "none_of")]
+        listed = {folded(word(entry)) for entry in as_list(wanted)}
+        outside = [v for v in values if (folded(v) in listed) == (kind == "none_of")]
         wrong = bool(outside)
     said = list(dict.fromkeys(shown(value, check) for value in values)) or ["absent"]
     verdict = Verdict(PASS, "met", found=joined(said), wanted=asked)
@@ -588,7 +632,7 @@ def judge_value(fact: Doc, check: Doc) -> Verdict:
             list(dict.fromkeys(shown(value, check) for value in outside))
         )
         found = joined(said, MAX_PART)
-        verdict.detail = f"found {found}, wanted {joined([asked], MAX_PART)}"
+        verdict.detail = f"found {found}, wanted {clean(asked, MAX_PART)}"
     elif odd:
         verdict.result, verdict.code = UNKNOWN, "unrecognized"
         verdict.detail = "its value is not a plain version number"
@@ -739,14 +783,17 @@ def judge_all(
     case: Doc, checks: Mapping[str, Doc], profile: Profile, names: Names, today: date
 ) -> list[tuple[Doc, Doc, Verdict]]:
     """Return each target and check once, with its worst fact and the verdict on it."""
-    tested = {
-        (fact["target"]["id"], fact["check"]): fact
-        for fact in case["facts"]
-        if fact["method"] == "live"
-    }
+    tested: dict[tuple[str, str], Doc] = {}
+    for fact in (fact for fact in case["facts"] if fact["method"] == "live"):
+        key = (fact["target"]["id"], fact["check"])
+        # Every value any of the live tests saw, as each may have asked another address.
+        both = [*tested.get(key, {}).get("values", []), *fact.get("values", [])]
+        tested[key] = {"values": both} if both else tested.get(key, fact)
     worst: dict[tuple[str, str], tuple[Doc, Doc, Verdict]] = {}
     values: dict[tuple[str, str], list[str]] = {}
     for fact in (fact for fact in case["facts"] if fact["method"] != "live"):
+        if fact["check"] not in checks:
+            continue
         check, key = checks[fact["check"]], (fact["target"]["id"], fact["check"])
         if axis := check["want"].get("profile"):
             verdict = judge_axis(fact, tested.get(key), axis, profile, names, today)
@@ -794,7 +841,8 @@ def run_scan(case: Doc, shared: Doc) -> tuple[list[Doc], Doc | None]:
         ours = {check["id"]: check for check in shared["checks"]["checks"]}
         checks = load_checks(case["checks"]) if "checks" in case else ours
     except (ProfileError, ChecksError) as e:
-        label, version = clean(doc.get("name", ""), MAX_NAME), doc.get("version", "")
+        label = labelled(doc.get("name"), MAX_NAME)
+        version = labelled(doc.get("version"), 32)
         what = f"profile {label}"
         if isinstance(e, ChecksError):
             label, version, what = title, "", "the check file"
@@ -838,7 +886,7 @@ def run_scan(case: Doc, shared: Doc) -> tuple[list[Doc], Doc | None]:
         if reason:
             method = fact["method"]
             sent.append(scan.check(check, target, method, reason, verdict, severity))
-    for row, was in old.items():
+    for row, was in sorted(old.items()):
         if row not in results:
             target_id, check_id = row.split("/")
             gone = {"id": target_id, "name": was["name"], "kind": was["kind"]}
@@ -867,8 +915,11 @@ def schema(name: str) -> Doc:
 
 
 def read_yaml(path: Path) -> Doc:
-    """Return a YAML file."""
-    return yaml.safe_load(path.read_text(encoding="utf-8"))
+    """Return a YAML file, which has no alias."""
+    text = path.read_text(encoding="utf-8")
+    if any(isinstance(event, yaml.AliasEvent) for event in yaml.parse(text)):
+        sys.exit(f"{path.relative_to(ROOT.parent)} has a YAML alias")
+    return yaml.safe_load(text)
 
 
 def shared_files() -> Doc:
@@ -967,7 +1018,8 @@ def check_defaults(shared: Doc) -> list[str]:
 def unnamed(doc: Doc, axes: Mapping[str, str], names: Names) -> list[str]:
     """Return each value a service's defaults give that no name or keyword covers."""
     odd = []
-    for check, parts in doc["checks"].items():
+    known = {check: parts for check, parts in doc["checks"].items() if check in axes}
+    for check, parts in known.items():
         for part in (part for part in parts if part.get("kind") != "certificate"):
             holders = [part, part.get("min", {}), part.get("max", {})]
             rows = [row for held in holders for row in held.get("default", [])]

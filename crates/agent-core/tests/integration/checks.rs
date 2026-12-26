@@ -105,6 +105,9 @@ fn run_case(shared: &Shared, case: &Value) -> (Vec<Value>, Value) {
         device: &device,
     };
     let before = case.get("state").and_then(|state| {
+        if !problems(&schema("state"), state).is_empty() {
+            return None;
+        }
         let results = state["results"].as_object()?;
         let rows = results.iter().map(|(row, one)| (row.as_str(), one.clone()));
         State::read(state["boot"].as_str()?, state["full"].as_str()?, rows, now)
@@ -152,7 +155,13 @@ fn difference(at: &str, got: &Value, want: &Value) -> Option<String> {
     match (got, want) {
         (Value::Object(ours), Value::Object(theirs)) => {
             let mut keys = ours.keys().chain(theirs.keys());
-            keys.find_map(|key| difference(&format!("{at}.{key}"), &got[key], &want[key]))
+            keys.find_map(|key| {
+                let at = format!("{at}.{key}");
+                match (ours.get(key), theirs.get(key)) {
+                    (Some(one), Some(other)) => difference(&at, one, other),
+                    (one, _) => Some(format!("{at} is {}", one.map_or("missing", |_| "extra"))),
+                }
+            })
         }
         (Value::Array(ours), Value::Array(theirs)) if ours.len() == theirs.len() => (ours.iter())
             .zip(theirs)

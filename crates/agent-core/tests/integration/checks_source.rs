@@ -8,7 +8,7 @@
 
 //! The periodic checks through a real pipeline, over a host and a clock the test sets.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
@@ -169,6 +169,7 @@ fn told(rows: &[Row]) -> Vec<Told> {
 
 struct Rig {
     config: std::path::PathBuf,
+    catalogue: Catalogue,
     fixture: Fixture,
     host: Arc<FakeHost>,
     sink: Arc<Taker>,
@@ -185,6 +186,7 @@ impl Rig {
     fn new(facts: Vec<Fact>) -> Self {
         Self {
             config: "/etc/hyperi-agent/agent.yaml".into(),
+            catalogue: Catalogue::default(),
             fixture: Fixture::new(),
             host: Arc::default(),
             sink: Arc::default(),
@@ -203,6 +205,7 @@ impl Rig {
             program: Some("/usr/bin/hyperi-agent".into()),
             boot: boot.into(),
             checker_hash: Some("a".repeat(64)),
+            catalogue: self.catalogue.clone(),
             ..Settings::default()
         };
         let (world, fake) = (Arc::clone(&self.world), Arc::clone(&self.host));
@@ -212,7 +215,8 @@ impl Rig {
             now
         };
         ChecksSource::new(settings, Arc::clone(&self.host) as _, host(), agent())
-            .timed(Duration::ZERO, Arc::new(clock))
+            .every(Duration::ZERO)
+            .clocked(Arc::new(clock))
     }
 
     fn start(&self, boot: &str, section: ChecksSection) -> Running {
@@ -242,6 +246,15 @@ impl Rig {
         let has_ended = || self.sink.taken.lock().unwrap().iter().any(ends);
         assert!(eventually(WAIT, has_ended).await, "no {last} at {at}");
         let mut taken = std::mem::take(&mut *self.sink.taken.lock().unwrap());
+        // A check has one record a target in each scan, the records after `last` included.
+        let mut sent = HashSet::new();
+        for Record { event, .. } in &taken {
+            let one = [&event["report"]["scan_uid"], &event["finding_info"]["uid"]];
+            assert!(
+                sent.insert(one.map(Value::to_string)),
+                "sent twice: {event}"
+            );
+        }
         let end = taken.iter().position(ends).unwrap();
         taken.truncate(end + 1);
         let schema = schema("record");
@@ -445,10 +458,12 @@ async fn a_clock_set_back_makes_the_state_count_as_none() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_scan_that_cannot_run_sends_one_summary_and_leaves_the_state() {
     let dir = tempfile::tempdir().unwrap();
-    std::fs::create_dir(dir.path().join("services.d")).unwrap();
-    std::fs::write(dir.path().join("services.d/web.yaml"), "").unwrap();
+    let definition = include_str!("../../../../catalogue/linux/nginx.yaml");
+    std::fs::write(dir.path().join("web.yaml"), definition).unwrap();
     let mut rig = Rig::new(vec![good("nginx")]);
     rig.config = dir.path().join("agent.yaml");
+    let named = dir.path().join("web.yaml").display().to_string();
+    rig.catalogue = Catalogue::load(&rig.config, &[named]).unwrap();
     let running = rig.start("boot-1", tls_on("cnsa2"));
     assert_eq!(rig.scan().await.len(), 2);
     running.stop().await;
@@ -553,6 +568,17 @@ async fn a_scan_that_hangs_is_told_at_every_interval_and_no_other_starts_until_i
             (sent, shutdown, task)
         };
         let _freed = Freed(&rig.host);
+        // The held thread keeps the paused clock from moving on its own.
+        let next = async |sent: &mut tokio::sync::mpsc::Receiver<Envelope>| {
+            let since = std::time::Instant::now();
+            while sent.is_empty() {
+                assert!(!sent.is_closed(), "{read}: the source ended");
+                assert!(since.elapsed() < WAIT, "{read}: nothing was sent");
+                tokio::task::yield_now().await;
+                tokio::time::advance(Duration::from_secs(1)).await;
+            }
+            sent.recv().await
+        };
         // The clock moves once, to where the scan is due, as its limit runs while its thread starts.
         let hangs = async || {
             // The source sets its next scan by the clock as it first runs.
@@ -588,23 +614,16 @@ async fn a_scan_that_hangs_is_told_at_every_interval_and_no_other_starts_until_i
         shutdown.cancel();
         task.await.unwrap().unwrap();
         let (mut sent, shutdown, task) = start();
-        // The held thread keeps the paused clock from moving on its own.
-        while sent.is_empty() {
-            tokio::task::yield_now().await;
-            tokio::time::advance(Duration::from_secs(1)).await;
-        }
-        let why = told(sent.recv().await);
+        // A source checks its files as it is made, and nothing after that.
+        let asked = asked + 2;
+        let why = told(next(&mut sent).await);
         assert!(
             why.ends_with("an earlier scan has not ended"),
             "{read}: {why}"
         );
         // A host with nothing more to say would read as one that is not checked.
         for _ in 0..3 {
-            while sent.is_empty() {
-                tokio::task::yield_now().await;
-                tokio::time::advance(Duration::from_secs(1)).await;
-            }
-            let why = told(sent.recv().await);
+            let why = told(next(&mut sent).await);
             assert!(why.ends_with("has not ended"), "{read}: {why}");
         }
         assert_eq!((rig.host.held(), rig.asked()), (1, asked), "{read}");
@@ -629,20 +648,91 @@ async fn off_by_default_nothing_is_sent_and_the_host_is_never_asked() {
     let (out, mut sent) = tokio::sync::mpsc::channel(8);
     let shutdown = CancellationToken::new();
     let source = rig.source("boot-1", ChecksSection::default());
-    let task = source.spawn(SourceCtx {
-        cursors: Cursors::default(),
-        stored: agent_core::cursor::StoredCursors::default(),
-        out,
-        shutdown: shutdown.clone(),
-        start_no: 1,
-        registry: Arc::default(),
-    });
-    for _ in 0..3 {
-        tokio::time::advance(Duration::from_hours(24)).await;
-        tokio::task::yield_now().await;
+    let task = source.spawn(source_ctx(out, shutdown.clone()));
+    // Another host's checks are on, so its records show the first had the time to send some.
+    let other = Rig::new(vec![good("nginx")]);
+    let (out, mut others) = tokio::sync::mpsc::channel(8);
+    let on = other.source("boot-1", tls_on("cnsa2"));
+    let running = on.spawn(source_ctx(out, shutdown.clone()));
+    for _ in 0..6 {
+        assert!(others.recv().await.is_some());
     }
     assert!(sent.try_recv().is_err());
     assert_eq!(rig.asked(), 0);
+    shutdown.cancel();
+    task.await.unwrap().unwrap();
+    running.await.unwrap().unwrap();
+}
+
+fn source_ctx(out: tokio::sync::mpsc::Sender<Envelope>, shutdown: CancellationToken) -> SourceCtx {
+    SourceCtx {
+        cursors: Cursors::default(),
+        stored: agent_core::cursor::StoredCursors::default(),
+        out,
+        shutdown,
+        start_no: 1,
+        registry: Arc::default(),
+    }
+}
+
+/// A scan at start and one each interval of the config, with every result once a day.
+#[tokio::test(start_paused = true)]
+async fn a_scan_runs_each_interval_and_a_day_on_sends_every_result() {
+    let rig = Rig::new(vec![]);
+    let from = Instant::now();
+    let section = ChecksSection {
+        interval_secs: 7_200,
+        ..tls_on("cnsa2")
+    };
+    let host = Arc::clone(&rig.host);
+    let clock = move || {
+        *host.facts.lock().unwrap() = vec![good("nginx")];
+        at(Span::try_from(from.elapsed()).unwrap())
+    };
+    let settings = Settings {
+        section,
+        config: Some(rig.config.clone()),
+        program: Some("/usr/bin/hyperi-agent".into()),
+        boot: "boot-1".into(),
+        checker_hash: Some("a".repeat(64)),
+        ..Settings::default()
+    };
+    let source = ChecksSource::new(
+        settings,
+        Arc::clone(&rig.host) as _,
+        crate::common::host(),
+        agent(),
+    )
+    .clocked(Arc::new(clock));
+    let (out, mut sent) = tokio::sync::mpsc::channel(8);
+    let shutdown = CancellationToken::new();
+    let task = source.spawn(source_ctx(out, shutdown.clone()));
+
+    // The time of each record in hours, and what it is.
+    let mut said = Vec::new();
+    while said.len() < 17 {
+        let event = sent.recv().await.unwrap().record.unwrap().event;
+        let text = |path| event.pointer(path).unwrap().as_str().unwrap().to_owned();
+        let hours = (from.elapsed().as_secs_f64() / 3_600.0).round();
+        said.push((hours, text("/compliance/control"), text("/report/reason")));
+    }
+    let row = |hours: u32, control: &str, reason: &str| {
+        (f64::from(hours), control.to_owned(), reason.to_owned())
+    };
+    let mut want = vec![
+        row(0, "tls.versions", "start"),
+        row(0, "tls.summary", "start"),
+    ];
+    want.extend((1..12).map(|n| row(n * 2, "tls.summary", "interval")));
+    want.extend([
+        row(24, "tls.versions", "daily"),
+        row(24, "tls.summary", "interval"),
+    ]);
+    want.extend([
+        row(26, "tls.summary", "interval"),
+        row(28, "tls.summary", "interval"),
+    ]);
+    assert_eq!(said, want);
     shutdown.cancel();
     task.await.unwrap().unwrap();
 }

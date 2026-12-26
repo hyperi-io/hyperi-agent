@@ -436,10 +436,11 @@
       "type": "object",
       "properties": {
         "interval_secs": {
-          "description": "Seconds between scans. Each sends a summary, and a check's own record goes at start, once a day and when its result changes. At least 300.",
+          "description": "Seconds between scans. Each sends a summary, and a check's own record goes at start, once a day and when its result changes. From 300 to 86400.",
           "type": "integer",
           "format": "uint64",
           "default": 3600,
+          "maximum": 86400,
           "minimum": 300
         },
         "site": {

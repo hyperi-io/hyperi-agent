@@ -1591,11 +1591,11 @@
         },
         "interval_secs": {
           "title": "Checks interval",
-          "description": "Seconds between scans. Each sends a summary, and a check's own record goes at start, once a day and when its result changes. At least 300. Default: 3600",
+          "description": "Seconds between scans. Each sends a summary, and a check's own record goes at start, once a day and when its result changes. From 300 to 86400. Default: 3600",
           "property_order": 39,
           "type": "integer",
           "minimum": 300,
-          "maximum": 4294967295,
+          "maximum": 86400,
           "options": {
             "infoText": "Config key: checks.interval_secs"
           }

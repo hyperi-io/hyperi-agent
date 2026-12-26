@@ -28,6 +28,8 @@ use crate::cursor::{Cursor, Cursors, StreamId};
 
 /// What every stream of the checks starts with.
 pub const STREAMS: &str = "checks:";
+/// Most results a set can have.
+const MAX_RESULTS: usize = 5000;
 /// The head of a set with no state, kept so the set's records number on.
 const NO_STATE: &[u8] = b"{}";
 
@@ -81,15 +83,21 @@ impl State {
         if stamp(at) != full || at > now || !fits(boot, 64, graphic, graphic) {
             return None;
         }
-        let results = results
+        let results: BTreeMap<String, Outcome> = results
             .into_iter()
+            .take(MAX_RESULTS + 1)
             .map(|(row, outcome)| {
                 let (target, check) = row.split_once('/')?;
                 TargetId::new(target).filter(|_| is_check_id(check))?;
+                // An array of its fields in order would read as one.
+                let outcome = Some(outcome).filter(Value::is_object)?;
                 let outcome = serde_json::from_value::<Outcome>(outcome).ok()?;
                 outcome.holds().then(|| (row.to_owned(), outcome))
             })
             .collect::<Option<_>>()?;
+        if results.len() > MAX_RESULTS {
+            return None;
+        }
         Some(Self {
             boot: boot.to_owned(),
             full: at,

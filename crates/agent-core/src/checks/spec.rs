@@ -24,6 +24,8 @@ use super::names::{Axis, MAX_VALUE, fits, given, is_printable, object, printable
 const MAX_CHECKS: usize = 200;
 /// Most values a check can list.
 const MAX_LISTED: usize = 64;
+/// The id of the summary of a site's own checks.
+const SUMMARY: &str = "site.summary";
 /// The set a site's own checks are in, as the start of their ids.
 const SITE: &str = "site.";
 
@@ -290,6 +292,7 @@ impl Check {
     /// The patterns of the schema, which the types leave open.
     fn holds(&self) -> bool {
         is_check_id(&self.id)
+            && self.id != SUMMARY
             && is_title(&self.title)
             && self.target.as_deref().is_none_or(is_title)
             && self.read.as_ref().is_none_or(Read::holds)
@@ -324,6 +327,9 @@ impl Read {
         match self {
             Self::Setting(s) => {
                 let is_placed = match &s.place {
+                    Place::File(path, Format::KeyValue | Format::Words) => {
+                        is_path(path) && s.section.is_none()
+                    }
                     Place::File(path, _) => is_path(path),
                     Place::Service(id) => fits(id, 63, is_lower_or_digit, is_id_byte),
                 };

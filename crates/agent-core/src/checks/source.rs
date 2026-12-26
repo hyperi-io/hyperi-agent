@@ -12,7 +12,7 @@
 //! program. Where that can't be shown, one summary says so and nothing is judged.
 
 use std::collections::BTreeMap;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
@@ -77,6 +77,9 @@ pub struct ChecksSource {
     every: Duration,
     limit: Duration,
     clock: Clock,
+    /// What [`Self::loose`] found when the config was loaded, as a file put right since is not
+    /// the one in use.
+    loaded_loose: Option<(PathBuf, Distrust)>,
 }
 
 impl ChecksSource {
@@ -88,7 +91,7 @@ impl ChecksSource {
         host: Host,
         agent: AgentInfo,
     ) -> Self {
-        Self {
+        let mut me = Self {
             every: Duration::from_secs(settings.section.interval_secs),
             settings: Arc::new(settings),
             platform,
@@ -102,13 +105,24 @@ impl ChecksSource {
             }),
             limit: LIMIT,
             clock: Arc::new(OffsetDateTime::now_utc),
+            loaded_loose: None,
+        };
+        if me.is_on(Set::Tls) || me.is_on(Set::Site) {
+            me.loaded_loose = me.loose();
         }
+        me
     }
 
-    /// Scans each `every` by `clock`, with the config's interval still the one reported.
+    /// Scans each `every`, with the config's interval still the one reported.
     #[must_use]
-    pub fn timed(mut self, every: Duration, clock: Clock) -> Self {
+    pub const fn every(mut self, every: Duration) -> Self {
         self.every = every;
+        self
+    }
+
+    /// Takes the time from `clock`.
+    #[must_use]
+    pub fn clocked(mut self, clock: Clock) -> Self {
         self.clock = clock;
         self
     }
@@ -129,31 +143,22 @@ impl ChecksSource {
     }
 
     /// The first file in use that more than an administrator may control: the config, the
-    /// program, then each site definition beside the config, which can say where a service's
-    /// own config is.
+    /// program, then each site definition, which can say where a service's own config is.
     fn loose(&self) -> Option<(PathBuf, Distrust)> {
         let Settings {
-            config, program, ..
+            config,
+            program,
+            catalogue,
+            ..
         } = &*self.settings;
-        // A program that can't be named can't be looked at.
-        let program = program
-            .as_deref()
-            .unwrap_or_else(|| Path::new(product::NAME));
-        let beside = config
-            .as_deref()
-            .and_then(Path::parent)
-            .map(|dir| dir.join("services.d"));
-        let definitions = beside.and_then(|dir| std::fs::read_dir(dir).ok());
-        let definitions = definitions
-            .into_iter()
-            .flatten()
-            .flatten()
-            .map(|entry| entry.path());
-        let used = config.as_deref().into_iter().chain([program]);
-        (used.map(Path::to_path_buf).chain(definitions)).find_map(|path| {
-            let Untrusted { why, detail } = self.platform.check_admin_only(&path).err()?;
-            tracing::warn!(path = %path.display(), error = %detail, "the checks did not run: an administrator may not control this file alone");
-            Some((path, why))
+        let Some(program) = program else {
+            return Some((product::NAME.into(), Distrust::Unread));
+        };
+        let used = config.as_deref().into_iter().chain([program.as_path()]);
+        used.chain(catalogue.site_files()).find_map(|path| {
+            let Untrusted { why, detail } = self.platform.check_admin_only(path).err()?;
+            tracing::warn!(path = %path.display(), error = %detail, "the checks do not run: an administrator may not control this file alone");
+            Some((path.to_owned(), why))
         })
     }
 }
@@ -216,9 +221,7 @@ impl Source for ChecksSource {
                         sent
                     }
                     Err(why) => {
-                        tracing::warn!(
-                            "the checks gave up on a scan, and no other starts until the one running ends: {why}"
-                        );
+                        tracing::warn!("the checks gave up on a scan: {why}");
                         ready.unfinished(&mut cursors, &why)
                     }
                 };
@@ -268,7 +271,7 @@ async fn in_time(
         sent.map(|sent| (held, sent))
     });
     tokio::select! {
-        scanned = scan => scanned.map_err(|e| abnormal(&e))?.map(Ok),
+        scanned = scan => scanned.map_err(|e| abnormal(&e)),
         () = &mut late => {
             let seconds = limit.as_secs();
             Ok(Err(format!("reading the host's settings took over {seconds} seconds")))
@@ -304,8 +307,11 @@ impl Runner {
     fn new(source: ChecksSource) -> Result<Self, String> {
         let shared = Shared::built_in()?;
         let section = &source.settings.section;
+        // With the TLS checks off, a profile only names the results that go.
+        let unused = ChecksSection::default().tls.profile;
+        let is_on = source.is_on(Set::Tls);
         let plans = [
-            Plan::tls(&shared, &section.tls.profile),
+            Plan::tls(&shared, if is_on { &section.tls.profile } else { &unused }),
             Plan::site(&shared, &section.site, hashes::value_hash(&section.site)),
         ];
         let Host { name, os, .. } = &source.stamp.host;
@@ -345,7 +351,8 @@ impl Runner {
     fn scan(&self, cursors: &mut Cursors) -> Result<Vec<Sent>, String> {
         self.set_up()?;
         let now = (self.source.clock)();
-        let loose = self.source.loose();
+        let loaded = self.source.loaded_loose.clone();
+        let loose = loaded.or_else(|| self.source.loose());
         let loose = loose.as_ref().map(|(path, why)| Loose { path, why: *why });
         let mut out = Vec::new();
         for (set, plan) in [Set::Tls, Set::Site].into_iter().zip(&self.plans) {

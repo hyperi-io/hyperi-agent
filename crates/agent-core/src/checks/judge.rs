@@ -16,7 +16,7 @@ use std::collections::{BTreeMap, HashMap};
 use serde_json::{Value, json};
 use time::{Duration, OffsetDateTime, UtcOffset};
 
-use super::facts::{Fact, Method, Target, TargetId, Unreadable};
+use super::facts::{Fact, Found, Method, Target, TargetId, Unreadable};
 use super::names::{Index, MAX_TEXT, MAX_VALUE, clean};
 use super::spec::{Check, Severity, Want};
 use super::state::{Outcome, State, stamp};
@@ -263,7 +263,16 @@ impl Scan<'_> {
         let key = |fact: &'f Fact| (&fact.target.id, fact.check.as_str());
         let (live, read): (Vec<&Fact>, Vec<&Fact>) =
             (facts.iter()).partition(|fact| fact.method == Method::Live);
-        let tested: HashMap<_, _> = live.into_iter().map(|fact| (key(fact), fact)).collect();
+        // Every value any of the live tests saw, as each may have asked another address.
+        let mut tested: HashMap<_, Fact> = HashMap::new();
+        for fact in live {
+            let held = tested.entry(key(fact)).or_insert_with(|| fact.clone());
+            match (&mut held.found, &fact.found) {
+                (Found::Values(all), Found::Values(more)) => all.extend(more.iter().cloned()),
+                (found, more @ Found::Values(_)) => *found = more.clone(),
+                _ => {}
+            }
+        }
         let (mut places, mut worst) = (HashMap::new(), Vec::new());
         for fact in read {
             let Some(check) = plan.checks.get(&fact.check) else {
@@ -272,14 +281,7 @@ impl Scan<'_> {
             let mut verdict = if let Want::Profile(axis) = check.want {
                 let (live, limits) = (tested.get(&key(fact)), plan.profile.limits(axis));
                 let names = plan.profile.names(names);
-                judge_axis(
-                    fact,
-                    live.copied(),
-                    axis,
-                    limits,
-                    names,
-                    self.second().date(),
-                )
+                judge_axis(fact, live, axis, limits, names, self.second().date())
             } else {
                 judge_value(fact, check)
             };

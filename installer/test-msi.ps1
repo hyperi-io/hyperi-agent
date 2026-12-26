@@ -100,7 +100,12 @@ function ChannelOn([string] $name) { (Get-WinEvent -ListLog $name).IsEnabled }
 # Read once, before the first install, so each stage compares with the host as it was.
 $BaselineFile = Join-Path $env:TEMP 'hyperi-agent-channels.xml'
 if ($Stage[0] -eq 'install') {
-    foreach ($name in $ShippedOff) { & wevtutil.exe sl $name /e:false }
+    # One is on, as an administrator may have it, and an uninstall has to leave it so.
+    foreach ($name in $ShippedOff) {
+        $isOn = $name -eq $ShippedOff[0]
+        & wevtutil.exe sl $name "/e:$isOn".ToLowerInvariant()
+        Check ($LASTEXITCODE -eq 0 -and (ChannelOn $name) -eq $isOn) "$name is $isOn before the install"
+    }
     $OriginalAccess = @{}
     foreach ($name in $Channels) { $OriginalAccess[$name] = ChannelAccess $name }
     $OriginalOn = @{}

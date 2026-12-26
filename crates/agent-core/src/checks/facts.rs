@@ -9,7 +9,7 @@
 //! What a reader is asked for, and what it found.
 //!
 //! These types are all that passes between an OS's readers and the judge. The rules a reader
-//! keeps are in `compliance/README.md`, under "Facts" and "What a reader may open".
+//! keeps are in `compliance/README.md`, under "Facts", and `compliance/readers.md`.
 
 use serde::{Deserialize, Serialize};
 

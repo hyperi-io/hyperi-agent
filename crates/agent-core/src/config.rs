@@ -63,6 +63,8 @@ pub(crate) const MIN_METRICS_INTERVAL_SECS: u64 = 10;
 
 /// Shortest wait between two scans of the host's settings, in seconds.
 const MIN_CHECKS_INTERVAL_SECS: u64 = 300;
+/// Longest wait between two scans, in seconds, as every result is due once a day.
+const MAX_CHECKS_INTERVAL_SECS: u64 = 24 * 60 * 60;
 
 /// How long a file that left the glob stays open with nothing new before it is let go.
 const RELEASE_IDLE_MS: u64 = 30 * 1000;
@@ -370,8 +372,8 @@ impl Default for InterfaceMetricsSection {
 #[derive(Debug, Clone, Deserialize, Serialize, JsonSchema)]
 #[serde(default, deny_unknown_fields)]
 pub struct ChecksSection {
-    /// Seconds between scans. Each sends a summary, and a check's own record goes at start, once a day and when its result changes. At least 300.
-    #[schemars(range(min = MIN_CHECKS_INTERVAL_SECS))]
+    /// Seconds between scans. Each sends a summary, and a check's own record goes at start, once a day and when its result changes. From 300 to 86400.
+    #[schemars(range(min = MIN_CHECKS_INTERVAL_SECS, max = MAX_CHECKS_INTERVAL_SECS))]
     pub interval_secs: u64,
     /// The TLS settings of the OS and its services, compared with a reporting profile.
     pub tls: TlsChecksSection,
@@ -2725,6 +2727,11 @@ impl AgentConfig {
             self.checks.interval_secs,
             MIN_CHECKS_INTERVAL_SECS,
         )?;
+        let secs = self.checks.interval_secs;
+        if secs > MAX_CHECKS_INTERVAL_SECS {
+            let why = format!("{secs} is above the maximum, {MAX_CHECKS_INTERVAL_SECS}");
+            return Err(check.invalid("checks.interval_secs", why));
+        }
         if self.tls.is_some() {
             return Err(check.invalid("tls", RETIRED_TLS));
         }
@@ -4883,6 +4890,10 @@ sink:
             (
                 &GOOD.replace("state_dir:", "checks: { interval_secs: 299 }\nstate_dir:"),
                 "checks.interval_secs: 299 is below the minimum, 300",
+            ),
+            (
+                &GOOD.replace("state_dir:", "checks: { interval_secs: 86401 }\nstate_dir:"),
+                "checks.interval_secs: 86401 is above the maximum, 86400",
             ),
             (
                 &GOOD.replace("state_dir:", "checks: { tls: { profiles: [] } }\nstate_dir:"),

@@ -28,7 +28,7 @@ The host's own libraries are read from:
 - Windows: Schannel's registry keys, a group policy's suites and curves first. A version set nowhere follows Microsoft's table for the build, and a handshake test of Windows 11 build 26300. TLS 1.0 and 1.1 are `not_set` on a later build.
 - macOS: the values measured on that exact version. LibreSSL goes by its own version.
 
-The services are nginx, Apache and PostgreSQL on Linux, each with the config [discovery](services.md) finds or the one in `discover.overrides`. One that root or its own account runs outside a container, and that discovery can't find, is `not_found` until an override names its config. Options on a service's command line, such as PostgreSQL's `-c`, aren't read and neither is a second copy started by hand beside the package's. Turn on the live test to see what the options change.
+The services are nginx, Apache and PostgreSQL on Linux, each with the config [discovery](services.md) finds or the one in `discover.overrides`. One that root or its own account runs outside a container, and that discovery can't find, is `not_found` until an override names its config. Where `/proc` is mounted with `hidepid`, the agent can't see such a service and says nothing of it. Options on a service's command line, such as PostgreSQL's `-c`, aren't read and neither is a second copy started by hand beside the package's. Turn on the live test to see what the options change.
 
 What a service leaves to OpenSSL has the host's value. With two versions of OpenSSL installed it is `not_set`, as nothing says which one the service loads. `PROFILE=SYSTEM` is `not_set` outside Red Hat's distributions and those built from them, as openSUSE's OpenSSL reads the name as `DEFAULT`.
 
@@ -43,7 +43,7 @@ A value set nowhere on Linux is what a stock install of that release uses, from 
 - It connects to loopback, or to an address of the host's own that the config names. It never connects to another host.
 - `check.live` says whether the service `agrees` with its config or `differs`. A test that can't run says `failed` and changes no result.
 - A service that does what its config says gets up to 7 connections an address at each scan: one for each TLS version, and up to 3 more for its lists. Any other gets up to 16. The first 4 addresses are tested.
-- PostgreSQL logs a line for each connection (`could not accept SSL connection`) and one for each TLS version it rejects, so 7 lines for 5 connections with its stock settings, and 9 for 7 where its config names each cipher and rejects two versions. nginx and Apache put none in the error log at their default level.
+- PostgreSQL logs a line for each connection (`could not accept SSL connection`) and one for each TLS version it rejects. nginx and Apache log none at their default error level.
 
 ## Writing a profile
 
@@ -65,10 +65,11 @@ checks:
 ```
 
 - `allow` passes. `until` passes with a warning up to and including its date in UTC, then fails. A name in neither fails.
-- `require` has to be there. With `{ name: MLKEM1024, from: "2032-01-01" }` its absence is a warning before that date.
+- `require` has to be there, and passes with no need to be in `allow`. With `{ name: MLKEM1024, from: "2032-01-01" }` its absence is a warning before that date.
 - With `extends`, `versions`, `ciphers`, `groups`, `signatures` and `certificates` add to the built-in's lists. `replace: true` in one takes the built-in's place.
 - Quote `version` and each date, so YAML reads them as text.
 - `RSA-3072` under `certificates` takes an RSA key of 3,072 bits or more.
+- An algorithm said twice in one list, by any of its spellings, is a mistake.
 
 The names are in [`names.yaml`](../compliance/names.yaml), with the other spellings each has. Every key is in [the profile schema](../compliance/schema/profile.schema.json).
 
@@ -102,7 +103,8 @@ What a config file has to be:
 
 - One that root (on Windows an administrator) alone can change, and that every local user can read. `/etc/ssh/sshd_config` and its `.d` folder are read whatever their mode.
 - `format` is `ini`, `key-value`, `words` (`key value`), `json` or `yaml`. Every value the key has is compared, not only the last, and the first three ignore the case of a key.
-- `section` is the `[section]` of an `ini` file, or the path to the key in JSON and YAML, such as `authentication.anonymous`. Without one the key counts wherever it is.
+- `section` is the `[section]` of an `ini` file, or the path to the key in JSON and YAML, such as `authentication.anonymous`. The other two formats have none. Without one the key counts wherever it is.
+- A line that can't be read whole is `error` beside the value it gives: a comment after an `ini` or `key-value` value, or a line that ends in a backslash. So is a key said twice in one JSON object.
 - A file named by an `include` line is read too. `default` is used only when all of them were read. A folder include (`includedir`) is reported as `error`, as each program picks its own files from the folder.
 
 A `setting` can name a service the agent finds in place of a file. The check gets every value that key has in the service's config and what it includes:
@@ -143,10 +145,9 @@ Records have `source.type: agent` and `source.name: checks`. `event` is a Compli
 }
 ```
 
-- Each check sends its record at start, once a day and when its result changes. A summary goes after every scan, so an unchanged host sends one record an hour. `interval_secs` sets the wait, 300 at least.
+- Each check sends its record at start, once a day and when its result changes. A summary goes after every scan, so an unchanged host sends one record an hour. `interval_secs` sets the wait, from 300 to 86400.
 - `status` is `Pass`, `Warning`, `Fail`, `Unknown` or `Other`. `Unknown` is a setting that couldn't be told, with the reason in `status_code`, and never counts as a pass. `Other` is one with nothing to check, such as a service with TLS off.
 - A check whose target has gone sends one last record, `removed`, over a restart too.
-- A host whose summary stops is worth looking at.
 
 Every field is in [the record schema](../compliance/schema/record.schema.json).
 
@@ -155,7 +156,7 @@ Every field is in [the record schema](../compliance/schema/record.schema.json).
 One summary goes out as `Unknown` at high severity, and log collection carries on.
 
 - `profile_error` or `checks_error` with a mistake: a key, value or name that isn't one stops the whole set. `hyperi-agent validate` prints the same mistake as a warning, and the config still loads.
-- `untrusted` with a path: an account that isn't an administrator can change the config or the program. The agent looks before each scan. The record leaves out the profile and the program's hash, as neither can be relied on.
+- `untrusted` with a path: an account that isn't an administrator can change the config, the program or a [service definition](services.md) of your own. The agent looks as it loads the config and before each scan, and a path it couldn't trust as it loaded stays `untrusted` until a reload or a restart. The record leaves out the profile and the program's hash, as neither can be relied on.
 
 The second rule is stricter than [the one the config loads by](security.md#files-that-steer-the-agent), which also trusts the agent's own account. For the checks:
 
@@ -169,6 +170,6 @@ The second rule is stricter than [the one the config loads by](security.md#files
 - Change a setting. They read and compare.
 - Use a value from a profile or a check as a pattern, a link to follow or part of a command line.
 - Read a private key, a password store or the agent's own secrets.
-- Send a line of a file. A value a site's check looked for is shown when the check lists it or compares it as a version, or when it's a plain word such as `yes`. Any other is sent as `a value not shown`, as it could be a password.
+- Send a line of a file. A value a site's check looked for is shown when the check lists it or compares it as a version, or when it's a plain word such as `yes`. Any other is `a value not shown`.
 
 An administrator on the host can still change what it reports. Watch the config and the program with the host's own audit rules.

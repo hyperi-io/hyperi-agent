@@ -12,22 +12,36 @@
 //! check is compared or looked up, and never run, matched as a pattern or put in a command.
 
 use std::collections::{BTreeMap, HashSet};
+use std::fmt;
 use std::path::{Component, Path, PathBuf};
 
-use serde_json::Value;
+use serde::de::{Deserialize, Deserializer, Error as _, MapAccess, SeqAccess, Visitor};
+use serde_json::{Map, Value};
 
 use super::Shared;
 use super::facts::{Fact, Found, Method, Unreadable};
 use super::service::OnHost;
 use super::spec::{Check, FileProperty, Format, Place, Read, Registry, ServiceProperty, Setting};
+use super::verdict::MAX_VALUES;
 use crate::catalogue::conf::{unquote, words};
-use crate::file_tail::decode_text;
+use crate::catalogue::reason;
+use crate::secret::file_text;
 
 /// Most files one check reads, its config's includes among them.
 const MAX_FILES: usize = 64;
 
-/// Includes of a folder, which each program picks the files of by a rule of its own.
-const FOLDER_INCLUDES: [&str; 3] = ["includedir", "include_dir", "include_if_exists"];
+/// The words that include files by name or pattern, and whether a file can be missing.
+const INCLUDES: [(&str, bool); 5] = [
+    ("include", false),
+    ("includeoptional", true),
+    ("include_try", true),
+    ("include_if_exists", true),
+    ("includeconfig", false),
+];
+/// Other words that bring files in, each by a rule of its own program.
+const OTHER_INCLUDES: [&str; 3] = ["confdir", "conf-dir", "conf-file"];
+/// A key that starts as an include does and brings nothing in.
+const NO_INCLUDE: &str = "include_path";
 
 /// What one OS's host gives a site's checks. A reader an OS has none of answers
 /// [`Unreadable::Error`].
@@ -92,6 +106,13 @@ struct Given {
 }
 
 impl Given {
+    /// Adds a value. One past the most a check judges is enough to say there are too many.
+    fn push(&mut self, value: String) {
+        if self.values.len() <= MAX_VALUES {
+            self.values.push(value);
+        }
+    }
+
     /// No value, as the config was not read.
     const fn unread(why: Unreadable) -> Self {
         Self {
@@ -207,32 +228,97 @@ fn told(values: Result<Vec<String>, Unreadable>) -> Given {
 /// Every value `setting`'s key is given in the config at `path` and in what it includes.
 fn file_setting(path: &Path, format: Format, setting: &Setting, host: &dyn SiteHost) -> Given {
     let text = match host.config(path) {
-        Ok(bytes) => decode_text(&bytes),
+        Ok(bytes) => file_text(bytes),
         Err(why) => return Given::unread(why),
     };
+    let Some(text) = text else {
+        return Given::unread(Unreadable::Error);
+    };
     let tree = match format {
-        Format::Json => serde_json::from_str(text.trim_start_matches('\u{feff}')).ok(),
+        Format::Json => serde_json::from_str::<Unique>(&text)
+            .ok()
+            .map(|Unique(tree)| tree),
         Format::Yaml => {
             let profile = scalo::yaml::Profile::Config;
             let read = scalo::yaml::from_str_reporting::<Value>(&text, "a site's check", profile);
             read.ok().map(|read| read.value)
         }
         Format::Ini | Format::KeyValue | Format::Words => {
+            let folder = path.parent().unwrap_or(path);
             let mut lines = Lines {
                 format,
                 setting,
                 host,
-                folder: path.parent().unwrap_or(path),
-                seen: HashSet::from([path.to_owned()]),
+                folder,
+                seen: HashSet::from([(path.to_owned(), String::new())]),
                 given: Given::default(),
             };
-            lines.add(&text, String::new());
+            lines.add(&text, String::new(), folder);
             return lines.given;
         }
     };
     tree.map_or(Given::unread(Unreadable::Error), |tree| {
         tree_setting(&tree, setting)
     })
+}
+
+/// A JSON value with no key twice in an object, as programs differ on which of the two counts.
+struct Unique(Value);
+
+impl<'de> Deserialize<'de> for Unique {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        struct Tree;
+        impl<'de> Visitor<'de> for Tree {
+            type Value = Unique;
+
+            fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+                f.write_str("JSON")
+            }
+
+            fn visit_unit<E>(self) -> Result<Unique, E> {
+                Ok(Unique(Value::Null))
+            }
+
+            fn visit_bool<E>(self, on: bool) -> Result<Unique, E> {
+                Ok(Unique(on.into()))
+            }
+
+            fn visit_i64<E>(self, n: i64) -> Result<Unique, E> {
+                Ok(Unique(n.into()))
+            }
+
+            fn visit_u64<E>(self, n: u64) -> Result<Unique, E> {
+                Ok(Unique(n.into()))
+            }
+
+            fn visit_f64<E>(self, n: f64) -> Result<Unique, E> {
+                Ok(Unique(n.into()))
+            }
+
+            fn visit_str<E>(self, text: &str) -> Result<Unique, E> {
+                Ok(Unique(text.into()))
+            }
+
+            fn visit_seq<A: SeqAccess<'de>>(self, mut items: A) -> Result<Unique, A::Error> {
+                let mut out = Vec::new();
+                while let Some(Unique(item)) = items.next_element()? {
+                    out.push(item);
+                }
+                Ok(Unique(out.into()))
+            }
+
+            fn visit_map<A: MapAccess<'de>>(self, mut fields: A) -> Result<Unique, A::Error> {
+                let mut out = Map::new();
+                while let Some((key, Unique(value))) = fields.next_entry::<String, _>()? {
+                    if out.insert(key, value).is_some() {
+                        return Err(A::Error::custom("a key is there twice"));
+                    }
+                }
+                Ok(Unique(out.into()))
+            }
+        }
+        deserializer.deserialize_any(Tree)
+    }
 }
 
 /// The values of a key of a JSON or YAML config: in the object the dots of `section` lead to, or
@@ -277,9 +363,9 @@ fn tree_setting(tree: &Value, setting: &Setting) -> Given {
         };
         for item in items {
             match item {
-                Value::Null => given.values.push(String::new()),
-                Value::String(text) => given.values.push(text.clone()),
-                Value::Bool(_) | Value::Number(_) => given.values.push(item.to_string()),
+                Value::Null => given.push(String::new()),
+                Value::String(text) => given.push(text.clone()),
+                Value::Bool(_) | Value::Number(_) => given.push(item.to_string()),
                 Value::Array(_) | Value::Object(_) => given.unread = Some(Unreadable::Error),
             }
         }
@@ -292,91 +378,175 @@ struct Lines<'a> {
     format: Format,
     setting: &'a Setting,
     host: &'a dyn SiteHost,
-    /// Where a relative include starts.
+    /// The first config's folder, where a relative include starts.
     folder: &'a Path,
-    seen: HashSet<PathBuf>,
+    /// Each file read, with the section it was included in.
+    seen: HashSet<(PathBuf, String)>,
     given: Given,
 }
 
 impl Lines<'_> {
-    /// Adds what `text` gives the key, a line at a time as no line is taken to carry on.
-    fn add(&mut self, text: &str, mut section: String) {
+    /// Adds what `text`, a file in the folder `here`, gives the key, a line at a time. Programs
+    /// differ on whether a line that ends in a backslash carries on, so its value is unsure.
+    fn add(&mut self, text: &str, mut section: String, here: &Path) {
+        let setting = self.setting;
+        let mut carried = false;
         for line in text.lines().map(str::trim) {
             let is_comment =
                 line.starts_with('#') || (self.format == Format::Ini && line.starts_with(';'));
             if line.is_empty() || is_comment {
+                carried = false;
                 continue;
             }
+            let is_part = std::mem::replace(&mut carried, line.ends_with('\\')) || carried;
             if self.format == Format::Ini
                 && let Some(header) = line.strip_prefix('[')
             {
-                header
-                    .split(']')
-                    .next()
-                    .unwrap_or(header)
-                    .trim()
-                    .clone_into(&mut section);
+                let name = header.split(']').next().unwrap_or(header).trim();
+                if name.to_ascii_lowercase().starts_with("include") {
+                    self.unsure();
+                }
+                name.clone_into(&mut section);
                 continue;
             }
-            let (word, rest) = first_word(line);
-            let word = word
-                .trim_start_matches(['!', '.', '@'])
-                .to_ascii_lowercase();
-            if word == "include" {
-                self.include(rest, &section);
-            } else if FOLDER_INCLUDES.contains(&word.as_str()) {
-                self.given.unread = Some(Unreadable::Error);
-            }
-            let (name, value) = match (self.format, line.split_once('=')) {
-                (Format::Words, _) => {
-                    let (name, rest) = first_word(line);
-                    let rest = rest.split(" #").next().unwrap_or(rest);
-                    (name, unquote(rest.trim_end()))
-                }
-                (_, Some((name, value))) => (name.trim(), unquote(value.trim())),
-                // A name alone turns something on.
-                (_, None) => (line, String::new()),
-            };
+            let (first, rest) = first_word(line);
+            self.include(first, rest, &section, here);
             let in_section = |wanted: &String| wanted.eq_ignore_ascii_case(&section);
-            if name.eq_ignore_ascii_case(&self.setting.key)
-                && self.setting.section.as_ref().is_none_or(in_section)
-            {
-                self.given.values.push(value);
+            if !setting.section.as_ref().is_none_or(in_section) {
+                continue;
+            }
+            let is_key = |name: &str| name.eq_ignore_ascii_case(&setting.key);
+            let (name, value) = match (self.format, line.split_once('=')) {
+                (Format::Words, _) => (first, rest),
+                (_, Some((name, value))) => (name.trim(), value.trim()),
+                // A name alone turns something on.
+                (_, None) => (line, ""),
+            };
+            if is_key(name) {
+                let (value, has_comment) = without_comment(value, self.format);
+                // Only some programs end a value at a comment.
+                if is_part || (has_comment && self.format != Format::Words) {
+                    self.unsure();
+                }
+                self.given.push(unquote(value));
+            } else if is_key(first.trim_end_matches(':')) {
+                self.unsure();
             }
         }
     }
 
-    /// Adds each file the config's own `include` names, by its full path or from the folder of
-    /// the first config.
-    fn include(&mut self, names: &str, section: &str) {
-        for name in words(names) {
-            let pattern = self.folder.join(&name);
+    const fn unsure(&mut self) {
+        self.given.unread = Some(Unreadable::Error);
+    }
+
+    /// Adds the files a line includes, `first` being its first word and `rest` what follows.
+    fn include(&mut self, first: &str, rest: &str, section: &str, here: &Path) {
+        let word = first
+            .trim_start_matches(['!', '.', '@', '$', '%'])
+            .trim_end_matches(':')
+            .to_ascii_lowercase();
+        let Some((_, is_optional)) = INCLUDES.iter().find(|(include, _)| *include == word) else {
+            let is_other = word.starts_with("include") && word != NO_INCLUDE;
+            if is_other || OTHER_INCLUDES.contains(&word.as_str()) {
+                self.unsure();
+            }
+            return;
+        };
+        let (names, _) = without_comment(rest, self.format);
+        // A backslash in a Windows path is no escape.
+        let names = if cfg!(windows) {
+            words(&names.replace('\\', r"\\"))
+        } else {
+            words(names)
+        };
+        for name in names {
+            if Path::new(&name).is_relative() && here != self.folder {
+                // A program can start from either folder.
+                self.unsure();
+            }
+            let is_wild = name.contains(['*', '?', '[']);
+            // Joined as text, so no wildcard in the folder's own name counts.
+            let pattern = if is_wild && Path::new(&name).is_relative() {
+                let folder = glob::Pattern::escape(&self.folder.to_string_lossy());
+                Path::new(&folder).join(&name)
+            } else {
+                self.folder.join(&name)
+            };
             if let Err(why) = self.host.may_look_in(fixed_folder(&pattern)) {
                 self.given.unread = Some(why);
                 continue;
             }
-            let files = pattern
-                .to_str()
-                .and_then(|pattern| glob::glob(pattern).ok());
-            let files: Vec<PathBuf> = files.into_iter().flatten().filter_map(Result::ok).collect();
-            if files.is_empty() && !name.contains(['*', '?', '[']) {
-                self.given.unread = Some(Unreadable::NotFound);
-            }
-            for file in files {
-                if !self.seen.insert(file.clone()) {
-                    continue;
-                }
-                if self.seen.len() > MAX_FILES {
-                    self.given.unread = Some(Unreadable::TooLarge);
+            if !is_wild {
+                if !self.file(pattern, section, *is_optional) {
                     return;
                 }
-                match self.host.config(&file) {
-                    Ok(bytes) => self.add(&decode_text(&bytes), section.to_owned()),
-                    Err(why) => self.given.unread = Some(why),
+                continue;
+            }
+            // `**` would walk every folder below.
+            let options = glob::MatchOptions {
+                require_literal_leading_dot: true,
+                ..glob::MatchOptions::new()
+            };
+            let files = (pattern.to_str())
+                .filter(|pattern| !pattern.contains("**"))
+                .and_then(|pattern| glob::glob_with(pattern, options).ok());
+            let Some(files) = files else {
+                self.unsure();
+                continue;
+            };
+            for file in files {
+                match file {
+                    Ok(file) => {
+                        if !self.file(file, section, false) {
+                            return;
+                        }
+                    }
+                    Err(e) => self.given.unread = Some(reason(e.error())),
                 }
             }
         }
     }
+
+    /// Adds what the file at `path` gives the key, once for each section it is included in.
+    /// False once there are too many files.
+    fn file(&mut self, path: PathBuf, section: &str, is_optional: bool) -> bool {
+        let key = (path, section.to_owned());
+        if self.seen.contains(&key) {
+            return true;
+        }
+        if self.seen.len() >= MAX_FILES {
+            self.given.unread = Some(Unreadable::TooLarge);
+            return false;
+        }
+        let read = self.host.config(&key.0);
+        self.seen.insert(key.clone());
+        let (path, section) = key;
+        match read.map(file_text) {
+            Ok(Some(text)) => self.add(&text, section, path.parent().unwrap_or(&path)),
+            Ok(None) => self.unsure(),
+            Err(Unreadable::NotFound) if is_optional => {}
+            Err(why) => self.given.unread = Some(why),
+        }
+        true
+    }
+}
+
+/// `value` up to a comment that ends it, and whether one does.
+fn without_comment(value: &str, format: Format) -> (&str, bool) {
+    let is_mark = |c: char| c == '#' || (c == ';' && format == Format::Ini);
+    // A quoted value holds any mark inside its quotes.
+    let quoted = (value.chars().next())
+        .filter(|c| matches!(c, '"' | '\''))
+        .and_then(|quote| value[1..].find(quote))
+        .map_or(0, |end| end + 2);
+    let mut before = ' ';
+    for (at, c) in value.char_indices() {
+        if at >= quoted && is_mark(c) && before.is_whitespace() {
+            return (value[..at].trim_end(), true);
+        }
+        before = c;
+    }
+    (value, false)
 }
 
 /// Whether part of a path is a name with a wildcard, which a drive such as `\\?\C:` is not.
@@ -411,7 +581,7 @@ mod unix {
     use std::path::Path;
 
     use super::{FileProperty, Unreadable};
-    use crate::catalogue::read_for_check;
+    use crate::catalogue::{read_for_check, reason};
     use crate::checks::spec::FileAspect;
 
     /// Configs a check can read though not every local user can.
@@ -454,29 +624,21 @@ mod unix {
     pub fn file_property(file: &FileProperty) -> Result<String, Unreadable> {
         let found = std::fs::metadata(&file.path).map_err(|e| reason(&e))?;
         Ok(match file.property {
-            FileAspect::Owner => name_of("/etc/passwd", found.uid()),
-            FileAspect::Group => name_of("/etc/group", found.gid()),
+            FileAspect::Owner => name_of("/etc/passwd", found.uid())?,
+            FileAspect::Group => name_of("/etc/group", found.gid())?,
             FileAspect::Mode => format!("{:04o}", found.mode() & 0o7777),
         })
     }
 
-    fn name_of(accounts: &str, id: u32) -> String {
+    fn name_of(accounts: &str, id: u32) -> Result<String, Unreadable> {
         let id = id.to_string();
-        let accounts = std::fs::read_to_string(accounts).unwrap_or_default();
+        let accounts = std::fs::read_to_string(accounts).map_err(|e| reason(&e))?;
         let name = accounts.lines().find_map(|line| {
             let mut fields = line.split(':');
             let name = fields.next()?;
             (fields.nth(1)? == id).then(|| name.to_owned())
         });
-        name.unwrap_or(id)
-    }
-
-    fn reason(e: &std::io::Error) -> Unreadable {
-        match e.kind() {
-            std::io::ErrorKind::NotFound => Unreadable::NotFound,
-            std::io::ErrorKind::PermissionDenied => Unreadable::PermissionDenied,
-            _ => Unreadable::Error,
-        }
+        Ok(name.unwrap_or(id))
     }
 }
 

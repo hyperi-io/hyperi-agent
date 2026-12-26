@@ -50,6 +50,7 @@ fn check(root: &Value, schema: &Value, doc: &Value, at: &str, found: &mut Vec<St
                 options.iter().any(|one| holds(root, one, doc))
             }
             "not" => !holds(root, rule, doc),
+            _ if !is_known(keyword) => panic!("the test reader has no {keyword}"),
             _ => match doc {
                 Value::String(text) => holds_text(keyword, rule, text),
                 Value::Array(items) => check_items(root, (keyword, rule), items, at, found),
@@ -107,10 +108,8 @@ fn holds_text(keyword: &str, rule: &Value, text: &str) -> bool {
     match (keyword, rule.as_str()) {
         ("pattern", Some(pattern)) => Regex::new(pattern).unwrap().is_match(text),
         ("format", Some("date")) => Date::parse(text, &Iso8601::DATE).is_ok(),
-        _ => {
-            assert!(is_known(keyword), "the test reader has no {keyword}");
-            true
-        }
+        ("format", _) => panic!("the test reader has no format {rule}"),
+        _ => true,
     }
 }
 
@@ -131,10 +130,7 @@ fn check_items(
             }
             true
         }
-        _ => {
-            assert!(is_known(keyword), "the test reader has no {keyword}");
-            true
-        }
+        _ => true,
     }
 }
 
@@ -182,9 +178,6 @@ fn check_fields(
             }
             true
         }
-        _ => {
-            assert!(is_known(keyword), "the test reader has no {keyword}");
-            true
-        }
+        _ => true,
     }
 }

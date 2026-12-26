@@ -420,6 +420,14 @@ impl Catalogue {
         &self.entries
     }
 
+    /// Each file a site's own definition came from.
+    pub fn site_files(&self) -> impl Iterator<Item = &Path> {
+        self.entries.iter().filter_map(|entry| match &entry.origin {
+            Origin::Site(path) => Some(path.as_path()),
+            Origin::BuiltIn(_) => None,
+        })
+    }
+
     /// The entry for `id`.
     #[must_use]
     pub fn entry(&self, id: &str) -> Option<&Entry> {

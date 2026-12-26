@@ -831,6 +831,8 @@ struct Current {
     /// definitions. None when it could not be written down, which no reload equals.
     fingerprint: Option<serde_json::Value>,
     log: LogLevel,
+    /// The file the config was read from, whose control the checks look at.
+    read_from: Option<PathBuf>,
     /// What the sampler runs under, which a reload that changes it restarts with the pipeline.
     metrics: MetricsSection,
     /// The sink's `type`, which labels the agent's delivery series.
@@ -866,6 +868,7 @@ impl Current {
         Self {
             fingerprint,
             log: setup.config.log.level,
+            read_from: setup.read_from.clone(),
             metrics: setup.config.metrics.clone(),
             transport: setup.config.sink.kind(),
             destination: None,
@@ -902,7 +905,10 @@ impl Current {
     /// Whether the log level is all `next` changes. A reload that changes nothing is not that:
     /// it restarts the pipeline, which re-reads the files the config names.
     fn only_the_log_differs(&self, next: &Self) -> bool {
-        self.fingerprint.is_some() && self.fingerprint == next.fingerprint && self.log != next.log
+        self.fingerprint.is_some()
+            && self.fingerprint == next.fingerprint
+            && self.read_from == next.read_from
+            && self.log != next.log
     }
 }
 

@@ -260,7 +260,9 @@ macos_stop() {
 macos() {
 	if [ "${action}" = uninstall ]; then
 		macos_stop
-		rm -f "${plist}" "${program}" "${command_link}" "${logs}"/agent.log* "${logs}/agent-launchd.log" "${support}/doc/LICENSE" "${support}/doc/THIRD-PARTY-NOTICES"
+		rm -f "${plist}" "${program}" "${command_link}" "${support}/doc/LICENSE" "${support}/doc/THIRD-PARTY-NOTICES"
+		# Through a link, it would delete what the link leads to.
+		[ -L "${logs}" ] || rm -f "${logs}"/agent.log* "${logs}/agent-launchd.log"
 		rmdir "${program%/*}" "${support}/doc" "${logs}" 2>/dev/null || true
 		echo "hyperi-agent is removed. ${support} keeps its config and state."
 		return

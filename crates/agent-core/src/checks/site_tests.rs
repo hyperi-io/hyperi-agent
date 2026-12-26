@@ -84,15 +84,25 @@ fn found(facts: &[Fact]) -> Vec<String> {
 fn read(format: &str, section: Option<&str>, text: &str) -> Vec<String> {
     let dir = tempfile::tempdir().unwrap();
     let file = dir.path().join("app.conf");
-    fs::create_dir(dir.path().join("app.d")).unwrap();
+    for folder in ["app.d", "near.d"] {
+        fs::create_dir(dir.path().join(folder)).unwrap();
+    }
     for (name, text) in [
         ("app.conf", text),
         ("app.d/one.conf", "mode = one\n"),
-        ("app.d/two.conf", "include app.conf\nmode two\n"),
+        ("app.d/two.conf", "mode two\n"),
+        ("app.d/.hidden.conf", "mode = hidden\n"),
+        ("near.d/one.conf", "include app.conf\n"),
+        ("latin.conf", "\u{e9}\n"),
         ("private.conf", "mode = secret\n"),
         ("loop.conf", "include loop.conf\n"),
     ] {
-        fs::write(dir.path().join(name), text).unwrap();
+        let bytes = if name == "latin.conf" {
+            vec![0xe9, b'\n']
+        } else {
+            text.into()
+        };
+        fs::write(dir.path().join(name), bytes).unwrap();
     }
     // A Windows temporary path has a `~`, which the schema takes.
     let mut setting = json!({"file": file, "format": format, "key": "mode", "default": "unset"});
@@ -121,7 +131,10 @@ fn every_value_a_line_format_gives_a_key_is_found() {
             &["yes|no"],
         ),
         ("words", None, "mode C:\\dir one\n", &["C:\\dir one"]),
-        ("words", None, "Banner x\\\nmode yes\n", &["yes"]),
+        ("words", None, "Banner x\\\nmode yes\n", &["yes", "!error"]),
+        ("words", None, "mode = \\\nmd5\n", &["\\", "!error"]),
+        ("words", None, "mode no\t# ours\n", &["no"]),
+        ("words", None, "mode 'a # b'\n", &["a # b"]),
         ("words", None, "mode\n", &[""]),
         (
             "key-value",
@@ -130,6 +143,13 @@ fn every_value_a_line_format_gives_a_key_is_found() {
             &["a|b c"],
         ),
         ("key-value", None, "[mode]\n;mode=x\n", &["unset"]),
+        ("key-value", None, "mode yes\n", &["!error"]),
+        ("key-value", None, "mode = a # b\n", &["a", "!error"]),
+        ("key-value", None, "mode = a ; b\n", &["a ; b"]),
+        ("ini", None, "mode: a=b\n", &["!error"]),
+        ("ini", None, "mode = 'a ; b' ; c\n", &["a ; b", "!error"]),
+        ("ini", Some("a"), "[b]\nmode yes\n", &["unset"]),
+        ("ini", None, "[includeIf \"x\"]\npath = y\n", &["!error"]),
         (
             "ini",
             None,
@@ -170,11 +190,47 @@ fn a_default_stands_in_only_where_each_include_was_read() {
         ("words", "Include private.conf\n", &["!permission_denied"]),
         ("words", "Include share.d/*/x*.conf\n", &["!untrusted"]),
         ("words", "Include loop.conf\n", &["unset"]),
+        ("words", "Include latin.conf\n", &["!error"]),
+        ("words", "Include near.d/one.conf\n", &["!error"]),
+        ("words", "Include [.conf\n", &["!error"]),
+        ("words", "Include **/*.conf\n", &["!error"]),
+        ("words", "Include app.d/one.conf # ours\n", &["one"]),
+        ("words", "IncludeOptional none.conf\n", &["unset"]),
+        ("words", "$IncludeConfig app.d/one.conf\n", &["one"]),
+        ("words", "include: 'app.d/one.conf'\n", &["one"]),
+        ("words", "confdir app.d\n", &["!error"]),
+        ("words", "includes app.d\n", &["!error"]),
         ("key-value", "!includedir app.d\n", &["!error"]),
         ("ini", "include_dir = 'app.d'\nmode=1\n", &["1", "!error"]),
     ] {
         assert_eq!(read(format, None, text), expected, "{format} {text}");
     }
+}
+
+#[test]
+fn a_file_counts_in_each_section_it_is_included_in() {
+    let text = "[a]\ninclude app.d/one.conf\n[b]\ninclude app.d/one.conf\n";
+    for section in ["a", "b"] {
+        assert_eq!(read("ini", Some(section), text), ["one"], "{section}");
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn an_include_folder_that_cannot_be_listed_is_unknown() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let dir = tempfile::tempdir().unwrap();
+    let (file, folder) = (dir.path().join("app.conf"), dir.path().join("app.d"));
+    fs::create_dir(&folder).unwrap();
+    fs::write(&file, "include app.d/*.conf\n").unwrap();
+    fs::set_permissions(&folder, fs::Permissions::from_mode(0o000)).unwrap();
+    let is_root = fs::read_dir(&folder).is_ok();
+    let read = json!({"setting": {"file": file, "format": "ini", "key": "mode", "default": "x"}});
+    let facts = site_facts(&checks(&[read]), &TestHost);
+    fs::set_permissions(&folder, fs::Permissions::from_mode(0o755)).unwrap();
+    let expected = if is_root { "x" } else { "!permission_denied" };
+    assert_eq!(found(&facts), [expected]);
 }
 
 #[test]
@@ -213,6 +269,8 @@ fn a_tree_gives_a_key_by_its_path_or_wherever_it_is() {
             &["false"],
         ),
         ("json", None, "{", &["!error"]),
+        ("json", None, r#"{"mode": 1, "mode": 2}"#, &["!error"]),
+        ("json", None, r#"{"mode": [null, -1, 1.5]}"#, &["|-1|1.5"]),
     ] {
         assert_eq!(read(format, section, text), expected, "{format} {text}");
     }

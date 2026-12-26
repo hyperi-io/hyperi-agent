@@ -387,7 +387,7 @@
       <parentCategory ref="Checks" />
       <supportedOn ref="SUPPORTED_HyperIAgent" />
       <elements>
-        <decimal id="ChecksIntervalSecs" valueName="interval_secs" required="true" minValue="300" maxValue="4294967295" />
+        <decimal id="ChecksIntervalSecs" valueName="interval_secs" required="true" minValue="300" maxValue="86400" />
       </elements>
     </policy>
   </policies>

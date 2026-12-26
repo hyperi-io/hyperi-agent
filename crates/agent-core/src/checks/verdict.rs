@@ -14,7 +14,7 @@ use time::Date;
 
 use super::facts::{Fact, Found, Unreadable};
 use super::names::{Axis, MAX_TEXT, MAX_VALUE, Names, clean, distinct, joined};
-use super::profile::{Limits, Ruling};
+use super::profile::{Limits, Ruling, takes};
 use super::spec::{Check, Read, Want, is_version};
 use crate::hashes::text_hash;
 
@@ -23,7 +23,7 @@ pub(super) const MAX_DETAIL: usize = 500;
 /// Longest list inside a detail, which leaves room for the words around it.
 const MAX_PART: usize = 150;
 /// Most values of one setting. More are never judged in part.
-const MAX_VALUES: usize = 512;
+pub(super) const MAX_VALUES: usize = 512;
 /// What a setting can say without being on the check's list and still be shown.
 const PLAIN_WORDS: [&str; 9] = [
     "yes", "no", "on", "off", "true", "false", "enabled", "disabled", "none",
@@ -240,7 +240,8 @@ pub(super) fn judge_axis(
         sorted
     };
     let config = sort(&values);
-    let needed = |(name, _): &&(String, Option<Date>)| readable && !values.contains(name);
+    let is_there = |name: &str| values.iter().any(|value| takes(name, value));
+    let needed = |(name, _): &&(String, Option<Date>)| readable && !is_there(name);
     let (absent, later): (Vec<_>, Vec<_>) = (limits.require.iter().filter(needed))
         .partition(|(_, day)| day.is_none_or(|day| today >= day));
     let absent: Vec<String> = absent.into_iter().map(|(name, _)| name.clone()).collect();
@@ -322,7 +323,8 @@ fn version_limited(
     let available = names.canonical(axis, available);
     let accepts =
         |name: &String| matches!(limits.rule(name, today), Ruling::Allowed | Ruling::Until(_));
-    !available.iter().any(accepts) || absent.iter().any(|name| !available.contains(name))
+    let can_be = |name: &String| available.iter().any(|a| takes(name, a));
+    !available.iter().any(accepts) || !absent.iter().all(can_be)
 }
 
 /// Judges a fact that is not about TLS against what its check wants.
@@ -336,12 +338,12 @@ pub(super) fn judge_value(fact: &Fact, check: &Check) -> Verdict {
         Want::Present(false) => ("", vec!["absent".to_owned()]),
         Want::Profile(axis) => ("", vec![axis.as_str().to_owned()]),
     };
-    let asked = format!("{lead}{}", joined(&listed, MAX_TEXT));
+    let asked = format!("{lead}{}", joined(&listed, MAX_TEXT - lead.len()));
     let is_present = matches!(check.want, Want::Present(_));
-    let values: Vec<String> = match values_of(fact) {
+    let values = match values_of(fact) {
         Err(why) => return Verdict::unreadable(why, asked),
         Ok([]) if !is_present => return Verdict::unreadable(Unreadable::NotSet, asked),
-        Ok(values) => values.iter().map(|v| clean(v, MAX_VALUE)).collect(),
+        Ok(values) => values.to_vec(),
     };
     let is_listed = |value: &str| listed.iter().any(|l| l.eq_ignore_ascii_case(value));
     let shown = |value: &String| {
@@ -353,7 +355,7 @@ pub(super) fn judge_value(fact: &Fact, check: &Check) -> Verdict {
             || (matches!(check.want, Want::AtLeast(_)) && is_version(value));
         match (is_present, safe) {
             (true, _) => "present".to_owned(),
-            (_, true) => value.clone(),
+            (_, true) => clean(value, MAX_VALUE),
             _ => NOT_SHOWN.to_owned(),
         }
     };
@@ -368,7 +370,9 @@ pub(super) fn judge_value(fact: &Fact, check: &Check) -> Verdict {
         Want::Present(wanted) => values.is_empty() == wanted,
         _ => !outside.is_empty(),
     };
-    let odd = matches!(check.want, Want::AtLeast(_)) && !values.iter().all(|v| is_version(v));
+    let is_versions = matches!(check.want, Want::AtLeast(_))
+        || (matches!(check.read, Some(Read::Package(_))) && !is_present);
+    let odd = is_versions && !values.iter().all(|v| is_version(v));
     let mut said = distinct(values.iter().map(shown));
     if said.is_empty() {
         said.push("absent".to_owned());
@@ -387,7 +391,7 @@ pub(super) fn judge_value(fact: &Fact, check: &Check) -> Verdict {
         verdict.detail = format!(
             "found {}, wanted {}",
             joined(&said, MAX_PART),
-            joined(&one(&asked), MAX_PART)
+            clean(&asked, MAX_PART)
         );
     } else if odd {
         verdict.grade = Grade::Unknown;

@@ -9,6 +9,15 @@
     "message", "metadata", "device", "finding_info", "compliance", "profile", "report"
   ],
   "dependentRequired": { "target": ["check"], "check": ["target"] },
+  "oneOf": [
+    { "properties": { "activity_id": { "const": 1 }, "type_uid": { "const": 200301 } } },
+    { "properties": { "activity_id": { "const": 2 }, "type_uid": { "const": 200302 } } },
+    { "properties": { "activity_id": { "const": 3 }, "type_uid": { "const": 200303 } } }
+  ],
+  "anyOf": [
+    { "required": ["target"] },
+    { "properties": { "report": { "required": ["interval_secs"] } } }
+  ],
   "properties": {
     "activity_id": { "description": "1 first sent, 2 sent again, 3 no longer checked.", "enum": [1, 2, 3] },
     "category_uid": { "const": 2 },
@@ -65,7 +74,14 @@
           ]
         },
         "status_detail": { "type": "string", "pattern": "^[ -~]{0,500}$" }
-      }
+      },
+      "oneOf": [
+        { "properties": { "status_id": { "const": 0 }, "status": { "const": "Unknown" }, "status_code": { "enum": ["unrecognized", "permission_denied", "not_found", "timeout", "too_large", "not_set", "untrusted", "error", "profile_error", "checks_error", "unknown"] } } },
+        { "properties": { "status_id": { "const": 1 }, "status": { "const": "Pass" }, "status_code": { "const": "met" } } },
+        { "properties": { "status_id": { "const": 2 }, "status": { "const": "Warning" }, "status_code": { "enum": ["allowed_until", "missing", "warn"] } } },
+        { "properties": { "status_id": { "const": 3 }, "status": { "const": "Fail" }, "status_code": { "enum": ["not_allowed", "expired", "missing", "version_limit", "live_differs", "fail"] } } },
+        { "properties": { "status_id": { "const": 99 }, "status": { "const": "Other" }, "status_code": { "enum": ["tls_off", "not_in_profile", "removed", "none_apply"] } } }
+      ]
     },
     "profile": {
       "type": "object",
@@ -74,7 +90,7 @@
       "properties": {
         "name": { "$ref": "#/$defs/short" },
         "version": { "$ref": "#/$defs/short" },
-        "hash": { "description": "SHA-256 of the profile's lists and names, or of the site's check file. Empty when the profile can't be used.", "type": "string", "pattern": "^([0-9a-f]{64})?$" }
+        "hash": { "description": "SHA-256 of the profile's lists and names, or of the site's checks as the reporter holds them, which compares between hosts of one product. Empty when the profile can't be used.", "type": "string", "pattern": "^([0-9a-f]{64})?$" }
       }
     },
     "target": {
@@ -113,7 +129,7 @@
         "reason": { "enum": ["start", "change", "daily", "interval"] },
         "scan_uid": { "description": "The same on every record of one scan.", "$ref": "#/$defs/short" },
         "checker_hash": { "description": "SHA-256 of the program that checked, as it read itself. It shows drift between hosts, not tampering. Empty when the check would not run because something it uses is not trusted.", "type": "string", "pattern": "^([0-9a-f]{64})?$" },
-        "interval_secs": { "type": "integer", "minimum": 300 },
+        "interval_secs": { "description": "From 300 to 86400.", "type": "integer", "minimum": 300 },
         "checks": { "type": "integer", "minimum": 0 },
         "passed": { "type": "integer", "minimum": 0 },
         "warned": { "type": "integer", "minimum": 0 },

@@ -289,7 +289,7 @@ pub trait Platform: Send + Sync {
     }
 
     /// What `request`'s checks find on this host. It runs on a blocking thread, starts no
-    /// process, and keeps to `compliance/README.md`, "What a reader may open".
+    /// process, and keeps to `compliance/readers.md`.
     fn check_facts(&self, _request: &FactRequest<'_>) -> Vec<Fact> {
         Vec::new()
     }
