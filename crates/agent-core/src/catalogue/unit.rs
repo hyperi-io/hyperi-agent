@@ -15,7 +15,7 @@
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
-use super::conf::{Unset, has_extension, logical_lines, refusal, substitute, words};
+use super::conf::{Unset, has_extension, logical_lines, refusal, substitute, unquote, words};
 use super::found::dollar_variable;
 use super::probe::{Probe, Unread};
 
@@ -48,6 +48,14 @@ pub fn enabled(host: &dyn Probe, names: Vec<String>) -> Vec<String> {
     }
 }
 
+/// The `NAME=value` lines of an environment file. A value in quotes loses them.
+fn env_settings(text: &str) -> impl Iterator<Item = (String, String)> {
+    logical_lines(text, "#;").into_iter().filter_map(|line| {
+        let (name, value) = line.split_once('=')?;
+        Some((name.trim().to_owned(), unquote(value.trim())))
+    })
+}
+
 /// A unit's start command and environment.
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub struct Unit {
@@ -55,8 +63,10 @@ pub struct Unit {
     pub exec_start: Vec<String>,
     /// Every `Environment` setting, later ones replacing earlier.
     pub env: BTreeMap<String, String>,
-    /// Each unit file or drop-in not read, and why.
+    /// Each unit file, drop-in or environment file not read, and why.
     pub refused: Vec<String>,
+    /// The files `EnvironmentFile` names. Their settings replace those of `Environment`.
+    env_files: Vec<PathBuf>,
 }
 
 impl Unit {
@@ -70,6 +80,14 @@ impl Unit {
         for file in host.list_dir(&drop_in).unwrap_or_default() {
             if has_extension(&file, "conf") {
                 unit.apply_file(host, &drop_in.join(file));
+            }
+        }
+        for file in std::mem::take(&mut unit.env_files) {
+            match host.read_text(&file) {
+                Ok(text) => unit.env.extend(env_settings(&text)),
+                Err(Unread::Untrusted(why)) => unit.refused.push(refusal(&file, &why)),
+                // One that is missing is allowed with a `-`, and without it the unit doesn't start.
+                Err(Unread::Failed(_)) => {}
             }
         }
         Some(unit)
@@ -110,6 +128,11 @@ impl Unit {
                             self.env.insert(name.to_owned(), val.to_owned());
                         }
                     }
+                }
+                "EnvironmentFile" if value.is_empty() => self.env_files.clear(),
+                "EnvironmentFile" => {
+                    self.env_files
+                        .push(PathBuf::from(value.trim_start_matches('-')));
                 }
                 _ => {}
             }
@@ -172,6 +195,14 @@ mod tests {
         let mut unit = Unit::default();
         unit.apply(text);
         unit
+    }
+
+    #[test]
+    fn an_environment_file_sets_names_with_or_without_quotes() {
+        let text = "# c\n; c\nA=1 2\nB = \"3 4\"\nC='5'\nno setting\nD=\n";
+        let read: Vec<(String, String)> = env_settings(text).collect();
+        let want = [("A", "1 2"), ("B", "3 4"), ("C", "5"), ("D", "")];
+        assert_eq!(read, want.map(|(k, v)| (k.to_owned(), v.to_owned())));
     }
 
     #[test]

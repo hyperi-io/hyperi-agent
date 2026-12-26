@@ -2192,6 +2192,31 @@ fn a_flag_in_a_container_hosts_unit_is_read_as_the_service_does() {
             &["log_driver `local` writes no file"],
         ),
         (
+            "dockerd's data-root from an environment file, and a remapped user",
+            "docker",
+            with(
+                "docker.service",
+                "/etc/docker/daemon.json",
+                "{\"userns-remap\": \"default\"}",
+            )
+            .unit(
+                "docker.service",
+                "Environment=ROOT=/srv/old\nEnvironmentFile=/etc/gone\nEnvironmentFile=-/etc/default/docker\nExecStart=/usr/bin/dockerd --data-root ${ROOT}\n",
+            )
+            .file("/etc/default/docker", "# moved\nROOT=\"/srv/d\"\n"),
+            vec![
+                journal("docker.service"),
+                (
+                    "containers",
+                    strings(&[
+                        "/srv/d/containers/*/*-json.log",
+                        "/srv/d/*.*/containers/*/*-json.log",
+                    ]),
+                ),
+            ],
+            &[],
+        ),
+        (
             "dockerd's log-driver flag, and a daemon.json that isn't there",
             "docker",
             Fs::default().unit(
@@ -2292,7 +2317,7 @@ fn a_flag_a_comment_or_an_empty_value_is_read_as_the_service_does() {
             with(
                 "dovecot.service",
                 "/etc/dovecot/dovecot.conf",
-                "log_path = /srv/d.log\ninfo_log_path = /srv/old.log\ninfo_log_path =\ndebug_log_path =\n",
+                "log_path = /srv/d.log\ninfo_log_path = /srv/old.log\ninfo_log_path = \"\" # none\ndebug_log_path =\n",
             ),
             vec![log("/srv/d.log")],
             &[],
@@ -2369,7 +2394,7 @@ fn a_flag_a_comment_or_an_empty_value_is_read_as_the_service_does() {
             )
             .file(
                 "/etc/apache2/envvars",
-                "export APACHE_LOG_DIR=/srv/a # moved; export APACHE_LOG_DIR=/srv/b\n",
+                "export LOCK=/a && export APACHE_LOG_DIR=/srv/a # moved; export APACHE_LOG_DIR=/srv/b\n",
             ),
             vec![("error", strings(&["/srv/a/error.log"]))],
             &[],

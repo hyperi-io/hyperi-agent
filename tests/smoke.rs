@@ -739,7 +739,7 @@ fn stored_offset(dir: &Path) -> Option<u64> {
     let hex = entries.iter().find(|e| {
         e["stream"]
             .as_str()
-            .is_some_and(|s| s.starts_with("file:logs:"))
+            .is_some_and(|s| s.starts_with("file:logs:fp-"))
     })?["cursor_hex"]
         .as_str()?;
     Some(u64::from_str_radix(hex.get(..16)?, 16).ok()?.swap_bytes())
