@@ -408,7 +408,7 @@ impl Source for Child {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn a_child_that_fails_is_noted_at_once_and_the_others_read_on_until_a_rescan_has_passed() {
+async fn a_child_that_fails_is_noted_at_once_and_starts_again_while_the_others_read_on() {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path();
     fs::write(root.join("installed"), "a\nb\nc\n").unwrap();
@@ -468,9 +468,16 @@ async fn a_child_that_fails_is_noted_at_once_and_the_others_read_on_until_a_resc
     let ended = tokio::time::timeout(WAIT, task).await.unwrap().unwrap();
     assert!(ended.is_ok(), "{ended:?}");
 
-    let (task, _shutdown) = start(Duration::from_millis(50));
+    let before = count("testsvc-b-fails").unwrap().errors;
+    let (task, shutdown) = start(WAIT * 10);
+    let again = || count("testsvc-b-fails").is_some_and(|s| s.errors >= before + 3);
+    assert!(eventually(WAIT, again).await, "it starts again by itself");
+    assert!(!task.is_finished());
+    let reads = count("testsvc-a-reads").unwrap();
+    assert_eq!(reads.read, 2, "one record a start, and one start each time");
+    shutdown.cancel();
     let ended = tokio::time::timeout(WAIT, task).await.unwrap().unwrap();
-    assert_eq!(ended.unwrap_err().source_name, "testsvc-b-fails");
+    assert!(ended.is_ok(), "{ended:?}");
     assert!(
         count("testsvc-c-configured").is_none(),
         "a source the config names is not run twice"

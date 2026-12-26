@@ -176,7 +176,8 @@ pub struct PipelineStats {
     pub rejected: AtomicU64,
     /// Delivery attempts answered with a retry.
     pub retries: AtomicU64,
-    /// Source restarts after a failure.
+    /// Restarts after a failure of the sources the pipeline runs itself. [`SourceRegistry`] counts
+    /// those of a source another one runs.
     pub restarts: AtomicU64,
     /// Times reading paused because memory reached its limit.
     pub memory_pauses: AtomicU64,
@@ -329,7 +330,7 @@ impl PipelineStats {
             delivered: self.delivered.load(Ordering::Relaxed),
             rejected: self.rejected.load(Ordering::Relaxed),
             retries: self.retries.load(Ordering::Relaxed),
-            restarts: self.restarts.load(Ordering::Relaxed),
+            restarts: self.restarts.load(Ordering::Relaxed) + self.sources.restarts(),
             memory_pauses: self.memory_pauses.load(Ordering::Relaxed),
             memory_paused: self.memory_paused.load(Ordering::Relaxed),
             filtered: self.filtered.load(Ordering::Relaxed),
@@ -399,6 +400,9 @@ impl Pipeline {
     /// Returns [`PipelineError::Cursors`] when the stored cursors cannot be read at start.
     pub async fn run(self, shutdown: CancellationToken) -> Result<(), PipelineError> {
         self.stats.sources.begin_run();
+        self.stats
+            .sources
+            .set_waits(self.config.backoff_min, self.config.backoff_max);
         let acked = StoredCursors::shared(Arc::new(Mutex::new(self.store.load()?)));
         let sequences = self.store.sequences()?;
         let spool = match &self.config.spool {
@@ -1604,7 +1608,7 @@ impl Backoff {
 
     /// The wait before restarting a source that ran for `ran`. A run longer than the ceiling
     /// was healthy, so the doubling starts again from the floor.
-    fn after_run(&mut self, ran: Duration) -> Duration {
+    pub(crate) fn after_run(&mut self, ran: Duration) -> Duration {
         if ran > self.max {
             self.reset();
         }

@@ -14,6 +14,7 @@
 //! the last cursor the previous ones sent.
 
 use std::collections::{BTreeMap, HashMap, VecDeque};
+use std::future;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
@@ -27,6 +28,7 @@ use tokio_util::sync::CancellationToken;
 
 use crate::config::{CollectionSection, Level, LevelSetting};
 use crate::cursor::{Cursor, Cursors, StoredCursors, StreamId};
+use crate::pipeline::Backoff;
 use crate::source::{Envelope, Source, SourceCtx, SourceError};
 use crate::source_stats::SourceRegistry;
 
@@ -473,6 +475,44 @@ impl Source for LeveledSource {
 /// The pipeline went away.
 struct Closed;
 
+/// One source of the running level.
+struct Child {
+    source: Arc<dyn Source>,
+    started: Instant,
+    backoff: Backoff,
+    /// When it starts again, after it stopped on its own.
+    again_at: Option<Instant>,
+}
+
+/// The sources of the running level. One that fails starts again alone, and the others read on.
+struct Children {
+    each: Vec<Child>,
+    /// Each task gives its place in `each` with how it ended.
+    tasks: JoinSet<(usize, Result<(), SourceError>)>,
+    stop: CancellationToken,
+}
+
+impl Children {
+    /// The next child to start again, and when.
+    fn next_again(&self) -> Option<(Instant, usize)> {
+        let waiting = self.each.iter().enumerate();
+        waiting
+            .filter_map(|(i, child)| child.again_at.map(|at| (at, i)))
+            .min()
+    }
+}
+
+/// Waits for the child `next` names, or for ever when none waits.
+async fn due(next: Option<(Instant, usize)>) -> usize {
+    match next {
+        Some((at, i)) => {
+            tokio::time::sleep_until(at).await;
+            i
+        }
+        None => future::pending().await,
+    }
+}
+
 /// One start of a [`LeveledSource`].
 struct Run {
     build: BuildLevel,
@@ -493,9 +533,9 @@ impl Run {
         let mut at = *level.borrow_and_update();
         let mut sources = self.sources_at(at).map_err(|message| failed(&message))?;
         let (tx, mut rx) = mpsc::channel(CHILD_CHANNEL);
-        let mut stop = self.shutdown.child_token();
-        let mut children = self.start(&sources, &tx, &stop);
+        let mut children = self.start(&sources, &tx);
         let outcome = loop {
+            let next = children.next_again();
             tokio::select! {
                 () = self.shutdown.cancelled() => break Ok(()),
                 Some(envelope) = rx.recv() => {
@@ -521,30 +561,41 @@ impl Run {
                             continue;
                         }
                     };
-                    stop.cancel();
-                    if self.drain(&mut rx, &mut children).await.is_err() {
+                    children.stop.cancel();
+                    if self.drain(&mut rx, &mut children.tasks).await.is_err() {
                         break Ok(());
                     }
                     tracing::info!(from = %at, %to, sources = next.len(), "default selection restarted at the new level");
                     (at, sources) = (to, next);
-                    stop = self.shutdown.child_token();
-                    children = self.start(&sources, &tx, &stop);
+                    children = self.start(&sources, &tx);
                 }
-                Some(ended) = children.join_next() => {
+                Some(ended) = children.tasks.join_next() => {
                     if self.shutdown.is_cancelled() {
                         break Ok(());
                     }
-                    break Err(match ended {
-                        Ok(Err(e)) => e,
-                        Ok(Ok(())) => failed("a source of the default selection stopped on its own"),
-                        Err(e) => failed(&format!("a source of the default selection ended abnormally: {e}")),
-                    });
+                    match ended {
+                        Ok((i, ended)) => self.wait_to_restart(&mut children.each[i], ended),
+                        Err(e) => break Err(failed(&format!("a source of the default selection ended abnormally: {e}"))),
+                    }
+                }
+                i = due(next) => {
+                    // What it sent before it failed moves its cursor first, or it is read twice.
+                    let mut closed = false;
+                    for _ in 0..rx.len() {
+                        if let Ok(envelope) = rx.try_recv() {
+                            closed |= self.forward(envelope).await.is_err();
+                        }
+                    }
+                    if closed {
+                        break Ok(());
+                    }
+                    self.spawn(i, &mut children, &tx);
                 }
             }
         };
-        stop.cancel();
+        children.stop.cancel();
         drop(rx);
-        while children.join_next().await.is_some() {}
+        while children.tasks.join_next().await.is_some() {}
         outcome
     }
 
@@ -568,46 +619,82 @@ impl Run {
         Ok(sources)
     }
 
-    fn start(
-        &self,
-        sources: &[Arc<dyn Source>],
-        tx: &mpsc::Sender<Envelope>,
-        stop: &CancellationToken,
-    ) -> JoinSet<Result<(), SourceError>> {
-        let mut children = JoinSet::new();
-        for source in sources {
-            let ctx = SourceCtx {
-                cursors: self
-                    .cursors
-                    .iter()
-                    .filter(|(stream, _)| source.owns(stream))
-                    .map(|(s, c)| (s.clone(), c.clone()))
-                    .collect(),
-                stored: self.stored.clone(),
-                out: tx.clone(),
-                shutdown: stop.clone(),
-                start_no: self.start_no,
-                registry: Arc::clone(&self.registry),
-            };
-            let handle = source.spawn(ctx);
-            children
-                .spawn(async move { handle.await.unwrap_or_else(|e| Err(failed(&e.to_string()))) });
+    fn start(&self, sources: &[Arc<dyn Source>], tx: &mpsc::Sender<Envelope>) -> Children {
+        let child = |source: &Arc<dyn Source>| Child {
+            source: Arc::clone(source),
+            started: Instant::now(),
+            backoff: self.registry.backoff(),
+            again_at: None,
+        };
+        let mut children = Children {
+            each: sources.iter().map(child).collect(),
+            tasks: JoinSet::new(),
+            stop: self.shutdown.child_token(),
+        };
+        for i in 0..sources.len() {
+            self.spawn(i, &mut children, tx);
         }
         children
+    }
+
+    /// Starts child `i` from the last cursors sent, under the number the whole selection started
+    /// with: a higher one would have the pipeline drop what it still holds of this stream.
+    fn spawn(&self, i: usize, children: &mut Children, tx: &mpsc::Sender<Envelope>) {
+        let child = &mut children.each[i];
+        child.started = Instant::now();
+        child.again_at = None;
+        let source = Arc::clone(&child.source);
+        let handle = source.spawn(SourceCtx {
+            cursors: self
+                .cursors
+                .iter()
+                .filter(|(stream, _)| source.owns(stream))
+                .map(|(s, c)| (s.clone(), c.clone()))
+                .collect(),
+            stored: self.stored.clone(),
+            out: tx.clone(),
+            shutdown: children.stop.clone(),
+            start_no: self.start_no,
+            registry: Arc::clone(&self.registry),
+        });
+        let name = source.name().to_owned();
+        children.tasks.spawn(async move {
+            let ended = handle.await.unwrap_or_else(|e| {
+                Err(SourceError {
+                    source_name: name,
+                    message: format!("ended abnormally: {e}"),
+                })
+            });
+            (i, ended)
+        });
+    }
+
+    /// Counts how `child` stopped, and says when it starts again.
+    fn wait_to_restart(&self, child: &mut Child, ended: Result<(), SourceError>) {
+        let (name, why) = match ended {
+            Ok(()) => (
+                child.source.name().to_owned(),
+                "stopped without being asked to".to_owned(),
+            ),
+            Err(e) => (e.source_name, e.message),
+        };
+        tracing::error!(source = %name, %why, "a source of the default selection stopped; restarting it");
+        self.registry.note_restart(&name, &why);
+        child.again_at = Some(Instant::now() + child.backoff.after_run(child.started.elapsed()));
     }
 
     /// Sends what the stopping sources still send, until every one has stopped.
     async fn drain(
         &mut self,
         rx: &mut mpsc::Receiver<Envelope>,
-        children: &mut JoinSet<Result<(), SourceError>>,
+        children: &mut JoinSet<(usize, Result<(), SourceError>)>,
     ) -> Result<(), Closed> {
         loop {
             tokio::select! {
                 Some(envelope) = rx.recv() => self.forward(envelope).await?,
                 ended = children.join_next() => match ended {
                     None => break,
-                    Some(Ok(Err(e))) => tracing::warn!(error = %e, "a source failed as it stopped for a level change"),
+                    Some(Ok((_, Err(e)))) => tracing::warn!(error = %e, "a source failed as it stopped for a level change"),
                     Some(_) => {}
                 },
             }
