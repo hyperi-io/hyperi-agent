@@ -17,9 +17,12 @@ import argparse
 import hashlib
 import json
 import sys
+import time
 import urllib.request
 import zipfile
 from pathlib import Path
+
+import web
 
 DOWNLOADS = "https://downloads.hyperi.io/hyperi-agent"
 ARCHES = ("x86_64", "aarch64")
@@ -35,15 +38,14 @@ POLICY_FILES = (
 
 
 def fetch(url: str) -> bytes:
-    """Return the body at url, failing on any non-200 answer."""
+    """Return the body at url as the origin has it now, not as a cache kept it."""
     if not url.startswith(f"{DOWNLOADS}/"):
         raise ValueError(f"{url} is not under {DOWNLOADS}")
     # downloads.hyperi.io answers 403 to urllib's default User-Agent.
     headers = {"User-Agent": "hyperi-agent-release"}
-    request = urllib.request.Request(url, headers=headers)  # noqa: S310
-    # nosemgrep: python.lang.security.audit.dynamic-urllib-use-detected.dynamic-urllib-use-detected
-    with urllib.request.urlopen(request, timeout=120) as response:  # noqa: S310
-        return response.read()
+    fresh = f"{url}?at={time.time_ns()}"
+    request = urllib.request.Request(fresh, headers=headers)  # noqa: S310
+    return web.retry(request)
 
 
 def published_sums(folder: str) -> dict[str, str]:

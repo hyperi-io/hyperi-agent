@@ -15,23 +15,19 @@
 # name. --check writes nothing and exits 1 when a copy differs from that release.
 
 import argparse
-import http.client
 import json
 import os
 import re
 import sys
-import time
-import urllib.error
 import urllib.request
-from collections.abc import Sequence
 from pathlib import Path
+
+import web
 
 REPO = "hyperi-io/edge-integration-windows"
 ASSETS = Path(__file__).resolve().parent.parent / "crates" / "agent-windows" / "assets"
 NAMES = ("low", "medium", "high", "overlay-dc", "overlay-sql", "overlay-webserver")
 HEADER = "<!-- Regenerate from edge-integration-windows wef/{file} at {ref} with scripts/sync_wef.py, never edit here. -->"
-# Seconds before each new try, for when GitHub's CDN is out of connections.
-WAITS = (2, 5, 15)
 
 
 def fetch(url: str) -> bytes:
@@ -46,27 +42,7 @@ def fetch(url: str) -> bytes:
     if token and url.startswith("https://api.github.com/"):
         headers["Authorization"] = f"Bearer {token}"
     request = urllib.request.Request(url, headers=headers)  # noqa: S310
-    return retry(request, WAITS)
-
-
-def read(request: urllib.request.Request) -> bytes:
-    """Return the body of one answer, failing on any but a 200."""
-    # nosemgrep: python.lang.security.audit.dynamic-urllib-use-detected.dynamic-urllib-use-detected
-    with urllib.request.urlopen(request, timeout=60) as response:  # noqa: S310
-        return response.read()
-
-
-def retry(request: urllib.request.Request, waits: Sequence[float]) -> bytes:
-    """Return the body, asking again after each wait while the fault may pass."""
-    for wait in waits:
-        try:
-            return read(request)
-        except (OSError, http.client.HTTPException) as error:
-            if isinstance(error, urllib.error.HTTPError) and error.code < 500:
-                raise
-            print(f"{error}, trying again in {wait} s", file=sys.stderr)
-        time.sleep(wait)
-    return read(request)
+    return web.retry(request)
 
 
 def latest_release() -> str:
