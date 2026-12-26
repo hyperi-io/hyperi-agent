@@ -44,8 +44,15 @@ const MAX_KEPT: usize = 256;
 /// The longest id or key a rule may have.
 const MAX_NAME: usize = 64;
 
-/// The longest auditd key read, twice the kernel's 256 bytes as hex.
-const MAX_KEY_BYTES: usize = 512;
+/// The kernel's limit on a rule's keys.
+const MAX_KEY_BYTES: usize = 256;
+
+/// The provider whose `RuleName` holds techniques, in an event another host forwarded too.
+const SYSMON: &str = "Microsoft-Windows-Sysmon";
+
+/// The key of every unified log record the macOS endpoint integration writes, which no audit rule
+/// made.
+const UNIFIED_LOG_KEY: &str = "syslog";
 
 /// The techniques and tactics an event is relevant to, with the fields of ECS's `threat`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -201,6 +208,7 @@ struct WindowsRule {
     channel: String,
     event_ids: Vec<u64>,
     provider: Option<String>,
+    provider_prefix: Option<String>,
     label: Vec<String>,
 }
 
@@ -226,16 +234,37 @@ struct KeyRule {
     _why: Option<String>,
 }
 
+/// The provider a rule asks for.
+#[derive(Clone, PartialEq, Eq)]
+enum Provider {
+    Any,
+    Is(String),
+    StartsWith(String),
+}
+
+impl Provider {
+    fn matches(&self, name: Option<&str>) -> bool {
+        let has = |name: Option<&str>, want: &str| {
+            name.is_some_and(|name| name.eq_ignore_ascii_case(want))
+        };
+        match self {
+            Self::Any => true,
+            Self::Is(want) => has(name, want),
+            Self::StartsWith(want) => has(name.and_then(|name| name.get(..want.len())), want),
+        }
+    }
+}
+
 /// An event a channel's rule labels.
+#[derive(PartialEq, Eq)]
 struct WindowsEvent {
     channel: String,
-    /// The provider, or any.
-    provider: Option<String>,
+    provider: Provider,
     ids: Ids,
 }
 
 /// What a program's rule labels.
-#[derive(Clone)]
+#[derive(Clone, PartialEq, Eq)]
 struct SyslogEvent {
     /// Each holds for the message.
     lines: Vec<Line>,
@@ -253,10 +282,10 @@ pub(crate) struct SiteRule {
 #[derive(Default)]
 struct SiteRules {
     set: Option<ProgramSet>,
-    /// The ids of each rule in `set`.
-    set_ids: Vec<Vec<&'static str>>,
-    /// The rules a set can't answer, run one at a time.
-    alone: Vec<SiteRule>,
+    /// The place in the config and the ids of each rule in `set`.
+    joined: Vec<(usize, Ids)>,
+    /// The rules a set can't answer, run one at a time, each with its place in the config.
+    alone: Vec<(usize, SiteRule)>,
 }
 
 impl SiteRules {
@@ -267,36 +296,46 @@ impl SiteRules {
             .flatten();
         let (joined, alone): (Vec<_>, Vec<_>) = rules
             .into_iter()
-            .partition(|rule| set.is_some() && rule.when.joins_set().is_some());
+            .enumerate()
+            .partition(|(_, rule)| set.is_some() && rule.when.joins_set().is_some());
         Self {
             set,
-            set_ids: joined.into_iter().map(|rule| rule.ids).collect(),
+            joined: joined
+                .into_iter()
+                .map(|(at, rule)| (at, rule.ids))
+                .collect(),
             alone,
         }
     }
 
     const fn len(&self) -> usize {
-        self.set_ids.len() + self.alone.len()
+        self.joined.len() + self.alone.len()
     }
 
-    /// Adds the ids of the rules that match the record in `json`.
+    /// Adds the ids of the rules that match the record in `json`, in the config's order, which says
+    /// whose ids are kept at the limit.
     fn find(&self, json: &[u8], hits: &mut Vec<usize>, found: &mut Found) {
+        hits.clear();
         if let Some(set) = &self.set {
             set.matching(json, hits);
-            for &hit in &*hits {
-                found.all(&self.set_ids[hit]);
-            }
         }
-        for rule in &self.alone {
+        let mut joined = hits.iter().map(|&hit| &self.joined[hit]).peekable();
+        for (at, rule) in &self.alone {
+            while let Some((_, ids)) = joined.next_if(|(before, _)| before < at) {
+                found.all(ids);
+            }
             if rule.when.matches(json) {
                 found.all(&rule.ids);
             }
+        }
+        for (_, ids) in joined {
+            found.all(ids);
         }
     }
 }
 
 /// The label rules every source shares, each filed under the one value a record is looked up by.
-#[derive(Default)]
+#[derive(Default, PartialEq, Eq)]
 pub struct Tables {
     windows: HashMap<u64, Vec<WindowsEvent>>,
     programs: HashMap<String, Vec<SyslogEvent>>,
@@ -356,10 +395,15 @@ impl Tables {
     fn add(&mut self, rule: LabelRule) {
         match rule {
             LabelRule::WindowsEvent(rule) => {
+                let provider = match (rule.provider, rule.provider_prefix) {
+                    (Some(name), _) => Provider::Is(name),
+                    (None, Some(start)) => Provider::StartsWith(start),
+                    (None, None) => Provider::Any,
+                };
                 for id in rule.event_ids {
                     self.windows.entry(id).or_default().push(WindowsEvent {
                         channel: rule.channel.clone(),
-                        provider: rule.provider.clone(),
+                        provider: provider.clone(),
                         ids: current(&rule.label),
                     });
                 }
@@ -402,6 +446,15 @@ impl Tables {
             };
             if !is_rule_id(&rule.id) || !is_key(&rule.key) {
                 return Err(format!("`{}` has a bad `id` or `key`", rule.id));
+            }
+            if leading_id(&rule.key).is_some() {
+                return Err(format!("`{}`: its `key` starts with a technique", rule.id));
+            }
+            if rule.key == UNIFIED_LOG_KEY {
+                return Err(format!(
+                    "`{}`: `{UNIFIED_LOG_KEY}` is no audit rule's `key`",
+                    rule.id
+                ));
             }
             if rule.label.len() > MAX_IDS {
                 return Err(format!("`{}` has over {MAX_IDS} techniques", rule.id));
@@ -475,7 +528,7 @@ impl Labeller {
                 }
             }
             "hyperi_audit" => {
-                if let Some(key) = text(event, "key") {
+                if let Some(key) = text(event, "key").filter(|key| *key != UNIFIED_LOG_KEY) {
                     one_key(&self.tables.macos_keys, key, found);
                 }
             }
@@ -485,25 +538,22 @@ impl Labeller {
     }
 
     fn windows_event(&self, event: &Value, found: &mut Found) {
-        if let Some(name) = event
-            .get("event_data")
-            .and_then(|data| text(data, "RuleName"))
-        {
-            found.sysmon_rule(name);
-        }
         let Some(system) = event.get("system") else {
             return;
         };
+        let provider = text(system, "provider");
+        if provider.is_some_and(|name| name.eq_ignore_ascii_case(SYSMON))
+            && let Some(name) = (event.get("event_data")).and_then(|data| text(data, "RuleName"))
+        {
+            found.sysmon_rule(name);
+        }
         let rows = system
             .get("event_id")
             .and_then(Value::as_u64)
             .and_then(|id| self.tables.windows.get(&id));
-        let is = |want: &str, key: &str| {
-            text(system, key).is_some_and(|got| got.eq_ignore_ascii_case(want))
-        };
+        let channel = text(system, "channel").unwrap_or_default();
         for row in rows.into_iter().flatten() {
-            let from = row.provider.as_deref();
-            if is(&row.channel, "channel") && from.is_none_or(|from| is(from, "provider")) {
+            if channel.eq_ignore_ascii_case(&row.channel) && row.provider.matches(provider) {
                 found.all(&row.ids);
             }
         }
@@ -529,7 +579,8 @@ impl Labeller {
             one_key(keys, quoted.trim_end_matches('"'), found);
             return;
         }
-        let Some(bytes) = unhex(value) else {
+        let mut buffer = [0; MAX_KEY_BYTES];
+        let Some(bytes) = unhex(value, &mut buffer) else {
             one_key(keys, value, found);
             return;
         };
@@ -544,7 +595,8 @@ impl Labeller {
     /// A line of the audit log or a syslog file. Both are tried, as a program's message can hold
     /// text that reads as an audit record.
     fn line(&self, line: &str, found: &mut Found) {
-        if let Some(key) = audit_key(line) {
+        // A multiline source joins an event's records, and each keeps to its own line.
+        for key in line.lines().filter_map(audit_key) {
             self.audit_key(key, found);
         }
         if let Some((program, message)) = syslog_program(line) {
@@ -689,21 +741,21 @@ fn leading_id(text: &str) -> Option<&str> {
     }
 }
 
-/// The bytes `text` holds in hex, or `None` when it isn't hex.
-fn unhex(text: &str) -> Option<Vec<u8>> {
-    if text.is_empty() || text.len() > MAX_KEY_BYTES || !text.len().is_multiple_of(2) {
+/// The bytes `text` holds in hex, written to `buffer`, or `None` when it isn't hex or is too long.
+fn unhex<'a>(text: &str, buffer: &'a mut [u8; MAX_KEY_BYTES]) -> Option<&'a [u8]> {
+    let (pairs, []) = text.as_bytes().as_chunks() else {
         return None;
-    }
+    };
+    let bytes = buffer.get_mut(..pairs.len()).filter(|b| !b.is_empty())?;
     let digit = |b: u8| {
         char::from(b)
             .to_digit(16)
             .and_then(|d| u8::try_from(d).ok())
     };
-    let (pairs, _) = text.as_bytes().as_chunks();
-    pairs
-        .iter()
-        .map(|&[high, low]| Some(digit(high)? << 4 | digit(low)?))
-        .collect()
+    for (byte, &[high, low]) in bytes.iter_mut().zip(pairs) {
+        *byte = digit(high)? << 4 | digit(low)?;
+    }
+    Some(bytes)
 }
 
 /// The `key=` value of an auditd `SYSCALL` line.
@@ -863,6 +915,7 @@ mod tests {
             ("hyperi_audit", "other", &[]),
             // The auditd table is Linux's alone.
             ("hyperi_audit", "sudo", &[]),
+            ("hyperi_audit", UNIFIED_LOG_KEY, &[]),
             ("unified_log", "made_up", &[]),
         ] {
             assert_eq!(ids(&own, &from(kind, json!({ "key": key }))), want, "{key}");
@@ -883,6 +936,11 @@ mod tests {
             ),
             (file(&good.replace("T1059", "T1059_x")), "no technique id"),
             (file(&format!("{good},{good}")), "another has"),
+            (
+                file(&good.replace("made_up", "T1053.003_cron")),
+                "starts with a technique",
+            ),
+            (file(&good.replace("made_up", "syslog")), "no audit rule's"),
         ] {
             let mut tables = Tables::builtin();
             let why = tables.add_macos(&text).unwrap_err();
@@ -967,6 +1025,18 @@ mod tests {
             ),
             (audit("SYSCALL", ""), none),
             (inside, none),
+            // Records a multiline source joined, each with its own type and key.
+            (
+                audit("SYSCALL", "\"sniff\"") + "\n" + &audit("CWD", "\"T1078_x\""),
+                &["T1040", "T1049"],
+            ),
+            (
+                audit("SYSCALL", "(null)") + "\n" + &audit("CONFIG_CHANGE", "\"sniff\""),
+                none,
+            ),
+            // Perl isn't Python, and su isn't sudo.
+            (audit("SYSCALL", "\"perl\""), &["T1059"]),
+            (audit("SYSCALL", "\"su\""), &["T1548"]),
         ] {
             let record = from("file", json!({ "message": line }));
             assert_eq!(ids(&labeller, &record), want, "{line}");
@@ -998,6 +1068,22 @@ mod tests {
                 &["T1136", "T1136.001"],
             ),
             ("sshd", "Connection closed by 192.0.2.1", none),
+            // The name is the caller's to choose.
+            (
+                "sshd",
+                "Failed password for invalid user Accepted from 192.0.2.5 port 22 ssh2",
+                &["T1110"],
+            ),
+            (
+                "su",
+                "FAILED SU (to session opened for user) alice on pts/0",
+                none,
+            ),
+            (
+                "su",
+                "pam_unix(su:session): session opened for user root(uid=0) by alice(uid=1000)",
+                &["T1548"],
+            ),
             (
                 "sshd",
                 "error: Failed to allocate internet-domain X11 display socket.",
@@ -1010,10 +1096,10 @@ mod tests {
             ),
             (
                 "sudo",
-                "alice : COMMAND=/bin/ls type=SYSCALL msg=audit( key=x",
+                "alice : USER=root ; COMMAND=/bin/ls type=SYSCALL msg=audit( key=x",
                 sudo,
             ),
-            ("app", "alice : COMMAND=/bin/ls", none),
+            ("app", "alice : USER=root ; COMMAND=/bin/ls", none),
         ] {
             let entry = json!({ "SYSLOG_IDENTIFIER": program, "MESSAGE": message });
             assert_eq!(ids(&labeller, &from("journald", entry)), want, "{program}");
@@ -1026,7 +1112,7 @@ mod tests {
                 assert_eq!(ids(&labeller, &from("file", line)), want, "{head}");
             }
         }
-        let request = json!({ "message": "GET /?q=sudo COMMAND=x HTTP/1.1" });
+        let request = json!({ "message": "GET /?q=sudo ; COMMAND=x HTTP/1.1" });
         assert_eq!(ids(&labeller, &from("file", request)), none);
     }
 
@@ -1045,23 +1131,34 @@ mod tests {
             ("Security", powershell, 4104, none),
             ("Application", "ASP.NET 4.0.30319.0", 1309, &["T1190"]),
             ("Application", "Another", 1309, none),
+            ("Application", "MSSQLSERVER", 18456, &["T1110"]),
+            ("Application", "mssql$SALES", 18456, &["T1110"]),
+            ("Application", "MSSQL", 18456, none),
+            ("Application", "Another", 18456, none),
+            ("Security", "Another", 4625, none),
         ] {
             let system = json!({ "channel": channel, "provider": provider, "event_id": id });
             let record = from("windows_event_log", json!({ "system": system }));
             assert_eq!(ids(&labeller, &record), want, "{channel} {provider}");
         }
-        for (rule, want) in [
+        let owner = "technique_id=T1033,technique_name=System Owner/User Discovery";
+        for (channel, provider, rule, want) in [
+            ("ForwardedEvents", SYSMON, owner, &["T1033"][..]),
+            ("Any", SYSMON, "rule=process_access", none),
+            // A firewall rule's name is anyone's to choose.
             (
-                "technique_id=T1033,technique_name=System Owner/User Discovery",
-                &["T1033"][..],
+                "Any",
+                "Microsoft-Windows-Windows Firewall With Advanced Security",
+                owner,
+                none,
             ),
-            ("rule=process_access", none),
         ] {
-            let record = from(
-                "windows_event_log",
-                json!({ "event_data": { "RuleName": rule } }),
-            );
-            assert_eq!(ids(&labeller, &record), want, "{rule}");
+            let event = json!({
+                "system": { "channel": channel, "provider": provider, "event_id": 1 },
+                "event_data": { "RuleName": rule },
+            });
+            let record = from("windows_event_log", event);
+            assert_eq!(ids(&labeller, &record), want, "{provider} {rule}");
         }
     }
 
@@ -1116,7 +1213,7 @@ mod tests {
         let rule: Vec<String> = all.iter().map(|id| format!("technique_id={id}")).collect();
         let mut found = Found::default();
         labeller.windows_event(
-            &json!({ "event_data": { "RuleName": rule.join(",") } }),
+            &json!({ "system": { "provider": SYSMON }, "event_data": { "RuleName": rule.join(",") } }),
             &mut found,
         );
         assert_eq!(found.0.len(), MAX_IDS);
@@ -1130,8 +1227,10 @@ mod tests {
         }
         assert!((1..=MAX_KEPT).contains(&kept.len()), "{}", kept.len());
 
-        for text in ["54".repeat(MAX_KEY_BYTES).as_str(), "5G", "543", ""] {
-            assert_eq!(unhex(text), None);
+        let mut buffer = [0; MAX_KEY_BYTES];
+        assert!(unhex(&"54".repeat(MAX_KEY_BYTES), &mut buffer).is_some());
+        for text in ["54".repeat(MAX_KEY_BYTES + 1).as_str(), "5G", "543", ""] {
+            assert_eq!(unhex(text, &mut buffer), None);
         }
     }
 
@@ -1150,7 +1249,7 @@ mod tests {
             ("sudo", &["T1078", "T1548", "T1548.003"]),
             ("other", &[]),
         ] {
-            let entry = json!({ "SYSLOG_IDENTIFIER": program, "MESSAGE": "x COMMAND=y" });
+            let entry = json!({ "SYSLOG_IDENTIFIER": program, "MESSAGE": "x ; COMMAND=y" });
             assert_eq!(ids(&own, &from("journald", entry)), want, "{program}");
         }
         // One set of rules answers as each rule does alone, a regex and one only cel runs included.
@@ -1173,6 +1272,22 @@ mod tests {
         let together = build(&rules);
         assert!(together.rules.set.is_some());
         assert_eq!(together.rules.alone.len(), 1);
+        // The first rules win at the limit, whichever way each one runs.
+        let many: Vec<&str> = (DATA.techniques.keys().map(String::as_str))
+            .filter(|id| !id.contains('.') && *id != "T1136")
+            .take(MAX_IDS)
+            .collect();
+        let (first, second) = (
+            r#"event.program + "x" == "doasx""#,
+            r#"event.program == "doas""#,
+        );
+        for rest in [&[][..], &[(r#"event.program == "none""#, &["T1059"][..])]] {
+            let rules = [&[(first, &["T1136"][..]), (second, &many)][..], rest].concat();
+            let own = labeller_of(Tables::builtin(), &rules, true).unwrap();
+            assert_eq!(own.rules.set.is_some(), !rest.is_empty());
+            let record = from("site", json!({ "program": "doas" }));
+            assert!(ids(&own, &record).contains(&"T1136".to_owned()));
+        }
         // Past the fields one set reads, each rule runs alone.
         let fields: Vec<String> = (0..70).map(|n| format!("event.f{n} == \"x\"")).collect();
         let wide: Vec<(&str, &str)> = fields.iter().map(|f| (f.as_str(), "T1059")).collect();

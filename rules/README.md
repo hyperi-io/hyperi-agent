@@ -22,7 +22,9 @@ Each file is `{"format": 1, "rules": [...]}`, a rule to a line. The schema refus
 - `suppress` inside a `collect` is part of what it picks up, and no setting turns it off.
 - `drop: noise` is what `noise_filter` leaves out. Its `rev` goes up when what it matches changes.
 - `label` lists techniques, or none for a key that is known and has none. `literal` marks a key another tool matches whole, so no integration puts an id in front of it.
-- A `match` line compares one field by `equals`, `prefix`, `suffix` or `contains`, with one value or a list. Every line has to hold. With `not`, the field is there and has none of the values.
+- A `match` line compares one field by `equals`, `prefix`, `suffix` or `contains`, with one value or a list. Every line has to hold. With `not`, the field has something in it and none of the values.
+
+A label needs a match no other event of its source meets, so it starts at the front of a message, or names the provider where any program can write to the channel.
 
 `uv run scripts/rules.py` checks all of it, and lists retired techniques and drops on a labelled event. `uv run scripts/wef_lists.py` writes the agent's Windows query lists, which are committed.
 
@@ -32,7 +34,7 @@ The script checks these:
 
 - 1% or more of the records or bytes of one selection, measured on a named kind of host.
 - A line on something the person being watched can't choose, by exact value: a SID Windows fills in, or a program path only macOS writes.
-- A second line that narrows it to one kind of message. Message text is only ever a `prefix`, ending before the first part that varies.
+- A line on another field that narrows it to one kind of message. An account's name or a second SID doesn't, and no field is tested twice. Message text is only ever a `prefix`, ending before the first part that varies.
 - No program on a Windows event, as it could be one that runs others.
 - Records in `samples/`: one it drops and a close one it keeps. It takes none of the attack records there, and a platform with none gets no drop.
 - `hides`: what an attacker could then do unseen, and the record kept that still shows it.
@@ -57,11 +59,13 @@ A copy is a folder, `shared/`, with the same paths inside and a pin beside them:
 }
 ```
 
-1. `shared/pin.json` lists the data: the `rules/` files the repo uses, `rules/samples/` with any `noise/` file, `attack/attack.json`, `attack/LICENSE-MITRE.txt` and any `compliance/` file.
-2. `shared/checks-pin.json` lists what checks it: `rules/schema.json`, `rules/fields.json`, `rules/workflow/shared-files.yml`, `scripts/rules.py`, `scripts/shared_files.py` and `scripts/web.py`.
-3. Copy `shared/rules/workflow/shared-files.yml` to `.github/workflows/`, and again when a pull request changes it.
-4. Fill both with `uv run shared/scripts/shared_files.py update shared/pin.json --commit <sha> --report report.md`.
+1. Copy `scripts/rules.py`, `scripts/shared_files.py` and `scripts/web.py` to `shared/scripts/`.
+2. Write `shared/pin.json` with the version and commit to start from, and under `files` an empty hash for each file to copy: those three, `rules/schema.json`, `rules/fields.json`, `rules/workflow/shared-files.yml`, `attack/attack.json`, `attack/LICENSE-MITRE.txt`, the `rules/` files the repo uses, `rules/samples/` with any `noise/` file, and any `compliance/` file.
+3. Fetch them all with `uv run shared/scripts/shared_files.py update shared/pin.json --commit <sha> --report report.md`.
+4. Copy `shared/rules/workflow/shared-files.yml` to `.github/workflows/`, and again when a pull request changes it.
 
-The workflow holds every copy to its hash. Each week it takes the newest release and opens a pull request that says what changes on a host, one for the data and one for the checks. Run by hand it takes any commit on main. `scripts/regenerate-shared.sh`, where the repo has one, writes the files made from the copy, and a change to any of those titles the pull request `fix(rules):`.
+On a pull request the workflow holds every copy to its hash, and reads the pin's commit and files in this repo to prove them: the commit has to be the one the release tag points at, or that many past it on main. A file in `shared/` that no pin lists fails, pages apart.
+
+Each week it takes the newest release and opens a pull request that says what changes on a host. The new files have to pass the checks that come with them, or nothing changes. Run by hand it takes any commit on main since that release. `scripts/regenerate-shared.sh`, where the repo has one, writes the files made from the copy. The pull request is a `fix(rules):`, unless only the checks changed.
 
 Never edit a copy. To leave a bad drop out, put its id in `hold`, which the repo's own build reads.

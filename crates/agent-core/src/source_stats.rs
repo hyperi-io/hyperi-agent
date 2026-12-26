@@ -284,8 +284,8 @@ impl SourceRegistry {
             .map(Arc::clone)
     }
 
-    /// Starts a pipeline: no source is running yet, and nothing is in its channel, whatever a
-    /// stopped pipeline left there. Counts stay, so a source kept across a reload counts on.
+    /// Starts a pipeline: no source is running yet, the OS runs no noise drop for one, and nothing
+    /// is in its channel, whatever a stopped pipeline left there. Counts stay, so a source kept across a reload counts on.
     pub fn begin_run(&self) {
         for stats in self
             .sources
@@ -296,6 +296,7 @@ impl SourceRegistry {
             stats.active.store(false, Ordering::Relaxed);
             stats.queued.store(0, Ordering::Relaxed);
             stats.held_deleted_bytes.store(0, Ordering::Relaxed);
+            stats.set_noise_drops(Vec::new());
         }
     }
 
@@ -509,7 +510,7 @@ mod tests {
         assert!(registry.noise_drops().is_empty());
 
         let again = registry.source("kept");
-        assert!(registry.noise_drops().iter().eq(["a", "b"]));
+        assert!(registry.noise_drops().is_empty(), "it has yet to say");
         assert!(Arc::ptr_eq(&kept, &again));
         let report = registry.report();
         assert_eq!(report.sources.len(), 1);

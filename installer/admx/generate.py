@@ -628,7 +628,7 @@ def plain(schema: Schema, node: dict, whole: bool = False) -> dict:
         out["type"] = types[0] if len(types) == 1 else types
     if "const" in node:
         out["enum"] = [node["const"]]
-    for key in ("enum", "default", "minimum", "maximum"):
+    for key in ("enum", "default", "minimum", "maximum", "minItems", "maxItems"):
         # A property list has no null, so a default of null is no default.
         if node.get(key) is not None:
             out[key] = node[key]

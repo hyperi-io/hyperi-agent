@@ -629,9 +629,36 @@
         }
       },
       "additionalProperties": false,
+      "else": {
+        "properties": {
+          "techniques": {
+            "maxItems": 0
+          }
+        }
+      },
+      "if": {
+        "properties": {
+          "action": {
+            "const": "label"
+          }
+        },
+        "required": [
+          "action"
+        ]
+      },
       "required": [
         "expression"
-      ]
+      ],
+      "then": {
+        "properties": {
+          "techniques": {
+            "minItems": 1
+          }
+        },
+        "required": [
+          "techniques"
+        ]
+      }
     },
     "FormatSection": {
       "description": "How a file's records are split into fields.",

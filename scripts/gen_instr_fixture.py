@@ -122,7 +122,9 @@ def digest(outcomes: Iterable[int]) -> int:
 
 def sudo_text(text: str) -> str:
     """Return `text` as a line of sudo's, as w3.rs `sudo_records` rewrites it."""
-    return text.replace(" app[", " sudo[").replace("request_id=", "COMMAND=")
+    return text.replace(" app[", " sudo[").replace(
+        "request_id=", "USER=root ; COMMAND="
+    )
 
 
 def attribute_bytes(record: Mapping[str, Any]) -> int:
@@ -153,9 +155,9 @@ def digests_rs(
         for record in records
     )
     labelled = digest(
-        outcome(text)
+        value
         for line in lines
-        for text in (sudo_text(line.text), "T1548", "T1548.003")
+        for value in (outcome(sudo_text(line.text)), *b"T1548T1548.003")
     )
     values = (
         ("LINES", "Every line of the file.", messages),

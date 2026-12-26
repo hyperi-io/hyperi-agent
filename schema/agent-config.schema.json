@@ -58,7 +58,7 @@
       }
     },
     "filters": {
-      "description": "Rules that run on every source, after the source's own `filters`. A `drop` removes a record before it is sent, `mask` rewrites part of a field, `keep` cuts a record to the fields it names, `scrub` sets how secrets are replaced, and `label` adds ATT&CK techniques when `attack_labels` is on.",
+      "description": "Rules that run on every source, joined after the source's own `filters`. Each kind of rule runs across both lists, so a `mask` here comes before a source's own `drop`. A `drop` removes a record before it is sent, `mask` rewrites part of a field, `keep` cuts a record to the fields it names, `scrub` sets how secrets are replaced, and `label` adds ATT&CK techniques when `attack_labels` is on.",
       "type": "array",
       "default": [],
       "items": {
@@ -938,9 +938,36 @@
         }
       },
       "additionalProperties": false,
+      "else": {
+        "properties": {
+          "techniques": {
+            "maxItems": 0
+          }
+        }
+      },
+      "if": {
+        "properties": {
+          "action": {
+            "const": "label"
+          }
+        },
+        "required": [
+          "action"
+        ]
+      },
       "required": [
         "expression"
-      ]
+      ],
+      "then": {
+        "properties": {
+          "techniques": {
+            "minItems": 1
+          }
+        },
+        "required": [
+          "techniques"
+        ]
+      }
     },
     "FormatSection": {
       "description": "How a file's records are split into fields.",
@@ -1386,6 +1413,18 @@
           "default": [],
           "items": {
             "$ref": "#/$defs/FilterSection"
+          },
+          "not": {
+            "contains": {
+              "properties": {
+                "action": {
+                  "const": "label"
+                }
+              },
+              "required": [
+                "action"
+              ]
+            }
           }
         },
         "gzip": {
@@ -1886,6 +1925,18 @@
               "default": [],
               "items": {
                 "$ref": "#/$defs/FilterSection"
+              },
+              "not": {
+                "contains": {
+                  "properties": {
+                    "action": {
+                      "const": "label"
+                    }
+                  },
+                  "required": [
+                    "action"
+                  ]
+                }
               }
             },
             "gzip": {
@@ -1955,6 +2006,18 @@
               "default": [],
               "items": {
                 "$ref": "#/$defs/FilterSection"
+              },
+              "not": {
+                "contains": {
+                  "properties": {
+                    "action": {
+                      "const": "label"
+                    }
+                  },
+                  "required": [
+                    "action"
+                  ]
+                }
               }
             },
             "max_message_bytes": {
@@ -2008,6 +2071,18 @@
               "default": [],
               "items": {
                 "$ref": "#/$defs/FilterSection"
+              },
+              "not": {
+                "contains": {
+                  "properties": {
+                    "action": {
+                      "const": "label"
+                    }
+                  },
+                  "required": [
+                    "action"
+                  ]
+                }
               }
             },
             "tls": {
@@ -2050,6 +2125,18 @@
               "default": [],
               "items": {
                 "$ref": "#/$defs/FilterSection"
+              },
+              "not": {
+                "contains": {
+                  "properties": {
+                    "action": {
+                      "const": "label"
+                    }
+                  },
+                  "required": [
+                    "action"
+                  ]
+                }
               }
             },
             "gzip": {
@@ -2114,6 +2201,18 @@
               "default": [],
               "items": {
                 "$ref": "#/$defs/FilterSection"
+              },
+              "not": {
+                "contains": {
+                  "properties": {
+                    "action": {
+                      "const": "label"
+                    }
+                  },
+                  "required": [
+                    "action"
+                  ]
+                }
               }
             },
             "keep": {

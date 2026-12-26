@@ -1,6 +1,6 @@
 # ATT&CK labels
 
-With `attack_labels: true`, the agent adds the [MITRE ATT&CK](https://attack.mitre.org/) techniques an event is relevant to. It is off by default, and off the record is unchanged. A label isn't a detection: every `sudo` command has one.
+With `attack_labels: true`, the agent adds the [MITRE ATT&CK](https://attack.mitre.org/) techniques an event is relevant to. It is off by default, and off the record is unchanged. A label isn't a detection: every command run through `sudo` on Linux has one.
 
 ```yaml
 attack_labels: true
@@ -30,7 +30,7 @@ The built-in rules are in [rules/labels/](../rules/README.md):
 - The Linux audit log, by file or journal: the rule's key, by the ids it starts with, such as `-k T1059.004_shell`, or as one of edge-integration-linux's, such as `-k root_tmp`. A rule of your own with one of those keys gets the same label. An event whose rule has two keys gets both labels. Only the `SYSCALL` record is labelled.
 - The Linux journal, `auth.log` and `secure`: the program and what it said. The rules cover logins, `sudo`, accounts, groups, passwords and crontabs.
 - The Windows Event Log: the channel, provider and event id.
-- Sysmon: `technique_id=` in the rule's name.
+- Sysmon's own events, forwarded ones included: `technique_id=` in the rule's name.
 - The macOS endpoint integration: the ids its rule's key starts with, and the keys in its labels file.
 
 The integration's labels file is `/Library/Application Support/HyperI/audit/labels.json`. The agent reads it at start and at a reload, and only where root owns it and every folder above and nobody else can write to them. Where it is missing, broken or not safe to trust, the agent logs that and labels a Mac's audit events from the ids in their keys alone. A technique the agent's ATT&CK data doesn't have is left out.
@@ -56,6 +56,6 @@ filters:
 
 - Yours come before the built-in ones, so they are kept where an event passes the limit of 16.
 - An id that isn't in ATT&CK stops the config loading. One that MITRE retired with no replacement loads with a warning and labels nothing.
-- A label rule does nothing while `attack_labels` is off, and the log says so.
+- A label rule does nothing while `attack_labels` is off, and the log says so for the config's rules and each service definition's.
 - Every rule reads every record a source reads, so each one costs about what a filter rule does. The agent's own records, such as heartbeats, get no label.
 - Labels test the record as its source emits it, before any mask. A `keep` rule can't take away what they read, and a `drop` rule or the sink's `filters` can test `threat`, as in `has(threat.technique) && "T1548" in threat.technique.id`.

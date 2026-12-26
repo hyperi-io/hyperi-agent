@@ -2075,9 +2075,14 @@ mod tests {
         assert!(off.unwrap().is_none());
         for (rules, line, sent, labelled) in [
             (vec![label], "app: hello", true, true),
-            (vec![], "sudo: COMMAND=/bin/ls", true, true),
-            (vec![keep], "sudo: COMMAND=/bin/ls", true, true),
-            (vec![drop.clone()], "sudo: COMMAND=/bin/ls", false, true),
+            (vec![], "sudo: root ; COMMAND=/bin/ls", true, true),
+            (vec![keep], "sudo: root ; COMMAND=/bin/ls", true, true),
+            (
+                vec![drop.clone()],
+                "sudo: root ; COMMAND=/bin/ls",
+                false,
+                true,
+            ),
             (vec![drop], "sudo: hello", true, false),
         ] {
             let filter =

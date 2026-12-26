@@ -7,10 +7,12 @@
 # Copyright: (c) 2026 HYPERI PTY LIMITED
 
 import http.client
+import json
 import sys
 import time
 import urllib.error
 import urllib.request
+from collections.abc import Callable
 
 # Seconds before each new try, for when a CDN is out of connections.
 WAITS = (2, 5, 15)
@@ -35,3 +37,14 @@ def retry(request: urllib.request.Request) -> bytes:
             print(f"{error}, trying again in {wait} s", file=sys.stderr)
         time.sleep(wait)
     return read(request)
+
+
+def tag_commit(repo: str, tag: str, get: Callable[[str], bytes]) -> str:
+    """Return the commit a tag of a GitHub repo points at, which no fork can set."""
+    api = f"https://api.github.com/repos/{repo}/git"
+    found = json.loads(get(f"{api}/ref/tags/{tag}"))["object"]
+    if found["type"] == "tag":
+        found = json.loads(get(f"{api}/tags/{found['sha']}"))["object"]
+    if found["type"] != "commit":
+        raise ValueError(f"{tag} of {repo} names a {found['type']}, not a commit")
+    return found["sha"]

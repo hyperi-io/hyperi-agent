@@ -1,9 +1,9 @@
 {
   "windows-event": {
-    "UserID": {"type": "sid", "ignore_case": true, "fixed_in": ["*"], "element": "System", "test": "Security[@UserID{}]"},
-    "SubjectUserSid": {"type": "sid", "ignore_case": true, "fixed_in": ["Security"], "element": "EventData", "test": "Data[@Name=\"SubjectUserSid\"]{}"},
-    "TargetUserSid": {"type": "sid", "ignore_case": true, "fixed_in": ["Security"], "element": "EventData", "test": "Data[@Name=\"TargetUserSid\"]{}"},
-    "SubjectUserName": {"type": "text", "ignore_case": true, "element": "EventData", "test": "Data[@Name=\"SubjectUserName\"]{}"},
+    "UserID": {"type": "sid", "ignore_case": true, "fixed_in": ["*/*"], "element": "System", "test": "Security[@UserID{}]"},
+    "SubjectUserSid": {"type": "sid", "ignore_case": true, "fixed_in": ["security"], "element": "EventData", "test": "Data[@Name=\"SubjectUserSid\"]{}"},
+    "TargetUserSid": {"type": "sid", "ignore_case": true, "fixed_in": ["security"], "fixed_on": [4624, 4634, 4647], "element": "EventData", "test": "Data[@Name=\"TargetUserSid\"]{}"},
+    "SubjectUserName": {"type": "account", "ignore_case": true, "element": "EventData", "test": "Data[@Name=\"SubjectUserName\"]{}"},
     "TargetUserName": {"type": "text", "ignore_case": true, "element": "EventData", "test": "Data[@Name=\"TargetUserName\"]{}"},
     "TargetServerName": {"type": "text", "ignore_case": true, "element": "EventData", "test": "Data[@Name=\"TargetServerName\"]{}"},
     "ServiceName": {"type": "text", "ignore_case": true, "element": "EventData", "test": "Data[@Name=\"ServiceName\"]{}"},
@@ -15,7 +15,7 @@
     "CommandLine": {"type": "command", "ignore_case": true, "element": "EventData", "test": "Data[@Name=\"CommandLine\"]{}"}
   },
   "macos-log": {
-    "processImagePath": {"type": "path", "ignore_case": false, "fixed_under": ["/System/", "/bin/", "/sbin/", "/usr/bin/", "/usr/libexec/", "/usr/sbin/"]},
+    "processImagePath": {"type": "path", "ignore_case": false, "fixed_under": ["/System/Applications/", "/System/Library/", "/bin/", "/sbin/", "/usr/bin/", "/usr/libexec/", "/usr/sbin/"], "but_not_under": ["/System/Library/Assets", "/System/Library/Caches/", "/System/Library/CoreServices/CoreTypes.bundle/", "/System/Library/PreinstalledAssets", "/System/Library/Speech/", "/usr/libexec/cups/"]},
     "senderImagePath": {"type": "path", "ignore_case": false},
     "subsystem": {"type": "text", "ignore_case": false},
     "category": {"type": "text", "ignore_case": false},

@@ -23,7 +23,8 @@ use axum::routing::{any, post};
 use tokio::time::Instant;
 
 use crate::common::{
-    Fixture, WAIT, append, eventually, lines, messages, pipeline_config, self_signed, whole_lines,
+    Fixture, WAIT, append, closed_port, eventually, lines, messages, pipeline_config, self_signed,
+    whole_lines,
 };
 use crate::receiver::{Answer, Receiver};
 
@@ -38,12 +39,10 @@ fn endpoint(url: &str) -> Endpoint {
     }
 }
 
-/// A loopback URL nothing listens on.
-async fn closed_url() -> String {
-    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let url = format!("http://{}/ingest", listener.local_addr().unwrap());
-    drop(listener);
-    url
+/// A loopback URL that refuses connections while the socket is kept.
+fn closed_url() -> (tokio::net::TcpSocket, String) {
+    let (socket, address) = closed_port();
+    (socket, format!("http://{address}/ingest"))
 }
 
 fn records(n: usize) -> Vec<Record> {
@@ -125,7 +124,8 @@ async fn every_body_shape_arrives_intact_with_and_without_gzip() {
 #[tokio::test]
 async fn a_down_endpoint_fails_over_to_the_next() {
     let receiver = Receiver::start().await;
-    let answer = sink(vec![endpoint(&closed_url().await), endpoint(&receiver.url)])
+    let (_closed, url) = closed_url();
+    let answer = sink(vec![endpoint(&url), endpoint(&receiver.url)])
         .deliver(&records(2), Instant::now() + Duration::from_secs(5))
         .await;
     assert_eq!(answer, Delivery::Delivered);
@@ -180,7 +180,8 @@ async fn a_refused_credential_is_held_unless_another_endpoint_takes_the_batch() 
     assert_eq!(answer, Delivery::Delivered);
     assert_eq!(accepts.stored().len(), 2);
 
-    let answer = sink(vec![endpoint(&refuses.url), endpoint(&closed_url().await)])
+    let (_closed, url) = closed_url();
+    let answer = sink(vec![endpoint(&refuses.url), endpoint(&url)])
         .deliver(&records(1), Instant::now() + Duration::from_secs(5))
         .await;
     assert!(
@@ -405,7 +406,8 @@ async fn a_redirect_is_never_followed_and_never_counts_as_stored() {
 
 #[tokio::test]
 async fn a_retry_reason_names_the_url_once_and_never_its_credentials() {
-    let url = closed_url().await.replace("http://", "http://svc:hunter2@");
+    let (_closed, url) = closed_url();
+    let url = url.replace("http://", "http://svc:hunter2@");
     let answer = sink(vec![endpoint(&url)])
         .deliver(&records(1), Instant::now() + Duration::from_secs(5))
         .await;

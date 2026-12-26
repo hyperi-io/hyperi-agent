@@ -87,6 +87,12 @@ impl Code {
         self.0 == ERROR_ACCESS_DENIED
     }
 
+    /// The query itself may be why, and not the channel, the account or the place to start.
+    #[must_use]
+    pub const fn may_be_the_query(self) -> bool {
+        !self.is_missing_channel() && !self.is_denied() && !self.is_gap()
+    }
+
     /// The `XPath` is not one the Event Log accepts.
     #[must_use]
     pub const fn is_bad_query(self) -> bool {

@@ -157,6 +157,10 @@ jobs:
   linux-publish:
     needs: [ci, linux-packages-release, linux-repo]
     if: needs.ci.outputs.will-release == 'true'
+    # One at a time, so an older release never writes latest/ after a newer one has.
+    concurrency:
+      group: linux-publish
+      cancel-in-progress: false
     # GitHub gives a fork's pull request no variables, so the default names its runner.
     runs-on: ${{ fromJSON(vars.HYPERCI_RUNNERS || '{"public":{"linux-x64":{"light":"ubuntu-24.04"} } }')[(github.event.pull_request.head.repo.fork || github.event.repository.visibility == 'public') && 'public' || 'private']['linux-x64'].light }}
     timeout-minutes: 10

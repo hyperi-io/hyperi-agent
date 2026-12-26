@@ -132,7 +132,7 @@ pub struct AgentConfig {
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     #[schemars(extend("default" = false))]
     pub attack_labels: bool,
-    /// Rules that run on every source, after the source's own `filters`. A `drop` removes a record before it is sent, `mask` rewrites part of a field, `keep` cuts a record to the fields it names, `scrub` sets how secrets are replaced, and `label` adds ATT&CK techniques when `attack_labels` is on.
+    /// Rules that run on every source, joined after the source's own `filters`. Each kind of rule runs across both lists, so a `mask` here comes before a source's own `drop`. A `drop` removes a record before it is sent, `mask` rewrites part of a field, `keep` cuts a record to the fields it names, `scrub` sets how secrets are replaced, and `label` adds ATT&CK techniques when `attack_labels` is on.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     #[schemars(extend("default" = []))]
     pub filters: Vec<FilterSection>,
@@ -1279,6 +1279,11 @@ pub enum IdentitySection {
 /// it is scrubbed. A rule that fails on a record lets it through unchanged.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
+#[schemars(extend(
+    "if" = is_a_label_rule(),
+    "then" = serde_json::json!({"properties": {"techniques": {"minItems": 1}}, "required": ["techniques"]}),
+    "else" = serde_json::json!({"properties": {"techniques": {"maxItems": 0}}})
+))]
 pub struct FilterSection {
     /// The CEL expression. The [CEL language definition](https://github.com/cel-expr/cel-spec/blob/master/doc/langdef.md)
     /// lists its operators and functions.
@@ -1312,6 +1317,16 @@ pub struct FilterSection {
     /// rules for them. Only the Windows credential masks set it.
     #[serde(skip)]
     pub net_passwords: bool,
+}
+
+/// What a `label` rule is, for the schema.
+fn is_a_label_rule() -> serde_json::Value {
+    serde_json::json!({"properties": {"action": {"const": "label"}}, "required": ["action"]})
+}
+
+/// A list no sink takes, for the schema.
+fn holds_a_label_rule() -> serde_json::Value {
+    serde_json::json!({"contains": is_a_label_rule()})
 }
 
 impl FilterSection {
@@ -1478,6 +1493,9 @@ pub struct WindowsEventLogSection {
     /// A `QueryList` the platform built, used in place of `query_list`. Never read from a file.
     #[serde(skip)]
     pub query_list_text: Option<String>,
+    /// `query_list_text` selects what the shipped lists do, so the shared noise drops run on it.
+    #[serde(skip)]
+    pub query_list_is_shipped: bool,
     /// Channels a host may lack without it being an error.
     #[serde(default)]
     pub optional_channels: Vec<String>,
@@ -1658,6 +1676,7 @@ pub struct GrpcSection {
     pub tls: TlsSection,
     /// Filter rules, each dropping, masking, scrubbing or keeping a matching record, run before it is sent, whichever source read it.
     #[serde(default)]
+    #[schemars(extend("not" = holds_a_label_rule()))]
     pub filters: Vec<FilterSection>,
 }
 
@@ -1719,6 +1738,7 @@ pub struct OtlpSection {
     pub proxy: String,
     /// Filter rules, each dropping, masking, scrubbing or keeping a matching record, run before it is sent, whichever source read it.
     #[serde(default)]
+    #[schemars(extend("not" = holds_a_label_rule()))]
     pub filters: Vec<FilterSection>,
 }
 
@@ -1803,6 +1823,7 @@ pub struct SyslogSection {
     pub max_message_bytes: usize,
     /// Filter rules, each dropping, masking, scrubbing or keeping a matching record, run before it is sent, whichever source read it.
     #[serde(default)]
+    #[schemars(extend("not" = holds_a_label_rule()))]
     pub filters: Vec<FilterSection>,
 }
 
@@ -1879,6 +1900,7 @@ pub struct HttpSection {
     pub proxy: String,
     /// Filter rules, each dropping, masking, scrubbing or keeping a matching record, run before it is sent, whichever source read it.
     #[serde(default)]
+    #[schemars(extend("not" = holds_a_label_rule()))]
     pub filters: Vec<FilterSection>,
 }
 
@@ -2139,6 +2161,7 @@ pub struct FileSinkSection {
     pub keep: u32,
     /// Filter rules, each dropping, masking, scrubbing or keeping a matching record, run before it is sent, whichever source read it.
     #[serde(default)]
+    #[schemars(extend("not" = holds_a_label_rule()))]
     pub filters: Vec<FilterSection>,
 }
 
@@ -2886,7 +2909,17 @@ impl AgentConfig {
             Some((format!("discover.overrides.{id}.filters"), filters))
         });
         let everywhere = std::iter::once(("filters".to_owned(), self.filters.as_slice()));
-        for (key, rules) in everywhere.chain(sources).chain(overridden) {
+        let defined = self.catalogue.entries().iter().flat_map(|entry| {
+            let logs = entry.definition.logs.iter().enumerate();
+            logs.flat_map(move |(i, log)| {
+                let key = format!("service definition {}: logs[{i}]", entry.id);
+                let profiles = (log.profiles.iter())
+                    .map(|(name, rules)| (format!("{key}.profiles.{name}"), rules.as_slice()))
+                    .collect::<Vec<_>>();
+                std::iter::once((format!("{key}.filters"), log.filters.as_slice())).chain(profiles)
+            })
+        });
+        for (key, rules) in (everywhere.chain(sources).chain(overridden)).chain(defined) {
             let label = |rule: &FilterSection| rule.action == FilterActionSection::Label;
             if !self.attack_labels
                 && let Some(i) = rules.iter().position(label)
@@ -5287,7 +5320,26 @@ sink:
                 ),
             )
         };
-        let cases: [(String, &[&str]); 38] = [
+        let label = "[{ expression: 'true', action: label, techniques: [T1053] }]";
+        let ours = dir.path().join("ours.yaml");
+        std::fs::write(
+            &ours,
+            format!(
+                "id: ours\nname: Ours\nos: linux\ninstalled: [file: /c/a]\nlogs: [{{ part: p, file: /a, filters: {label}, profiles: {{ minimal: {label} }} }}]\n"
+            ),
+        )
+        .unwrap();
+        let cases: [(String, &[&str]); 39] = [
+            (
+                GOOD.replace(
+                    "state_dir:",
+                    &format!("discover: {{ definitions: ['{}'] }}\nstate_dir:", ours.display()),
+                ),
+                &[
+                    "service definition ours: logs[0].filters[0]: `label` does nothing",
+                    "service definition ours: logs[0].profiles.minimal[0]: `label` does nothing",
+                ],
+            ),
             (sink("type: http, endpoints: [{ url: 'http://127.0.0.1:1/x' }]"), idle),
             (sink("type: http, endpoints: [{ url: 'https://hub.example/x' }]"), &[]),
             (sink("type: grpc, url: 'http://127.0.0.1:6000'"), idle),

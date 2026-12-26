@@ -22,7 +22,7 @@ use tokio_rustls::TlsAcceptor;
 use tokio_rustls::rustls::ServerConfig;
 use tokio_rustls::rustls::pki_types::{PrivateKeyDer, PrivatePkcs8KeyDer};
 
-use crate::common::{WAIT, eventually};
+use crate::common::{WAIT, closed_port, eventually};
 
 type Received = Arc<Mutex<Vec<String>>>;
 
@@ -193,14 +193,12 @@ async fn tcp_messages_are_rfc5424_an_independent_parser_reads() {
 
 #[tokio::test]
 async fn a_closed_port_is_a_retry_and_the_next_batch_reconnects() {
-    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let address = listener.local_addr().unwrap().to_string();
-    drop(listener);
-    let syslog = sink(&address, None, 64 * 1024);
+    let (closed, address) = closed_port();
+    let syslog = sink(&address.to_string(), None, 64 * 1024);
     let first = syslog.deliver(&[record("lost")], soon()).await;
     assert_matches!(first, Delivery::Retry { .. });
 
-    let listener = TcpListener::bind(&address).await.unwrap();
+    let listener = closed.listen(16).unwrap();
     let received = Received::default();
     let out = Arc::clone(&received);
     tokio::spawn(async move {

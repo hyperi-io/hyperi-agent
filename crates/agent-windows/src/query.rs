@@ -16,6 +16,9 @@ use std::sync::LazyLock;
 use agent_core::rules::{Filed, Line, Noise, NoiseFilter, Op};
 use serde_json::Value;
 
+/// The most UTF-16 units of query the Event Log takes, `MAX_RPC_QUERY_LENGTH` in MS-EVEN6.
+const MAX_QUERY: usize = 1_048_576;
+
 /// Where each field a rule may name sits in an event.
 const FIELDS_JSON: &str = include_str!("../../../rules/fields.json");
 
@@ -99,17 +102,22 @@ pub fn from_xpath(channel: &str, xpath: Option<&str>) -> ChannelQuery {
     }
 }
 
+/// `value` compared at `place`, a field's `test`, or `None` where `XPath` can't say it.
+fn comparison(place: &str, sign: &str, value: &str) -> Option<String> {
+    let (before, after) = place.split_once("{}")?;
+    // `XPath` has no escape for the quote.
+    (!value.contains('"')).then(|| format!("{before}{sign}\"{value}\"{after}"))
+}
+
 /// `drop` as the `XPath` of a `Suppress`, or `None` where a query can't hold it.
 fn suppress(ids: &[u32], provider: Option<&str>, lines: &[Line]) -> Option<String> {
     let any = |tests: Vec<String>, joint: &str| (!tests.is_empty()).then(|| tests.join(joint));
-    // `XPath` has no escape for the quote.
-    let quoted = |text: &str| (!text.contains('"')).then(|| format!("\"{text}\""));
     let ids = any(
         ids.iter().map(|id| format!("EventID={id}")).collect(),
         " or ",
     )?;
     let provider = match provider {
-        Some(name) => format!("Provider[@Name={}] and ", quoted(name)?),
+        Some(name) => format!("{} and ", comparison("Provider[@Name{}]", "=", name)?),
         None => String::new(),
     };
     let mut xpath = format!("*[System[{provider}({ids})]]");
@@ -123,17 +131,16 @@ fn suppress(ids: &[u32], provider: Option<&str>, lines: &[Line]) -> Option<Strin
         else {
             return None;
         };
-        // `!=` is false for a missing field, so a `not` line needs no presence test.
-        let (sign, joint) = if line.not {
-            ("!=", " and ")
+        // `!=` is false for a missing field, and the empty value keeps an empty one out too.
+        let (sign, joint, empty) = if line.not {
+            ("!=", " and ", Some(""))
         } else {
-            ("=", " or ")
+            ("=", " or ", None)
         };
-        let test = |value: &String| {
-            let value = quoted(value)?;
-            Some(place.replace("{}", &format!("{sign}{value}")))
-        };
-        let tests = line.values.iter().map(test).collect::<Option<Vec<_>>>()?;
+        let values = line.values.iter().map(String::as_str).chain(empty);
+        let tests = values
+            .map(|value| comparison(place, sign, value))
+            .collect::<Option<Vec<_>>>()?;
         let _ = write!(xpath, " and *[{element}[{}]]", any(tests, joint)?);
     }
     Some(xpath)
@@ -201,6 +208,12 @@ pub fn unread_elements(text: &str) -> Vec<String> {
 /// As [`filtered_query_list`].
 pub fn from_query_list(text: &str) -> Result<Vec<ChannelQuery>, QueryError> {
     filtered_query_list(text, &NoiseFilter::default())
+}
+
+/// Whether `a` and `b` select the same, whatever their comments and layout.
+#[must_use]
+pub fn same(a: &str, b: &str) -> bool {
+    from_query_list(a).is_ok_and(|a| from_query_list(b).is_ok_and(|b| a == b))
 }
 
 /// One query per channel from a WEF-format `QueryList`, in the order channels first appear, with
@@ -285,13 +298,20 @@ pub fn filtered_query_list(
                     xpath: xpath.clone(),
                 }));
             }
-            Some(ChannelQuery {
+            let mut query = ChannelQuery {
                 query_ids: groups.iter().map(|g| g.query_id.clone()).collect(),
                 xml: render(&channel, &groups),
                 plain: (!drops.is_empty()).then_some(plain),
                 drops,
                 channel,
-            })
+            };
+            if query.xml.encode_utf16().count() >= MAX_QUERY && query.without_noise() {
+                tracing::warn!(
+                    channel = %query.channel,
+                    "the query with the noise drops in it is longer than the Event Log takes, so the channel is read without them"
+                );
+            }
+            Some(query)
         })
         .collect();
     if split.is_empty() {
@@ -366,7 +386,10 @@ fn escape(text: &str) -> String {
 mod tests {
     use agent_core::rules::NoiseFilter;
 
-    use super::{filtered_query_list, from_query_list, from_xpath, merge, unread_elements};
+    use super::{
+        FIELDS, comparison, filtered_query_list, from_query_list, from_xpath, merge,
+        unread_elements,
+    };
 
     const WEF: &str = r#"<QueryList>
   <Query Id="0" Path="Security">
@@ -459,6 +482,11 @@ mod tests {
             NoiseFilter::from_text(&text).unwrap()
         };
         let sid = r#"{"field": "SubjectUserSid", "equals": ["S-1-5-18", "S-1-5-19"]}"#;
+        // Twice over the two queries, this passes the Event Log's limit.
+        let long = format!(
+            r#"{{"field": "ServiceName", "equals": "{}"}}"#,
+            "x".repeat(super::MAX_QUERY / 2)
+        );
         for (lines, filed, want) in [
             (
                 sid,
@@ -471,7 +499,7 @@ mod tests {
                 r#"{"field": "UserID", "equals": "S-1-5-18"}, {"field": "ServiceName", "equals": ["a", "b"], "not": true}"#,
                 r#""event_ids": [7], "provider": "P""#,
                 Some(
-                    r#"*[System[Provider[@Name="P"] and (EventID=7)]] and *[System[Security[@UserID="S-1-5-18"]]] and *[EventData[Data[@Name="ServiceName"]!="a" and Data[@Name="ServiceName"]!="b"]]"#,
+                    r#"*[System[Provider[@Name="P"] and (EventID=7)]] and *[System[Security[@UserID="S-1-5-18"]]] and *[EventData[Data[@Name="ServiceName"]!="a" and Data[@Name="ServiceName"]!="b" and Data[@Name="ServiceName"]!=""]]"#,
                 ),
             ),
             // None of these fits a query, and one put in half would drop too much.
@@ -492,6 +520,7 @@ mod tests {
             ),
             (sid, r#""event_ids": []"#, None),
             ("", r#""event_ids": [7]"#, None),
+            (&long, r#""event_ids": [7]"#, None),
         ] {
             let plain = from_query_list(list).unwrap();
             let mut queries = filtered_query_list(list, &drop(lines, filed)).unwrap();
@@ -503,12 +532,30 @@ mod tests {
                     found.next().and_then(|n| n.text())
                 })
                 .collect();
-            assert_eq!(suppressed, [want, want], "{lines}");
+            assert_eq!(suppressed, [want, want], "{filed}");
             assert_eq!(queries[0].drops.len(), usize::from(want.is_some()));
             assert_eq!(queries[0].without_noise(), want.is_some());
-            assert_eq!(queries[0], plain[0], "{lines}");
+            assert_eq!(queries[0], plain[0], "{filed}");
             assert!(!queries[0].without_noise());
         }
+    }
+
+    #[test]
+    fn a_query_can_hold_every_field_a_windows_drop_may_name() {
+        let fields = FIELDS["windows-event"].as_object().unwrap();
+        assert!(!fields.is_empty());
+        let list = "<QueryList><Query Path=\"System\"><Select>*</Select></Query></QueryList>";
+        for (field, not) in fields.keys().flat_map(|f| [(f, false), (f, true)]) {
+            let noise = NoiseFilter::from_text(&format!(
+                r#"{{"format": 1, "rules": [{{"id": "test-drop", "source": "windows-event", "channel": "System", "event_ids": [7], "match": [{{"field": "{field}", "equals": "S-1-5-18", "not": {not}}}]}}]}}"#
+            ))
+            .unwrap();
+            let query = &filtered_query_list(list, &noise).unwrap()[0];
+            assert_eq!(query.drops, ["test-drop"], "{field}");
+            #[cfg(windows)]
+            assert_eq!(crate::ffi::probe(&query.xml), Ok(()), "{}", query.xml);
+        }
+        assert_eq!(comparison("Data", "=", "a"), None, "no place for the value");
     }
 
     fn ids(text: &str) -> Vec<String> {

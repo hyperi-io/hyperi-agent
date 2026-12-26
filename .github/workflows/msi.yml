@@ -40,7 +40,8 @@ permissions:
 jobs:
   # Builds and tests with no secrets. The jobs below hold the signing key and the R2 keys.
   msi:
-    runs-on: ${{ inputs.runner || fromJSON(vars.HYPERCI_RUNNERS || '{}')[(github.event.pull_request.head.repo.fork || github.event.repository.visibility == 'public') && 'public' || 'private']['windows-x64'].large }}
+    # GitHub gives a fork's pull request no variables, so the default names its runner.
+    runs-on: ${{ inputs.runner || fromJSON(vars.HYPERCI_RUNNERS || '{"public":{"windows-x64":{"large":"windows-2025"} } }')[(github.event.pull_request.head.repo.fork || github.event.repository.visibility == 'public') && 'public' || 'private']['windows-x64'].large }}
     timeout-minutes: 40
     outputs:
       version: ${{ steps.build.outputs.version }}
@@ -89,7 +90,7 @@ jobs:
         shell: bash
         run: |
           uvx --python 3.15 --exclude-newer P7D --exclude-newer-package hyperi-ci=P0D --exclude-newer-package scalo=P0D --exclude-newer-package grippo=P0D hyperi-ci licenses notices --output target/release/THIRD-PARTY-NOTICES
-          cat attack/LICENSE-MITRE.txt >> target/release/THIRD-PARTY-NOTICES
+          if [ -e attack/attack.json ]; then cat attack/LICENSE-MITRE.txt >> target/release/THIRD-PARTY-NOTICES; fi
 
       # The runner has the Visual C++ runtime, and a clean server does not. -products * finds Build
       # Tools as well as Visual Studio, as a self-hosted runner may carry only Build Tools.
@@ -272,7 +273,7 @@ jobs:
   # The Group Policy templates and the Jamf schema, checked against the config schema and
   # published beside the MSI.
   admx:
-    runs-on: ${{ fromJSON(vars.HYPERCI_RUNNERS || '{}')[(github.event.pull_request.head.repo.fork || github.event.repository.visibility == 'public') && 'public' || 'private']['linux-x64'].light }}
+    runs-on: ${{ fromJSON(vars.HYPERCI_RUNNERS || '{"public":{"linux-x64":{"light":"ubuntu-24.04"} } }')[(github.event.pull_request.head.repo.fork || github.event.repository.visibility == 'public') && 'public' || 'private']['linux-x64'].light }}
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

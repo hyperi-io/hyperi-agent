@@ -104,7 +104,8 @@ fn drop_predicate(drop: &Noise) -> Option<String> {
             .collect::<Vec<_>>()
             .join(" OR ");
         parts.push(if line.not {
-            // A comparison on a missing field is false, so its negation would match.
+            // `?*` takes no empty field. A comparison on a missing one is false, so its negation
+            // would match.
             format!("{field} LIKE \"?*\" AND NOT ({any})")
         } else {
             format!("({any})")
@@ -256,6 +257,8 @@ pub struct UnifiedLogSource {
     stream: StreamId,
     live_room: usize,
     boot: Boot,
+    /// Kept over a restart, so macOS is asked once.
+    unfiltered: Arc<AtomicBool>,
 }
 
 impl UnifiedLogSource {
@@ -286,6 +289,7 @@ impl UnifiedLogSource {
             stream,
             live_room: LIVE_ROOM,
             boot: BOOT,
+            unfiltered: Arc::default(),
         })
     }
 }
@@ -315,7 +319,7 @@ impl Source for UnifiedLogSource {
             live_room: self.live_room,
             boot: self.boot,
             stale: Cell::new(false),
-            unfiltered: Cell::new(false),
+            unfiltered: Arc::clone(&self.unfiltered),
             skipped: Skipped::default(),
         };
         let handle = Handle::current();
@@ -490,6 +494,15 @@ const fn held_bytes(read: &io::Result<Option<Vec<u8>>>) -> usize {
     line + size_of_val(read)
 }
 
+/// How one try at reading the log went.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Tried {
+    /// It was read.
+    Read,
+    /// macOS refused the noise drops, which are out now, so the same is to be read again.
+    Refused,
+}
+
 struct Run {
     config: Arc<UnifiedLogConfig>,
     emit: Emitter,
@@ -503,8 +516,8 @@ struct Run {
     boot: Boot,
     /// The live stream lost records after `last`.
     stale: Cell<bool>,
-    /// macOS refused the predicate with the noise drops in it.
-    unfiltered: Cell<bool>,
+    /// macOS refused the predicate with the noise drops in it, in this run or an earlier one.
+    unfiltered: Arc<AtomicBool>,
     skipped: Skipped,
 }
 
@@ -515,7 +528,7 @@ impl Run {
 
     /// The noise drops macOS runs now.
     fn filter(&self) -> Option<&Filtered> {
-        (self.config.filtered.as_ref()).filter(|_| !self.unfiltered.get())
+        (self.config.filtered.as_ref()).filter(|_| !self.unfiltered.load(Ordering::Relaxed))
     }
 
     fn predicate(&self) -> &str {
@@ -527,7 +540,7 @@ impl Run {
         if self.filter().is_none() {
             return false;
         }
-        self.unfiltered.set(true);
+        self.unfiltered.store(true, Ordering::Relaxed);
         self.emit.stats.set_noise_drops(Vec::new());
         tracing::warn!(
             source = %self.config.name,
@@ -548,7 +561,7 @@ impl Run {
             }
             let opened = Instant::now();
             self.stale.set(false);
-            self.read(&from, seen, handle)?;
+            self.read(&from, &seen, handle)?;
             if opened.elapsed() > REOPEN_MAX {
                 wait = REOPEN_MIN;
             }
@@ -586,7 +599,10 @@ impl Run {
         let mut seen = HashSet::new();
         while (self.boot.uptime)() < self.boot.settled {
             let mut overlap = Overlap::new(&catch_up, seen, BEHIND_MICROS);
-            self.show(&catch_up, &mut overlap, handle)?;
+            if self.show(&catch_up, &mut overlap, handle)? == Tried::Refused {
+                seen = overlap.seen;
+                continue;
+            }
             catch_up = Position::After(floor.max(overlap.opened - BEHIND_MICROS), None);
             seen = overlap.ids;
             if self.stopped_within(self.boot.every, handle) {
@@ -597,15 +613,27 @@ impl Run {
     }
 
     /// Catches up from `catch_up`, leaving out the records in `seen`, then follows the live stream
-    /// until a shutdown or until the stream is stale.
+    /// until a shutdown or until the stream is stale. Both readers start again from there where
+    /// macOS refuses the noise drops to either, as the other can have left a record out by then.
     fn read(
+        &self,
+        catch_up: &Position,
+        seen: &HashSet<String>,
+        handle: &Handle,
+    ) -> Result<(), Halt> {
+        while self.read_once(catch_up, seen.clone(), handle)? == Tried::Refused {}
+        Ok(())
+    }
+
+    fn read_once(
         &self,
         catch_up: &Position,
         seen: HashSet<String>,
         handle: &Handle,
-    ) -> Result<(), Halt> {
-        let is_filtered = self.filter().is_some();
-        let (stream, stdout) = self.start(&self.stream_args(), handle)?;
+    ) -> Result<Tried, Halt> {
+        let Some((stream, stdout)) = self.start(Self::stream_args, handle)? else {
+            return Ok(Tried::Refused);
+        };
         let live = match Live::read(stdout, self.live_room) {
             Ok(live) => live,
             Err(e) => {
@@ -616,24 +644,32 @@ impl Run {
         // `log stream` prints a line of its own once the stream is open.
         let first = live.next();
         let mut overlap = Overlap::new(catch_up, seen, OVERLAP_MICROS);
-        let outcome = self
-            .show(catch_up, &mut overlap, handle)
-            .and_then(|()| self.follow_live(first, &live, &mut overlap));
-        let ended = stream.finish();
+        let outcome = match self.show(catch_up, &mut overlap, handle) {
+            Ok(Tried::Read) => self.follow_live(first, &live, &mut overlap),
+            other => {
+                let _ = stream.finish();
+                return other;
+            }
+        };
+        // A stream left with more to read doesn't end by itself.
+        let ended = if outcome.is_err() || self.stale.get() {
+            stream.finish()
+        } else {
+            stream.ended()
+        };
         outcome?;
         if self.ctx.shutdown.is_cancelled() {
-            return Ok(());
+            return Ok(Tried::Read);
         }
-        if is_filtered && ended.code == Some(REFUSED) {
-            self.drop_filter();
-            return Ok(());
+        if ended.code == Some(REFUSED) && self.drop_filter() {
+            return Ok(Tried::Refused);
         }
         if self.stale.get() {
             tracing::warn!(
                 source = %self.config.name,
                 "the live unified log may have dropped records, so `log show` reads them again"
             );
-            return Ok(());
+            return Ok(Tried::Read);
         }
         Err(Halt::Failed(format!(
             "log stream ended with {}",
@@ -709,7 +745,7 @@ impl Run {
             }
             Ok(position) => {
                 self.last.replace(position.clone());
-                Ok(position)
+                Ok(self.replayed(position))
             }
             Err(text) => {
                 let gap = self.emit.gap(
@@ -726,6 +762,22 @@ impl Run {
                 Ok(now)
             }
         }
+    }
+
+    /// Where a restart reads on from. A record can come [`BEHIND_MICROS`] late while the Mac settles
+    /// after its boot, so from a position of that time everything as far back is sent again, each
+    /// record with the id it had.
+    fn replayed(&self, position: Position) -> Position {
+        let Position::After(after, Some(_)) = position else {
+            return position;
+        };
+        let since = |time: Duration| i64::try_from(time.as_micros()).unwrap_or(i64::MAX);
+        let booted = micros(OffsetDateTime::now_utc()).saturating_sub(since((self.boot.uptime)()));
+        let settled = booted.saturating_add(since(self.boot.settled));
+        if (booted..settled).contains(&after) {
+            return Position::After(after.saturating_sub(BEHIND_MICROS).max(booted), None);
+        }
+        position
     }
 
     fn stream_args(&self) -> Vec<String> {
@@ -769,40 +821,54 @@ impl Run {
 
     /// Sends what `log show` holds from `from` up to the moment the stream opened, noting the ids
     /// of records near that moment.
-    fn show(&self, from: &Position, overlap: &mut Overlap, handle: &Handle) -> Result<(), Halt> {
-        let (show, mut stdout) = self.start(&self.show_args(from, overlap.opened), handle)?;
+    fn show(&self, from: &Position, overlap: &mut Overlap, handle: &Handle) -> Result<Tried, Halt> {
+        let args = |run: &Self| run.show_args(from, overlap.opened);
+        let Some((show, mut stdout)) = self.start(args, handle)? else {
+            return Ok(Tried::Refused);
+        };
         let outcome = self.forward(&mut stdout, overlap);
-        let ended = show.finish();
+        let ended = if outcome.is_ok() {
+            show.ended()
+        } else {
+            show.finish()
+        };
         outcome?;
         // Cut short, what it held may come before the last record sent, and the next one reads it.
         if self.ctx.shutdown.is_cancelled() {
-            return Ok(());
+            return Ok(Tried::Read);
         }
         if ended.code == Some(REFUSED) && self.drop_filter() {
-            return self.show(from, overlap, handle);
+            return Ok(Tried::Refused);
         }
         if !ended.success {
             return Err(Halt::Failed(format!("log show ended with {}", ended.text)));
         }
-        self.release(overlap, i64::MIN)
+        self.release(overlap, i64::MIN)?;
+        Ok(Tried::Read)
     }
 
+    /// Runs `log`, or returns `None` where the noise drops made its command line too long for macOS
+    /// and are out now.
     fn start(
         &self,
-        args: &[String],
+        args: impl Fn(&Self) -> Vec<String>,
         handle: &Handle,
-    ) -> Result<(Running, BufReader<ChildStdout>), Halt> {
-        Running::spawn(
-            log_command(&self.config.program).args(args),
+    ) -> Result<Option<(Running, BufReader<ChildStdout>)>, Halt> {
+        let started = Running::spawn(
+            log_command(&self.config.program).args(args(self)),
             &self.ctx.shutdown,
             handle,
-        )
-        .map_err(|e| {
-            Halt::Failed(format!(
+        );
+        match started {
+            Ok(started) => Ok(Some(started)),
+            Err(e) if e.kind() == io::ErrorKind::ArgumentListTooLong && self.drop_filter() => {
+                Ok(None)
+            }
+            Err(e) => Err(Halt::Failed(format!(
                 "cannot run `{}`: {e}",
                 self.config.program.to_string_lossy()
-            ))
-        })
+            ))),
+        }
     }
 
     /// Sends every record `log show` prints on `stdout`.
@@ -1199,7 +1265,7 @@ mod tests {
             live_room: LIVE_ROOM,
             boot: SETTLED,
             stale: Cell::new(false),
-            unfiltered: Cell::new(false),
+            unfiltered: Arc::default(),
             skipped: Skipped::default(),
         };
         (run, receiver)
@@ -1713,7 +1779,16 @@ mod tests {
             let mut source = UnifiedLogSource::try_new(config).unwrap();
             source.live_room = live_room;
             source.boot = boot;
-            let cursor = Position::After(micros(now) - 5_000_000, None).encode();
+            Self::from(
+                &source,
+                &Position::After(micros(now) - 5_000_000, None),
+                room,
+            )
+        }
+
+        /// `source`, reading on from `position`.
+        fn from(source: &UnifiedLogSource, position: &Position, room: usize) -> Self {
+            let cursor = position.encode();
             let (out, rx) = mpsc::channel(room);
             let shutdown = CancellationToken::new();
             let registry = Arc::default();
@@ -2007,59 +2082,146 @@ mod tests {
 
     #[cfg(unix)]
     #[tokio::test(flavor = "multi_thread")]
-    async fn a_predicate_macos_refuses_is_read_without_the_noise_drops_and_only_then() {
+    async fn drops_macos_refuses_to_either_reader_leave_nothing_out_and_only_then() {
         use std::os::unix::fs::PermissionsExt;
         let now = OffsetDateTime::now_utc();
-        // (the status a predicate with drops ends with, whether the source reads on without them)
-        for (status, reads_on) in [(64, true), (1, false)] {
+        // The first is one the drops hide.
+        let [hidden, shown, live] =
+            [-3, -2, 60].map(|seconds| stamp(now + time::Duration::seconds(seconds)));
+        let both = format!("{}\n{}\n", at(&hidden, 1), at(&shown, 2));
+        let one = format!("{}\n", at(&shown, 2));
+        let streamed = format!("{}\n", at(&live, 3));
+        let (both, one, streamed) = (both.as_str(), one.as_str(), streamed.as_str());
+        // More than a command line takes.
+        let long = format!(
+            r#"{{"format": 1, "rules": [{{"id": "one", "source": "macos-log", "process": "p", "match": [{{"field": "category", "equals": "{}"}}]}}]}}"#,
+            "x".repeat(3 << 20)
+        );
+        let long = NoiseFilter::from_text(&long).unwrap();
+        // (the readers refused the drops, the status, what each `show` and `stream` that isn't
+        // refused prints, what is sent, or `None` where the source fails)
+        for (refused, status, noise, shows, streams, want) in [
+            (
+                "show stream",
+                64,
+                noise(),
+                &[both][..],
+                &[streamed][..],
+                Some(&[&hidden, &shown, &live][..]),
+            ),
+            (
+                "show",
+                64,
+                noise(),
+                &[both],
+                &["", streamed],
+                Some(&[&hidden, &shown, &live]),
+            ),
+            (
+                "stream",
+                64,
+                noise(),
+                &[one, both],
+                &[streamed],
+                Some(&[&shown, &hidden, &shown, &live]),
+            ),
+            (
+                "none",
+                0,
+                long,
+                &[both],
+                &[streamed],
+                Some(&[&hidden, &shown, &live]),
+            ),
+            ("show stream", 1, noise(), &[both], &[streamed], None),
+        ] {
             let dir = tempfile::tempdir().unwrap();
             let config = UnifiedLogConfig {
                 program: fake_log(dir.path()),
-                filtered: Filtered::new(DEFAULT_PREDICATE, &noise()),
+                filtered: Filtered::new(DEFAULT_PREDICATE, &noise),
                 ..config()
             };
             let real = dir.path().join("real");
             std::fs::rename(&config.program, &real).unwrap();
             let text = format!(
-                "#!/bin/sh\ncase \"$*\" in *'AND NOT'*) exit {status} ;; esac\nexec '{}' \"$@\"\n",
+                "#!/bin/sh\ncase \"{refused}:$*\" in *\"$1\"*:*'AND NOT'*) exit {status} ;; esac\nexec '{}' \"$@\"\n",
                 real.display()
             );
             std::fs::write(&config.program, text).unwrap();
             let executable = std::fs::Permissions::from_mode(0o755);
             std::fs::set_permissions(&config.program, executable).unwrap();
-            for name in ["show.1", "stream.1"] {
-                let seconds = if name == "show.1" { -2 } else { 60 };
-                let when = stamp(now + time::Duration::seconds(seconds));
-                std::fs::write(dir.path().join(name), at(&when, 1) + "\n").unwrap();
+            for (verb, prints) in [("show", shows), ("stream", streams)] {
+                for (n, text) in (1..).zip(prints) {
+                    std::fs::write(dir.path().join(format!("{verb}.{n}")), text).unwrap();
+                }
             }
             let mut source = UnifiedLogSource::try_new(config).unwrap();
             source.boot = SETTLED;
-            let cursor = Position::After(micros(now) - 5_000_000, None).encode();
-            let (out, mut rx) = mpsc::channel(16);
-            let shutdown = CancellationToken::new();
-            let registry: Arc<agent_core::source_stats::SourceRegistry> = Arc::default();
-            let task = source.spawn(SourceCtx {
-                cursors: Cursors::from([(StreamId("unified_log:syslog".into()), cursor)]),
-                stored: StoredCursors::default(),
-                out,
-                shutdown: shutdown.clone(),
-                start_no: 1,
-                registry: Arc::clone(&registry),
-            });
-            if reads_on {
-                for _ in 0..2 {
-                    let got = tokio::time::timeout(WAIT, rx.recv()).await.unwrap();
-                    assert!(got.unwrap().record.is_some());
-                }
-                assert!(registry.noise_drops().is_empty());
-                shutdown.cancel();
-                drop(rx);
-                task.await.unwrap().unwrap();
+            let mut started =
+                Started::from(&source, &Position::After(micros(now) - 5_000_000, None), 16);
+            if let Some(want) = want {
+                let got = started.take(want.len()).await;
+                let times = got
+                    .into_iter()
+                    .map(|e| e.record.unwrap().event["time"].clone());
+                let want: Vec<Value> = want.iter().map(|when| rfc3339(when).into()).collect();
+                assert_eq!(times.collect::<Vec<_>>(), want, "{refused}");
+                assert!(started.registry.noise_drops().is_empty());
+                started.stop().await;
+                assert!(
+                    source.unfiltered.load(Ordering::Relaxed),
+                    "over a restart too"
+                );
             } else {
-                let error = tokio::time::timeout(WAIT, task).await.unwrap().unwrap();
-                assert!(error.unwrap_err().message.contains("log show ended with"));
-                assert!(registry.noise_drops().iter().eq(["one", "two"]));
+                let error = tokio::time::timeout(WAIT, started.task).await.unwrap();
+                let error = error.unwrap().unwrap_err();
+                assert!(error.message.contains("log show ended with"));
+                assert!(started.registry.noise_drops().iter().eq(["one", "two"]));
             }
+        }
+    }
+
+    #[cfg(unix)]
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_restart_while_the_mac_settles_sends_a_record_that_came_late() {
+        let now = OffsetDateTime::now_utc();
+        let ago = |seconds: i64| stamp(now - time::Duration::seconds(seconds));
+        let (late, last) = (at(&ago(7), 1), at(&ago(5), 2));
+        // (how long the Mac has been up, whether the late record is sent)
+        for (uptime, is_sent) in [
+            ((|| Duration::from_secs(60)) as fn() -> Duration, true),
+            // It settled in the meantime, and the last record is from before that.
+            (|| Duration::from_secs(182), true),
+            (|| Duration::from_secs(3600), false),
+            // The last record is of the boot before.
+            (|| Duration::from_secs(2), false),
+        ] {
+            let dir = tempfile::tempdir().unwrap();
+            let mut config = config();
+            config.program = fake_log(dir.path());
+            for show in ["show.1", "show.2"] {
+                std::fs::write(dir.path().join(show), format!("{late}\n{last}\n")).unwrap();
+            }
+            std::fs::write(dir.path().join("stream.1"), at(&ago(-60), 3) + "\n").unwrap();
+            let mut source = UnifiedLogSource::try_new(config).unwrap();
+            source.boot.uptime = uptime;
+            let start = Position::After(micros(now) - 6_000_000, None);
+            let mut before = Started::from(&source, &start, 16);
+            let cursor = before.take(1).await.remove(0).cursor;
+            before.stop().await;
+            let _ = std::fs::remove_file(dir.path().join("calls"));
+            let position = Position::decode(&cursor).unwrap();
+            let mut again = Started::from(&source, &position, 16);
+            if !is_sent && uptime() < source.boot.settled {
+                // The live stream stays closed, so there is nothing to wait for but time.
+                let early = tokio::time::timeout(Duration::from_secs(2), again.take(1)).await;
+                assert!(early.is_err(), "sent twice: {early:?}");
+            } else {
+                let got = again.take(1).await.remove(0).record.unwrap();
+                let want = rfc3339(&ago(if is_sent { 7 } else { -60 }));
+                assert_eq!(got.event["time"], want, "{:?}", uptime());
+            }
+            again.stop().await;
         }
     }
 

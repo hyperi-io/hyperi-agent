@@ -71,7 +71,7 @@ pub struct Line {
     pub op: Op,
     /// The values.
     pub values: Vec<String>,
-    /// The field is there and has none of the values.
+    /// The field has something in it and none of the values.
     pub not: bool,
 }
 
@@ -139,7 +139,8 @@ impl Line {
             Op::Suffix => text.ends_with(value.as_str()),
             Op::Contains => text.contains(value.as_str()),
         });
-        any != self.not
+        // An empty field is as one that isn't there, as macOS's own predicates have it.
+        !text.is_empty() && any != self.not
     }
 }
 
@@ -279,8 +280,8 @@ mod tests {
             (r#""contains": "b""#, &["abc"], &["ac"]),
             (
                 r#""equals": ["a", "b"], "not": true"#,
-                &["c", ""],
-                &["a", "b"],
+                &["c"],
+                &["a", "b", ""],
             ),
         ] {
             let line: Line = serde_json::from_str(&format!(r#"{{"field": "f", {line}}}"#)).unwrap();

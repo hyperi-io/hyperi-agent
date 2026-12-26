@@ -52,6 +52,7 @@ fn section(channel: &str, query: Option<&str>, optional: &[&str]) -> SourceSecti
         query: query.map(str::to_owned),
         query_list: None,
         query_list_text: None,
+        query_list_is_shipped: false,
         optional_channels: optional.iter().map(|&c| c.to_owned()).collect(),
         start: StartSection::Oldest,
         filters: Vec::new(),
@@ -299,6 +300,32 @@ fn own_sid() -> String {
     String::from_utf8(output.stdout).unwrap().trim().to_owned()
 }
 
+/// `!="a"` is true of an empty field, which a drop's `not` line never leaves out.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_not_equal_test_reads_an_empty_field_unless_it_is_compared_with_nothing_too() {
+    let kept = token("not-empty");
+    // Registers the source.
+    write_event(&kept);
+    let write = |value: &str| {
+        let script = format!(
+            "[Diagnostics.EventLog]::WriteEvent('{PROVIDER}', (New-Object Diagnostics.EventInstance 102,0,'Information'), @('{value}'))"
+        );
+        powershell(&script, false);
+    };
+    write("");
+    write(&kept);
+    for (test, reads_empty) in [("Data!=\"a\"", true), ("Data!=\"a\" and Data!=\"\"", false)] {
+        let query = format!(
+            "*[System[Provider[@Name='{PROVIDER}'] and (EventID=102)]] and *[EventData[{test}]]"
+        );
+        let source = build(&section("Application", Some(&query), &[])).unwrap();
+        let seen = texts(&read_until(&source, Cursors::new(), &kept).await);
+        assert!(seen.last().is_some_and(|t| t.contains(&kept)), "{seen:?}");
+        let empty = seen.iter().any(|text| !text.contains("not-empty"));
+        assert_eq!(empty, reads_empty, "{test}: {seen:?}");
+    }
+}
+
 /// The Event Log takes a query with a drop in it and leaves the event out. One that breaks its
 /// limit of 21 comparisons is refused, and the channel is read whole.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -313,6 +340,7 @@ async fn a_noise_drop_leaves_its_event_out_and_a_refused_one_leaves_nothing_out(
     own.query_list_text = Some(format!(
         "<QueryList><Query Id=\"0\"><Select Path=\"Application\">*[System[Provider[@Name='{PROVIDER}']]]</Select></Query></QueryList>"
     ));
+    own.query_list_is_shipped = true;
     let own = SourceSection::WindowsEventLog(own);
     let others = (0..40).map(|n| format!("\"S-1-5-21-1-1-1-{n}\""));
     let sid = format!("\"{}\"", own_sid());
@@ -527,6 +555,7 @@ async fn a_channel_that_refuses_the_agent_waits_while_the_others_are_read() {
         query: None,
         query_list: Some(list.clone()),
         query_list_text: None,
+        query_list_is_shipped: false,
         optional_channels: Vec::new(),
         start: StartSection::Oldest,
         filters: Vec::new(),

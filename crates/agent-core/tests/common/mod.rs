@@ -195,8 +195,27 @@ impl Fixture {
             stats,
         );
         let shutdown = CancellationToken::new();
-        let task = tokio::spawn(pipeline.run(shutdown.clone()));
-        Running { shutdown, task }
+        let run = pipeline.run(shutdown.clone());
+        // A test on one thread can have set a metrics recorder for that thread alone.
+        let one_thread = tokio::runtime::Handle::current().runtime_flavor()
+            == tokio::runtime::RuntimeFlavor::CurrentThread;
+        if one_thread {
+            return Running {
+                shutdown,
+                task: tokio::spawn(run),
+                runtime: OwnRuntime(None),
+            };
+        }
+        let runtime = tokio::runtime::Builder::new_multi_thread()
+            .worker_threads(2)
+            .enable_all()
+            .build()
+            .unwrap();
+        Running {
+            shutdown,
+            task: runtime.spawn(run),
+            runtime: OwnRuntime(Some(runtime)),
+        }
     }
 
     /// The stored cursors, less the one saying a source has listed its patterns.
@@ -277,9 +296,32 @@ pub fn messages(records: &[Record]) -> Vec<String> {
         .collect()
 }
 
+/// A loopback address that refuses connections while the socket is kept, as no other test can
+/// take its port.
+pub fn closed_port() -> (tokio::net::TcpSocket, std::net::SocketAddr) {
+    let socket = tokio::net::TcpSocket::new_v4().unwrap();
+    socket
+        .bind((std::net::Ipv4Addr::LOCALHOST, 0).into())
+        .unwrap();
+    let address = socket.local_addr().unwrap();
+    (socket, address)
+}
+
 pub struct Running {
     pub shutdown: CancellationToken,
     pub task: tokio::task::JoinHandle<Result<(), agent_core::pipeline::PipelineError>>,
+    runtime: OwnRuntime,
+}
+
+/// A pipeline's own runtime, as ending one is the only way to wait for a write it had started.
+struct OwnRuntime(Option<tokio::runtime::Runtime>);
+
+impl Drop for OwnRuntime {
+    fn drop(&mut self) {
+        if let Some(runtime) = self.0.take() {
+            runtime.shutdown_background();
+        }
+    }
 }
 
 impl Running {
@@ -291,15 +333,20 @@ impl Running {
 
     /// Ends the pipeline with no shutdown: what a crash leaves on disk is all the next start gets.
     /// The token is cancelled after the abort, so the source's blocking tail thread, which a
-    /// process death would take with it, stops instead of polling into the next start.
-    pub async fn kill(self) {
+    /// process death would take with it, stops instead of polling into the next start. So does a
+    /// cursor write.
+    pub async fn kill(mut self) {
         self.task.abort();
         let ended = self.task.await;
         self.shutdown.cancel();
-        if let Err(e) = ended
-            && e.is_panic()
-        {
-            std::panic::resume_unwind(e.into_panic());
+        match ended {
+            Err(e) if e.is_panic() => std::panic::resume_unwind(e.into_panic()),
+            Ok(Err(e)) => panic!("the pipeline had failed: {e}"),
+            Err(_) | Ok(Ok(())) => {}
+        }
+        if let Some(runtime) = self.runtime.0.take() {
+            let end = move || runtime.shutdown_timeout(Duration::from_secs(10));
+            tokio::task::spawn_blocking(end).await.unwrap();
         }
     }
 }

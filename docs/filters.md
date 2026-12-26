@@ -18,7 +18,7 @@ sink:
 
 A filter on a source runs before the agent adds tags and fields, so it sees the record as read. A filter on the sink runs after them, so one rule covers every source. A service definition's log part takes filters too, and `discover.overrides.<id>.filters` changes a found service's rules without editing its definition. The action is `drop`, the default, `mask`, `keep`, `scrub` or `label`.
 
-The top-level `filters` run on every source, after the source's own:
+The top-level `filters` run on every source, joined after the source's own. Each kind of rule runs across both lists, so a top-level `mask` comes before a source's own `drop`:
 
 ```yaml
 filters:
@@ -75,13 +75,13 @@ The same masks cover each of these events' rendered `message`, which repeats the
 
 ## Known noise
 
-The agent's own Windows and macOS selections leave out events known to be noise. Each one is a rule in [rules/noise/](../rules/README.md), with what it hides and the share it saves. The Event Log or macOS drops them, so the agent never reads them. Linux has none.
+The agent's own Windows and macOS selections can leave out events known to be noise. Each drop is a rule in [rules/noise/](../rules/README.md), with what it hides and the share it saves, and a file with no rules there leaves out nothing. The Event Log or macOS drops the event, so the agent never reads it. Linux has none.
 
 - `noise_filter: false` turns it off, and `noise_filter_except` lists the ids of single drops to turn off. An id this version doesn't have is a warning.
-- A source with a `channel`, `query_list` or `predicate` of your own isn't filtered. One that names a query list the MSI installed is.
-- Where Windows or macOS refuses the query or predicate with the drops in it, the agent logs that and reads the same events without them.
+- A source with a `channel`, `query_list` or `predicate` of your own isn't filtered. One that names a query list the MSI installed is, until you change what that list selects.
+- Where Windows or macOS refuses the query or predicate with the drops in it, the agent logs that once and reads on from the same place without them.
 - Nobody can count what the OS left out. The heartbeat's `rules` names the drops the OS is running ([events.md](events.md)).
-- The spool of the macOS endpoint integration is sent whole.
+- The spool of the macOS endpoint integration has no such drops. The agent's own records and what your filters drop are still left out of it.
 
 ## Scrubbing
 

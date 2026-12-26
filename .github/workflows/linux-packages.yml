@@ -90,7 +90,7 @@ jobs:
         if: matrix.arch == 'x86_64'
         run: |
           ${{ env.HYPERCI_INSTALL }} licenses notices -o dist/THIRD-PARTY-NOTICES
-          cat attack/LICENSE-MITRE.txt >> dist/THIRD-PARTY-NOTICES
+          if [ -e attack/attack.json ]; then cat attack/LICENSE-MITRE.txt >> dist/THIRD-PARTY-NOTICES; fi
 
       # The CycloneDX SBOM of the crates in this binary, installed from the release by its digest.
       - name: Write the SBOM
@@ -219,6 +219,7 @@ jobs:
           READY: ${{ matrix.ready }}
           INIT: ${{ matrix.init }}
         run: |
+          trap 'docker rm -f host > /dev/null' EXIT
           # shellcheck disable=SC2086 # INIT is empty or one flag.
           docker run -d -t $INIT --name host --cap-add SYS_ADMIN --cap-add DAC_READ_SEARCH \
             --security-opt apparmor=unconfined --cgroupns=private --tmpfs /run --tmpfs /run/lock \

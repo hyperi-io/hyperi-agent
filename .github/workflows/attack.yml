@@ -14,6 +14,7 @@ name: ATT&CK data
       - "attack/**"
       - "scripts/attack.py"
       - "scripts/test_attack.py"
+      - "scripts/web.py"
       - ".github/workflows/attack.yml"
   schedule:
     - cron: "43 20 * * 1"
@@ -45,6 +46,8 @@ jobs:
         run: uv run scripts/test_attack.py
 
       - name: Check attack/ against MITRE's release
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: uv run scripts/attack.py --pinned --check
 
   # The new file is made here, in a job that holds no token able to write.
@@ -54,7 +57,6 @@ jobs:
     timeout-minutes: 10
     outputs:
       changed: ${{ steps.make.outputs.changed }}
-      version: ${{ steps.make.outputs.version }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -70,12 +72,9 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           uv run scripts/attack.py --report attack/report.md
-          version="$(jq -r '.attack_version | select(test("^[0-9]+\\.[0-9]+$"))' attack/attack.json)"
-          [ -n "$version" ]
-          echo "version=$version" >> "$GITHUB_OUTPUT"
           if git diff --quiet; then
             echo "changed=false" >> "$GITHUB_OUTPUT"
-            echo "attack/ is at MITRE's latest release, $version." | tee -a "$GITHUB_STEP_SUMMARY"
+            echo "attack/ is at MITRE's latest release." | tee -a "$GITHUB_STEP_SUMMARY"
           else
             echo "changed=true" >> "$GITHUB_OUTPUT"
             cat attack/report.md >> "$GITHUB_STEP_SUMMARY"
@@ -118,9 +117,12 @@ jobs:
       - name: Open the pull request
         env:
           GH_TOKEN: ${{ steps.bot.outputs.token }}
-          VERSION: ${{ needs.make.outputs.version }}
         run: |
-          branch="fix/attack-$VERSION"
+          # The other job sends data alone, so the names are made here from the pin's own fields.
+          version="$(jq -er '.version | select(test("^v[0-9]+[.][0-9]+$"))' attack/pin.json)"
+          commit="$(jq -er '.commit | select(test("^[0-9a-f]{40}$"))' attack/pin.json)"
+          title="fix: move the ATT&CK data to ${version#v}"
+          branch="fix/attack-$version-${commit::12}"
           # A fork can use the same branch name.
           ours="$(gh pr list --head "$branch" --state all --json isCrossRepository \
             --jq 'map(select(.isCrossRepository | not)) | length')"
@@ -133,10 +135,12 @@ jobs:
           git config user.email "246025198+hypersec-ci-bot[bot]@users.noreply.github.com"
           git switch -c "$branch"
           git add attack/attack.json attack/LICENSE-MITRE.txt attack/pin.json
-          git commit -m "fix: move the ATT&CK data to $VERSION"
+          git commit -m "$title"
           gh auth setup-git
-          # Replaces a branch left by a run that failed before it opened the pull request.
-          git push --force origin "$branch"
-          gh pr create --base main --head "$branch" \
-            --title "fix: move the ATT&CK data to $VERSION" \
-            --body-file "$RUNNER_TEMP/report.md"
+          # A run that failed before it opened the pull request leaves its branch, and no other is ours to take.
+          if git fetch origin "refs/heads/$branch" 2> /dev/null; then
+            git diff --exit-code --stat FETCH_HEAD HEAD
+          else
+            git push origin "$branch"
+          fi
+          gh pr create --base main --head "$branch" --title "$title" --body-file "$RUNNER_TEMP/report.md"

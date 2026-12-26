@@ -3,7 +3,9 @@
     {"name": "runas starts a program as another account (Server 2025)", "record": {"channel": "Security", "provider": "Microsoft-Windows-Security-Auditing", "event_id": 4648, "SubjectUserSid": "S-1-5-21-1000-1000-1000-1001", "SubjectUserName": "alice", "TargetUserName": "admin", "TargetServerName": "localhost", "ProcessName": "C:\\Windows\\System32\\svchost.exe", "IpAddress": "::1"}},
     {"name": "a service is installed to run a command", "record": {"channel": "Security", "provider": "Microsoft-Windows-Security-Auditing", "event_id": 4697, "SubjectUserSid": "S-1-5-21-1000-1000-1000-1001", "SubjectUserName": "alice", "ServiceName": "updater"}},
     {"name": "LocalSystem runs a command for an attacker's service", "record": {"channel": "Security", "provider": "Microsoft-Windows-Security-Auditing", "event_id": 4688, "SubjectUserSid": "S-1-5-18", "SubjectUserName": "HOST$", "NewProcessName": "C:\\Windows\\System32\\cmd.exe", "ParentProcessName": "C:\\Windows\\System32\\services.exe", "CommandLine": "cmd.exe /c whoami"}},
-    {"name": "the Security log is cleared", "record": {"channel": "Security", "provider": "Microsoft-Windows-Eventlog", "event_id": 1102, "SubjectUserSid": "S-1-5-21-1000-1000-1000-1001", "SubjectUserName": "alice"}}
+    {"name": "the Security log is cleared", "record": {"channel": "Security", "provider": "Microsoft-Windows-Eventlog", "event_id": 1102}},
+    {"name": "an account is added to Remote Desktop Users", "record": {"channel": "Security", "provider": "Microsoft-Windows-Security-Auditing", "event_id": 4732, "SubjectUserSid": "S-1-5-21-1000-1000-1000-1001", "SubjectUserName": "alice", "TargetUserSid": "S-1-5-32-555", "TargetUserName": "Remote Desktop Users"}},
+    {"name": "a password is tried over the network", "record": {"channel": "Security", "provider": "Microsoft-Windows-Security-Auditing", "event_id": 4625, "SubjectUserSid": "S-1-0-0", "SubjectUserName": "-", "TargetUserSid": "S-1-0-0", "TargetUserName": "admin", "ProcessName": "-", "IpAddress": "192.0.2.7"}}
   ],
   "tests": []
 }

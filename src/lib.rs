@@ -372,6 +372,9 @@ fn tables(platform: &dyn Platform) -> Tables {
 /// The text of a labels file that root alone can change.
 fn read_labels(platform: &dyn Platform, file: &Path) -> Result<String, String> {
     platform.check_admin_only(file).map_err(|e| e.detail)?;
+    if !std::fs::metadata(file).is_ok_and(|meta| meta.is_file()) {
+        return Err("it is not a file".to_owned());
+    }
     let mut text = String::new();
     std::fs::File::open(file)
         .and_then(|open| open.take(MAX_LABELS_BYTES + 1).read_to_string(&mut text))
@@ -818,6 +821,8 @@ struct Built {
     metrics_otlp: Option<OtlpConnection>,
     /// What the sources and the sink's scrub rules scrub with.
     scrubbers: Arc<Scrubbers>,
+    /// What the sources label with, when `attack_labels` is on.
+    tables: Option<Arc<Tables>>,
     store: CursorStore,
 }
 
@@ -860,6 +865,7 @@ fn build(
         level,
         metrics_otlp,
         scrubbers: filtering.scrubbers,
+        tables: filtering.tables,
     })
 }
 
@@ -907,6 +913,8 @@ struct Current {
     otlp: Option<OtlpConnection>,
     /// Watches the client certificates, whose first expiry the metrics report.
     cert: Option<Arc<CertWatch>>,
+    /// What the sources label with, part of which comes from a file the config doesn't name.
+    tables: Option<Arc<Tables>>,
 }
 
 impl Current {
@@ -936,6 +944,7 @@ impl Current {
             destination: None,
             otlp: None,
             cert: None,
+            tables: None,
         }
     }
 
@@ -960,6 +969,7 @@ impl Current {
             destination,
             otlp,
             cert: built.cert.clone(),
+            tables: built.tables.clone(),
             ..Self::of(&built.setup)
         }
     }
@@ -970,6 +980,7 @@ impl Current {
         self.fingerprint.is_some()
             && self.fingerprint == next.fingerprint
             && self.read_from == next.read_from
+            && self.tables == next.tables
             && self.log != next.log
     }
 }
@@ -1756,6 +1767,41 @@ mod tests {
         });
         let elapsed = took_rx.recv_timeout(limit).ok()?;
         Some((elapsed, finished.load(Ordering::SeqCst)))
+    }
+
+    #[test]
+    fn a_new_log_level_alone_keeps_the_pipeline_and_new_labels_beside_it_do_not() {
+        let current = |log: LogLevel, labels: Option<&str>| {
+            let tables = labels.map(|key| {
+                let mut tables = Tables::builtin();
+                let rule = serde_json::json!({
+                    "format": 1,
+                    "rules": [{"id": "a-key", "source": "macos-key", "key": key, "label": ["T1053"]}],
+                });
+                tables.add_macos(&rule.to_string()).unwrap();
+                Arc::new(tables)
+            });
+            Current {
+                fingerprint: Some(serde_json::Value::Null),
+                log,
+                read_from: None,
+                metrics: MetricsSection::default(),
+                transport: "http",
+                destination: None,
+                otlp: None,
+                cert: None,
+                tables,
+            }
+        };
+        let running = current(LogLevel::Info, Some("one"));
+        for (next, is_alone) in [
+            (current(LogLevel::Debug, Some("one")), true),
+            (current(LogLevel::Debug, Some("two")), false),
+            (current(LogLevel::Debug, None), false),
+            (current(LogLevel::Info, Some("one")), false),
+        ] {
+            assert_eq!(running.only_the_log_differs(&next), is_alone);
+        }
     }
 
     #[test]

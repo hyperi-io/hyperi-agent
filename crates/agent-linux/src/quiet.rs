@@ -96,9 +96,11 @@ enum Look {
 }
 
 /// Looks at the file off the runtime, as a mount that hangs holds the call. It is opened, as one
-/// this account can't read is no use to the file's own reader either.
+/// this account can't read is no use to the file's own reader either, and nor is one it refuses.
 async fn look(file: PathBuf) -> Look {
     let found = tokio::task::spawn_blocking(move || {
+        // Opening a pipe would wait for its writer.
+        crate::log_file(&file)?;
         let meta = std::fs::File::open(file)?.metadata()?;
         io::Result::Ok(Look::File(meta.modified()?, meta.len()))
     });

@@ -10,12 +10,13 @@
 # License:   Apache-2.0
 # Copyright: (c) 2026 HYPERI PTY LIMITED
 #
-# Usage: uv run scripts/rules.py [--base REF] [--report FILE] [LABELS ...]
+# Usage: uv run scripts/rules.py [--base REF | --before DIR] [--report FILE] [LABELS ...]
 """Check the shared event rules and report what a change to them does on a host.
 
 It reads the rules/ and attack/ beside its own folder and exits 1 on a fault. With --base, a
 collection removed or narrowed since that git ref needs a line `collect <id>: <reason>` in the
-pull request's text, which it reads from PR_BODY.
+pull request's text, which it reads from PR_BODY. LABELS are labels files of the macOS endpoint
+integration.
 """
 
 import argparse
@@ -26,6 +27,7 @@ import subprocess
 import sys
 from collections import Counter
 from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
+from fnmatch import fnmatchcase
 from pathlib import Path
 from typing import Any
 
@@ -45,6 +47,11 @@ MIN_SHARE = 0.01
 MAX_COMPARISONS = 20
 # The most Suppress elements one Query takes, and the most Query elements one list does.
 MAX_QUERY_PARTS = 400
+# The Event Log takes 1,048,576 characters in a query, and macOS as many bytes on a command line.
+# A drop's length is worked out roughly, so this is half of that.
+MAX_DROPS_TEXT = 500_000
+# The most of a labels file the agent reads.
+MAX_LABELS_BYTES = 1 << 20
 # The kernel's limit on an audit rule's keys.
 MAX_KEY_BYTES = 256
 LEADING_ID = re.compile(r"T[0-9]{4}(\.[0-9]{3})?(_|$)")
@@ -56,15 +63,53 @@ SOURCES = {
     "linux": ("syslog", "audit-key"),
 }
 
+# Every file something reads. A rule in any other would be checked and never run.
+READ = {
+    "rules/schema.json",
+    "rules/fields.json",
+    *(
+        f"rules/{folder}/{platform}.json"
+        for folder, platforms in (
+            ("collect", ("windows", "macos")),
+            ("noise", ("windows", "macos")),
+            ("samples", ("windows", "macos")),
+            ("labels", ("windows", "linux")),
+        )
+        for platform in platforms
+    ),
+}
+
 type Rule = dict[str, Any]
 type Files = dict[str, Any]
+
+# The agent takes 1.0 for no integer, where JSON Schema does.
+Validator = jsonschema.validators.extend(
+    jsonschema.Draft202012Validator,
+    type_checker=jsonschema.Draft202012Validator.TYPE_CHECKER.redefine(
+        "integer", lambda _, value: type(value) is int
+    ),
+)
+
+
+def parse(text: str) -> Any:
+    """Return what a JSON text holds, or raise on what the agent's reader refuses."""
+
+    def once(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
+        if again := twice(key for key, _ in pairs):
+            raise ValueError(f"{again[0]!r} comes twice in one object")
+        return dict(pairs)
+
+    def refuse(name: str) -> None:
+        raise ValueError(f"{name} is not JSON")
+
+    return json.loads(text, object_pairs_hook=once, parse_constant=refuse)
 
 
 def load(root: Path) -> Files:
     """Return each JSON file of rules/ and attack/ under root, by its path from there."""
     found = [*root.glob("rules/**/*.json"), root / "attack" / "attack.json"]
     return {
-        path.relative_to(root).as_posix(): json.loads(path.read_text(encoding="utf-8"))
+        path.relative_to(root).as_posix(): parse(path.read_text(encoding="utf-8"))
         for path in sorted(found)
         if path.exists()
     }
@@ -74,8 +119,8 @@ def load_at(root: Path, ref: str) -> Files:
     """Return what load does, as the files were at a git ref."""
 
     def git(*args: str) -> str:
-        done = subprocess.run(  # noqa: S603
-            ["git", "-C", str(root), *args],  # noqa: S607
+        done = subprocess.run(
+            ["git", "-C", str(root), *args],
             check=True,
             capture_output=True,
             encoding="utf-8",
@@ -86,7 +131,7 @@ def load_at(root: Path, ref: str) -> Files:
         raise ValueError(f"{ref!r} is not a git ref")
     names = git("ls-tree", "-r", "--name-only", ref, "rules", "attack").splitlines()
     kept = [n for n in names if n.endswith(".json") and not n.endswith("/pin.json")]
-    return {name: json.loads(git("show", f"{ref}:./{name}")) for name in kept}
+    return {name: parse(git("show", f"{ref}:./{name}")) for name in kept}
 
 
 def rules_of(files: Files, folder: str) -> dict[str, Rule]:
@@ -117,20 +162,37 @@ def is_fixed(rule: Rule, line: Rule, fields: Mapping[str, Rule]) -> bool:
         return False
     field = fields[line["field"]]
     if under := tuple(field.get("fixed_under", ())):
-        return all(v.startswith(under) and "/../" not in v for v in values(line))
-    return bool({"*", rule.get("channel")} & set(field.get("fixed_in", ())))
+        writable = tuple(field["but_not_under"])
+        return all(
+            v.startswith(under) and not v.startswith(writable) and "/../" not in v
+            for v in values(line)
+        )
+    channel = rule.get("channel", "").lower()
+    if not any(fnmatchcase(channel, one) for one in field.get("fixed_in", ())):
+        return False
+    return set(rule["event_ids"]) <= set(field.get("fixed_on", rule["event_ids"]))
+
+
+def narrows(rule: Rule, line: Rule, fields: Mapping[str, Rule]) -> bool:
+    """Return True when a line picks a kind of message, not who made it."""
+    if line.get("not") or is_fixed(rule, line, fields):
+        return False
+    return fields[line["field"]]["type"] not in ("sid", "account")
 
 
 def holds(rule: Rule, record: Rule, fields: Mapping[str, Rule]) -> bool:
-    """Return True when a drop takes a record."""
-    filed_under = ("channel", "provider", "process")
-    if any(key in rule and record.get(key) != rule[key] for key in filed_under):
+    """Return True when a drop takes a record. An empty field is as one that isn't there."""
+    if "process" in rule and record.get("process") != rule["process"]:
         return False
+    # The Event Log has no case in a channel or a provider.
+    for key in ("channel", "provider"):
+        if key in rule and record.get(key, "").lower() != rule[key].lower():
+            return False
     if "event_ids" in rule and record.get("event_id") not in rule["event_ids"]:
         return False
     for line in rule["match"]:
         have = record.get(line["field"])
-        if have is None:
+        if not have:
             return False
         fold = str.lower if fields[line["field"]]["ignore_case"] else str
         compare = OPERATORS[operator(line)]
@@ -153,8 +215,11 @@ def drop_faults(rule: Rule, fields: Mapping[str, Rule]) -> Iterator[str]:
         yield f"it leaves out under {MIN_SHARE:.0%} of every selection measured"
     if not any(is_fixed(rule, line, fields) for line in lines):
         yield "no line tests something the person watched can't choose"
-    if sum(not line.get("not") for line in lines) < 2:
+    if not any(narrows(rule, line, fields) for line in lines):
         yield "nothing narrows it to one kind of message"
+    tested = twice((line["field"], bool(line.get("not"))) for line in lines)
+    if tested:
+        yield f"two lines test {tested[0][0]}, which narrows it no further than one"
     for line in lines:
         if fields[line["field"]]["type"] != "message":
             continue
@@ -176,10 +241,9 @@ def windows_faults(rule: Rule, fields: Mapping[str, Rule]) -> Iterator[str]:
     texts = [rule.get("provider", ""), *(v for line in lines for v in values(line))]
     if any('"' in text for text in texts):
         yield "an event query can't hold a double quote"
-    if (
-        sum(len(values(line)) for line in lines) + len(rule["event_ids"])
-        > MAX_COMPARISONS
-    ):
+    # A `not` line has one more, for an empty field.
+    comparisons = sum(len(values(line)) + bool(line.get("not")) for line in lines)
+    if comparisons + len(rule["event_ids"]) > MAX_COMPARISONS:
         yield f"it has over {MAX_COMPARISONS} values and event ids"
     # No list here says which programs can run others, so each one is taken to.
     programs = [
@@ -189,7 +253,7 @@ def windows_faults(rule: Rule, fields: Mapping[str, Rule]) -> Iterator[str]:
     ]
     if programs:
         yield f"{', '.join(programs)} names a program, which could be one that runs others"
-    if rule["channel"] == "Security" and 4688 in rule["event_ids"]:
+    if rule["channel"].lower() == "security" and 4688 in rule["event_ids"]:
         yield "a program's start needs its exact command line"
 
 
@@ -230,13 +294,49 @@ def sample_faults(files: Files, platform: str) -> Iterator[str]:
                 yield f"{rule['id']}: wrong on the test record {one['record']}"
         kept = [one["record"] for one in mine if not one["dropped"]]
         for line in rule["match"]:
-            if line.get("not") and all(line["field"] in record for record in kept):
+            if line.get("not") and all(record.get(line["field"]) for record in kept):
                 yield f"{rule['id']}: no kept test record lacks {line['field']}"
+
+
+def field_faults(fields: Mapping[str, Mapping[str, Rule]]) -> Iterator[str]:
+    """Yield each Windows field whose place in an event a query can't be made from."""
+    for name, field in fields["windows-event"].items():
+        in_place = field["element"] in ("System", "EventData")
+        if not in_place or field["test"].count("{}") != 1:
+            yield f"rules/fields.json: {name} needs an element, and one {{}} in its test"
+
+
+def size_faults(rules: Sequence[Rule], fields: Mapping[str, Rule]) -> Iterator[str]:
+    """Yield each query and predicate the drops make too long for its OS."""
+
+    def length(rule: Rule) -> int:
+        known = fields[rule["source"]]
+        tests = (
+            len(known.get(line["field"], {}).get("test", line["field"])) + len(v) + 12
+            for line in rule["match"]
+            for v in values(line)
+        )
+        return 200 + 20 * len(rule.get("event_ids", ())) + sum(tests)
+
+    drops = [rule for rule in rules if "drop" in rule]
+    selected = [
+        {part["channel"].lower() for part in rule["select"]}
+        for rule in rules
+        if "query_id" in rule
+    ]
+    lengths = Counter[str]()
+    for rule in drops:
+        lengths[rule.get("channel", "the unified log").lower()] += length(rule)
+    for where, total in lengths.items():
+        # Each Query of a channel holds every drop on it.
+        queries = sum(where in channels for channels in selected) or 1
+        if total * queries > MAX_DROPS_TEXT:
+            yield f"the drops on {where} make a query of over {MAX_DROPS_TEXT} characters"
 
 
 def form_faults(name: str, file: Any, schema: Rule) -> Iterator[str]:
     """Yield what a rules file breaks of the schema, or holds that belongs elsewhere."""
-    errors = list(jsonschema.Draft202012Validator(schema).iter_errors(file))
+    errors = list(Validator(schema).iter_errors(file))
     for error in errors:
         cause = jsonschema.exceptions.best_match([error]) or error
         at = "/".join(map(str, error.absolute_path))
@@ -246,12 +346,17 @@ def form_faults(name: str, file: Any, schema: Rule) -> Iterator[str]:
     folder, _, platform = (
         name.removeprefix("rules/").removesuffix(".json").partition("/")
     )
+    if folder == "collect" and not file["rules"]:
+        yield f"{name}: it collects nothing"
     for rule in file["rules"]:
-        in_place = FOLDERS.get(folder, "label") in rule
-        if platform in SOURCES and "source" in rule:
-            in_place &= rule["source"] in SOURCES[platform]
-        elif "collect" in rule:
-            in_place &= ("query_id" in rule) == (platform == "windows")
+        if not name.startswith("rules/"):
+            in_place = rule.get("source") == "macos-key"
+        elif folder == "collect":
+            in_place = "collect" in rule and ("query_id" in rule) == (
+                platform == "windows"
+            )
+        else:
+            in_place = FOLDERS[folder] in rule and rule["source"] in SOURCES[platform]
         if not in_place:
             yield f"{name}: {rule['id']}: this rule belongs in another file"
         if "]]>" in json.dumps(rule):
@@ -262,8 +367,10 @@ def form_faults(name: str, file: Any, schema: Rule) -> Iterator[str]:
 
 
 def faults(files: Files, extra: Files | None = None) -> list[str]:
-    """Return what is wrong with the rules, and with other labels files given by name."""
+    """Return what is wrong with the rules, and with macOS labels files given by name."""
     schema, fields = files["rules/schema.json"], files["rules/fields.json"]
+    if unread := sorted(n for n in files if n.startswith("rules/") and n not in READ):
+        return [f"{name}: nothing reads this file" for name in unread]
     folders = tuple(f"rules/{folder}/" for folder in FOLDERS)
     checked = {name: files[name] for name in files if name.startswith(folders)}
     checked |= extra or {}
@@ -278,6 +385,7 @@ def faults(files: Files, extra: Files | None = None) -> list[str]:
     found += [f"query_id {one}: two rules have it" for one in twice(queries)]
     keys = [f"{rule['source']} {rule['key']}" for rule in rules if "key" in rule]
     found += [f"{one}: two rules have it" for one in twice(keys)]
+    found += [*field_faults(fields), *size_faults(rules, fields)]
     suppressed = max((len(rule.get("suppress", ())) for rule in rules), default=0)
     dropped = Counter(
         r["channel"].lower() for r in rules if "drop" in r and "channel" in r
@@ -302,14 +410,24 @@ def faults(files: Files, extra: Files | None = None) -> list[str]:
 
 def filed(rule: Rule) -> str:
     """Return what a drop or a label is filed under."""
-    keys = ("channel", "event_ids", "provider", "programs", "process", "key")
+    keys = [
+        "channel",
+        "event_ids",
+        "provider",
+        "provider_prefix",
+        "programs",
+        "process",
+        "key",
+        "literal",
+    ]
     return ", ".join(f"{key} {rule[key]}" for key in keys if key in rule)
 
 
-def notes(files: Files) -> Iterator[str]:
+def notes(files: Files, extra: Files | None = None) -> Iterator[str]:
     """Yield what passes and a person should see."""
     attack, fields = files["attack/attack.json"], files["rules/fields.json"]
-    labels = rules_of(files, "labels").values()
+    labels = list(rules_of(files, "labels").values())
+    labels += [rule for file in (extra or {}).values() for rule in file["rules"]]
     for rule in labels:
         for technique in rule["label"]:
             if now := attack["retired"].get(technique, {}).get("now"):
@@ -321,8 +439,9 @@ def notes(files: Files) -> Iterator[str]:
             f" {filed(rule)} {json.dumps(lines)}"
         )
         for label in labels:
-            if rule.get("channel") == label.get("channel", "") and (
-                set(rule["event_ids"]) & set(label["event_ids"])
+            on = [one.get("channel", "").lower() for one in (rule, label)]
+            if on[0] == on[1] != "" and set(rule["event_ids"]) & set(
+                label["event_ids"]
             ):
                 yield f"{rule['id']}: it drops events {label['id']} labels"
 
@@ -333,14 +452,24 @@ def code(text: str) -> str:
 
 
 def collected(rule: Rule | None) -> list[str]:
-    """Return what a collect rule picks up and leaves out, a line each."""
+    """Return what a collect rule picks up, leaves out, needs and hurries, a line each."""
     if rule is None:
         return []
     if isinstance(rule["select"], str):
         return [rule["select"]]
     parts = [("select", part) for part in rule["select"]]
     parts += [("suppress", part) for part in rule.get("suppress", ())]
-    return [f"{verb} {part['channel']}: {part['xpath']}" for verb, part in parts]
+    needs = [
+        f"needs {one['subcategory']}: {on}"
+        for one in rule.get("needs", ())
+        for on in ("success", "failure")
+        if one[on]
+    ]
+    return [
+        *(f"{verb} {part['channel']}: {part['xpath']}" for verb, part in parts),
+        *needs,
+        *(["urgent"] if "urgent" in rule else []),
+    ]
 
 
 def hosts(rule: Rule) -> set[str]:
@@ -354,9 +483,8 @@ def is_narrowed(old: Rule, new: Rule | None) -> bool:
     if new is None or hosts(old) - hosts(new):
         return True
     before, after = set(collected(old)), set(collected(new))
-    return bool(before - after) or any(
-        one.startswith("suppress ") for one in after - before
-    )
+    less = any(not one.startswith(("suppress ", "urgent")) for one in before - after)
+    return less or any(one.startswith("suppress ") for one in after - before)
 
 
 def changes(before: Sequence[str], after: Sequence[str]) -> list[str]:
@@ -427,7 +555,7 @@ def report(old: Files, new: Files) -> tuple[str, list[str]]:
     sections = {
         "Collection removed or narrowed": cut,
         "Noise drops added or changed": dropped,
-        "Collection added or widened": wider,
+        "Collection added or changed": wider,
         "Noise drops removed": undropped,
         "Labels": labels,
     }
@@ -456,24 +584,39 @@ def change_faults(old: Files, new: Files, cut: Iterable[str], body: str) -> list
 def main() -> int:
     """Check the rules, and with --base what changed since."""
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--base", metavar="REF", help="a git ref to compare with")
+    since = parser.add_mutually_exclusive_group()
+    since.add_argument("--base", metavar="REF", help="a git ref to compare with")
+    since.add_argument("--before", type=Path, help="a folder to compare with")
     parser.add_argument("--report", type=Path, help="write what changed to this file")
-    parser.add_argument("labels", nargs="*", type=Path, help="another labels file")
+    parser.add_argument("labels", nargs="*", type=Path, help="a macOS labels file")
     args = parser.parse_args()
     files = load(ROOT)
-    extra = {str(p): json.loads(p.read_text(encoding="utf-8")) for p in args.labels}
-    found = faults(files, extra)
-    if args.base and not found:
-        old = load_at(ROOT, args.base)
+    extra = {
+        str(p.absolute()): parse(p.read_text(encoding="utf-8")) for p in args.labels
+    }
+    found = [
+        f"{p}: it is over the {MAX_LABELS_BYTES} bytes the agent reads"
+        for p in args.labels
+        if p.stat().st_size > MAX_LABELS_BYTES
+    ]
+    found += faults(files, extra)
+    if (args.base or args.before) and not found:
+        old = load_at(ROOT, args.base) if args.base else load(args.before)
         text, cut = report(old, files)
+        if args.base:
+            found = change_faults(old, files, cut, os.environ.get("PR_BODY", ""))
+        elif cut:
+            text += (
+                "\nThis fails its check until the text here says why each one goes, as a"
+                " line `collect <id>: <reason>`.\n"
+            )
         if args.report:
             args.report.write_text(text, encoding="utf-8", newline="\n")
-        found = change_faults(old, files, cut, os.environ.get("PR_BODY", ""))
     for one in found:
         print(one, file=sys.stderr)
     if found:
         return 1
-    for one in notes(files):
+    for one in notes(files, extra):
         print(f"note: {one}")
     print(f"{sum(len(rules_of(files, folder)) for folder in FOLDERS)} rules checked")
     return 0

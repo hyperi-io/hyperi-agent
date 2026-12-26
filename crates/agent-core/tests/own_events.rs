@@ -30,6 +30,8 @@ use tracing_subscriber::util::SubscriberInitExt;
 /// A sink that refuses every batch while `down` is set, and keeps what it accepts.
 struct Flaky {
     down: AtomicBool,
+    /// When it first refused a batch, and how long after that it last did.
+    refused: Mutex<Option<(Instant, Duration)>>,
     stored: Mutex<Vec<Record>>,
 }
 
@@ -37,6 +39,10 @@ impl Sink for Flaky {
     fn deliver<'a>(&'a self, batch: &'a [Record], _deadline: Instant) -> DeliveryFuture<'a> {
         Box::pin(async move {
             if self.down.load(Ordering::SeqCst) {
+                let mut refused = self.refused.lock().unwrap();
+                let first = refused.map_or_else(Instant::now, |(first, _)| first);
+                *refused = Some((first, first.elapsed()));
+                drop(refused);
                 return Delivery::Retry {
                     after: None,
                     reason: "connection refused".into(),
@@ -134,6 +140,7 @@ async fn a_warning_raised_while_the_sink_is_down_arrives_when_it_is_back_and_not
     let dir = tempfile::tempdir().unwrap();
     let sink = Arc::new(Flaky {
         down: AtomicBool::new(true),
+        refused: Mutex::default(),
         stored: Mutex::new(Vec::new()),
     });
     let pipeline = Pipeline::new(
@@ -166,8 +173,13 @@ async fn a_warning_raised_while_the_sink_is_down_arrives_when_it_is_back_and_not
     let started = Instant::now();
     let task = tokio::spawn(pipeline.run(shutdown.clone()));
 
-    // Down for several multiples of the time after which the agent warns.
-    tokio::time::sleep(Duration::from_millis(700)).await;
+    // Down for several multiples of the time after which the agent warns, however slow its start.
+    let refused_for = || (*sink.refused.lock().unwrap()).map_or(Duration::ZERO, |(_, last)| last);
+    let is_long = || refused_for() > Duration::from_millis(600);
+    assert!(
+        eventually(Duration::from_secs(90), is_long).await,
+        "the sink was not asked"
+    );
     assert_eq!(sink.stored(), 0, "nothing is stored while the sink is down");
 
     sink.down.store(false, Ordering::SeqCst);

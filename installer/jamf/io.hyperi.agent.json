@@ -676,6 +676,7 @@
                     "techniques": {
                       "description": "With label: technique ids, such as T1548 or T1053.003. One that MITRE replaced is sent as its replacement.",
                       "type": "array",
+                      "maxItems": 16,
                       "items": {
                         "type": "string"
                       }
@@ -1033,6 +1034,7 @@
                     "techniques": {
                       "description": "With label: technique ids, such as T1548 or T1053.003. One that MITRE replaced is sent as its replacement.",
                       "type": "array",
+                      "maxItems": 16,
                       "items": {
                         "type": "string"
                       }
@@ -1184,6 +1186,7 @@
                     "techniques": {
                       "description": "With label: technique ids, such as T1548 or T1053.003. One that MITRE replaced is sent as its replacement.",
                       "type": "array",
+                      "maxItems": 16,
                       "items": {
                         "type": "string"
                       }

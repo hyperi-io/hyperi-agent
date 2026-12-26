@@ -14,7 +14,7 @@
     <Select Path="Security">*[System[(EventID=5632)]]</Select>
   </Query>
   <Query Id="3" Path="Microsoft-Windows-TaskScheduler/Operational">
-    <!-- win-scheduled-tasks: Task scheduler Task Registered (106),  Task Registration Deleted (141), Task Deleted (142). -->
+    <!-- win-scheduled-tasks: Task scheduler Task Registered (106),  Task Registration Deleted (141), Task Disabled (142). -->
     <Select Path="Microsoft-Windows-TaskScheduler/Operational">*[System[Provider[@Name='Microsoft-Windows-TaskScheduler'] and (EventID=106 or EventID=141 or EventID=142 )]]</Select>
     <Select Path="System">*[System[Provider[@Name='Microsoft-Windows-TaskScheduler'] and (EventID=106 or EventID=141 or EventID=142 )]]</Select>
   </Query>
@@ -175,7 +175,7 @@
     <Select Path="Microsoft-Windows-CAPI2/Operational">*[System[(EventID=11 or EventID=70 or EventID=90)]]</Select>
   </Query>
   <Query Id="42" Path="Security">
-    <!-- win-certificate-service: CA stop/Start events CA Service Stopped (4880), CA Service Started (4881), CA DB row(s) deleted (4896), CA Template loaded (4898). -->
+    <!-- win-certificate-service: CA stop/Start events CA Service Started (4880), CA Service Stopped (4881), CA DB row(s) deleted (4896), CA Template loaded (4898). -->
     <Select Path="Security">*[System[(EventID=4880 or EventID = 4881 or EventID = 4896 or EventID = 4898)]]</Select>
   </Query>
   <Query Id="43" Path="Microsoft-Windows-LSA/Operational">
@@ -209,7 +209,7 @@
     <Select Path="Security">*[System[(EventID=4657)]] and ((*[EventData[Data[@Name="OperationType"] = "%%1904"]]) or (*[EventData[Data[@Name="OperationType"] = "%%1905"]]) or (*[EventData[Data[@Name="OperationType"] = "%%1906"]]))</Select>
   </Query>
   <Query Id="50" Path="Microsoft-Windows-PowerShell/Operational">
-    <!-- win-powershell: PowerShell execute block activity (4103), Remote Command(4104), Start Command(4105), Stop Command(4106). -->
+    <!-- win-powershell: PowerShell execute block activity (4103), Script Block Logging (4104), Start Command(4105), Stop Command(4106). -->
     <Select Path="Microsoft-Windows-PowerShell/Operational">*[System[(EventID=4103 or EventID=4104 or EventID=4105 or EventID=4106)]]</Select>
   </Query>
   <Query Id="51" Path="Microsoft-Windows-DriverFrameworks-UserMode/Operational">

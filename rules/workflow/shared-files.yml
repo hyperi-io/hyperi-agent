@@ -50,7 +50,9 @@ jobs:
         uses: hyperi-io/hyperi-ci/.github/actions/setup-uv@main # zizmor: ignore[unpinned-uses] hyperi-ci tracks main behind an interface gate
 
       - name: Hold each copy to its pin
-        run: uv run shared/scripts/shared_files.py check shared/pin.json shared/checks-pin.json
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: uv run shared/scripts/shared_files.py check --upstream shared/pin.json
 
       - name: Check the rules, and say what changes on a host
         env:
@@ -61,16 +63,13 @@ jobs:
           if [ -f "$RUNNER_TEMP/report.md" ]; then cat "$RUNNER_TEMP/report.md" >> "$GITHUB_STEP_SUMMARY"; fi
           exit "$status"
 
-  # The new files are fetched here, in a job that holds no token able to write.
+  # The new files are fetched and run here, in a job that holds no token able to write.
   make:
     if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
     runs-on: ${{ fromJSON(vars.HYPERCI_RUNNERS || '{}')[github.event.repository.visibility == 'public' && 'public' || 'private']['linux-x64'].light }}
     timeout-minutes: 20
-    strategy:
-      fail-fast: false
-      matrix:
-        # What checks the rules comes in a pull request of its own.
-        pin: [pin, checks-pin]
+    outputs:
+      changed: ${{ steps.take.outputs.changed }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -80,45 +79,39 @@ jobs:
         # nosemgrep: yaml.github-actions.security.github-actions-mutable-action-tag.github-actions-mutable-action-tag
         uses: hyperi-io/hyperi-ci/.github/actions/setup-uv@main # zizmor: ignore[unpinned-uses] hyperi-ci tracks main behind an interface gate
 
-      - name: Take the newest files and write what is made from them
+      - name: Take the newest files
         id: take
         env:
           GH_TOKEN: ${{ github.token }}
-          PIN: ${{ matrix.pin }}
           COMMIT: ${{ inputs.commit }}
         run: |
           mkdir "$RUNNER_TEMP/new"
-          uv run shared/scripts/shared_files.py update "shared/$PIN.json" \
+          uv run shared/scripts/shared_files.py update shared/pin.json \
             --commit "$COMMIT" --report "$RUNNER_TEMP/new/report.md"
-          if [ ! -f "$RUNNER_TEMP/new/report.md" ]; then
-            echo "changed=false" >> "$GITHUB_OUTPUT"
-            exit 0
+          if [ -f "$RUNNER_TEMP/new/report.md" ]; then
+            echo "changed=true" >> "$GITHUB_OUTPUT"
+            cat "$RUNNER_TEMP/new/report.md" >> "$GITHUB_STEP_SUMMARY"
           fi
+
+      - name: Write what is made from them
+        if: steps.take.outputs.changed == 'true'
+        env:
+          PYTHONDONTWRITEBYTECODE: "1"
+        run: |
           if [ -x scripts/regenerate-shared.sh ]; then scripts/regenerate-shared.sh; fi
-          version="$(jq -r '.version | select(test("^v[0-9.]+(\\+[0-9]+)?$"))' "shared/$PIN.json")"
-          [ -n "$version" ]
           git add --all
-          # Only a fix is released, and a change to the copies alone reaches no host.
-          type=chore
-          if ! git diff --cached --quiet -- . ':!shared'; then type=fix; fi
-          what="the shared rules"
-          if [ "$PIN" = checks-pin ]; then what="the shared rules' checks"; fi
-          echo "$type(rules): move $what to $version" > "$RUNNER_TEMP/new/title"
-          echo "fix/shared-$PIN-$version" > "$RUNNER_TEMP/new/branch"
           git diff --cached --binary > "$RUNNER_TEMP/new/patch"
-          cat "$RUNNER_TEMP/new/report.md" >> "$GITHUB_STEP_SUMMARY"
-          echo "changed=true" >> "$GITHUB_OUTPUT"
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: steps.take.outputs.changed == 'true'
         with:
-          name: shared-${{ matrix.pin }}
+          name: shared
           path: ${{ runner.temp }}/new/
           retention-days: 7
 
   propose:
     needs: make
-    if: ${{ !cancelled() && github.event_name != 'pull_request' && github.ref == 'refs/heads/main' }}
+    if: needs.make.outputs.changed == 'true'
     runs-on: ${{ fromJSON(vars.HYPERCI_RUNNERS || '{}')[github.event.repository.visibility == 'public' && 'public' || 'private']['linux-x64'].light }}
     timeout-minutes: 10
     steps:
@@ -140,32 +133,43 @@ jobs:
 
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          pattern: shared-*
+          name: shared
           path: ${{ runner.temp }}/new
 
-      - name: Open the pull requests
+      - name: Open the pull request
         env:
           GH_TOKEN: ${{ steps.bot.outputs.token }}
         run: |
+          git apply --index "$RUNNER_TEMP/new/patch"
+          # The other job sends data alone, so the names are made here from the pin's own fields.
+          version="$(jq -er '.version | select(test("^v[0-9]+[.][0-9]+[.][0-9]+([+][0-9]+)?$"))' shared/pin.json)"
+          commit="$(jq -er '.commit | select(test("^[0-9a-f]{40}$"))' shared/pin.json)"
+          branch="fix/shared-$version-${commit::12}"
+          cp "$RUNNER_TEMP/new/report.md" "$RUNNER_TEMP/body.md"
+          # Only a fix is released, and what checks the rules reaches no host.
+          type=chore
+          if ! git diff --cached --quiet -- . ':!shared/pin.json' ':!shared/scripts' ':!shared/rules/schema.json' \
+            ':!shared/rules/samples' ':!shared/rules/workflow' ':!*.md'; then
+            type=fix
+            printf '\nMerging this releases the repo. Run its review for a release first.\n' >> "$RUNNER_TEMP/body.md"
+          fi
+          title="$type(rules): move the shared rules to $version"
+          # A fork can use the same branch name.
+          ours="$(gh pr list --head "$branch" --state all --json isCrossRepository \
+            --jq 'map(select(.isCrossRepository | not)) | length')"
+          if [ "$ours" -gt 0 ]; then
+            echo "$branch already has a pull request" | tee -a "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
           git config user.name "hypersec-ci-bot[bot]"
           git config user.email "246025198+hypersec-ci-bot[bot]@users.noreply.github.com"
+          git switch -c "$branch"
+          git commit -m "$title"
           gh auth setup-git
-          # The download has a folder for each artifact, but none for a single one.
-          for new in "$RUNNER_TEMP"/new "$RUNNER_TEMP"/new/shared-*; do
-            [ -f "$new/patch" ] || continue
-            branch="$(cat "$new/branch")"
-            title="$(cat "$new/title")"
-            # A fork can use the same branch name.
-            ours="$(gh pr list --head "$branch" --state all --json isCrossRepository \
-              --jq 'map(select(.isCrossRepository | not)) | length')"
-            if [ "$ours" -gt 0 ]; then
-              echo "$branch already has a pull request" | tee -a "$GITHUB_STEP_SUMMARY"
-              continue
-            fi
-            git switch -c "$branch" "$GITHUB_SHA"
-            git apply --index "$new/patch"
-            git commit -m "$title"
-            # Replaces a branch left by a run that failed before it opened the pull request.
-            git push --force origin "$branch"
-            gh pr create --base main --head "$branch" --title "$title" --body-file "$new/report.md"
-          done
+          # A run that failed before it opened the pull request leaves its branch, and no other is ours to take.
+          if git fetch origin "refs/heads/$branch" 2> /dev/null; then
+            git diff --exit-code --stat FETCH_HEAD HEAD
+          else
+            git push origin "$branch"
+          fi
+          gh pr create --base main --head "$branch" --title "$title" --body-file "$RUNNER_TEMP/body.md"

@@ -6,7 +6,7 @@
   "additionalProperties": false,
   "required": ["format", "rules"],
   "properties": {
-    "format": {"const": 1},
+    "format": {"type": "integer", "const": 1},
     "rules": {
       "type": "array",
       "items": {
@@ -26,19 +26,19 @@
     "id": {
       "description": "For life. A rule that says something else gets another id.",
       "type": "string",
-      "pattern": "^[a-z0-9]+(-[a-z0-9]+)*$",
+      "pattern": "^[a-z0-9]+(-[a-z0-9]+)*$(?!\\n)",
       "maxLength": 64
     },
     "text": {
       "type": "string",
       "minLength": 1,
       "maxLength": 1024,
-      "pattern": "^[ -~]*$"
+      "pattern": "^[ -~]*$(?!\\n)"
     },
     "key": {
       "description": "An audit rule's key, without its technique ids.",
       "type": "string",
-      "pattern": "^[A-Za-z0-9_.-]+$",
+      "pattern": "^[A-Za-z0-9_.-]+$(?!\\n)",
       "maxLength": 64
     },
     "eventIds": {
@@ -54,7 +54,7 @@
       ]
     },
     "match": {
-      "description": "Every line must hold. A field that isn't there matches no line, a `not` one included.",
+      "description": "Every line must hold. A field that is empty or isn't there matches no line, a `not` one included.",
       "type": "array",
       "minItems": 1,
       "items": {
@@ -82,7 +82,7 @@
       "type": "array",
       "maxItems": 16,
       "uniqueItems": true,
-      "items": {"type": "string", "pattern": "^T[0-9]{4}(\\.[0-9]{3})?$"}
+      "items": {"type": "string", "pattern": "^T[0-9]{4}(\\.[0-9]{3})?$(?!\\n)"}
     },
     "measured": {
       "description": "The share of a named selection the drop leaves out, as fractions of 1.",
@@ -210,9 +210,11 @@
         "channel": {"$ref": "#/$defs/text"},
         "event_ids": {"$ref": "#/$defs/eventIds"},
         "provider": {"$ref": "#/$defs/text"},
+        "provider_prefix": {"description": "The start of the provider, where the rest names an instance.", "$ref": "#/$defs/text"},
         "label": {"$ref": "#/$defs/label"},
         "why": {"$ref": "#/$defs/text"}
-      }
+      },
+      "not": {"required": ["provider", "provider_prefix"]}
     },
     "labelSyslog": {
       "type": "object",

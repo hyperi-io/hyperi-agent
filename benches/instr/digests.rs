@@ -27,7 +27,7 @@ pub const KEPT: u64 = 0xba1d_2595_2f78_7abe;
 pub const MASKED: u64 = 0xbbd8_79b6_ae93_2606;
 
 /// Each message as a line of sudo's, then the ids it is labelled with.
-pub const LABELLED: u64 = 0xe8e4_0835_4727_acbf;
+pub const LABELLED: u64 = 0xcc5a_95e6_4d3f_55a2;
 
 /// Every record as JSON.
 pub const PAYLOADS: u64 = 0x9486_a2de_f265_bbdd;

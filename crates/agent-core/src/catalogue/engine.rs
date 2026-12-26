@@ -1374,6 +1374,7 @@ fn eventlog(channel: &EventLog) -> SourceSection {
         query: channel.query.clone(),
         query_list: None,
         query_list_text: None,
+        query_list_is_shipped: false,
         optional_channels: if channel.optional {
             vec![channel.channel.clone()]
         } else {

@@ -25,6 +25,8 @@ import urllib.request
 from collections.abc import Iterable, Mapping, Sequence
 from pathlib import Path
 
+import web
+
 REPO = "mitre-attack/attack-stix-data"
 FOLDER = Path(__file__).resolve().parent.parent / "attack"
 DATA = "attack.json"
@@ -77,11 +79,14 @@ def checked_ref(ref: str) -> str:
     return ref
 
 
-def commit_of(ref: str) -> str:
-    """Return the commit a release tag names."""
-    return json.loads(fetch(f"https://api.github.com/repos/{REPO}/commits/{ref}"))[
-        "sha"
-    ]
+def pinned_commit(pin: Mapping[str, str], released: str) -> str:
+    """Return a pin's commit, or raise when MITRE's own release tag points at another."""
+    # GitHub serves a fork's commits under MITRE's address too.
+    if pin["commit"] != released:
+        raise ValueError(
+            f"{PIN} has {pin['commit']}, and MITRE's {pin['version']} is {released}"
+        )
+    return released
 
 
 def pin_text(ref: str, commit: str, files: Mapping[str, str]) -> str:
@@ -308,10 +313,11 @@ def main() -> int:
     old = json.loads(target.read_text(encoding="utf-8")) if target.exists() else None
     if args.pinned:
         pin = json.loads((FOLDER / PIN).read_text(encoding="utf-8"))
-        ref, commit = checked_ref(pin["version"]), pin["commit"]
+        ref = checked_ref(pin["version"])
+        commit = pinned_commit(pin, web.tag_commit(REPO, ref, fetch))
     else:
         ref = checked_ref(args.ref or latest_release())
-        commit = commit_of(ref)
+        commit = web.tag_commit(REPO, ref, fetch)
     raw = f"https://raw.githubusercontent.com/{REPO}/{commit}"
     wanted = make(
         ref,

@@ -12,12 +12,16 @@ use std::io::{self, BufReader, Read};
 use std::process::{Child, ChildStderr, ChildStdout, Command, ExitStatus, Stdio};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::thread;
+use std::time::{Duration, Instant};
 
 use tokio::runtime::Handle;
 use tokio_util::sync::CancellationToken;
 
 /// How much of a child's stderr is kept for an error message.
 const STDERR_KEEP: u64 = 2048;
+
+/// How long a child that has closed its output has to exit with a status of its own.
+const EXIT_WAIT: Duration = Duration::from_secs(5);
 
 /// A running child, killed at shutdown or when this is dropped.
 pub struct Running {
@@ -92,6 +96,20 @@ impl Running {
         Ok((running, BufReader::with_capacity(64 << 10, stdout)))
     }
 
+    /// Says how a child that has closed its output ended. A shutdown, or [`EXIT_WAIT`], stops it.
+    #[must_use]
+    pub fn ended(self) -> Ended {
+        let until = Instant::now() + EXIT_WAIT;
+        let is_running = || {
+            let mut child = self.child.lock().unwrap_or_else(PoisonError::into_inner);
+            matches!(child.try_wait(), Ok(None))
+        };
+        while is_running() && Instant::now() < until {
+            thread::sleep(Duration::from_millis(5));
+        }
+        self.finish()
+    }
+
     /// Stops the child and says how it ended.
     #[must_use]
     pub fn finish(self) -> Ended {
@@ -138,9 +156,21 @@ fn keep_stderr(mut stderr: ChildStderr) -> String {
 
 #[cfg(all(test, unix))]
 mod tests {
-    use std::time::Duration;
-
     use super::*;
+
+    #[tokio::test]
+    async fn a_child_that_closed_its_output_first_still_gives_its_status() {
+        let mut command = Command::new("sh");
+        command.args(["-c", "exec >&-; sleep 0.2; exit 64"]);
+        let stop = CancellationToken::new();
+        let (running, mut stdout) =
+            Running::spawn(&mut command, &stop, &Handle::current()).unwrap();
+        let ended = tokio::task::spawn_blocking(move || {
+            stdout.read_to_end(&mut Vec::new()).unwrap();
+            running.ended()
+        });
+        assert_eq!(ended.await.unwrap().code, Some(64));
+    }
 
     #[tokio::test]
     async fn a_child_dropped_without_a_finish_is_killed_and_collected() {

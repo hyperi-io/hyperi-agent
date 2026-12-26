@@ -81,13 +81,13 @@ fn sudo_records() -> Vec<Record> {
         let line = record.event["message"].as_str().expect("a message");
         let line = line
             .replace(" app[", " sudo[")
-            .replace("request_id=", "COMMAND=");
+            .replace("request_id=", "USER=root ; COMMAND=");
         record.event["message"] = line.into();
     }
     batch
 }
 
-/// The digest of the records' messages, each followed by the ids it is labelled with.
+/// The digest of the records' messages, each followed by every byte of the ids it is labelled with.
 fn labelled(records: &[Record]) -> u64 {
     let mut digest = Digest::new();
     for record in records {
@@ -95,7 +95,7 @@ fn labelled(records: &[Record]) -> u64 {
         if let Some(threat) = &record.threat {
             let technique = &threat.technique;
             for id in technique.id.iter().chain(&technique.subtechnique.id) {
-                digest.add(outcome(id.as_bytes()));
+                id.bytes().for_each(|byte| digest.add(byte.into()));
             }
         }
     }
