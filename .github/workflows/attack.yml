@@ -1,0 +1,141 @@
+# Project:   hyperi-agent
+# File:      .github/workflows/attack.yml
+# Purpose:   Opens a pull request when MITRE releases a new ATT&CK version, and checks attack/ in others
+#
+# License:   Apache-2.0 - HYPERI PTY LIMITED
+# Copyright: (c) 2026 HYPERI PTY LIMITED
+
+name: ATT&CK data
+
+"on":
+  pull_request:
+    branches: [main]
+    paths:
+      - "attack/**"
+      - "scripts/attack.py"
+      - "scripts/test_attack.py"
+      - ".github/workflows/attack.yml"
+  schedule:
+    - cron: "43 20 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: attack-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  check:
+    if: github.event_name == 'pull_request'
+    runs-on: ${{ fromJSON(vars.HYPERCI_RUNNERS || '{}')[(github.event.pull_request.head.repo.fork || github.event.repository.visibility == 'public') && 'public' || 'private']['linux-x64'].light }}
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install uv
+        # nosemgrep: yaml.github-actions.security.github-actions-mutable-action-tag.github-actions-mutable-action-tag
+        uses: hyperi-io/hyperi-ci/.github/actions/setup-uv@main # zizmor: ignore[unpinned-uses] hyperi-ci tracks main behind an interface gate
+
+      - name: Test the script
+        run: uv run scripts/test_attack.py
+
+      - name: Check attack/ against MITRE's release
+        run: uv run scripts/attack.py --pinned --check
+
+  # The new file is made here, in a job that holds no token able to write.
+  make:
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    runs-on: ${{ fromJSON(vars.HYPERCI_RUNNERS || '{}')[github.event.repository.visibility == 'public' && 'public' || 'private']['linux-x64'].light }}
+    timeout-minutes: 10
+    outputs:
+      changed: ${{ steps.make.outputs.changed }}
+      version: ${{ steps.make.outputs.version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install uv
+        # nosemgrep: yaml.github-actions.security.github-actions-mutable-action-tag.github-actions-mutable-action-tag
+        uses: hyperi-io/hyperi-ci/.github/actions/setup-uv@main # zizmor: ignore[unpinned-uses] hyperi-ci tracks main behind an interface gate
+
+      - name: Make attack/ from MITRE's latest release
+        id: make
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          uv run scripts/attack.py --report attack/report.md
+          version="$(jq -r '.attack_version | select(test("^[0-9]+\\.[0-9]+$"))' attack/attack.json)"
+          [ -n "$version" ]
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          if git diff --quiet; then
+            echo "changed=false" >> "$GITHUB_OUTPUT"
+            echo "attack/ is at MITRE's latest release, $version." | tee -a "$GITHUB_STEP_SUMMARY"
+          else
+            echo "changed=true" >> "$GITHUB_OUTPUT"
+            cat attack/report.md >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: steps.make.outputs.changed == 'true'
+        with:
+          name: attack
+          path: attack/
+          retention-days: 7
+
+  propose:
+    needs: make
+    if: needs.make.outputs.changed == 'true'
+    runs-on: ${{ fromJSON(vars.HYPERCI_RUNNERS || '{}')[github.event.repository.visibility == 'public' && 'public' || 'private']['linux-x64'].light }}
+    timeout-minutes: 10
+    steps:
+      # GitHub starts no checks on a pull request opened with the job's own token.
+      - name: App token
+        id: bot
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          client-id: ${{ vars.GH_APP_CLIENT_ID }}
+          private-key: ${{ secrets.GH_APP_PRIVATE_KEY }}
+          owner: ${{ github.repository_owner }}
+          repositories: ${{ github.event.repository.name }}
+          permission-contents: write
+          permission-pull-requests: write
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: attack
+          path: attack
+
+      - name: Open the pull request
+        env:
+          GH_TOKEN: ${{ steps.bot.outputs.token }}
+          VERSION: ${{ needs.make.outputs.version }}
+        run: |
+          branch="fix/attack-$VERSION"
+          # A fork can use the same branch name.
+          ours="$(gh pr list --head "$branch" --state all --json isCrossRepository \
+            --jq 'map(select(.isCrossRepository | not)) | length')"
+          if [ "$ours" -gt 0 ]; then
+            echo "$branch already has a pull request" | tee -a "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          mv attack/report.md "$RUNNER_TEMP/report.md"
+          git config user.name "hypersec-ci-bot[bot]"
+          git config user.email "246025198+hypersec-ci-bot[bot]@users.noreply.github.com"
+          git switch -c "$branch"
+          git add attack/attack.json attack/LICENSE-MITRE.txt
+          git commit -m "fix: move the ATT&CK data to $VERSION"
+          gh auth setup-git
+          # Replaces a branch left by a run that failed before it opened the pull request.
+          git push --force origin "$branch"
+          gh pr create --base main --head "$branch" \
+            --title "fix: move the ATT&CK data to $VERSION" \
+            --body-file "$RUNNER_TEMP/report.md"

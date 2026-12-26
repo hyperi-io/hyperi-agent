@@ -5,6 +5,9 @@ target/
 *.profraw
 *.profdata
 
+# Python
+__pycache__/
+
 # Coverage
 coverage/
 coverage-html/
