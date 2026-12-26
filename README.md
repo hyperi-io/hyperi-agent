@@ -90,9 +90,9 @@ sink:
       auth: { type: bearer, token_file: /etc/hyperi-agent/token }
 ```
 
-A receiver on a public site, with an RSA or P-256 certificate, also needs `tls: { profile: public-web }` under `sink` ([delivery](docs/delivery.md)).
+The default TLS profile rejects RSA and P-256 certificates. A receiver on a public site takes `tls: { profile: public-web }` under `sink`. A private or self-signed one takes a `tls.exception` with `signatures: public_pki` ([delivery](docs/delivery.md#tls)).
 
-Put it at `/etc/hyperi-agent/agent.yaml`, writable by root alone. Put the token in `/etc/hyperi-agent/token`, owned by root with mode 0600. Then install. The script adds HyperI's signed apt, dnf, zypper or apk repo and installs from it, and the service starts:
+Make the folder with `sudo install -d -m 0755 /etc/hyperi-agent`. Put the config in it as `agent.yaml`, writable by root alone, and the token as `token`, owned by root with mode 0600. Then install. The script adds HyperI's signed apt, dnf, zypper or apk repo and installs from it, and the service starts. A distro with no repo of ours, or an rpm too old for it, gets the signed tarball, which the package manager won't upgrade.
 
 ```bash
 curl -fsSLO https://downloads.hyperi.io/hyperi-agent/linux/latest/install.sh
@@ -112,15 +112,15 @@ Windows takes the MSI from the [latest release](https://github.com/hyperi-io/hyp
 
 One YAML file, as in the quick start. A key the agent doesn't know is an error naming the file and the key.
 
-Leave `sources` out and the agent picks a default for the OS. On Linux that's the auth and audit logs, the system log and the package logs. On Windows it's the Event Log selection for the host's roles, and on macOS the unified log. Config files and credentials must be writable by root or the agent's account alone.
+Leave `sources` out and the agent picks a default for the OS. On Linux that's the auth and audit logs, the system log and the package logs. On Windows it's the Event Log selection for the host's roles, and on macOS the unified log, or the macOS endpoint integration's spool where that is installed. Root or the agent's account alone may write a config or credential file, and nobody else may read a credential. Windows also trusts SYSTEM, Administrators and TrustedInstaller.
 
-A config change applies on a reload: `systemctl reload hyperi-agent` or `kill -HUP` on Linux and macOS, `sc.exe control HyperIAgent paramchange` on Windows. A config the agent refuses leaves it running on the one it has.
+A config change applies on a reload: `systemctl reload hyperi-agent` (`rc-service hyperi-agent reload` on Alpine), `kill -HUP` on macOS, `sc.exe control HyperIAgent paramchange` on Windows. `tap.enabled` and `pipeline.cpu_cap_percent` wait for a restart. A config the agent refuses leaves it running on the one it has.
 
 The keys most sites touch are in [configuration](docs/configuration.md). Every key, with its type and default, is in the [config reference](docs/reference/agent-config.md), generated from [the schema](schema/agent-config.schema.json).
 
 ## Privacy
 
-The agent sends records only to the destinations its config names, and nothing to HyperI. With a `routes` sink, when a TLS check of a route fails, it looks the name up over DNS over HTTPS (Cloudflare, Quad9 and Google by default) to spot a hijack or a captive portal. `dns.fallback: []` turns that off, as [delivery](docs/delivery.md#routes-and-dns) explains. On Windows the optional update task fetches the release feed from downloads.hyperi.io ([install](docs/install.md)).
+The agent sends records only to the destinations its config names, and nothing to HyperI. With a `routes` sink, when a TLS check of a route fails and no route is `verified`, it looks the name up over DNS over HTTPS (Cloudflare, Quad9 and Google by default) to spot a hijack or a captive portal. `dns.fallback: []` turns that off, as [delivery](docs/delivery.md#routes-and-dns) explains. On Windows the optional update task fetches the release feed from downloads.hyperi.io ([install](docs/install.md)).
 
 ## Documentation
 
