@@ -1,1 +1,5 @@
 sources: []
+sink:
+  type: http
+  endpoints:
+    - url: https://hub.example/ingest

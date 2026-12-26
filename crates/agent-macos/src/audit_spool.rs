@@ -49,6 +49,9 @@ use tokio_util::sync::CancellationToken;
 
 use crate::{Skipped, is_own};
 
+#[doc(hidden)]
+pub mod fuzz;
+
 /// The macOS endpoint integration's state folder: root's alone, so only a root agent reads it.
 pub const STATE_DIR: &str = "/var/db/hyperi-audit";
 

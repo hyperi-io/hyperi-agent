@@ -3,3 +3,7 @@ sources:
     name: a
     paths: ['/x']
     exclude: ['(']
+sink:
+  type: http
+  endpoints:
+    - url: https://hub.example/ingest

@@ -52,6 +52,9 @@ use tokio::task::JoinHandle;
 
 use crate::{Skipped, is_own};
 
+#[doc(hidden)]
+pub mod fuzz;
+
 /// The predicate the macOS endpoint integration reads when its config sets none, copied from its
 /// `pipeline/syslog.sh` at tag v0.2.1.
 pub const DEFAULT_PREDICATE: &str = r#"process IN {"sshd", "sshd-session", "sudo", "su", "login", "loginwindow", "authd", "authorizationhost", "opendirectoryd", "screensharingd", "syspolicyd", "XProtect", "sysextd", "installer", "softwareupdated", "mdmclient", "tccd", "kernel"} OR subsystem BEGINSWITH "com.apple.ManagedClient" OR subsystem == "com.apple.securityd""#;

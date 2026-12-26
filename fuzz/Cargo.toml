@@ -20,6 +20,8 @@ cargo-fuzz = true
 
 [dependencies]
 agent-core = { path = "../crates/agent-core" }
+agent-linux = { path = "../crates/agent-linux" }
+agent-macos = { path = "../crates/agent-macos" }
 agent-windows = { path = "../crates/agent-windows" }
 libfuzzer-sys = { version = ">=0.4.13, <0.5" }
 
@@ -89,6 +91,27 @@ bench = false
 [[bin]]
 name = "conf"
 path = "fuzz_targets/conf.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "journal"
+path = "fuzz_targets/journal.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "unified_log"
+path = "fuzz_targets/unified_log.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "spool"
+path = "fuzz_targets/spool.rs"
 test = false
 doc = false
 bench = false

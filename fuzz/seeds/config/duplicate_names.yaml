@@ -5,3 +5,7 @@ sources:
   - type: file
     name: a
     paths: ['/y']
+sink:
+  type: http
+  endpoints:
+    - url: https://hub.example/ingest
