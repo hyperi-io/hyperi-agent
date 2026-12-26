@@ -214,9 +214,38 @@ const HEALTH_KINDS: [Kind; 4] = [
     Kind::ConfigRefused,
 ];
 
-/// How often a health event's time is tried, and the wait between two tries.
-const HEALTH_TRIES: u32 = 50;
-const HEALTH_RETRY: Duration = Duration::from_millis(20);
+/// How often a refused write is tried again, and the wait between two tries.
+const WRITE_TRIES: u32 = 50;
+const WRITE_RETRY: Duration = Duration::from_millis(40);
+
+/// Runs `write`, and again for 2 s while it fails. The caller can be in the middle of a delivery,
+/// so the later tries have a thread of their own, but for a `kind` the process ends after.
+fn keep_trying(
+    kind: Kind,
+    what: &'static str,
+    write: impl Fn() -> Result<(), String> + Send + 'static,
+) {
+    if write().is_ok() {
+        return;
+    }
+    let retry = move || {
+        for tries_left in (0..WRITE_TRIES).rev() {
+            std::thread::sleep(WRITE_RETRY);
+            match write() {
+                Ok(()) => return,
+                Err(e) if tries_left == 0 => tracing::warn!(error = %e, "{what} was not written"),
+                Err(_) => {}
+            }
+        }
+    };
+    if matches!(kind, Kind::ServiceFailed | Kind::ServiceStopped) {
+        retry();
+    } else {
+        let _ = std::thread::Builder::new()
+            .name("event-retry".into())
+            .spawn(retry);
+    }
+}
 
 /// Writes when `kind` last happened to `<state>\events\<id>.last`, for the update task.
 ///
@@ -232,39 +261,33 @@ pub fn note_health(state: &Path, kind: Kind, at: std::time::SystemTime) {
     };
     let (folder, name) = (state.join("events"), format!("{}.last", kind.id()));
     let seconds = since.as_secs().to_string();
-    let write = move || replace_private_file(&folder, &name, seconds.as_bytes());
-    if write().is_ok() {
-        return;
-    }
     // The task's read holds the file for a moment, and Windows refuses to replace it meanwhile.
-    let retry = move || {
-        for tries_left in (0..HEALTH_TRIES).rev() {
-            std::thread::sleep(HEALTH_RETRY);
-            match write() {
-                Ok(()) => return,
-                Err(e) if tries_left == 0 => {
-                    tracing::warn!(error = %e, "the event time for the update task was not written");
-                }
-                Err(_) => {}
-            }
-        }
-    };
-    if kind == Kind::ServiceFailed {
-        // The process ends next, and a thread with it.
-        retry();
-    } else {
-        // The caller can be in the middle of a delivery.
-        let _ = std::thread::Builder::new()
-            .name("event-time".into())
-            .spawn(retry);
-    }
+    keep_trying(kind, "the event time for the update task", move || {
+        replace_private_file(&folder, &name, seconds.as_bytes()).map_err(|e| e.to_string())
+    });
 }
 
 /// Writes `message` to the Application log under `source` and `kind`'s id.
 ///
 /// The MSI registers the source with a message file that shows the string as the event's text.
 /// An unregistered source still logs the string, under a note that the description can't be found.
+/// Windows refuses any write with "Access is denied" for up to a second at times, so a refused
+/// event is tried again.
 pub fn write_event(source: &str, kind: Kind, severity: Severity, message: &str) {
+    let wide = |text: &str| -> Vec<u16> { text.encode_utf16().chain(Some(0)).collect() };
+    let (source, text) = (wide(source), wide(message));
+    keep_trying(kind, "an event for the Application log", move || {
+        report_event(&source, kind, severity, &text)
+    });
+}
+
+/// Writes one event, its source and text NUL-terminated.
+fn report_event(
+    source: &[u16],
+    kind: Kind,
+    severity: Severity,
+    text: &[u16],
+) -> Result<(), String> {
     use windows_sys::Win32::System::EventLog::{
         DeregisterEventSource, EVENTLOG_ERROR_TYPE, EVENTLOG_INFORMATION_TYPE,
         EVENTLOG_WARNING_TYPE, RegisterEventSourceW, ReportEventW,
@@ -274,18 +297,16 @@ pub fn write_event(source: &str, kind: Kind, severity: Severity, message: &str) 
         Severity::Warning => EVENTLOG_WARNING_TYPE,
         Severity::Error => EVENTLOG_ERROR_TYPE,
     };
-    let wide = |text: &str| -> Vec<u16> { text.encode_utf16().chain(Some(0)).collect() };
-    let source = wide(source);
-    let text = wide(message);
+    let failed = || Err(std::io::Error::last_os_error().to_string());
     // SAFETY: source is NUL-terminated and a null server is the local host.
     let log = unsafe { RegisterEventSourceW(std::ptr::null(), source.as_ptr()) };
     if log.is_null() {
-        return;
+        return failed();
     }
     let strings = [text.as_ptr()];
     // SAFETY: log is an open event source, and strings holds one NUL-terminated string that
     // outlives the call.
-    unsafe {
+    let written = unsafe {
         ReportEventW(
             log,
             event_type,
@@ -296,9 +317,12 @@ pub fn write_event(source: &str, kind: Kind, severity: Severity, message: &str) 
             0,
             strings.as_ptr(),
             std::ptr::null(),
-        );
-        DeregisterEventSource(log);
-    }
+        )
+    };
+    let result = if written == 0 { failed() } else { Ok(()) };
+    // SAFETY: log is open, and nothing uses it after this.
+    unsafe { DeregisterEventSource(log) };
+    result
 }
 
 /// Runs the agent under the control manager. An error from the agent itself is reported here
@@ -415,6 +439,7 @@ fn status(state: ServiceState, exit: u32) -> ServiceStatus {
 #[cfg(test)]
 mod tests {
     use std::assert_matches;
+    use std::sync::atomic::AtomicU32;
 
     use super::*;
 
@@ -436,6 +461,27 @@ mod tests {
     }
 
     #[test]
+    fn a_refused_event_is_tried_again_and_the_last_one_before_the_process_ends() {
+        for kind in Kind::ALL {
+            let (done, written) = std::sync::mpsc::channel();
+            let tries = AtomicU32::new(0);
+            keep_trying(kind, "an event", move || {
+                if tries.fetch_add(1, Ordering::Relaxed) < 3 {
+                    return Err("Access is denied. (os error 5)".to_owned());
+                }
+                done.send(()).map_err(|e| e.to_string())
+            });
+            if matches!(kind, Kind::ServiceFailed | Kind::ServiceStopped) {
+                assert_eq!(written.try_recv(), Ok(()), "{kind:?} was left to a thread");
+            } else {
+                written
+                    .recv_timeout(Duration::from_secs(10))
+                    .unwrap_or_else(|e| panic!("{kind:?}: {e}"));
+            }
+        }
+    }
+
+    #[test]
     fn a_health_time_is_written_once_the_update_task_lets_go_of_the_last_one() {
         use std::os::windows::fs::OpenOptionsExt;
         const FILE_SHARE_READ: u32 = 1;
@@ -449,7 +495,7 @@ mod tests {
         let mut options = std::fs::OpenOptions::new();
         let reader = options.read(true).share_mode(FILE_SHARE_READ).open(&path);
         let held = std::thread::spawn(move || {
-            std::thread::sleep(HEALTH_RETRY * 2);
+            std::thread::sleep(WRITE_RETRY * 2);
             drop(reader.unwrap());
         });
         note_health(state.path(), Kind::ServiceFailed, at(2));
