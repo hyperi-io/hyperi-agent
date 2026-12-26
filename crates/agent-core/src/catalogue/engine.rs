@@ -878,9 +878,16 @@ impl Scope<'_> {
         {
             raw.drain(..=at);
         }
-        if raw.is_empty()
-            && !(self.partial
-                && matches!(selector, Selector::Directive(..) | Selector::Setting(..)))
+        let set = match (&lookup.default_unless_in, selector) {
+            (Some(blocks), Selector::Directive(name, _)) => {
+                !self.matching(name, false, |c| c == blocks).is_empty()
+            }
+            _ => !raw.is_empty(),
+        };
+        let unsure =
+            self.partial && matches!(selector, Selector::Directive(..) | Selector::Setting(..));
+        if !set
+            && !unsure
             && let Some(default) = &lookup.default
         {
             let text = default.text();

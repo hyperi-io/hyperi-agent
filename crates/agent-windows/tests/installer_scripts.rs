@@ -348,11 +348,15 @@ New-Item -ItemType Directory $elsewhere | Out-Null
 New-Item -ItemType Junction -Path $cursors -Value $elsewhere | Out-Null
 $refused = ''
 try { Assert-NoLink $dir $file } catch { $refused = $_.Exception.Message }
-Check ($refused -ne '') 'a junction in the way was followed'
-try { Restore-StateFile $copy $file $dir } catch { }
+Check ($refused -like '*link or junction*') "the look at the path said '$refused'"
+$refused = ''
+try { Restore-StateFile $copy $file $dir } catch { $refused = $_.Exception.Message }
+Check ($refused -like '*link or junction*') "the restore said '$refused'"
 Check ([IO.File]::ReadAllText((Join-Path $elsewhere 'cursors.json')) -eq 'not ours') 'the restore wrote through a junction'
 $leaked = Join-Path $dir 'leaked'
-try { Copy-StateFile $file $leaked $dir } catch { }
+$refused = ''
+try { Copy-StateFile $file $leaked $dir } catch { $refused = $_.Exception.Message }
+Check ($refused -like '*link or junction*') "the copy said '$refused'"
 Check (-not (Test-Path $leaked)) 'a file behind a junction was copied'
 [IO.Directory]::Delete($cursors)
 [IO.Directory]::Move("$cursors.real", $cursors)

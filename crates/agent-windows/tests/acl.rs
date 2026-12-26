@@ -32,6 +32,7 @@ fn icacls(path: &Path, args: &[&str]) {
 /// The account the test runs as, by name.
 fn whoami() -> String {
     let output = Command::new("whoami.exe").output().unwrap();
+    assert!(output.status.success(), "{output:?}");
     String::from_utf8_lossy(&output.stdout).trim().to_owned()
 }
 

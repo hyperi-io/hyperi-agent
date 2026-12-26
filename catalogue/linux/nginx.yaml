@@ -25,7 +25,7 @@ format: nginx
 # The defaults are the paths distribution packages build in.
 logs:
   - part: error
-    each: { directive: error_log, default: /var/log/nginx/error.log }
+    each: { directive: error_log, default: /var/log/nginx/error.log, default_unless_in: [] }
     rules: &targets
       - { match: "off", skip: true }
       - { match: stderr, journal: true }
@@ -38,5 +38,5 @@ logs:
       - { match: "/*", file: "{value}", variables: dollar }
       - { skip: "is relative to nginx's prefix, which the config does not name" }
   - part: access
-    each: { directive: access_log, default: /var/log/nginx/access.log }
+    each: { directive: access_log, default: /var/log/nginx/access.log, default_unless_in: [http] }
     rules: *targets

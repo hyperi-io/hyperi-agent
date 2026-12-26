@@ -579,6 +579,9 @@ impl Run {
                     }
                 }
                 i = due(next) => {
+                    if self.shutdown.is_cancelled() {
+                        break Ok(());
+                    }
                     // What it sent before it failed moves its cursor first, or it is read twice.
                     let mut closed = false;
                     for _ in 0..rx.len() {

@@ -622,6 +622,7 @@ fn check(def: &Definition) -> Result<(), (String, String)> {
             names_only(template, &with_value).map_err(|m| (format!("logs[{i}].date_order"), m))?;
         }
     }
+    one_kind_each(&def.logs)?;
     if let Some(name) = &def.default_profile
         && !def.profile_names().contains(&name.as_str())
     {
@@ -629,6 +630,35 @@ fn check(def: &Definition) -> Result<(), (String, String)> {
             "default_profile".into(),
             format!("`{name}` is not a profile of any log"),
         ));
+    }
+    Ok(())
+}
+
+/// Refuses two kinds of log under one part, as each source needs a name of its own.
+fn one_kind_each(logs: &[Log]) -> Result<(), (String, String)> {
+    let mut kinds: BTreeMap<&str, &str> = BTreeMap::new();
+    for (i, log) in logs.iter().enumerate() {
+        let files = log.file.is_some() || log.rules.iter().any(|rule| rule.file.is_some());
+        let part = log.part.as_str();
+        let named = [
+            (part, "file", files),
+            (part, "journal", log.journal),
+            (part, "eventlog", log.eventlog.is_some()),
+            (
+                "journal",
+                "journal",
+                log.rules.iter().any(|rule| rule.journal),
+            ),
+        ];
+        for (part, kind, _) in named.into_iter().filter(|(.., has)| *has) {
+            let first = *kinds.entry(part).or_insert(kind);
+            if first != kind {
+                return Err((
+                    format!("logs[{i}].part"),
+                    format!("part `{part}` has a {first} log and a {kind} log: name each its own"),
+                ));
+            }
+        }
     }
     Ok(())
 }
@@ -729,6 +759,11 @@ fn check_lookup(
         && !matches!(selector, Selector::Registry(_) | Selector::RegistryDword(_))
     {
         return Err("`registry_key` goes with `registry` or `registry_dword`".into());
+    }
+    if lookup.default_unless_in.is_some()
+        && (!matches!(selector, Selector::Directive(..)) || lookup.default.is_none())
+    {
+        return Err("`default_unless_in` goes with `directive` and `default`".into());
     }
     if lookup.documented && !matches!(selector, Selector::Directive(..) | Selector::Setting(..)) {
         return Err("`documented` reads a `directive` or a `setting`".into());

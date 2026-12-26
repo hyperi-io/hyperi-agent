@@ -959,7 +959,7 @@ fn nginx_takes_the_config_its_unit_names_and_says_when_it_is_missing() {
 
 #[test]
 fn nginx_with_nothing_readable_names_why_for_each_target() {
-    let conf = "error_log stderr;\naccess_log logs/a.log;\naccess_log syslog:server=10.0.0.1;\naccess_log off;\n";
+    let conf = "error_log stderr;\nhttp {\n  access_log logs/a.log;\n  access_log syslog:server=10.0.0.1;\n  access_log off;\n}\n";
     let host = Fs::default().file("/etc/nginx/nginx.conf", conf).host();
     let why = resolve(nginx(&host).as_ref()).unwrap_err();
     for needle in [
@@ -979,6 +979,28 @@ fn nginx_with_nothing_readable_names_why_for_each_target() {
             ("access", strings(&["/var/log/nginx/access.log"])),
         ]
     );
+    // A server with no log of its own writes to the default, whatever another block sets.
+    let (error, access) = ("/var/log/nginx/error.log", "/var/log/nginx/access.log");
+    let api = "server { error_log /srv/api-error.log; access_log /srv/api.log; }";
+    for (conf, errors, accesses) in [
+        (
+            format!("http {{ server {{ location /up {{ access_log off; }} }} {api} }}\n"),
+            vec!["/srv/api-error.log", error],
+            vec!["/srv/api.log", access],
+        ),
+        (
+            format!("error_log /srv/e.log;\nhttp {{ access_log off; {api} }}\n"),
+            vec!["/srv/e.log", "/srv/api-error.log"],
+            vec!["/srv/api.log"],
+        ),
+    ] {
+        let host = Fs::default().file("/etc/nginx/nginx.conf", &conf).host();
+        assert_eq!(
+            shape(&logs_of(nginx(&host).as_ref())),
+            [("error", strings(&errors)), ("access", strings(&accesses))],
+            "{conf}"
+        );
+    }
     let host = Fs::default()
         .file("/etc/nginx/nginx.conf", "http {\n")
         .host();
@@ -2499,7 +2521,7 @@ fn a_haproxy_folder_of_more_configs_than_are_read_says_so() {
 /// Two logs of one part, a file and the journal, are two sources.
 #[test]
 fn logs_that_share_a_part_name_are_each_read() {
-    let text = "id: site\nname: Site\nos: linux\ninstalled:\n  - unit: site.service\nvalues:\n  dir:\n    unit_arg: { unit: site.service, flag: -d }\n    default: /srv\nlogs:\n  - part: main\n    file: '{dir}/site.log'\n  - part: main\n    each: { const: x }\n    rules:\n      - { journal: true }\n  - part: journal\n    file: /srv/other.log\n";
+    let text = "id: site\nname: Site\nos: linux\ninstalled:\n  - unit: site.service\nvalues:\n  dir:\n    unit_arg: { unit: site.service, flag: -d }\n    default: /srv\nlogs:\n  - part: main\n    file: '{dir}/site.log'\n  - part: main\n    each: { const: x }\n    rules:\n      - { journal: true }\n  - part: other\n    file: /srv/other.log\n";
     let definition = agent_core::catalogue::parse(text, "site.yaml").unwrap();
     // A folder in the drop-in's place fails the read.
     let drop_in = "/etc/systemd/system/site.service.d/x.conf";
@@ -2525,11 +2547,10 @@ fn logs_that_share_a_part_name_are_each_read() {
             (d.section.name(), file)
         })
         .collect();
-    // The last one keeps the plain name, and the positions stored under it.
     let want = [
         ("site-main", true),
-        ("site-journal-2", false),
-        ("site-journal", true),
+        ("site-journal", false),
+        ("site-other", true),
     ];
     assert_eq!(names, want);
     let unread = |line: &String| line.contains(drop_in);
@@ -2635,7 +2656,7 @@ fn an_include_or_a_log_folder_others_can_write_is_refused_and_named() {
     let nginx_files: Files = &[
         (
             "conf/service.conf",
-            "error_log @/logs/error.log;\ninclude @/inc/*.conf;\n",
+            "error_log @/logs/error.log;\nhttp {\n  include @/inc/*.conf;\n}\n",
         ),
         ("inc/site.conf", "access_log @/inclogs/access.log;\n"),
     ];
