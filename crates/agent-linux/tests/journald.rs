@@ -933,18 +933,6 @@ async fn a_restart_goes_on_with_what_the_journal_was_being_read_for() {
     assert_eq!(running.entry().await, "4");
     running.stop().await;
 
-    // 0.3.11 left a position with none behind it. It counts only while the file is still quiet.
-    let rig = QuietRig::new();
-    let mut running = rig.start(&[("", "s=a;i=1")]);
-    assert!(position(&mut running).await.1.is_forget());
-    assert_eq!(position(&mut running).await.0, "/behind");
-    running.quiet().await;
-    running.stop().await;
-    rig.written(Duration::from_hours(2));
-    let mut running = rig.start(&[("", "s=a;i=3")]);
-    assert_eq!(running.entry().await, "4");
-    running.stop().await;
-
     // A file already quiet when it is first seen is history, and so is the journal before then.
     let rig = QuietRig::new();
     rig.written(Duration::from_hours(5000));

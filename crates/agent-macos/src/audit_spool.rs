@@ -9,8 +9,7 @@
 //! Source that reads one stream of the macOS endpoint integration's spool.
 //!
 //! The integration appends NDJSON to segments in `spool/<stream>`, named
-//! `seg.<unix minute>.<part>.ndjson`. From v0.2.1 a name never sorts below one written before it:
-//! after the clock steps back, the writer keeps the last minute and opens the next part. A segment
+//! `seg.<unix minute>.<part>.ndjson`. A name never sorts below one written before it: after the clock steps back, the writer keeps the last minute and opens the next part. A segment
 //! is finished once a later one exists or its minute has passed. The source reads finished
 //! segments in name order, the order the integration's forwarder sorts them in. It skips `.last`,
 //! and `raw.fifo`, where a second reader would take records from the integration's tagger.
@@ -23,7 +22,7 @@
 //! the agent read it, as the integration's spool cap does when the agent falls behind, is a gap
 //! record.
 //!
-//! The cap deletes while the agent is stopped too. From v0.2.2 `spool/<stream>/.dropped` counts
+//! The cap deletes while the agent is stopped too. `spool/<stream>/.dropped` counts
 //! those records: its first line has an empty segment and the total since the file began, and the
 //! rest name the last segments. The cursor keeps the total, and a rise is a gap record.
 
@@ -273,21 +272,10 @@ impl Drops {
         let Some(first) = lines.next() else {
             return Some(Self::default());
         };
-        let first = entry(first)?;
-        let total = first.segment.is_empty().then_some(first.records);
-        let mut named: Vec<Drop> = lines.filter_map(entry).collect();
-        if total.is_none() {
-            named.insert(0, first);
-        }
-        // Before v0.2.2 the file had no total until its line cap cut it.
-        let sum = || {
-            named
-                .iter()
-                .fold(0_u64, |sum, d| sum.saturating_add(d.records))
-        };
+        let total = entry(first).filter(|first| first.segment.is_empty())?;
         Some(Self {
-            total: total.unwrap_or_else(sum),
-            named,
+            total: total.records,
+            named: lines.filter_map(entry).collect(),
         })
     }
 
@@ -1464,7 +1452,7 @@ mod tests {
     }
 
     #[test]
-    fn a_dropped_file_reads_in_both_forms_and_a_damaged_one_is_reported_once() {
+    fn a_dropped_file_needs_its_total_and_a_damaged_one_is_reported_once() {
         let named = |minute, records| Drop {
             segment: seg(minute, 0),
             records,
@@ -1474,7 +1462,7 @@ mod tests {
         assert_eq!(drops.total, 70);
         assert_eq!(drops.named, [named(MINUTE, 4), named(MINUTE + 1, 6)]);
         let (_, no_total) = text.split_once('\n').unwrap();
-        assert_eq!(Drops::parse(no_total).unwrap().total, 10, "before v0.2.2");
+        assert_eq!(Drops::parse(no_total), None);
         assert_eq!(Drops::parse(""), Some(Drops::default()));
         let torn = format!("{text}{{\"time\":\"2026");
         assert_eq!(

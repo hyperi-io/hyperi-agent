@@ -29,7 +29,7 @@ use std::cell::RefCell;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::ffi::{OsStr, OsString};
 use std::fs::{self, File, OpenOptions};
-use std::io::{self, Read, Seek, SeekFrom, Write as _};
+use std::io::{self, Read, Seek, SeekFrom};
 use std::num::NonZeroU32;
 use std::path::{Component, Path, PathBuf};
 use std::sync::Arc;
@@ -87,17 +87,12 @@ const TAIL_WINDOW: u64 = 4096;
 /// names tag has this value, so a cursor written without a tail check never carries it.
 const TAIL_MARK: u8 = 0xF0;
 
-/// Set in a stored head's length when state follows the checks. No head is this long, so v0.3.11
-/// and older take the file for a rewritten one and read it again from the start.
+/// Set in a stored head's length when state follows the checks. No head is this long.
 const STATE_BIT: u16 = 1 << 15;
 
-/// What the state of a cursor begins with: a names tag and the length of the one name it reads as
-/// to v0.3.11 and older, which drop a cursor they can't decode and may then skip the file.
-const STATE_LEAD: [u8; 3] = [1, 10, 0];
-
-/// The state: the count of rewrites in 8 hex digits, whether the offset is inside a long line whose
-/// start was sent, and the tag of the field names after it.
-const STATE_TEXT: usize = 10;
+/// The state: the count of rewrites, then whether the offset is inside a long line whose start was
+/// sent.
+const STATE_BYTES: usize = 5;
 
 /// The most bytes read from one file in one go.
 const READ_CHUNK: u64 = 1 << 20;
@@ -562,8 +557,7 @@ enum History {
 
 /// The cursor layout is the offset (8 bytes) and the head (2 length, 16 hash), then each of
 /// these when there is one: `TAIL_MARK` and the tail check (2 length, 16 hash), the state where
-/// the head has `STATE_BIT`, and field names. A file never rewritten and not inside a long line
-/// has no state, so an older agent goes on from its cursor.
+/// the head has `STATE_BIT`, and field names.
 fn encode_position(position: &Position) -> Cursor {
     let Position {
         offset,
@@ -574,7 +568,7 @@ fn encode_position(position: &Position) -> Cursor {
         ref names,
     } = *position;
     let names = names.as_ref().and_then(Names::stored).unwrap_or_default();
-    let mut bytes = Vec::with_capacity(58 + names.len());
+    let mut bytes = Vec::with_capacity(50 + names.len());
     bytes.extend_from_slice(&offset.to_le_bytes());
     let Some(head) = head else {
         return Cursor(Bytes::from(bytes));
@@ -589,15 +583,10 @@ fn encode_position(position: &Position) -> Cursor {
         bytes.extend_from_slice(&tail.hash);
     }
     if has_state {
-        let (tag, list) = names
-            .split_first()
-            .map_or((0, names), |(&t, list)| (t, list));
-        bytes.extend_from_slice(&STATE_LEAD);
-        let _ = write!(bytes, "{rewrites:08x}{}{tag}", u8::from(skipping));
-        bytes.extend_from_slice(list);
-    } else {
-        bytes.extend_from_slice(names);
+        bytes.extend_from_slice(&rewrites.to_le_bytes());
+        bytes.push(u8::from(skipping));
     }
+    bytes.extend_from_slice(names);
     Cursor(Bytes::from(bytes))
 }
 
@@ -624,19 +613,12 @@ fn decode_position(cursor: &Cursor) -> Option<Position> {
         rest = after;
     }
     if has_state {
-        let after = rest.strip_prefix(&STATE_LEAD)?;
-        let (text, list) = after.split_first_chunk::<STATE_TEXT>()?;
-        let (rewrites, flags) = std::str::from_utf8(text).ok()?.split_at_checked(8)?;
-        position.rewrites = u32::from_str_radix(rewrites, 16).ok()?;
-        let (skipping, tag) = flags.split_at_checked(1)?;
-        position.skipping = skipping == "1";
-        let tag: u8 = tag.parse().ok()?;
-        if tag != 0 {
-            position.names = Some(Names::decode(&[&[tag], list].concat())?);
-        }
-        // Text can say one state in several ways, and only the one written is taken.
-        return (encode_position(&position) == *cursor).then_some(position);
-    } else if !rest.is_empty() {
+        let ([rewrites @ .., skipping], after) = rest.split_first_chunk::<STATE_BYTES>()?;
+        position.rewrites = u32::from_le_bytes(*rewrites);
+        position.skipping = *skipping == 1;
+        rest = after;
+    }
+    if !rest.is_empty() {
         position.names = Some(Names::decode(rest)?);
     }
     Some(position)
@@ -4711,13 +4693,11 @@ mod tests {
     }
 
     #[test]
-    fn a_cursor_with_a_head_round_trips_and_an_offset_alone_still_loads() {
+    fn a_cursor_round_trips_in_each_form_and_a_damaged_one_does_not_load() {
         let head = Head::of(b"first line\n");
         let tail = Head::of(b"last line\n");
         let mut names = None;
         assert!(Format::W3c.takes_state("#Fields: date time", &mut names, false));
-        // Every shape a release has written: a head, then a head with names, then each of those
-        // two with a tail check, then with state. An offset alone is the first there was.
         let stored_len = names.as_ref().unwrap().stored().unwrap().len();
         let none = None::<Names>;
         let shapes = [
@@ -4725,9 +4705,9 @@ mod tests {
             (None, (0, false), &names, 26 + stored_len),
             (Some(tail), (0, false), &none, 45),
             (Some(tail), (0, false), &names, 45 + stored_len),
-            (Some(tail), (7, false), &none, 58),
-            (Some(tail), (0, true), &none, 58),
-            (Some(tail), (u32::MAX, true), &names, 57 + stored_len),
+            (Some(tail), (7, false), &none, 50),
+            (Some(tail), (0, true), &none, 50),
+            (Some(tail), (u32::MAX, true), &names, 50 + stored_len),
         ];
         for (tail, (rewrites, skipping), names, len) in shapes {
             let position = Position {
@@ -4750,9 +4730,9 @@ mod tests {
             skipping: false,
             names: None,
         };
-        let legacy = Cursor(Bytes::copy_from_slice(&7_u64.to_le_bytes()));
-        assert_eq!(decode_position(&legacy), Some(alone.clone()));
-        assert_eq!(encode_position(&alone).0, legacy.0);
+        let offset = Cursor(Bytes::copy_from_slice(&7_u64.to_le_bytes()));
+        assert_eq!(decode_position(&offset), Some(alone.clone()));
+        assert_eq!(encode_position(&alone).0, offset.0);
         let mut marked = encode_position(&Position {
             head: Some(head),
             tail: Some(tail),
@@ -4762,8 +4742,6 @@ mod tests {
         .0
         .to_vec();
         let odd_state = [&marked[..], b"x"].concat();
-        let mut signed = marked.clone();
-        signed[48] = b'+';
         let no_state = marked[..45].to_vec();
         marked.truncate(40);
         for bad in [
@@ -4775,49 +4753,13 @@ mod tests {
             &marked,
             &no_state,
             &odd_state,
-            &signed,
         ] {
             assert_eq!(decode_position(&Cursor(Bytes::copy_from_slice(bad))), None);
         }
     }
 
-    /// What v0.3.11 makes of a cursor: `None` for one it can't decode, which it treats as a file
-    /// it has never seen, else whether it goes on from the offset or reads the file again.
-    fn v0_3_11_goes_on(cursor: &Cursor, file: &[u8]) -> Option<bool> {
-        let (head, rest) = split_head(&cursor.0[8..])?;
-        let names = match rest.split_first() {
-            Some((&TAIL_MARK, after)) => split_head(after)?.1,
-            _ => rest,
-        };
-        if !names.is_empty() {
-            Names::decode(names)?;
-        }
-        Some(head.matches(file))
-    }
-
     #[test]
-    fn a_downgrade_goes_on_from_a_plain_cursor_and_reads_a_file_with_state_again() {
-        let file = b"one\ntwo\n";
-        let mut names = None;
-        assert!(Format::W3c.takes_state("#Fields: date time", &mut names, false));
-        for names in [None, names] {
-            for (rewrites, skipping) in [(0, false), (1, false), (0, true), (9, true)] {
-                let cursor = encode_position(&Position {
-                    offset: 4,
-                    head: Some(Head::of(file)),
-                    tail: Some(Head::of(b"one\n")),
-                    rewrites,
-                    skipping,
-                    names: names.clone(),
-                });
-                let plain = rewrites == 0 && !skipping;
-                assert_eq!(v0_3_11_goes_on(&cursor, file), Some(plain), "{rewrites}");
-            }
-        }
-    }
-
-    #[test]
-    fn the_tail_mark_is_no_names_tag_so_no_older_cursor_reads_as_one_with_a_tail() {
+    fn the_tail_mark_is_no_names_tag_so_names_never_read_as_a_tail() {
         assert!(Names::decode(&[TAIL_MARK]).is_none());
         let mut names = None;
         assert!(Format::W3c.takes_state("#Fields: a", &mut names, false));

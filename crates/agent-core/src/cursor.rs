@@ -114,13 +114,8 @@ pub struct CursorError {
 struct StoredCursor {
     stream: StreamId,
     cursor_hex: String,
-    /// Absent before formats were written, which is format 1.
-    #[serde(default = "first_format")]
     format: u8,
-    /// The number of the last record sent in the stream up to this cursor. Absent in a file an
-    /// older build wrote, which is 0. A build that predates it ignores it, and a stream then
-    /// counts again from where that build last left it.
-    #[serde(default)]
+    /// The number of the last record sent in the stream up to this cursor.
     seq: u64,
 }
 
@@ -128,13 +123,8 @@ struct StoredCursor {
 const FILE: &str = "cursors.json";
 
 /// The cursor layout this build writes. A change an older build can't read raises it, and a
-/// build refuses a file with a higher one rather than overwrite positions it can't read. A
-/// field with a default, such as `seq`, leaves it alone.
+/// build refuses a file with a higher one rather than overwrite positions it can't read.
 const FORMAT: u8 = 1;
-
-const fn first_format() -> u8 {
-    1
-}
 
 /// Every stream's cursor in one file, replaced atomically at most once a commit, so the disk
 /// work per flush is one write and two syncs however many streams moved.
@@ -153,8 +143,6 @@ struct State {
     /// Each stream's last record number, left out for a stream at 0.
     sequences: BTreeMap<StreamId, u64>,
     loaded: bool,
-    /// One-file-per-stream cursors an older layout left, deleted once the file holds them.
-    legacy: Vec<PathBuf>,
 }
 
 impl CursorStore {
@@ -255,7 +243,7 @@ impl CursorStore {
                 next_sequences.insert(stream.clone(), *seq);
             }
         }
-        if next == state.cursors && next_sequences == state.sequences && state.legacy.is_empty() {
+        if next == state.cursors && next_sequences == state.sequences {
             return Ok(());
         }
         self.write(&next, &next_sequences)?;
@@ -263,13 +251,7 @@ impl CursorStore {
         std::thread::sleep(self.slow);
         state.cursors = next;
         state.sequences = next_sequences;
-        let legacy = std::mem::take(&mut state.legacy);
         drop(state);
-        for path in legacy {
-            if let Err(e) = fs::remove_file(&path) {
-                tracing::warn!(path = %path.display(), error = %e, "old cursor file not removed");
-            }
-        }
         Ok(())
     }
 
@@ -300,73 +282,53 @@ impl CursorStore {
         self.state.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    /// The file's cursors win over an older layout's, which fill only the streams it lacks.
     fn read_into(&self, state: &mut State) -> Result<(), CursorError> {
-        let io_err = |source| CursorError {
-            path: self.dir.clone(),
-            source,
-        };
         state.cursors.clear();
         state.sequences.clear();
-        state.legacy.clear();
-        let mut older = Vec::new();
-        for entry in fs::read_dir(&self.dir).map_err(io_err)? {
-            let path = entry.map_err(io_err)?.path();
-            if path.extension().is_none_or(|ext| ext != "json") {
-                continue;
+        let path = self.dir.join(FILE);
+        let bytes = match fs::read(&path) {
+            Ok(bytes) => bytes,
+            Err(e) if e.kind() == io::ErrorKind::NotFound => {
+                state.loaded = true;
+                return Ok(());
             }
-            if path.file_name().is_some_and(|name| name == FILE) {
-                let bytes = fs::read(&path).map_err(|source| CursorError {
-                    path: path.clone(),
-                    source,
-                })?;
-                match parse_file(&bytes) {
-                    Some(Err(newer)) => {
-                        return Err(CursorError {
-                            path,
-                            source: io::Error::new(
-                                io::ErrorKind::InvalidData,
-                                format!(
-                                    "written by a newer agent (cursor format {newer}). This build \
-                                     reads format {FORMAT} and leaves the file as it is"
-                                ),
-                            ),
-                        });
+            Err(source) => return Err(CursorError { path, source }),
+        };
+        match parse_file(&bytes) {
+            Some(Err(newer)) => {
+                return Err(CursorError {
+                    path,
+                    source: io::Error::new(
+                        io::ErrorKind::InvalidData,
+                        format!(
+                            "written by a newer agent (cursor format {newer}). This build reads \
+                             format {FORMAT} and leaves the file as it is"
+                        ),
+                    ),
+                });
+            }
+            Some(Ok(all)) => {
+                for (stream, cursor, seq) in all {
+                    if seq != 0 {
+                        state.sequences.insert(stream.clone(), seq);
                     }
-                    Some(Ok(all)) => {
-                        for (stream, cursor, seq) in all {
-                            if seq != 0 {
-                                state.sequences.insert(stream.clone(), seq);
-                            }
-                            state.cursors.insert(stream, cursor);
-                        }
-                    }
-                    None => {
-                        // The next commit replaces the file, so a copy is kept to recover from.
-                        let aside = path.with_extension("json.damaged");
-                        let kept = match fs::rename(&path, &aside) {
-                            Ok(()) => aside.display().to_string(),
-                            Err(e) => format!("not kept: {e}"),
-                        };
-                        tracing::error!(
-                            agent_event = Kind::Gap.name(),
-                            path = %path.display(),
-                            kept = %kept,
-                            "the cursor file does not parse, so each stream starts from its `start` setting"
-                        );
-                    }
+                    state.cursors.insert(stream, cursor);
                 }
-            } else {
-                older.push(path);
             }
-        }
-        for path in older {
-            let Some((stream, cursor)) = read_stored(&path) else {
-                tracing::warn!(path = %path.display(), "skipping unreadable cursor file");
-                continue;
-            };
-            state.cursors.entry(stream).or_insert(cursor);
-            state.legacy.push(path);
+            None => {
+                // The next commit replaces the file, so a copy is kept to recover from.
+                let aside = path.with_extension("json.damaged");
+                let kept = match fs::rename(&path, &aside) {
+                    Ok(()) => aside.display().to_string(),
+                    Err(e) => format!("not kept: {e}"),
+                };
+                tracing::error!(
+                    agent_event = Kind::Gap.name(),
+                    path = %path.display(),
+                    kept = %kept,
+                    "the cursor file does not parse, so each stream starts from its `start` setting"
+                );
+            }
         }
         state.loaded = true;
         Ok(())
@@ -438,12 +400,6 @@ pub(crate) fn parse_file(bytes: &[u8]) -> Option<Result<Vec<Stored>, u64>> {
         })
         .collect::<Option<_>>()
         .map(Ok)
-}
-
-fn read_stored(path: &Path) -> Option<(StreamId, Cursor)> {
-    let stored: StoredCursor = serde_json::from_slice(&fs::read(path).ok()?).ok()?;
-    let raw = from_hex(&stored.cursor_hex)?;
-    Some((stored.stream, Cursor(Bytes::from(raw))))
 }
 
 /// `body` in a new file at `path`. One left there is removed first, and a link or other file
@@ -696,24 +652,10 @@ mod tests {
     }
 
     #[test]
-    fn many_streams_are_one_file_written_once_and_an_older_layout_is_folded_in() {
+    fn many_streams_are_one_file_written_once() {
         let dir = tempfile::tempdir().unwrap();
-        let older = StoredCursor {
-            stream: stream("old"),
-            cursor_hex: "01".into(),
-            format: FORMAT,
-            seq: 0,
-        };
-        fs::write(
-            dir.path().join("abc.json"),
-            serde_json::to_vec(&older).unwrap(),
-        )
-        .unwrap();
         let store = CursorStore::open(dir.path()).unwrap();
-        assert_eq!(
-            store.load().unwrap()[&stream("old")].0,
-            Bytes::from_static(b"\x01")
-        );
+        assert!(store.load().unwrap().is_empty());
 
         let changes: HashMap<StreamId, Cursor> = (0..500)
             .map(|i| {
@@ -749,7 +691,7 @@ mod tests {
         );
 
         let loaded = CursorStore::open(dir.path()).unwrap().load().unwrap();
-        assert_eq!(loaded.len(), 501);
+        assert_eq!(loaded.len(), 500);
     }
 
     #[test]

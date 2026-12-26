@@ -178,14 +178,8 @@ impl Run {
                 return Ok(());
             };
             let reading = self.journal.stream().clone();
-            let written = !is_quiet && self.seen.line.is_some();
             if self.ctx.cursors.contains_key(&reading) {
-                // 0.3.11 left this position beside a log that is written again, with none behind it.
-                if written && !self.ctx.cursors.contains_key(&self.behind) {
-                    if self.place(reading, Cursor::forget()).await.is_err() {
-                        return Ok(());
-                    }
-                } else if self.stand_in(is_quiet).await?.is_err() {
+                if self.stand_in(is_quiet).await?.is_err() {
                     return Ok(());
                 }
                 continue;
