@@ -956,6 +956,18 @@ fn assemble(
         ..
     } = built;
     let hashes = Hashes::of(&setup.config);
+    let mut pipeline_config = setup.config.pipeline_config();
+    let sink_stats = Arc::clone(shared.stats);
+    pipeline_config.sink_filter = RecordFilter::with_scrubbing(
+        setup.config.sink.filters(),
+        setup.config.pipeline.allow_complex_filters,
+        Arc::new(move || sink_stats.note_filtered()),
+        Some(Scrubbing {
+            scrubbers,
+            fallback: None,
+        }),
+    )
+    .map_err(anyhow::Error::msg)?;
     if setup.config.pipeline.heartbeat_secs > 0 {
         let every = Duration::from_secs(setup.config.pipeline.heartbeat_secs);
         let mut beat = HeartbeatSource::new(
@@ -970,6 +982,7 @@ fn assemble(
             move || platform.audit()
         })
         .reporting(Arc::clone(&sink))
+        .with_sink_rules(pipeline_config.labels, pipeline_config.sink_filter.clone())
         .with_hashes(hashes.clone());
         if let Some(cert) = cert {
             beat = beat.with_cert_watch(cert);
@@ -988,7 +1001,6 @@ fn assemble(
         setup.host.clone(),
         setup.agent.clone(),
     )));
-    let mut pipeline_config = setup.config.pipeline_config();
     pipeline_config.tap.clone_from(&shared.tap);
     pipeline_config.spool = setup.config.spool_config(&setup.state_dir);
     if pipeline_config.spool.is_none() {
@@ -1010,17 +1022,6 @@ fn assemble(
     );
     let is_untrusted = checks.is_untrusted();
     sources.push(Arc::new(checks));
-    let sink_stats = Arc::clone(shared.stats);
-    pipeline_config.sink_filter = RecordFilter::with_scrubbing(
-        setup.config.sink.filters(),
-        setup.config.pipeline.allow_complex_filters,
-        Arc::new(move || sink_stats.note_filtered()),
-        Some(Scrubbing {
-            scrubbers,
-            fallback: None,
-        }),
-    )
-    .map_err(anyhow::Error::msg)?;
     let pipeline = Pipeline::new(
         sources,
         sink,
