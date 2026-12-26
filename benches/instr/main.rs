@@ -65,19 +65,19 @@ const MODULE: &str = "instr::agent";
 
 #[cfg(target_os = "linux")]
 fn setup_w1(name: &str) -> Case {
-    case("W1", &w1::arms(), name)
+    case("W1", &arms::arms(&w1::rows()), name)
 }
 #[cfg(target_os = "linux")]
 fn setup_w2(name: &str) -> Case {
-    case("W2", &w2::arms(), name)
+    case("W2", &arms::arms(&w2::rows()), name)
 }
 #[cfg(target_os = "linux")]
 fn setup_w3(name: &str) -> Case {
-    case("W3", &w3::arms(), name)
+    case("W3", &arms::arms(&w3::rows()), name)
 }
 #[cfg(target_os = "linux")]
 fn setup_w4(name: &str) -> Case {
-    case("W4", &w4::arms(), name)
+    case("W4", &arms::arms(&w4::rows()), name)
 }
 
 /// The harness's config, with this checkout's fixtures as the cargo fallback.

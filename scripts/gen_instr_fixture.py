@@ -202,6 +202,8 @@ def files() -> dict[Path, str]:
         "records.jsonl": payloads,
         "secrets.txt": [line.secrets for line in lines],
         "scrubbed.txt": [line.scrubbed for line in lines],
+        "kept.txt": [line.text for line in lines if line.level != "debug"],
+        "masked.txt": [line.masked for line in lines],
     }
     out = {
         INSTR / "fixtures" / name: "\n".join(body) + "\n"
