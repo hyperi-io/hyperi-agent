@@ -51,6 +51,7 @@ jobs:
         shell: pwsh
         env:
           UPDATE_SIGNING_KEY: ${{ secrets.UPDATE_SIGNING_KEY }}
+          GH_TOKEN: ${{ github.token }}
           HOLD: ${{ inputs.hold }}
           MINIMUM_SAFE: ${{ inputs.minimum_safe }}
           ROLLOUT: ${{ inputs.rollout }}
@@ -82,6 +83,13 @@ jobs:
           # Dates stay the text the update task reads, where the default makes each a DateTime.
           $feed = [Text.Encoding]::UTF8.GetString($bytes) | ConvertFrom-Json -AsHashtable -DateKind String
           if ($feed.channel -ne $channel) { throw "$base/feed.json is for $($feed.channel), not $channel." }
+          # An old feed put back is signed too, and signing it again would keep it alive. A release
+          # whose Linux or macOS publish failed has no MSI attached, so it isn't counted.
+          $releases = Invoke-RestMethod -Uri "$env:GITHUB_API_URL/repos/$env:GITHUB_REPOSITORY/releases?per_page=100" -Headers @{ Authorization = "Bearer $env:GH_TOKEN" }
+          $newest = $releases | Where-Object { -not $_.draft -and -not $_.prerelease -and $_.assets.name -like '*.msi' } |
+            ForEach-Object { [version]$_.tag_name.TrimStart('v') } | Sort-Object | Select-Object -Last 1
+          if (-not $newest) { throw 'No release has an MSI, so the feed cannot be checked against one.' }
+          if ([version]$feed.version -lt $newest) { throw "$base/feed.json is for $($feed.version), and $newest is out." }
 
           if ($env:HOLD -eq 'none') { $feed.Remove('hold') } elseif ($env:HOLD) { $feed.hold = $env:HOLD }
           if ($env:MINIMUM_SAFE -eq 'none') {
