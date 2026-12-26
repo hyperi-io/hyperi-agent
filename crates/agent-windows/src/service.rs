@@ -148,7 +148,6 @@ impl tracing::Subscriber for ToEventLog {
 /// Copies what is written to stderr from now on, which is where the logger writes, into
 /// `path`. A service's stderr goes nowhere otherwise.
 fn stderr_to_file(path: &Path) -> std::io::Result<ServiceLog> {
-    use std::io::BufRead;
     use std::os::windows::io::AsRawHandle;
     use windows_sys::Win32::System::Console::{STD_ERROR_HANDLE, SetStdHandle};
 
@@ -162,21 +161,16 @@ fn stderr_to_file(path: &Path) -> std::io::Result<ServiceLog> {
                 reported: AtomicBool::new(false),
             });
             tracing::dispatcher::with_default(&to_event_log, || {
-                let mut reader = std::io::BufReader::new(reader);
-                let mut line = Vec::new();
                 let mut reported = false;
-                while matches!(reader.read_until(b'\n', &mut line), Ok(n) if n > 0) {
-                    if let Err(e) = file.append_raw_blocking(&line)
-                        && !std::mem::replace(&mut reported, true)
-                    {
+                file.copy_lines(reader, |e, _| {
+                    if !std::mem::replace(&mut reported, true) {
                         report(
                             Kind::LogUnwritable,
                             Severity::Warning,
                             &format!("cannot write {}: {e}", file.path().display()),
                         );
                     }
-                    line.clear();
-                }
+                });
             });
         })?;
     let log = ServiceLog {
