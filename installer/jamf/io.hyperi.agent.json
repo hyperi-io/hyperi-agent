@@ -248,7 +248,11 @@
               "property_order": 13,
               "anyOf": [
                 {
-                  "type": "string"
+                  "description": "The exceptions scalo has by name.",
+                  "type": "string",
+                  "enum": [
+                    "public-rest"
+                  ]
                 },
                 {
                   "description": "A named widening of the TLS profile for one sink. Each axis adds names after the profile's own.",
@@ -256,6 +260,20 @@
                   "properties": {
                     "ciphers": {
                       "description": "Cipher suites, by IANA name.",
+                      "anyOf": [
+                        {
+                          "type": "string"
+                        },
+                        {
+                          "type": "array",
+                          "items": {
+                            "type": "string"
+                          }
+                        }
+                      ]
+                    },
+                    "extends": {
+                      "description": "Published lists to add: mozilla-modern, mozilla-intermediate or iana-recommended.",
                       "anyOf": [
                         {
                           "type": "string"
@@ -1363,7 +1381,11 @@
                   "property_order": 29,
                   "anyOf": [
                     {
-                      "type": "string"
+                      "description": "The exceptions scalo has by name.",
+                      "type": "string",
+                      "enum": [
+                        "public-rest"
+                      ]
                     },
                     {
                       "description": "A named widening of the TLS profile for one sink. Each axis adds names after the profile's own.",
@@ -1371,6 +1393,20 @@
                       "properties": {
                         "ciphers": {
                           "description": "Cipher suites, by IANA name.",
+                          "anyOf": [
+                            {
+                              "type": "string"
+                            },
+                            {
+                              "type": "array",
+                              "items": {
+                                "type": "string"
+                              }
+                            }
+                          ]
+                        },
+                        "extends": {
+                          "description": "Published lists to add: mozilla-modern, mozilla-intermediate or iana-recommended.",
                           "anyOf": [
                             {
                               "type": "string"

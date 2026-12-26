@@ -69,7 +69,7 @@ Trust comes from the OS certificate store, so an enterprise's roots and intermed
 
 `tls.profile` picks the TLS profile, `cnsa2` by default: TLS 1.3 only on AES-256-GCM, ML-KEM-1024 key exchange first, then the SecP384r1MLKEM1024 hybrid, then P-384, and ECDSA P-384 or ML-DSA-87 certificates. `cnsa2-strict` takes ML-KEM-1024 and ML-DSA-87 certificates alone. `public-web` adds TLS 1.2, AES-128-GCM, X25519MLKEM768, X25519, P-256 and the RSA and ECDSA chains public CAs issue, for a receiver on a public site. A config naming a retired profile (`standard`, `strong`, `commercial`, `prod`, `devtest` or `highsec`) fails to load, and so does the retired top-level `tls.profiles` section.
 
-A receiver that can't meet the profile gets a `tls.exception` on its sink. It needs a `name`, which labels the sink's handshakes in `tls_client_handshakes_total`, and a `reason`, which the agent logs at start. It adds `versions`, `ciphers`, `groups` or `signatures` after the profile's own. An EdgeStream Hub intake answers TLS 1.2 only:
+A receiver that can't meet the profile gets a `tls.exception` on its sink. It needs a `name`, which labels the sink's handshakes in `tls_client_handshakes_total`, and a `reason`, which the agent logs at start. It adds `versions`, `ciphers`, `groups` or `signatures` after the profile's own. `extends` adds a published list, such as `mozilla-intermediate`. For a REST receiver on the public internet, `exception: public-rest` alone adds X25519 and the certificates public CAs issue. An EdgeStream Hub intake answers TLS 1.2 only:
 
 ```yaml
 sink:

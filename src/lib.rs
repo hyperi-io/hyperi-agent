@@ -1421,15 +1421,26 @@ fn drop_old_trials(state: &Path, current: &Path) -> io::Result<()> {
                 .and_then(|name| name.strip_prefix(TRIAL_FOLDER));
             hash.is_some_and(|h| h.len() == 64 && h.bytes().all(|b| b.is_ascii_hexdigit()))
         })
-        .filter(|entry| entry.path() != current)
+        .filter(|entry| {
+            let is_folder = entry.file_type().is_ok_and(|kind| kind.is_dir());
+            is_folder && entry.path() != current
+        })
         .filter_map(|entry| Some((entry.metadata().ok()?.modified().ok()?, entry.path())))
         .collect();
     trials.sort();
     let extra = trials.len().saturating_sub(TRIAL_FOLDERS);
-    trials
-        .iter()
-        .take(extra)
-        .try_for_each(|(_, folder)| std::fs::remove_dir_all(folder))
+    // One that can't be removed leaves the rest to go.
+    let mut outcome = Ok(());
+    for (_, folder) in trials.iter().take(extra) {
+        let removed = std::fs::remove_dir_all(folder);
+        if removed
+            .as_ref()
+            .is_err_and(|e| e.kind() != io::ErrorKind::NotFound)
+        {
+            outcome = removed;
+        }
+    }
+    outcome
 }
 
 /// This install's id, with the host id and name it was minted on.
@@ -1896,6 +1907,8 @@ mod tests {
         for other in &others {
             std::fs::create_dir(other).unwrap();
         }
+        // A file can't be removed as a folder is, and the folders after it still go.
+        std::fs::write(folder(999), "").unwrap();
         std::thread::sleep(Duration::from_millis(20));
         for n in 0..TRIAL_FOLDERS + 3 {
             std::fs::create_dir(folder(n)).unwrap();
