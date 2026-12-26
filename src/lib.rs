@@ -740,7 +740,7 @@ struct Built {
     setup: Setup,
     sources: Vec<Arc<dyn Source>>,
     sink: Arc<dyn Sink>,
-    /// Watches the client certificate's expiry, when the sink has one.
+    /// Watches when the client certificates expire, if the config names any.
     cert: Option<Arc<CertWatch>>,
     /// Steps the default selection's level, when the config lists no sources.
     level: Option<Arc<LevelControl>>,
@@ -776,10 +776,8 @@ fn build(
         &setup.agent,
         &filtering,
     )?;
-    let cert = setup
-        .config
-        .client_identity()
-        .map(|path| Arc::new(CertWatch::new(path.to_path_buf())));
+    let identities = setup.config.client_identities();
+    let cert = (!identities.is_empty()).then(|| Arc::new(CertWatch::new(identities)));
     let sink: Arc<dyn Sink> = Arc::new(ExplainTls::new(sink, cert.clone()));
     let metrics_otlp = metrics_destination(&setup)?;
     // Opened and read here, so a state folder the agent can't use refuses the config naming it.
@@ -838,7 +836,7 @@ struct Current {
     /// The connection to that destination: `metrics.otlp`'s, else the sink's when it is OTLP.
     /// None when metrics are off.
     otlp: Option<OtlpConnection>,
-    /// Watches the sink's client certificate, whose expiry the metrics report.
+    /// Watches the client certificates, whose first expiry the metrics report.
     cert: Option<Arc<CertWatch>>,
 }
 
@@ -1179,6 +1177,9 @@ async fn run_pipelines(
         let stop = shutdown.child_token();
         if let Some(level) = &level {
             level.spawn(stop.clone());
+        }
+        if let Some(cert) = &running.cert {
+            cert.spawn(&stop);
         }
         let sampling = export
             .run(
