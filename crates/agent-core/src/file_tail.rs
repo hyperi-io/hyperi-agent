@@ -1452,6 +1452,12 @@ impl Tail {
                     tracked.grew_at = Instant::now();
                     continue;
                 }
+                // Nor would the lines of a file refilled to the same length.
+                if matches!(head_check(tracked), Ok(HeadCheck::Rewritten)) {
+                    tracked.grew_at = Instant::now();
+                    self.follow_rewrite(&stream)?;
+                    continue;
+                }
                 tracing::debug!(path = %tracked.path.display(), "file went quiet; closing it until it changes");
                 let shut = Shut {
                     stamp,
