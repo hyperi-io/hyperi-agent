@@ -10,7 +10,7 @@ A journal read takes every boot the journal holds, so entries from before a rest
 
 On Linux each `collection.level` holds the one below, and `auto` starts at `medium`.
 
-- `low`: the `auth` source reads `auth.log` or `secure`, else the journal's auth and authpriv entries. RHEL and its rebuilds keep auth entries, such as systemd-logind's sessions, out of `secure`, so `auth-journal` reads those from the journal. Once nothing has written the auth log for 24 hours, as when its syslog daemon is removed, the journal is read in its place from a minute before the log's last line until the log is written again. A log that old at the first start is left as history, and the journal is read from that start. That source is `auth-journal` beside `auth.log` and `auth-journal-secure` beside `secure`. The `audit` source reads `/var/log/audit/audit.log`, where auditd writes, including the keyed rules edge-integration-linux installs.
+- `low`: the `auth` source reads `auth.log` or `secure`, else the journal's auth and authpriv entries. At any level, a log that is a pipe or has a second hard link counts as missing, as the agent reads neither. RHEL and its rebuilds keep auth entries, such as systemd-logind's sessions, out of `secure`, so `auth-journal` reads those from the journal. Once nothing has written the auth log for 24 hours, as when its syslog daemon is removed, the journal is read in its place from a minute before the log's last line until the log is written again. A log that old at the first start is left as history, and the journal is read from that start. That source is `auth-journal` beside `auth.log` and `auth-journal-secure` beside `secure`. The `audit` source reads `/var/log/audit/audit.log`, where auditd writes, including the keyed rules edge-integration-linux installs.
 - `medium`: the `system` source reads the journal at notice and above, else `/var/log/syslog` or `/var/log/messages`. The `packages` source reads `dpkg.log`, `dnf.rpm.log`, `yum.log` or zypper's `history`, whichever the host has.
 - `high`: the `system` source reads the journal down to info.
 
@@ -18,7 +18,8 @@ The defaults drop what another source already sends or nobody reads. The first t
 
 - `system` leaves out the auth and authpriv facilities, which `auth` reads, and the agent's lines.
 - Where auditd's log is read, `system` leaves out the journal's copy of the kernel's audit records.
-- `auth` leaves out cron's PAM session lines for root, a pair for every root cron job.
+
+[Known noise](filters.md#known-noise) is left out of the Windows and macOS selections too.
 
 On a host edge-integration-linux set up, set its `hyperi_audit_forward: false` so its rsyslog forwarder stops and each record reaches the receiver once. auditd keeps its rules, and the agent ships `audit.log` and the journal.
 
@@ -49,9 +50,11 @@ Both sources drop the records of a root process named `hyperi-agent`, the agent'
 
 ## Windows levels, overlays and the load budget
 
-The MSI installs one query list per level: `low`, `medium` and `high`, each holding the level below. An overlay adds the rules for a role the host has: `dc` on a domain controller, `webserver` where IIS is installed, and `sql` where a SQL Server instance is. They're the query lists WEF uses in edge-integration-windows, merged into one, and every channel but Security, System and Application is optional.
+The MSI installs one query list per level: `low`, `medium` and `high`, each holding the level below. An overlay adds the rules for a role the host has: `dc` on a domain controller, `webserver` where IIS is installed, and `sql` where a SQL Server instance is. They're merged into one, and every channel but Security, System and Application is optional.
 
-The query lists are copied from an edge-integration-windows release. A daily check fails when a newer release changes one. Windows ships CAPI2, DriverFrameworks-UserMode, LSA and TaskScheduler Operational off. That repo's WEF client GPO turns the first three on. The MSI enables all four and a full uninstall disables the ones it enabled.
+You can edit a list, and the agent then reads what yours selects with no [known noise](filters.md#known-noise) left out. A list that doesn't parse, or that others can change, is replaced whole by the one built into the agent, with a warning that names the file. With no level file there is no default Event Log source.
+
+The lists are written from [rules/collect/windows.json](../rules/README.md), which edge-integration-windows builds its WEF subscriptions from too. Windows ships CAPI2, DriverFrameworks-UserMode, LSA and TaskScheduler Operational off, and that repo's WEF client GPO turns the first three on. The MSI enables all four and a full uninstall disables the ones it enabled.
 
 Where the agent runs, keep edge-integration-windows' audit policy GPO and Sysmon, and keep its WEF client GPO off those hosts so each record reaches the receiver once. Put those hosts in a group and give that group a Deny "Apply group policy" entry on the WEF client GPO, in GPMC under Delegation, Advanced.
 

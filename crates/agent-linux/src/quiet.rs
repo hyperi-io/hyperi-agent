@@ -95,23 +95,12 @@ enum Look {
     Failed,
 }
 
-/// Whether the file's own reader takes `meta`, a look that follows no link: a plain file with one
-/// name.
-pub(crate) fn is_log(meta: &std::fs::Metadata) -> bool {
-    #[cfg(unix)]
-    if std::os::unix::fs::MetadataExt::nlink(meta) != 1 {
-        return false;
-    }
-    meta.is_file()
-}
-
 /// Looks at the file off the runtime, as a mount that hangs holds the call. It is opened, as one
-/// this account can't read is no use to the file's own reader either.
+/// this account can't read is no use to the file's own reader either, and nor is one it refuses.
 async fn look(file: PathBuf) -> Look {
     let found = tokio::task::spawn_blocking(move || {
-        if !is_log(&std::fs::symlink_metadata(&file)?) {
-            return Ok(Look::Failed);
-        }
+        // Opening a pipe would wait for its writer.
+        crate::log_file(&file)?;
         let meta = std::fs::File::open(file)?.metadata()?;
         io::Result::Ok(Look::File(meta.modified()?, meta.len()))
     });

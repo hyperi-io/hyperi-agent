@@ -17,6 +17,7 @@ name: MSI (pull request)
       - "src/**"
       - "catalogue/**"
       - "tags/**"
+      - "rules/**"
       - ".cargo/config.toml"
       - ".hyperi-ci.yaml"
       - "rust-toolchain.toml"

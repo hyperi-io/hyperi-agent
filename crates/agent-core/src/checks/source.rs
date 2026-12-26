@@ -539,6 +539,7 @@ impl Runner {
             labels: Interned::default(),
             tags: tags::sources().agent_checks.into(),
             sequence: None,
+            threat: None,
             event,
         }
     }

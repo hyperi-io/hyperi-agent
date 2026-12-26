@@ -168,6 +168,7 @@ impl Emitter {
             collected: OffsetDateTime::now_utc(),
             stamp: self.stamp,
             labels: Interned::default(),
+            threat: None,
             tags: self.dataset.into(),
             sequence: None,
             event,

@@ -11,7 +11,7 @@
 //! A source counts with relaxed atomics, so a record costs it one add. The heartbeat reads the
 //! counters as they stand, so two figures can differ by the few records in flight between them.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
@@ -49,6 +49,7 @@ pub struct SourceStats {
     queued: AtomicI64,
     held_deleted_bytes: AtomicU64,
     last_error: Mutex<Option<String>>,
+    noise_drops: Mutex<Vec<String>>,
 }
 
 impl SourceStats {
@@ -91,6 +92,11 @@ impl SourceStats {
     /// Sets the bytes held in files the source has open and that were deleted.
     pub fn set_held_deleted_bytes(&self, bytes: u64) {
         self.held_deleted_bytes.store(bytes, Ordering::Relaxed);
+    }
+
+    /// Sets the ids of the noise drops the OS runs for the source now.
+    pub fn set_noise_drops(&self, ids: Vec<String>) {
+        *(self.noise_drops.lock()).unwrap_or_else(PoisonError::into_inner) = ids;
     }
 
     /// Sends `envelope` to the pipeline from a blocking thread. A record counts toward the
@@ -278,8 +284,8 @@ impl SourceRegistry {
             .map(Arc::clone)
     }
 
-    /// Starts a pipeline: no source is running yet, and nothing is in its channel, whatever a
-    /// stopped pipeline left there. Counts stay, so a source kept across a reload counts on.
+    /// Starts a pipeline: no source is running yet, the OS runs no noise drop for one, and nothing
+    /// is in its channel, whatever a stopped pipeline left there. Counts stay, so a source kept across a reload counts on.
     pub fn begin_run(&self) {
         for stats in self
             .sources
@@ -290,6 +296,7 @@ impl SourceRegistry {
             stats.active.store(false, Ordering::Relaxed);
             stats.queued.store(0, Ordering::Relaxed);
             stats.held_deleted_bytes.store(0, Ordering::Relaxed);
+            stats.set_noise_drops(Vec::new());
         }
     }
 
@@ -303,6 +310,21 @@ impl SourceRegistry {
             .filter(|s| s.active.load(Ordering::Relaxed))
             .map(|s| s.held_deleted_bytes.load(Ordering::Relaxed))
             .sum()
+    }
+
+    /// The ids of the noise drops the OS runs now for any running source, each once.
+    #[must_use]
+    pub fn noise_drops(&self) -> BTreeSet<String> {
+        self.sources
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .values()
+            .filter(|s| s.active.load(Ordering::Relaxed))
+            .flat_map(|s| {
+                let ids = s.noise_drops.lock();
+                ids.unwrap_or_else(PoisonError::into_inner).clone()
+            })
+            .collect()
     }
 
     /// Every running source's counts, in name order.
@@ -475,12 +497,20 @@ mod tests {
         kept.queued.store(4, Ordering::Relaxed);
         registry.source("removed").set_held_deleted_bytes(5);
         assert_eq!(registry.held_deleted_bytes(), 15);
+        for (source, ids) in [("kept", ["b", "a"]), ("removed", ["c", "b"])] {
+            registry
+                .source(source)
+                .set_noise_drops(ids.map(str::to_owned).into());
+        }
+        assert!(registry.noise_drops().iter().eq(["a", "b", "c"]));
 
         registry.begin_run();
         assert!(registry.report().sources.is_empty(), "none running yet");
         assert_eq!(registry.held_deleted_bytes(), 0);
+        assert!(registry.noise_drops().is_empty());
 
         let again = registry.source("kept");
+        assert!(registry.noise_drops().is_empty(), "it has yet to say");
         assert!(Arc::ptr_eq(&kept, &again));
         let report = registry.report();
         assert_eq!(report.sources.len(), 1);

@@ -21,6 +21,7 @@ use crate::config::{CollectionSection, ConfigError, SourceSection};
 use crate::discover::Service;
 use crate::record::{AgentInfo, Host};
 use crate::route::{Net, NoGateway};
+use crate::rules::NoiseFilter;
 use crate::secret::{self, Untrusted};
 use crate::source::Source;
 
@@ -233,7 +234,8 @@ pub trait Platform: Send + Sync {
         false
     }
 
-    /// Builds a source only this OS has. The core builds the shared ones itself.
+    /// Builds a source only this OS has. The core builds the shared ones itself. One that reads
+    /// the agent's own selection leaves out what `noise` drops.
     ///
     /// # Errors
     ///
@@ -244,7 +246,13 @@ pub trait Platform: Send + Sync {
         section: &SourceSection,
         host: &Host,
         agent: &AgentInfo,
+        noise: &NoiseFilter,
     ) -> Result<Arc<dyn Source>, BuildError>;
+
+    /// The labels file of the macOS endpoint integration, where this OS has one.
+    fn labels_file(&self) -> Option<PathBuf> {
+        None
+    }
 
     /// The services of `catalogue` this OS can find.
     ///

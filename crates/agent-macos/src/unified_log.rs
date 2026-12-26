@@ -42,6 +42,7 @@ use agent_core::cursor::{Cursor, StreamId};
 use agent_core::lines::{Line, read_capped_line};
 use agent_core::platform::BuildError;
 use agent_core::record::{AgentInfo, Host, Record};
+use agent_core::rules::{self, Filed, Noise, NoiseFilter, Op};
 use agent_core::source::{Emitter, Halt, Source, SourceCtx, SourceError};
 use agent_core::tags;
 use bytes::Bytes;
@@ -57,9 +58,84 @@ use crate::{Skipped, is_own};
 #[doc(hidden)]
 pub mod fuzz;
 
-/// The predicate the macOS endpoint integration reads when its config sets none, copied from its
-/// `pipeline/syslog.sh` at tag v0.2.1.
-pub const DEFAULT_PREDICATE: &str = r#"process IN {"sshd", "sshd-session", "sudo", "su", "login", "loginwindow", "authd", "authorizationhost", "opendirectoryd", "screensharingd", "syspolicyd", "XProtect", "sysextd", "installer", "softwareupdated", "mdmclient", "tccd", "kernel"} OR subsystem BEGINSWITH "com.apple.ManagedClient" OR subsystem == "com.apple.securityd""#;
+/// What the default predicate picks up, in the parts the macOS endpoint integration's is made of.
+const COLLECT: &str = include_str!("../../../rules/collect/macos.json");
+
+/// The status `log` exits with where it refuses a predicate.
+const REFUSED: i32 = 64;
+
+/// The predicate of a source with none of its own: every record a rule of [`COLLECT`] picks up.
+/// macOS has one level.
+fn default_predicate() -> Result<String, String> {
+    let rules: Vec<Value> = rules::parse(COLLECT)?;
+    let selects: Option<Vec<&str>> = rules.iter().map(|rule| rule["select"].as_str()).collect();
+    match selects {
+        Some(selects) if !selects.is_empty() => Ok(selects.join(" OR ")),
+        _ => Err("rules/collect/macos.json selects nothing".to_owned()),
+    }
+}
+
+/// What `drop` leaves, as a predicate, or `None` where it isn't one of macOS's.
+///
+/// Each test is negated by itself. `log stream` takes a test of the message under a `NOT` with
+/// anything else in it as true, and leaves out every record of the process.
+fn kept_by(drop: &Noise) -> Option<String> {
+    let Filed::MacosLog { process } = &drop.filed else {
+        return None;
+    };
+    if drop.lines.is_empty() {
+        tracing::error!(rule = %drop.id, "a noise drop with no `match` is left out");
+        return None;
+    }
+    let quoted = |text: &str| {
+        let text = text.replace('\\', r"\\").replace('"', r#"\""#);
+        format!("\"{text}\"")
+    };
+    let mut parts = vec![format!("NOT (process == {})", quoted(process))];
+    for line in &drop.lines {
+        let field = &line.field;
+        let op = match line.op {
+            Op::Equals => "==",
+            Op::Prefix => "BEGINSWITH",
+            Op::Suffix => "ENDSWITH",
+            Op::Contains => "CONTAINS",
+        };
+        let test = |value: &String| format!("{field} {op} {}", quoted(value));
+        let any = line
+            .values
+            .iter()
+            .map(test)
+            .collect::<Vec<_>>()
+            .join(" OR ");
+        parts.push(if line.not {
+            // `?*` takes no empty field, and a record without the field is kept.
+            format!("{any} OR NOT ({field} LIKE \"?*\")")
+        } else {
+            format!("NOT ({any})")
+        });
+    }
+    Some(format!("({})", parts.join(" OR ")))
+}
+
+/// A predicate with noise drops in it.
+#[derive(Debug, Clone)]
+pub struct Filtered {
+    predicate: String,
+    /// The drops' ids.
+    ids: Vec<String>,
+}
+
+impl Filtered {
+    /// `collect` less what `noise` drops, or `None` with nothing to drop.
+    fn new(collect: &str, noise: &NoiseFilter) -> Option<Self> {
+        let drops = (noise.iter()).filter_map(|one| Some((one.id.clone(), kept_by(one)?)));
+        let (ids, kept): (Vec<String>, Vec<String>) = drops.unzip();
+        (!ids.is_empty()).then(|| Self {
+            predicate: format!("({collect}) AND {}", kept.join(" AND ")),
+            ids,
+        })
+    }
+}
 
 /// The longest record, as one line of JSON, that is read. A longer one is dropped with a gap.
 pub const MAX_RECORD_BYTES: usize = 1 << 20;
@@ -127,6 +203,8 @@ pub struct UnifiedLogConfig {
     pub name: String,
     /// The `log` predicate picking the records read.
     pub predicate: String,
+    /// The same less the noise, where there is any to drop.
+    pub filtered: Option<Filtered>,
     /// Where a stream with no stored cursor starts.
     pub start: StartSection,
     /// Apple's `log` tool.
@@ -140,21 +218,38 @@ pub struct UnifiedLogConfig {
 }
 
 impl UnifiedLogConfig {
-    /// The settings for `section`, reading through `/usr/bin/log`.
-    #[must_use]
-    pub fn from_section(section: &UnifiedLogSection, host: &Host, agent: &AgentInfo) -> Self {
-        Self {
+    /// The settings for `section`, reading through `/usr/bin/log`. A section with no predicate has
+    /// the agent's own, less what `noise` drops.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`BuildError::Invalid`] where the agent's own predicate can't be read.
+    pub fn from_section(
+        section: &UnifiedLogSection,
+        host: &Host,
+        agent: &AgentInfo,
+        noise: &NoiseFilter,
+    ) -> Result<Self, BuildError> {
+        let (predicate, filtered) = if let Some(own) = &section.predicate {
+            (own.clone(), None)
+        } else {
+            let predicate = default_predicate().map_err(|message| BuildError::Invalid {
+                name: section.name.clone(),
+                message,
+            })?;
+            let filtered = Filtered::new(&predicate, noise);
+            (predicate, filtered)
+        };
+        Ok(Self {
             name: section.name.clone(),
-            predicate: section
-                .predicate
-                .clone()
-                .unwrap_or_else(|| DEFAULT_PREDICATE.to_owned()),
+            predicate,
+            filtered,
             start: section.start,
             program: OsString::from("/usr/bin/log"),
             event_host: local_host_name(&host.name),
             host: host.clone(),
             agent: agent.clone(),
-        }
+        })
     }
 }
 
@@ -165,6 +260,8 @@ pub struct UnifiedLogSource {
     stream: StreamId,
     live_room: usize,
     boot: Boot,
+    /// Kept over a restart, so macOS is asked once.
+    unfiltered: Arc<AtomicBool>,
 }
 
 impl UnifiedLogSource {
@@ -195,6 +292,7 @@ impl UnifiedLogSource {
             stream,
             live_room: LIVE_ROOM,
             boot: BOOT,
+            unfiltered: Arc::default(),
         })
     }
 }
@@ -225,6 +323,7 @@ impl Source for UnifiedLogSource {
             live_room: self.live_room,
             boot: self.boot,
             stale: Cell::new(false),
+            unfiltered: Arc::clone(&self.unfiltered),
             skipped: Skipped::default(),
         };
         let handle = Handle::current();
@@ -399,6 +498,15 @@ const fn held_bytes(read: &io::Result<Option<Vec<u8>>>) -> usize {
     line + size_of_val(read)
 }
 
+/// How one try at reading the log went.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Tried {
+    /// It was read.
+    Read,
+    /// macOS refused the noise drops, which are out now, so the same is to be read again.
+    Refused,
+}
+
 struct Run {
     config: Arc<UnifiedLogConfig>,
     emit: Emitter,
@@ -412,6 +520,8 @@ struct Run {
     boot: Boot,
     /// The live stream lost records after `last`.
     stale: Cell<bool>,
+    /// macOS refused the predicate with the noise drops in it, in this run or an earlier one.
+    unfiltered: Arc<AtomicBool>,
     skipped: Skipped,
 }
 
@@ -420,7 +530,32 @@ impl Run {
         Halt::end(self.follow(handle), &self.config.name)
     }
 
+    /// The noise drops macOS runs now.
+    fn filter(&self) -> Option<&Filtered> {
+        (self.config.filtered.as_ref()).filter(|_| !self.unfiltered.load(Ordering::Relaxed))
+    }
+
+    fn predicate(&self) -> &str {
+        (self.filter()).map_or(&self.config.predicate, |filter| &filter.predicate)
+    }
+
+    /// Leaves the noise drops out from now on. False where they are out already.
+    fn drop_filter(&self) -> bool {
+        if self.filter().is_none() {
+            return false;
+        }
+        self.unfiltered.store(true, Ordering::Relaxed);
+        self.emit.stats.set_noise_drops(Vec::new());
+        tracing::warn!(
+            source = %self.config.name,
+            "macOS refused the predicate with the noise drops in it, so the unified log is read without them"
+        );
+        true
+    }
+
     fn follow(&self, handle: &Handle) -> Result<(), Halt> {
+        let ids = self.filter().map(|filter| filter.ids.clone());
+        self.emit.stats.set_noise_drops(ids.unwrap_or_default());
         let mut catch_up = self.starting_position()?;
         let mut wait = REOPEN_MIN;
         loop {
@@ -430,7 +565,7 @@ impl Run {
             }
             let opened = Instant::now();
             self.stale.set(false);
-            self.read(&from, seen, handle)?;
+            self.read(&from, &seen, handle)?;
             if opened.elapsed() > REOPEN_MAX {
                 wait = REOPEN_MIN;
             }
@@ -491,7 +626,10 @@ impl Run {
             }
             before = now;
             let mut overlap = Overlap::new(&catch_up, seen, BEHIND_MICROS);
-            self.show(&catch_up, &mut overlap, handle)?;
+            if self.show(&catch_up, &mut overlap, handle)? == Tried::Refused {
+                seen = overlap.seen;
+                continue;
+            }
             catch_up = Position::After(floor.max(overlap.opened - BEHIND_MICROS), None);
             seen = overlap.ids;
             if self.stopped_within(self.boot.every, handle) {
@@ -502,14 +640,27 @@ impl Run {
     }
 
     /// Catches up from `catch_up`, leaving out the records in `seen`, then follows the live stream
-    /// until a shutdown or until the stream is stale.
+    /// until a shutdown or until the stream is stale. Both readers start again from there where
+    /// macOS refuses the noise drops to either, as the other can have left a record out by then.
     fn read(
+        &self,
+        catch_up: &Position,
+        seen: &HashSet<String>,
+        handle: &Handle,
+    ) -> Result<(), Halt> {
+        while self.read_once(catch_up, seen.clone(), handle)? == Tried::Refused {}
+        Ok(())
+    }
+
+    fn read_once(
         &self,
         catch_up: &Position,
         seen: HashSet<String>,
         handle: &Handle,
-    ) -> Result<(), Halt> {
-        let (stream, stdout) = self.start(&self.stream_args(), handle)?;
+    ) -> Result<Tried, Halt> {
+        let Some((stream, stdout)) = self.start(Self::stream_args, handle)? else {
+            return Ok(Tried::Refused);
+        };
         let live = match Live::read(stdout, self.live_room) {
             Ok(live) => live,
             Err(e) => {
@@ -520,20 +671,32 @@ impl Run {
         // `log stream` prints a line of its own once the stream is open.
         let first = live.next();
         let mut overlap = Overlap::new(catch_up, seen, OVERLAP_MICROS);
-        let outcome = self
-            .show(catch_up, &mut overlap, handle)
-            .and_then(|()| self.follow_live(first, &live, &mut overlap));
-        let ended = stream.finish();
+        let outcome = match self.show(catch_up, &mut overlap, handle) {
+            Ok(Tried::Read) => self.follow_live(first, &live, &mut overlap),
+            other => {
+                let _ = stream.finish();
+                return other;
+            }
+        };
+        // A stream left with more to read doesn't end by itself.
+        let ended = if outcome.is_err() || self.stale.get() {
+            stream.finish()
+        } else {
+            stream.ended()
+        };
         outcome?;
         if self.ctx.shutdown.is_cancelled() {
-            return Ok(());
+            return Ok(Tried::Read);
+        }
+        if ended.code == Some(REFUSED) && self.drop_filter() {
+            return Ok(Tried::Refused);
         }
         if self.stale.get() {
             tracing::warn!(
                 source = %self.config.name,
                 "the live unified log may have dropped records, so `log show` reads them again"
             );
-            return Ok(());
+            return Ok(Tried::Read);
         }
         Err(Halt::Failed(format!(
             "log stream ended with {}",
@@ -609,7 +772,7 @@ impl Run {
             }
             Ok(position) => {
                 self.last.replace(position.clone());
-                Ok(position)
+                Ok(self.replayed(position))
             }
             Err(text) => {
                 let gap = self.emit.gap(
@@ -628,6 +791,22 @@ impl Run {
         }
     }
 
+    /// Where a restart reads on from. A record can come [`BEHIND_MICROS`] late while the Mac settles
+    /// after its boot, so from a position of that time everything as far back is sent again, each
+    /// record with the id it had.
+    fn replayed(&self, position: Position) -> Position {
+        let Position::After(after, Some(_)) = position else {
+            return position;
+        };
+        let since = |time: Duration| i64::try_from(time.as_micros()).unwrap_or(i64::MAX);
+        let booted = micros(OffsetDateTime::now_utc()).saturating_sub(since((self.boot.uptime)()));
+        let settled = booted.saturating_add(since(self.boot.settled));
+        if (booted..settled).contains(&after) {
+            return Position::After(after.saturating_sub(BEHIND_MICROS).max(booted), None);
+        }
+        position
+    }
+
     fn stream_args(&self) -> Vec<String> {
         [
             "stream",
@@ -636,7 +815,7 @@ impl Run {
             "--level",
             "default",
             "--predicate",
-            &self.config.predicate,
+            self.predicate(),
         ]
         .map(str::to_owned)
         .to_vec()
@@ -650,7 +829,7 @@ impl Run {
             // Left out unless asked for.
             "--loss",
             "--predicate",
-            &self.config.predicate,
+            self.predicate(),
         ]
         .map(str::to_owned)
         .to_vec();
@@ -669,37 +848,54 @@ impl Run {
 
     /// Sends what `log show` holds from `from` up to the moment the stream opened, noting the ids
     /// of records near that moment.
-    fn show(&self, from: &Position, overlap: &mut Overlap, handle: &Handle) -> Result<(), Halt> {
-        let (show, mut stdout) = self.start(&self.show_args(from, overlap.opened), handle)?;
+    fn show(&self, from: &Position, overlap: &mut Overlap, handle: &Handle) -> Result<Tried, Halt> {
+        let args = |run: &Self| run.show_args(from, overlap.opened);
+        let Some((show, mut stdout)) = self.start(args, handle)? else {
+            return Ok(Tried::Refused);
+        };
         let outcome = self.forward(&mut stdout, overlap);
-        let ended = show.finish();
+        let ended = if outcome.is_ok() {
+            show.ended()
+        } else {
+            show.finish()
+        };
         outcome?;
         // Cut short, what it held may come before the last record sent, and the next one reads it.
         if self.ctx.shutdown.is_cancelled() {
-            return Ok(());
+            return Ok(Tried::Read);
+        }
+        if ended.code == Some(REFUSED) && self.drop_filter() {
+            return Ok(Tried::Refused);
         }
         if !ended.success {
             return Err(Halt::Failed(format!("log show ended with {}", ended.text)));
         }
-        self.release(overlap, i64::MIN)
+        self.release(overlap, i64::MIN)?;
+        Ok(Tried::Read)
     }
 
+    /// Runs `log`, or returns `None` where the noise drops made its command line too long for macOS
+    /// and are out now.
     fn start(
         &self,
-        args: &[String],
+        args: impl Fn(&Self) -> Vec<String>,
         handle: &Handle,
-    ) -> Result<(Running, BufReader<ChildStdout>), Halt> {
-        Running::spawn(
-            log_command(&self.config.program).args(args),
+    ) -> Result<Option<(Running, BufReader<ChildStdout>)>, Halt> {
+        let started = Running::spawn(
+            log_command(&self.config.program).args(args(self)),
             &self.ctx.shutdown,
             handle,
-        )
-        .map_err(|e| {
-            Halt::Failed(format!(
+        );
+        match started {
+            Ok(started) => Ok(Some(started)),
+            Err(e) if e.kind() == io::ErrorKind::ArgumentListTooLong && self.drop_filter() => {
+                Ok(None)
+            }
+            Err(e) => Err(Halt::Failed(format!(
                 "cannot run `{}`: {e}",
                 self.config.program.to_string_lossy()
-            ))
-        })
+            ))),
+        }
     }
 
     /// Sends every record `log show` prints on `stdout`.
@@ -1001,10 +1197,59 @@ mod tests {
         ..BOOT
     };
 
+    /// What the agent's own predicate picks up. A change here changes what every Mac collects.
+    const DEFAULT_PREDICATE: &str = r#"process IN {"sshd", "sshd-session", "sudo", "su", "login", "loginwindow", "authd", "authorizationhost", "opendirectoryd", "screensharingd", "syspolicyd", "XProtect", "sysextd", "installer", "softwareupdated", "mdmclient", "tccd", "kernel"} OR subsystem BEGINSWITH "com.apple.ManagedClient" OR subsystem == "com.apple.securityd""#;
+
+    /// Two drops with made-up names, the second with every operator and a quote to escape.
+    fn noise() -> NoiseFilter {
+        NoiseFilter::from_text(
+            r#"{"format": 1, "rules": [
+                {"id": "one", "source": "macos-log", "process": "syspolicyd", "match": [{"field": "formatString", "prefix": ["a", "b"]}]},
+                {"id": "two", "source": "macos-log", "process": "p", "match": [
+                    {"field": "processImagePath", "equals": "/usr/libexec/p"},
+                    {"field": "category", "equals": ["x", "y"], "not": true},
+                    {"field": "eventMessage", "contains": "say \"hi\" \\"},
+                    {"field": "subsystem", "suffix": ".z"}]}
+            ]}"#,
+        )
+        .unwrap()
+    }
+
+    #[test]
+    fn the_noise_is_left_out_of_the_agents_own_predicate_alone() {
+        let filtered = concat!(
+            r#" AND (NOT (process == "syspolicyd") OR NOT (formatString BEGINSWITH "a" OR formatString BEGINSWITH "b"))"#,
+            r#" AND (NOT (process == "p") OR NOT (processImagePath == "/usr/libexec/p")"#,
+            r#" OR category == "x" OR category == "y" OR NOT (category LIKE "?*")"#,
+            r#" OR NOT (eventMessage CONTAINS "say \"hi\" \\") OR NOT (subsystem ENDSWITH ".z"))"#,
+        );
+        let UnifiedLogConfig { host, agent, .. } = config();
+        for (own, noise, want) in [
+            (
+                None,
+                noise(),
+                Some(format!("({DEFAULT_PREDICATE}){filtered}")),
+            ),
+            (None, NoiseFilter::default(), None),
+            (Some("process == \"x\""), noise(), None),
+        ] {
+            let section = UnifiedLogSection {
+                name: "syslog".into(),
+                predicate: own.map(str::to_owned),
+                start: StartSection::Now,
+                filters: Vec::new(),
+            };
+            let config = UnifiedLogConfig::from_section(&section, &host, &agent, &noise).unwrap();
+            assert_eq!(config.predicate, own.unwrap_or(DEFAULT_PREDICATE));
+            assert_eq!(config.filtered.map(|f| f.predicate), want, "{own:?}");
+        }
+    }
+
     fn config() -> UnifiedLogConfig {
         UnifiedLogConfig {
             name: "syslog".into(),
-            predicate: DEFAULT_PREDICATE.into(),
+            predicate: default_predicate().unwrap(),
+            filtered: None,
             start: StartSection::Now,
             program: OsString::from("log"),
             event_host: "mac".into(),
@@ -1048,6 +1293,7 @@ mod tests {
             live_room: LIVE_ROOM,
             boot: SETTLED,
             stale: Cell::new(false),
+            unfiltered: Arc::default(),
             skipped: Skipped::default(),
         };
         (run, receiver)
@@ -1571,6 +1817,11 @@ mod tests {
             let mut source = UnifiedLogSource::try_new(config).unwrap();
             source.live_room = live_room;
             source.boot = boot;
+            Self::over(&source, cursor, room)
+        }
+
+        /// `source`, reading on from `cursor`.
+        fn over(source: &UnifiedLogSource, cursor: Cursor, room: usize) -> Self {
             let (out, rx) = mpsc::channel(room);
             let shutdown = CancellationToken::new();
             let registry = Arc::default();
@@ -1908,6 +2159,154 @@ mod tests {
 
     #[cfg(unix)]
     #[tokio::test(flavor = "multi_thread")]
+    async fn drops_macos_refuses_to_either_reader_leave_nothing_out_and_only_then() {
+        use std::os::unix::fs::PermissionsExt;
+        let now = OffsetDateTime::now_utc();
+        // The first is one the drops hide.
+        let [hidden, shown, live] =
+            [-3, -2, 60].map(|seconds| stamp(now + time::Duration::seconds(seconds)));
+        let both = format!("{}\n{}\n", at(&hidden, 1), at(&shown, 2));
+        let one = format!("{}\n", at(&shown, 2));
+        let streamed = format!("{}\n", at(&live, 3));
+        let (both, one, streamed) = (both.as_str(), one.as_str(), streamed.as_str());
+        // More than a command line takes.
+        let long = format!(
+            r#"{{"format": 1, "rules": [{{"id": "one", "source": "macos-log", "process": "p", "match": [{{"field": "category", "equals": "{}"}}]}}]}}"#,
+            "x".repeat(3 << 20)
+        );
+        let long = NoiseFilter::from_text(&long).unwrap();
+        // (the readers refused the drops, the status, what each `show` and `stream` that isn't
+        // refused prints, what is sent, or `None` where the source fails)
+        for (refused, status, noise, shows, streams, want) in [
+            (
+                "show stream",
+                64,
+                noise(),
+                &[both][..],
+                &[streamed][..],
+                Some(&[&hidden, &shown, &live][..]),
+            ),
+            (
+                "show",
+                64,
+                noise(),
+                &[both],
+                &["", streamed],
+                Some(&[&hidden, &shown, &live]),
+            ),
+            (
+                "stream",
+                64,
+                noise(),
+                &[one, both],
+                &[streamed],
+                Some(&[&shown, &hidden, &shown, &live]),
+            ),
+            (
+                "none",
+                0,
+                long,
+                &[both],
+                &[streamed],
+                Some(&[&hidden, &shown, &live]),
+            ),
+            ("show stream", 1, noise(), &[both], &[streamed], None),
+        ] {
+            let dir = tempfile::tempdir().unwrap();
+            let config = UnifiedLogConfig {
+                program: fake_log(dir.path()),
+                filtered: Filtered::new(DEFAULT_PREDICATE, &noise),
+                ..config()
+            };
+            let real = dir.path().join("real");
+            std::fs::rename(&config.program, &real).unwrap();
+            let text = format!(
+                "#!/bin/sh\ncase \"{refused}:$*\" in *\"$1\"*:*'OR NOT'*) exit {status} ;; esac\nexec '{}' \"$@\"\n",
+                real.display()
+            );
+            std::fs::write(&config.program, text).unwrap();
+            let executable = std::fs::Permissions::from_mode(0o755);
+            std::fs::set_permissions(&config.program, executable).unwrap();
+            for (verb, prints) in [("show", shows), ("stream", streams)] {
+                for (n, text) in (1..).zip(prints) {
+                    std::fs::write(dir.path().join(format!("{verb}.{n}")), text).unwrap();
+                }
+            }
+            let mut source = UnifiedLogSource::try_new(config).unwrap();
+            source.boot = SETTLED;
+            let mut started = Started::over(
+                &source,
+                Position::After(micros(now) - 5_000_000, None).encode(),
+                16,
+            );
+            if let Some(want) = want {
+                let got = started.take(want.len()).await;
+                let times = got
+                    .into_iter()
+                    .map(|e| e.record.unwrap().event["time"].clone());
+                let want: Vec<Value> = want.iter().map(|when| rfc3339(when).into()).collect();
+                assert_eq!(times.collect::<Vec<_>>(), want, "{refused}");
+                assert!(started.registry.noise_drops().is_empty());
+                started.stop().await;
+                assert!(
+                    source.unfiltered.load(Ordering::Relaxed),
+                    "over a restart too"
+                );
+            } else {
+                let error = tokio::time::timeout(WAIT, started.task).await.unwrap();
+                let error = error.unwrap().unwrap_err();
+                assert!(error.message.contains("log show ended with"));
+                assert!(started.registry.noise_drops().iter().eq(["one", "two"]));
+            }
+        }
+    }
+
+    #[cfg(unix)]
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_restart_while_the_mac_settles_sends_a_record_that_came_late() {
+        let now = OffsetDateTime::now_utc();
+        let ago = |seconds: i64| stamp(now - time::Duration::seconds(seconds));
+        let (late, last) = (at(&ago(7), 1), at(&ago(5), 2));
+        // (how long the Mac has been up, whether the late record is sent)
+        for (uptime, is_sent) in [
+            ((|| Duration::from_secs(60)) as fn() -> Duration, true),
+            // It settled in the meantime, and the last record is from before that.
+            (|| Duration::from_secs(182), true),
+            (|| Duration::from_secs(3600), false),
+            // The last record is of the boot before.
+            (|| Duration::from_secs(2), false),
+        ] {
+            let dir = tempfile::tempdir().unwrap();
+            let mut config = config();
+            config.program = fake_log(dir.path());
+            for show in ["show.1", "show.2"] {
+                std::fs::write(dir.path().join(show), format!("{late}\n{last}\n")).unwrap();
+            }
+            std::fs::write(dir.path().join("stream.1"), at(&ago(-60), 3) + "\n").unwrap();
+            let mut source = UnifiedLogSource::try_new(config).unwrap();
+            source.boot.uptime = uptime;
+            let start = Position::After(micros(now) - 6_000_000, None);
+            let mut before = Started::over(&source, start.encode(), 16);
+            let cursor = before.take(1).await.remove(0).cursor;
+            before.stop().await;
+            let _ = std::fs::remove_file(dir.path().join("calls"));
+            let position = Position::decode(&cursor).unwrap();
+            let mut again = Started::over(&source, position.encode(), 16);
+            if !is_sent && uptime() < source.boot.settled {
+                // The live stream stays closed, so there is nothing to wait for but time.
+                let early = tokio::time::timeout(Duration::from_secs(2), again.take(1)).await;
+                assert!(early.is_err(), "sent twice: {early:?}");
+            } else {
+                let got = again.take(1).await.remove(0).record.unwrap();
+                let want = rfc3339(&ago(if is_sent { 7 } else { -60 }));
+                assert_eq!(got.event["time"], want, "{:?}", uptime());
+            }
+            again.stop().await;
+        }
+    }
+
+    #[cfg(unix)]
+    #[tokio::test(flavor = "multi_thread")]
     async fn a_failing_log_ends_the_source_with_its_status_and_stderr() {
         use std::os::unix::fs::PermissionsExt;
         let cursor = Position::After(micros(OffsetDateTime::now_utc()), None).encode();
@@ -1995,7 +2394,9 @@ mod on_macos {
             start: StartSection::Now,
             filters: Vec::new(),
         };
-        let config = UnifiedLogConfig::from_section(&section, &host, &agent);
+        let config =
+            UnifiedLogConfig::from_section(&section, &host, &agent, &NoiseFilter::default())
+                .unwrap();
         let mut source = UnifiedLogSource::try_new(config).unwrap();
         // These test the stream, on a Mac that may have just booted.
         source.boot.settled = Duration::ZERO;
@@ -2055,22 +2456,107 @@ mod on_macos {
         }
     }
 
+    /// Without the noise drops, with them, and with a field `log` doesn't know.
     #[test]
-    fn the_default_predicate_is_one_log_accepts() {
+    fn log_takes_the_agents_own_predicate_and_the_drops_in_it_and_refuses_a_bad_one_with_64() {
         if !readable() {
             return;
         }
-        let output = Command::new("/usr/bin/log")
-            .args(["show", "--last", "1m", "--style", "ndjson"])
-            .args(["--predicate", DEFAULT_PREDICATE])
-            .stdout(Stdio::null())
-            .output()
-            .unwrap();
-        assert!(
-            output.status.success(),
-            "{}",
-            String::from_utf8_lossy(&output.stderr)
+        let drop = |field: &str| {
+            let text = format!(
+                r#"{{"format": 1, "rules": [{{"id": "a", "source": "macos-log", "process": "syspolicyd", "match": [
+                    {{"field": "processImagePath", "equals": "/usr/libexec/syspolicyd"}},
+                    {{"field": "formatString", "prefix": "say \"hi\" \\"}},
+                    {{"field": "{field}", "equals": "x", "not": true}}]}}]}}"#
+            );
+            NoiseFilter::from_text(&text).unwrap()
+        };
+        let own = default_predicate().unwrap();
+        let with = |field: &str| Filtered::new(&own, &drop(field)).unwrap().predicate;
+        for (predicate, status) in [
+            (own.clone(), 0),
+            (with("category"), 0),
+            (with("noSuchField"), REFUSED),
+        ] {
+            let output = Command::new("/usr/bin/log")
+                .args(["show", "--last", "1m", "--style", "ndjson"])
+                .args(["--predicate", &predicate])
+                .stdout(Stdio::null())
+                .output()
+                .unwrap();
+            let stderr = String::from_utf8_lossy(&output.stderr);
+            assert_eq!(output.status.code(), Some(status), "{predicate}: {stderr}");
+        }
+    }
+
+    /// `log stream` reads some predicates its own way, and `log show` doesn't show it.
+    #[test]
+    fn a_live_stream_leaves_out_what_the_drops_name_and_nothing_else() {
+        if !readable() {
+            return;
+        }
+        let tag = format!("hyperi-agent-drops-{}", std::process::id());
+        let noise = format!(
+            r#"{{"format": 1, "rules": [
+                {{"id": "two", "source": "macos-log", "process": "logger", "match": [
+                    {{"field": "eventMessage", "prefix": ["{tag} one", "{tag} two"]}},
+                    {{"field": "formatString", "equals": "%s"}}]}},
+                {{"id": "unless", "source": "macos-log", "process": "logger", "match": [
+                    {{"field": "eventMessage", "prefix": "{tag} unless"}},
+                    {{"field": "eventMessage", "suffix": "kept", "not": true}}]}},
+                {{"id": "missing", "source": "macos-log", "process": "logger", "match": [
+                    {{"field": "eventMessage", "prefix": "{tag} missing"}},
+                    {{"field": "category", "equals": "x", "not": true}}]}}]}}"#
         );
+        let noise = NoiseFilter::from_text(&noise).unwrap();
+        let collect = format!(r#"eventMessage BEGINSWITH "{tag}""#);
+        let mut log = Command::new("/usr/bin/log")
+            .args(["stream", "--style", "ndjson", "--timeout", "30s"])
+            .args([
+                "--predicate",
+                &Filtered::new(&collect, &noise).unwrap().predicate,
+            ])
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let (send, seen) = std::sync::mpsc::channel();
+        let lines = std::io::BufReader::new(log.stdout.take().unwrap());
+        let reader = std::thread::spawn(move || {
+            for line in std::io::BufRead::lines(lines).map_while(Result::ok) {
+                let record: Value = serde_json::from_str(&line).unwrap_or_default();
+                if let Some(message) = record["eventMessage"].as_str() {
+                    let _ = send.send(message.to_owned());
+                }
+            }
+        });
+        let opened = (0..40).any(|_| {
+            write(&format!("{tag} open"));
+            seen.recv_timeout(Duration::from_millis(500)).is_ok()
+        });
+        assert!(opened, "`log stream` opened nothing within 20 s");
+        for message in [
+            "one",
+            "two",
+            "three",
+            "unless",
+            "unless kept",
+            "missing",
+            "end",
+        ] {
+            write(&format!("{tag} {message}"));
+        }
+        let mut got = Vec::new();
+        while got.last().is_none_or(|last| last != "end") {
+            let message = seen.recv_timeout(Duration::from_secs(30)).unwrap();
+            let message = message.trim_start_matches(&tag).trim().to_owned();
+            if message != "open" {
+                got.push(message);
+            }
+        }
+        log.kill().unwrap();
+        log.wait().unwrap();
+        reader.join().unwrap();
+        assert_eq!(got, ["three", "unless kept", "missing", "end"]);
     }
 
     #[tokio::test(flavor = "multi_thread")]

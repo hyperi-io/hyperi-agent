@@ -6,8 +6,9 @@ One small file for looking up an ATT&CK technique, made in hyperi-agent for the 
 |---|---|
 | `attack.json` | The Enterprise version, tactics, techniques and retired ids |
 | `LICENSE-MITRE.txt` | MITRE's licence, which every copy needs beside it |
+| `pin.json` | MITRE's release and commit, and the hash of each file |
 
-`scripts/attack.py` in hyperi-agent makes both from [MITRE's release](https://github.com/mitre-attack/attack-stix-data). Never edit them. An integration copies the whole folder and never changes its copy.
+`scripts/attack.py` in hyperi-agent makes them from [MITRE's release](https://github.com/mitre-attack/attack-stix-data). Never edit them. An integration copies the first two with the [event rules](../rules/README.md#copying-to-another-repo) and never changes its copy.
 
 ## Using it
 

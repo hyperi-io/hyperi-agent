@@ -1,0 +1,562 @@
+# /// script
+# requires-python = ">=3.15"
+# dependencies = ["pytest==9.2.0", "jsonschema>=4.26.0,<5"]
+# ///
+# Project:   hyperi-agent
+# File:      scripts/test_rules.py
+# Purpose:   Tests the shared event rules' checks, their report and the pin of a copy
+# Language:  Python
+#
+# License:   Apache-2.0
+# Copyright: (c) 2026 HYPERI PTY LIMITED
+#
+# Usage: uv run scripts/test_rules.py
+"""Tests for scripts/rules.py, scripts/shared_files.py and scripts/wef_lists.py."""
+
+import copy
+import json
+import sys
+from collections.abc import Callable
+from pathlib import Path
+
+import pytest
+import shared_files
+import wef_lists
+
+import rules
+
+FILES = rules.load(rules.ROOT)
+NOISE = {name: f"rules/noise/{name}.json" for name in ("windows", "macos")}
+SAMPLES = {name: f"rules/samples/{name}.json" for name in ("windows", "macos")}
+SID = "S-1-5-18"
+GROUP = "S-1-5-32-555"
+NO_FORM = ".json: rules/"
+WINDOWS = {
+    "id": "test-windows",
+    "rev": 1,
+    "source": "windows-event",
+    "channel": "Security",
+    "event_ids": [5156],
+    "match": [
+        {"field": "SubjectUserSid", "equals": SID},
+        {"field": "ServiceName", "equals": ["one", "two"]},
+        {"field": "ObjectName", "equals": "kept", "not": True},
+    ],
+    "drop": "noise",
+    "why": "Made up.",
+    "hides": "Nothing.",
+    "measured": [{"on": "a host", "of": "HA, low", "records": 0.02, "bytes": 0.001}],
+}
+MACOS = {
+    **{key: WINDOWS[key] for key in ("rev", "drop", "why", "hides", "measured")},
+    "id": "test-macos",
+    "source": "macos-log",
+    "process": "exampled",
+    "match": [
+        {"field": "processImagePath", "equals": "/usr/libexec/exampled"},
+        {"field": "formatString", "prefix": "Checked "},
+    ],
+}
+IN_WINDOWS = {
+    "channel": "Security",
+    "event_id": 5156,
+    "SubjectUserSid": SID,
+    "ServiceName": "ONE",
+}
+TAKEN = IN_WINDOWS | {"ObjectName": "x"}
+IN_MACOS = {
+    "process": "exampled",
+    "processImagePath": "/usr/libexec/exampled",
+    "formatString": "Checked %s",
+}
+FIXED = WINDOWS["match"][0]
+PATH, WORDS = MACOS["match"]
+# A collection of the tests' own, as any shipped one may go.
+COLLECT = {
+    "id": "test-collect",
+    "query_id": 9999,
+    "collect": "medium",
+    "urgent": True,
+    "needs": [{"subcategory": "Logon", "success": True, "failure": True}],
+    "select": [{"channel": "Test/Operational", "xpath": "*"}],
+    "suppress": [
+        {"channel": "Test/Operational", "xpath": "*[a]", "why": "x", "hides": "x"}
+    ],
+    "why": "Made up.",
+}
+
+
+def with_collect() -> dict:
+    """Return the repo's files with the tests' own collection."""
+    files = copy.deepcopy(FILES)
+    files["rules/collect/windows.json"]["rules"].append(copy.deepcopy(COLLECT))
+    return files
+
+
+def with_drops(windows: dict = WINDOWS, macos: dict = MACOS) -> dict:
+    """Return the repo's files with a drop a platform, and records that prove each."""
+    files = copy.deepcopy(FILES)
+    for name, rule, record, kept in (
+        ("windows", windows, TAKEN, IN_WINDOWS),
+        ("macos", macos, IN_MACOS, IN_MACOS | {"formatString": "Other"}),
+    ):
+        files[NOISE[name]]["rules"] = [copy.deepcopy(rule)]
+        files[SAMPLES[name]]["tests"] = [
+            {"rule": rule["id"], "dropped": True, "record": dict(record)},
+            {"rule": rule["id"], "dropped": False, "record": dict(kept)},
+        ]
+    files[SAMPLES["macos"]]["attacks"] = [{"name": "x", "record": {"process": "sudo"}}]
+    return files
+
+
+def changed(rule: dict, **more: object) -> dict:
+    """Return a copy of a rule with fields replaced, or taken out where one is None."""
+    return {key: value for key, value in (rule | more).items() if value is not None}
+
+
+def match(*lines: dict) -> dict:
+    """Return a match as a change to a rule."""
+    return {"match": list(lines)}
+
+
+def service(**line: object) -> dict:
+    """Return a match on LocalSystem and on a service's name."""
+    return match(FIXED, {"field": "ServiceName", **line})
+
+
+def test_the_rules_here_are_whole_and_the_query_lists_are_theirs() -> None:
+    """The files here pass, and so do the made-up drops the other tests break."""
+    assert rules.faults(FILES) == []
+    assert rules.faults(with_drops()) == []
+    written = wef_lists.lists(FILES["rules/collect/windows.json"]["rules"])
+    committed = wef_lists.ASSETS.glob("*.xml")
+    assert written == {p.name: p.read_text(encoding="utf-8") for p in committed}
+
+
+@pytest.mark.parametrize(
+    ("change", "want"),
+    [
+        ({"hides": None}, NO_FORM),
+        ({"drop": "all"}, NO_FORM),
+        ({"id": "Test"}, NO_FORM),
+        ({"why": "a\nb"}, NO_FORM),
+        ({"source": "macos-log"}, NO_FORM),
+        ({"why": "a ]]> b"}, "`]]>` ends an XML text"),
+        ({"id": FILES["rules/collect/windows.json"]["rules"][0]["id"]}, "have this id"),
+        ({"rev": 1.0}, NO_FORM),
+        ({"event_ids": [5156.0]}, NO_FORM),
+        ({"why": "a\n"}, NO_FORM),
+        (
+            {"measured": [{"on": "a", "of": "b", "records": 0.009, "bytes": 0.0}]},
+            "under 1%",
+        ),
+        (match({"field": "NoField", "equals": "x"}), "has no NoField"),
+        (match(FIXED), "nothing narrows it"),
+        (match(FIXED, FIXED), "nothing narrows it"),
+        (match(FIXED, FIXED | {"field": "TargetUserSid"}), "nothing narrows it"),
+        (
+            match(FIXED, {"field": "SubjectUserName", "equals": "HOST$"}),
+            "nothing narrows it",
+        ),
+        (match(FIXED, *WINDOWS["match"][1:2] * 2), "two lines test ServiceName"),
+        (
+            match(
+                {"field": "TargetUserSid", "equals": GROUP},
+                {"field": "TargetUserName", "equals": "Remote Desktop Users"},
+            )
+            | {"event_ids": [4732]},
+            "can't choose",
+        ),
+        (
+            match(FIXED | {"field": "UserID"}, *WINDOWS["match"][1:])
+            | {"channel": "Application"},
+            "can't choose",
+        ),
+        (service(equals="x", **{"not": True}), "nothing narrows it"),
+        (match(FIXED | {"not": True}, *WINDOWS["match"][1:]), "can't choose"),
+        ({"channel": "Application"}, "can't choose"),
+        ({"channel": "Microsoft-Windows-Sysmon/Operational"}, "Sysmon's own config"),
+        (service(prefix="x"), "`equals` alone"),
+        (service(equals='a"b'), "double quote"),
+        (service(equals=[str(n) for n in range(19)]), "over 20 values and event ids"),
+        (match(FIXED, {"field": "ProcessName", "equals": "C:\\a.exe"}), "a program"),
+        ({"event_ids": [4688]}, "exact command line"),
+        ({"event_ids": [4688], "channel": "SECURITY"}, "exact command line"),
+    ],
+)
+def test_a_windows_drop_that_lacks_something_fails(change: dict, want: str) -> None:
+    """Each broken drop is named with what is wrong with it."""
+    found = rules.faults(with_drops(windows=changed(WINDOWS, **change)))
+    assert any(want in fault for fault in found), found
+
+
+@pytest.mark.parametrize(
+    ("change", "want"),
+    [
+        (match(PATH, {"field": "eventMessage", "contains": "x"}), "`prefix` alone"),
+        (match(PATH, WORDS | {"prefix": "%{public}s"}), "before the first %"),
+        (match(PATH | {"equals": "/usr/local/bin/x"}, WORDS), "can't choose"),
+        (match(PATH | {"equals": "/usr/bin/../local/x"}, WORDS), "can't choose"),
+        (match(PATH | {"equals": "/System/Volumes/Data/x"}, WORDS), "can't choose"),
+        (match(PATH | {"equals": "/usr/libexec/cups/x"}, WORDS), "can't choose"),
+        (match(PATH, PATH), "nothing narrows it"),
+        (match(PATH, WORDS, WORDS), "two lines test formatString"),
+        (
+            match(PATH, WORDS | {"prefix": [f"{n} {'x' * 1000}" for n in range(500)]}),
+            "a query of over",
+        ),
+        (match(PATH | {"field": "senderImagePath"}, WORDS), "can't choose"),
+        (match(WORDS), "can't choose"),
+    ],
+)
+def test_a_macos_drop_that_lacks_something_fails(change: dict, want: str) -> None:
+    """It needs a path only macOS writes, beside the start of a message's fixed words."""
+    found = rules.faults(with_drops(macos=changed(MACOS, **change)))
+    assert any(want in fault for fault in found), found
+
+
+def test_a_drop_is_proven_on_stored_records_and_takes_no_attack() -> None:
+    """A drop needs records on both sides, and none ships where no attack is stored."""
+    windows, macos = SAMPLES["windows"], SAMPLES["macos"]
+    attack = {"name": "made up", "record": TAKEN}
+    edits: tuple[tuple[Callable[[dict], object], str], ...] = (
+        (lambda f: f[macos].update(attacks=[]), "no drop ships on macos"),
+        (lambda f: f[windows]["tests"].pop(), "a close one it keeps"),
+        (lambda f: f[windows]["tests"][1].update(dropped=True), "wrong on the test"),
+        (
+            lambda f: f[windows]["tests"][1]["record"].update(ObjectName="kept"),
+            "lacks ObjectName",
+        ),
+        (lambda f: f[windows]["attacks"].append(attack), "attack record `made up`"),
+    )
+    for edit, want in edits:
+        files = with_drops()
+        edit(files)
+        found = rules.faults(files)
+        assert any(want in fault for fault in found), (want, found)
+    # Published lists drop every 4648 a service host logs, which `runas` leaves too.
+    published = changed(WINDOWS, event_ids=[4648]) | match(
+        {"field": "ProcessName", "equals": "c:\\windows\\system32\\SVCHOST.exe"}
+    )
+    fields = FILES["rules/fields.json"]["windows-event"]
+    stored = [one["record"] for one in FILES[windows]["attacks"]]
+    assert [rules.holds(published, one, fields) for one in stored].count(True) == 1
+
+
+def test_a_file_the_agent_would_refuse_or_never_read_fails() -> None:
+    """The checks take no form of JSON the agent's reader doesn't, and no file it doesn't open."""
+    collect, fields = "rules/collect/macos.json", "rules/fields.json"
+    no_place = {"windows-event": {"X": {"element": "System", "test": "X"}}}
+    for name, change, want in (
+        (collect, {"rules": []}, "it collects nothing"),
+        (collect, {"format": 1.0}, "format"),
+        (collect, {"format": True}, "format"),
+        (fields, FILES[fields] | no_place, "one {} in its test"),
+        ("rules/noise/linux.json", {"format": 1, "rules": []}, "nothing reads"),
+        ("rules/collect/extra.json", FILES[collect], "nothing reads"),
+    ):
+        found = rules.faults(FILES | {name: FILES.get(name, {}) | change})
+        assert any(want in fault for fault in found), (name, change, found)
+    for text in ('{"a": 1, "a": 2}', '{"a": NaN}'):
+        with pytest.raises(ValueError, match=r"twice|not JSON"):
+            rules.parse(text)
+
+
+def test_a_missing_field_matches_no_line() -> None:
+    """A `not` line needs its field there, with something in it, and every value to miss."""
+    fields = FILES["rules/fields.json"]["windows-event"]
+    for record, taken in (
+        (TAKEN, True),
+        (IN_WINDOWS, False),
+        (TAKEN | {"ObjectName": ""}, False),
+        (TAKEN | {"channel": "security"}, True),
+        (TAKEN | {"ObjectName": "KEPT"}, False),
+        (TAKEN | {"ServiceName": "three"}, False),
+        (TAKEN | {"channel": "System"}, False),
+        (TAKEN | {"event_id": 5157}, False),
+    ):
+        assert rules.holds(WINDOWS, record, fields) == taken, record
+
+
+@pytest.mark.parametrize(
+    ("change", "want"),
+    [
+        ({"label": ["T9999"]}, "not in ATT&CK"),
+        ({"label": ["T1026"]}, "named no replacement"),
+        ({"label": ["T1562.001"]}, None),
+        ({"label": ["T1053", "T1053"]}, NO_FORM),
+        ({"key": "T1053_x"}, "starts with a technique"),
+        ({"key": "a b"}, NO_FORM),
+        ({"key": "k" * 65}, NO_FORM),
+        ({"key": "k" * 64, "label": [f"T1546.0{n:02}" for n in range(1, 17)]}, None),
+        ({"source": "macos-key"}, "belongs in another file"),
+        ({"key": "sudo"}, "two rules have it"),
+    ],
+)
+def test_a_label_names_a_technique_mitre_has(change: dict, want: str | None) -> None:
+    """A retired id with a replacement passes, and the notes name it."""
+    files = copy.deepcopy(FILES)
+    made = {"id": "test-key", "source": "audit-key", "key": "made_up", "label": []}
+    files["rules/labels/linux.json"]["rules"].append(made | change)
+    found = rules.faults(files)
+    if want is None:
+        assert found == []
+        named = any("T1562.001 is now" in note for note in rules.notes(files))
+        assert named == (change["label"] == ["T1562.001"])
+    else:
+        assert any(want in fault for fault in found), found
+
+
+def test_another_repos_labels_file_is_checked_beside_these() -> None:
+    """A macOS labels file stays in its own repo and takes the same schema."""
+    made = {"id": "made-up", "source": "macos-key", "key": "made_up", "label": []}
+    assert rules.faults(FILES, {"x.json": {"format": 1, "rules": [made]}}) == []
+    for file in (
+        {"format": 2, "rules": []},
+        {"format": 1, "rules": [made | {"key": "a b"}]},
+        {"format": 1, "rules": [made, made | {"id": "other"}]},
+        {"format": 1, "rules": [WINDOWS]},
+        {"format": 1, "rules": [made | {"key": "made_up\n"}]},
+        {"format": 1, "rules": [made | {"key": "T1053.003_x"}]},
+        {"format": 1, "rules": [made | {"source": "audit-key"}]},
+    ):
+        assert rules.faults(FILES, {"x.json": file}), file
+    retired = {"format": 1, "rules": [made | {"label": ["T1562.001"]}]}
+    assert any("T1562.001 is now" in n for n in rules.notes(FILES, {"x.json": retired}))
+
+
+def test_the_report_puts_lost_collection_first_and_asks_why() -> None:
+    """A removed, narrowed or raised query needs its reason, and a wider one doesn't."""
+    extra = {"channel": "System", "xpath": "*[System[(EventID=1)]]"}
+
+    def after(edit: Callable[[dict], object]) -> tuple[str, list[str]]:
+        files = with_collect()
+        edit(files["rules/collect/windows.json"]["rules"][-1])
+        return rules.report(with_collect(), files)
+
+    def narrower(rule: dict) -> None:
+        rule["select"][0]["xpath"] = "*[System]"
+
+    # (the change, whether it can lose events, or None where a host does the same)
+    edits: tuple[tuple[Callable[[dict], object], bool | None], ...] = (
+        (lambda rule: rule.update(id="another"), True),
+        (lambda rule: rule.update(collect="high"), True),
+        (lambda rule: rule.update(collect="dc"), True),
+        (lambda rule: rule["suppress"].append(extra), True),
+        (lambda rule: rule["needs"][0].update(failure=False), True),
+        (narrower, True),
+        (lambda rule: rule.pop("suppress"), False),
+        (lambda rule: rule.pop("urgent"), False),
+        (lambda rule: rule.update(collect="low"), False),
+        (lambda rule: rule["select"].append(extra), False),
+        (lambda rule: rule.update(why="Other words."), None),
+    )
+    for edit, loses in edits:
+        text, cut = after(edit)
+        assert cut == (["test-collect"] if loses else []), text
+        assert ("No rule changes" in text) == (loses is None), text
+        assert text.startswith("## Collection removed") == bool(loses), text
+    text, cut = after(narrower)
+    assert "before: `select Test/Operational: *`" in text
+    for body, passes in (
+        ("", False),
+        ("collect test-collect:", False),
+        ("collect test-other: a reason", False),
+        ("Text.\n- collect test-collect: it moved", True),
+    ):
+        assert (rules.change_faults(FILES, FILES, cut, body) == []) == passes, body
+
+    literal = copy.deepcopy(FILES)
+    literal["rules/labels/linux.json"]["rules"][-1]["literal"] = True
+    assert "literal True" in rules.report(FILES, literal)[0]
+
+    was = with_drops()
+    now = with_drops(windows=changed(WINDOWS, event_ids=[5156, 5157]))
+    text, cut = rules.report(was, now)
+    assert text.startswith("## Noise drops added or changed")
+    assert "Hides: Nothing. Share: 2.0% of the records" in text
+    assert cut == []
+    assert rules.change_faults(was, now, cut, "") == [
+        "test-windows: what it drops has changed, so its `rev` goes up"
+    ]
+
+
+class Repo:
+    """What GitHub answers for a repo with a release, and a main one commit on from it."""
+
+    PINNED, RELEASE, MAIN, SIDE = ("a" * 40, "b" * 40, "c" * 40, "d" * 40)
+    TAG = "e" * 40
+    ORDER = (PINNED, RELEASE, MAIN)
+
+    def __init__(self, files: dict) -> None:
+        self.files = copied(files)
+
+    def compare(self, base: str, head: str) -> dict:
+        """Return how two commits stand, as GitHub puts it."""
+        names = {"main": self.MAIN, "v1.2.3": self.RELEASE, "v1.2.2": self.PINNED}
+        base, head = names.get(base, base), names.get(head, head)
+        if self.SIDE in (base, head):
+            return {"status": "diverged", "ahead_by": 1}
+        ahead = self.ORDER.index(head) - self.ORDER.index(base)
+        status = "ahead" if ahead > 0 else "behind" if ahead else "identical"
+        return {"status": status, "ahead_by": max(ahead, 0)}
+
+    def __call__(self, url: str) -> bytes:
+        """Return the answer to a URL."""
+        _, api, path = url.partition("https://api.github.com/repos/own/repo/")
+        if not api:
+            *_, commit, name = url.split("/", 6)
+            assert commit in self.ORDER, "a file is read by commit"
+            return self.files[name]
+        answers = {
+            "releases/latest": {"tag_name": "v1.2.3"},
+            "git/ref/tags/v1.2.3": {"object": {"type": "tag", "sha": self.TAG}},
+            f"git/tags/{self.TAG}": {"object": {"type": "commit", "sha": self.RELEASE}},
+            "git/ref/tags/v1.2.2": {"object": {"type": "commit", "sha": self.PINNED}},
+        }
+        if path in answers:
+            return json.dumps(answers[path]).encode()
+        base, head = path.removeprefix("compare/").split("...")
+        return json.dumps(self.compare(base, head)).encode()
+
+
+def copied(files: dict) -> dict[str, bytes]:
+    """Return what a copy holds: the rules files, and the scripts that check them."""
+    scripts = {
+        f"scripts/{name}.py": (rules.ROOT / "scripts" / f"{name}.py").read_bytes()
+        for name in ("rules", "shared_files", "web")
+    }
+    return scripts | {name: json.dumps(file).encode() for name, file in files.items()}
+
+
+def shared(folder: Path, **pin: object) -> Path:
+    """Write a copy of the rules files with its pin, as another repo has them."""
+    bodies = copied(with_collect())
+    for name, body in bodies.items():
+        (folder / name).parent.mkdir(parents=True, exist_ok=True)
+        (folder / name).write_bytes(body)
+    path = folder / "pin.json"
+    held = {
+        "from": "own/repo",
+        "version": "v1.2.2",
+        "commit": Repo.PINNED,
+        "hold": [],
+        "files": {name: shared_files.digest(body) for name, body in bodies.items()},
+    }
+    path.write_text(json.dumps(held | pin), encoding="utf-8")
+    return path
+
+
+def test_a_copy_is_held_to_its_pin(tmp_path: Path) -> None:
+    """An edited, missing or unlisted copy fails, and so does a held collection."""
+    path = shared(tmp_path)
+    assert list(shared_files.pin_faults(path)) == []
+    copied = tmp_path / NOISE["windows"]
+    copied.write_bytes(copied.read_bytes() + b"\n")
+    assert "differs from own/repo v1.2.2" in next(shared_files.pin_faults(path))
+    copied.unlink()
+    assert "is missing" in next(shared_files.pin_faults(path))
+    path = shared(tmp_path, hold=["test-collect", "test-windows"])
+    held = list(shared_files.pin_faults(path))
+    assert len(held) == 1
+    assert "test-collect collects events" in held[0]
+    (tmp_path / "README.md").write_text("x", encoding="utf-8")
+    (tmp_path / "rules/noise/extra.json").write_text("{}", encoding="utf-8")
+    (unlisted, _) = shared_files.pin_faults(path)
+    assert "extra.json isn't in" in unlisted
+    (tmp_path / "rules/noise/extra.json").unlink()
+    for bad in (
+        {"files": {"../x": ""}},
+        {"files": {"/etc/x": ""}},
+        {"from": "own/repo/../other"},
+        {"commit": "main"},
+        {"version": "main"},
+        {"more": 1},
+    ):
+        with pytest.raises(ValueError, match="pin"):
+            list(shared_files.pin_faults(shared(tmp_path, **bad)))
+
+
+def test_a_pins_commit_is_the_one_its_release_points_at(tmp_path: Path) -> None:
+    """A fork's commit, another release's or an edited file with its hash fails."""
+    get = Repo(with_collect())
+    edited = {**copied(with_collect()), NOISE["windows"]: b"{}"}
+    hashes = {name: shared_files.digest(body) for name, body in edited.items()}
+    for pin, want in (
+        ({}, None),
+        ({"version": "v1.2.3", "commit": Repo.RELEASE}, None),
+        ({"version": "v1.2.3+1", "commit": Repo.MAIN}, None),
+        ({"commit": Repo.SIDE}, f"v1.2.2 is {Repo.PINNED}"),
+        ({"commit": Repo.RELEASE}, f"v1.2.2 is {Repo.PINNED}"),
+        ({"version": "v1.2.3+2", "commit": Repo.MAIN}, "is not 2 past v1.2.3"),
+        ({"version": "v1.2.3+1", "commit": Repo.SIDE}, "is not 1 past v1.2.3"),
+        ({"files": hashes}, "is not the file own/repo has"),
+    ):
+        path = shared(tmp_path, **pin)
+        found = list(shared_files.upstream_faults(path, get))
+        assert len(found) == (want is not None), (pin, found)
+        assert want is None or want in found[0], (pin, found)
+
+
+def test_an_update_takes_the_newest_release_or_a_commit_on_main(tmp_path: Path) -> None:
+    """The copies, their hashes and the commit move together, and the text says how."""
+    get = Repo(with_drops())
+    for commit, version in (
+        (None, "v1.2.3"),
+        (Repo.RELEASE, "v1.2.3"),
+        (Repo.MAIN, "v1.2.3+1"),
+    ):
+        path = shared(tmp_path, hold=["test-windows", "long-gone"])
+        text = shared_files.update(path, commit, get)
+        assert text is not None
+        for part in (
+            f"own/repo v1.2.2 to {version}: ",
+            "`test-collect` (removed)",
+            "says why each one goes",
+            "- `test-windows`\n- `long-gone`, which is gone",
+            f"- `{NOISE['macos']}`",
+        ):
+            assert part in text, text
+        pin = shared_files.read_pin(path)
+        assert (pin["version"], pin["commit"]) == (version, commit or Repo.RELEASE)
+        assert list(shared_files.pin_faults(path)) == []
+        assert shared_files.update(path, commit, get) is None, "nothing left to move"
+
+    ahead = shared(tmp_path, commit=Repo.MAIN)
+    assert shared_files.update(ahead, None, get) is None, (
+        "the release is behind the pin"
+    )
+    with pytest.raises(ValueError, match="not on own/repo's main"):
+        shared_files.update(ahead, Repo.SIDE, get)
+    with pytest.raises(ValueError, match="not a whole commit id"):
+        shared_files.update(ahead, "main", get)
+    with pytest.raises(ValueError, match="is older than"):
+        shared_files.update(ahead, Repo.PINNED, get)
+
+
+def test_an_update_is_judged_by_its_own_checks_and_refused_whole(
+    tmp_path: Path,
+) -> None:
+    """A release may change the schema with the data, and one that fails changes nothing here."""
+    both, broken = copy.deepcopy(FILES), copy.deepcopy(FILES)
+    for files in (both, broken):
+        files[NOISE["macos"]]["more"] = 1
+    both["rules/schema.json"]["properties"]["more"] = {"const": 1}
+    assert shared_files.update(shared(tmp_path), None, Repo(both))
+
+    path = shared(tmp_path)
+    were = {p: p.read_bytes() for p in tmp_path.rglob("*") if p.is_file()}
+    with pytest.raises(ValueError, match="fail their own checks"):
+        shared_files.update(path, None, Repo(broken))
+    assert were == {p: p.read_bytes() for p in tmp_path.rglob("*") if p.is_file()}
+
+    # The second file can't be written, so the first goes back.
+    (tmp_path / "b").mkdir()
+    with pytest.raises(OSError, match="directory"):
+        shared_files.write(tmp_path, {"pin.json": b"x", "new": b"x", "b": b"x"})
+    assert path.read_bytes() == were[path]
+    assert not (tmp_path / "new").exists()
+
+
+if __name__ == "__main__":
+    sys.exit(pytest.main(["-q", __file__]))

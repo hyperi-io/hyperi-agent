@@ -129,6 +129,21 @@ pub struct AgentConfig {
     /// Secrets and personal data replaced in each record a source reads, before it is sent.
     #[serde(default)]
     pub scrub: ScrubSection,
+    /// Labels each record with the MITRE ATT&CK techniques it is relevant to, under `threat`. A label is not a detection. Off by default.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[schemars(extend("default" = false))]
+    pub attack_labels: bool,
+    /// Rules that run on every source, joined after the source's own `filters`. Each kind of rule runs across both lists, so a `mask` here comes before a source's own `drop`. A `drop` removes a record before it is sent, `mask` rewrites part of a field, `keep` cuts a record to the fields it names, `scrub` sets how secrets are replaced, and `label` adds ATT&CK techniques when `attack_labels` is on.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[schemars(extend("default" = []))]
+    pub filters: Vec<FilterSection>,
+    /// Leaves out the events the agent's own Windows and macOS selections pick up that are known noise. The Event Log or macOS drops them, so they are never read. A source with a query, channel or predicate of the site's own isn't filtered.
+    #[serde(default = "default_true")]
+    pub noise_filter: bool,
+    /// The ids of noise drops to leave out of `noise_filter`, so their events are collected.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[schemars(extend("default" = []))]
+    pub noise_filter_except: Vec<String>,
     /// The live local view, `hyperi-agent tap`.
     #[serde(default)]
     pub tap: TapSection,
@@ -1299,12 +1314,17 @@ pub enum IdentitySection {
 /// One filter rule, in [CEL](https://cel.dev/overview/cel-overview), read against the record as it stands where the rule runs, such as
 /// `event.level == "debug"` or `source.name == "dns" && event.dns.question.type == "PTR"`.
 ///
-/// Mask rules run first, in order, each on the record the one before left. Then drop rules run
-/// in order, and the first that matches drops the record. Keep and scrub rules each read a record
+/// Label rules read the record as its source emits it. Mask rules run next, in order, each on the
+/// record the one before left. Then drop rules run in order, and the first that matches drops the record. Keep and scrub rules each read a record
 /// that is sent as it was before any keep rule cut it. The first scrub rule that matches says how
 /// it is scrubbed. A rule that fails on a record lets it through unchanged.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
+#[schemars(extend(
+    "if" = is_a_label_rule(),
+    "then" = serde_json::json!({"properties": {"techniques": {"minItems": 1}}, "required": ["techniques"]}),
+    "else" = serde_json::json!({"properties": {"techniques": {"maxItems": 0}}})
+))]
 pub struct FilterSection {
     /// The CEL expression. The [CEL language definition](https://github.com/cel-expr/cel-spec/blob/master/doc/langdef.md)
     /// lists its operators and functions.
@@ -1329,10 +1349,25 @@ pub struct FilterSection {
     /// With `scrub`: `enforce`, the default, `observe` or `off`, in place of `scrub.mode`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub mode: Option<ScrubModeSection>,
+    /// With `label`: technique ids, such as `T1548` or `T1053.003`. One that MITRE replaced is
+    /// sent as its replacement.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[schemars(length(max = 16))]
+    pub techniques: Vec<String>,
     /// With `mask`: also mask the passwords `net use` and `net user` take, with the scrub's
     /// rules for them. Only the Windows credential masks set it.
     #[serde(skip)]
     pub net_passwords: bool,
+}
+
+/// What a `label` rule is, for the schema.
+fn is_a_label_rule() -> serde_json::Value {
+    serde_json::json!({"properties": {"action": {"const": "label"}}, "required": ["action"]})
+}
+
+/// A list no sink takes, for the schema.
+fn holds_a_label_rule() -> serde_json::Value {
+    serde_json::json!({"contains": is_a_label_rule()})
 }
 
 impl FilterSection {
@@ -1347,6 +1382,7 @@ impl FilterSection {
             replace: None,
             fields: Vec::new(),
             mode: None,
+            techniques: Vec::new(),
             net_passwords: false,
         }
     }
@@ -1365,6 +1401,9 @@ pub enum FilterActionSection {
     Keep,
     /// The record is scrubbed in `mode`, and goes on.
     Scrub,
+    /// The record gets the ATT&CK `techniques` under `threat`, and goes on. On a source or the
+    /// top-level `filters`, never on a sink, and only with `attack_labels` on.
+    Label,
 }
 
 /// Field paths the shipped `scrub.except_fields` leaves alone: the logon ids, GUIDs and SIDs
@@ -1495,6 +1534,9 @@ pub struct WindowsEventLogSection {
     /// A `QueryList` the platform built, used in place of `query_list`. Never read from a file.
     #[serde(skip)]
     pub query_list_text: Option<String>,
+    /// `query_list_text` selects what the shipped lists do, so the shared noise drops run on it.
+    #[serde(skip)]
+    pub query_list_is_shipped: bool,
     /// Channels a host may lack without it being an error.
     #[serde(default)]
     pub optional_channels: Vec<String>,
@@ -1678,6 +1720,7 @@ pub struct GrpcSection {
     pub tls: TlsSection,
     /// Filter rules, each dropping, masking, scrubbing or keeping a matching record, run before it is sent, whichever source read it.
     #[serde(default)]
+    #[schemars(extend("not" = holds_a_label_rule()))]
     pub filters: Vec<FilterSection>,
 }
 
@@ -1739,6 +1782,7 @@ pub struct OtlpSection {
     pub proxy: String,
     /// Filter rules, each dropping, masking, scrubbing or keeping a matching record, run before it is sent, whichever source read it.
     #[serde(default)]
+    #[schemars(extend("not" = holds_a_label_rule()))]
     pub filters: Vec<FilterSection>,
 }
 
@@ -1823,6 +1867,7 @@ pub struct SyslogSection {
     pub max_message_bytes: usize,
     /// Filter rules, each dropping, masking, scrubbing or keeping a matching record, run before it is sent, whichever source read it.
     #[serde(default)]
+    #[schemars(extend("not" = holds_a_label_rule()))]
     pub filters: Vec<FilterSection>,
 }
 
@@ -1899,6 +1944,7 @@ pub struct HttpSection {
     pub proxy: String,
     /// Filter rules, each dropping, masking, scrubbing or keeping a matching record, run before it is sent, whichever source read it.
     #[serde(default)]
+    #[schemars(extend("not" = holds_a_label_rule()))]
     pub filters: Vec<FilterSection>,
 }
 
@@ -2170,6 +2216,7 @@ pub struct FileSinkSection {
     pub keep: u32,
     /// Filter rules, each dropping, masking, scrubbing or keeping a matching record, run before it is sent, whichever source read it.
     #[serde(default)]
+    #[schemars(extend("not" = holds_a_label_rule()))]
     pub filters: Vec<FilterSection>,
 }
 
@@ -2705,6 +2752,11 @@ impl AgentConfig {
             discover: section(&cascade, "discover", &file)?.unwrap_or_default(),
             collection: section(&cascade, "collection", &file)?.unwrap_or_default(),
             scrub: section(&cascade, "scrub", &file)?.unwrap_or_default(),
+            attack_labels: section(&cascade, "attack_labels", &file)?.unwrap_or_default(),
+            filters: section(&cascade, "filters", &file)?.unwrap_or_default(),
+            noise_filter: section(&cascade, "noise_filter", &file)?.unwrap_or_else(default_true),
+            noise_filter_except: section(&cascade, "noise_filter_except", &file)?
+                .unwrap_or_default(),
             tap: section(&cascade, "tap", &file)?.unwrap_or_default(),
             metrics: section(&cascade, "metrics", &file)?.unwrap_or_default(),
             checks: section(&cascade, "checks", &file)?.unwrap_or_default(),
@@ -2828,10 +2880,23 @@ impl AgentConfig {
             ));
         }
         check.filters(
+            "filters",
+            &self.filters,
+            self.pipeline.allow_complex_filters,
+        )?;
+        check.filters(
             "sink.filters",
             self.sink.filters(),
             self.pipeline.allow_complex_filters,
         )?;
+        if let Some(i) =
+            (self.sink.filters().iter()).position(|rule| rule.action == FilterActionSection::Label)
+        {
+            return Err(check.invalid(
+                format!("sink.filters[{i}].action"),
+                crate::filter::LABEL_ON_SINK,
+            ));
+        }
         if let Some(i) = self.sink.filters().iter().position(|rule| {
             rule.action == FilterActionSection::Scrub && rule.mode == Some(ScrubModeSection::Off)
         }) {
@@ -2921,11 +2986,51 @@ impl AgentConfig {
             (crate::scrub::empty_allow_values(&self.scrub).iter())
                 .map(|key| format!("scrub.{key}: an empty string is ignored: remove it")),
         );
+        self.label_warnings(&mut found);
+        found.extend(
+            (crate::rules::unknown_exceptions(&self.noise_filter_except).iter()).map(|id| {
+                format!("noise_filter_except: `{id}` is not a noise drop of this version")
+            }),
+        );
         found.extend(one_underscore_variables().iter().map(|name| {
             let key = name.strip_prefix(CASCADE_PREFIX).unwrap_or(name);
             format!("{name}: write it {ENV_PREFIX}__{key}, as one `_` is read only over a file")
         }));
         found
+    }
+
+    /// Label rules that do nothing, and techniques that label nothing.
+    fn label_warnings(&self, found: &mut Vec<String>) {
+        let sources = (self.sources.iter().flatten().enumerate())
+            .map(|(i, source)| (format!("sources[{i}].filters"), source.filters()));
+        let overridden = (self.discover.overrides.iter()).filter_map(|(id, fixed)| {
+            let filters = fixed.filters.as_deref()?;
+            Some((format!("discover.overrides.{id}.filters"), filters))
+        });
+        let everywhere = std::iter::once(("filters".to_owned(), self.filters.as_slice()));
+        let defined = self.catalogue.entries().iter().flat_map(|entry| {
+            let logs = entry.definition.logs.iter().enumerate();
+            logs.flat_map(move |(i, log)| {
+                let key = format!("service definition {}: logs[{i}]", entry.id);
+                let profiles = (log.profiles.iter())
+                    .map(|(name, rules)| (format!("{key}.profiles.{name}"), rules.as_slice()))
+                    .collect::<Vec<_>>();
+                std::iter::once((format!("{key}.filters"), log.filters.as_slice())).chain(profiles)
+            })
+        });
+        for (key, rules) in (everywhere.chain(sources).chain(overridden)).chain(defined) {
+            let label = |rule: &FilterSection| rule.action == FilterActionSection::Label;
+            if !self.attack_labels
+                && let Some(i) = rules.iter().position(label)
+            {
+                found.push(format!(
+                    "{key}[{i}]: `label` does nothing until `attack_labels` is true"
+                ));
+            }
+            found.extend(crate::attack::withdrawn(rules).into_iter().map(|(i, id)| {
+                format!("{key}[{i}].techniques: MITRE retired {id} and named no replacement, so it labels nothing")
+            }));
+        }
     }
 
     fn sink_warnings(&self, key: &str, sink: &SinkSection, found: &mut Vec<String>) {
@@ -5140,6 +5245,27 @@ sink:
                 "expected one of plain, w3c",
             ),
             (
+                &GOOD.replace(
+                    "state_dir:",
+                    "filters: [{ expression: 'true', action: label, techniques: [T1053] }, { expression: 'true', action: label, techniques: [T9999] }]\nstate_dir:",
+                ),
+                "filters[1]: `T9999` is not a technique in ATT&CK",
+            ),
+            (
+                &GOOD.replace(
+                    "'^debug']",
+                    "'^debug']\n    filters: [{ expression: 'true', techniques: [T1053] }]",
+                ),
+                "sources[0].filters[0]: `techniques` goes with `action: label`",
+            ),
+            (
+                &GOOD.replace(
+                    "  endpoints:\n",
+                    "  filters: [{ expression: 'true', action: label, techniques: [T1053] }]\n  endpoints:\n",
+                ),
+                "sink.filters[0].action: `label` goes on a source",
+            ),
+            (
                 &GOOD.replace("state_dir:", "scrub: { mode: strict }\nstate_dir:"),
                 "expected one of enforce, observe, off",
             ),
@@ -5403,7 +5529,34 @@ sink:
         };
         let idle: &[&str] = &["sink.tls.profile: it does nothing"];
         // (config, what each warning starts with)
-        let cases: [(String, &[&str]); 32] = [
+        let rules = |on: &str, id: &str| {
+            GOOD.replace(
+                "state_dir:",
+                &format!(
+                    "{on}filters: [{{ expression: 'true', action: label, techniques: [{id}] }}]\nstate_dir:"
+                ),
+            )
+        };
+        let label = "[{ expression: 'true', action: label, techniques: [T1053] }]";
+        let ours = dir.path().join("ours.yaml");
+        std::fs::write(
+            &ours,
+            format!(
+                "id: ours\nname: Ours\nos: linux\ninstalled: [file: /c/a]\nlogs: [{{ part: p, file: /a, filters: {label}, profiles: {{ minimal: {label} }} }}]\n"
+            ),
+        )
+        .unwrap();
+        let cases: [(String, &[&str]); 40] = [
+            (
+                GOOD.replace(
+                    "state_dir:",
+                    &format!("discover: {{ definitions: ['{}'] }}\nstate_dir:", ours.display()),
+                ),
+                &[
+                    "service definition ours: logs[0].filters[0]: `label` does nothing",
+                    "service definition ours: logs[0].profiles.minimal[0]: `label` does nothing",
+                ],
+            ),
             (sink("type: http, endpoints: [{ url: 'http://127.0.0.1:1/x' }]"), idle),
             (sink("type: http, endpoints: [{ url: 'https://hub.example/x' }]"), &[]),
             (sink("type: grpc, url: 'http://127.0.0.1:6000'"), idle),
@@ -5418,6 +5571,30 @@ sink:
                 &["metrics.otlp.tls.profile: it does nothing"],
             ),
             (GOOD.to_owned(), &[]),
+            (rules("attack_labels: true\n", "T1053"), &[]),
+            (rules("", "T1053"), &["filters[0]: `label` does nothing until `attack_labels`"]),
+            (
+                rules("attack_labels: true\n", "T1053, T1026"),
+                &["filters[0].techniques: MITRE retired T1026"],
+            ),
+            (
+                GOOD.replace(
+                    "'^debug']",
+                    "'^debug']\n    filters: [{ expression: 'true', action: label, techniques: [T1053] }]",
+                ),
+                &["sources[0].filters[0]: `label` does nothing"],
+            ),
+            (
+                GOOD.replace(
+                    "state_dir:",
+                    "attack_labels: true\ndiscover: { overrides: { nginx: { filters: [{ expression: 'true', action: label, techniques: [T1026] }] } } }\nstate_dir:",
+                ),
+                &["discover.overrides.nginx.filters[0].techniques: MITRE retired T1026"],
+            ),
+            (
+                GOOD.replace("state_dir:", "noise_filter_except: [no-such-drop]\nstate_dir:"),
+                &["noise_filter_except: `no-such-drop` is not a noise drop"],
+            ),
             (
                 source("'/a/*.log', 'logs/*.log', '~/x.log'"),
                 &["sources[0].paths[1]: `logs/*.log`", "sources[0].paths[2]: `~/x.log`"],
@@ -5517,6 +5694,10 @@ sink:
             (
                 route("{ expression: 'event.a == 1' }, { expression: 'event.a ==' }"),
                 &["sink.routes[0].sink.filters[1]: the rule is left out"],
+            ),
+            (
+                route("{ expression: 'true', action: label, techniques: [T1053] }"),
+                &["sink.routes[0].sink.filters[0]: the rule is left out, as it can't run: `label` goes"],
             ),
         ];
         for (text, wanted) in cases {

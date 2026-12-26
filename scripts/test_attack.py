@@ -283,6 +283,14 @@ def test_a_ref_that_is_not_a_release_tag_is_refused(ref: str) -> None:
         attack.checked_ref(ref)
 
 
+def test_a_pinned_commit_is_the_one_mitres_tag_points_at() -> None:
+    """GitHub serves a fork's commit under MITRE's address, so the tag has the say."""
+    pin = {"version": "v20.2", "commit": "a" * 40}
+    assert attack.pinned_commit(pin, "a" * 40) == "a" * 40
+    with pytest.raises(ValueError, match="MITRE's v20.2 is b"):
+        attack.pinned_commit(pin, "b" * 40)
+
+
 @pytest.mark.parametrize(
     "url", ["file:///etc/passwd", "http://api.github.com/", "https://example.com/"]
 )

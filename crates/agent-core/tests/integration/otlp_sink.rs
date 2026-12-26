@@ -36,7 +36,8 @@ use prost::Message as _;
 use tokio::time::Instant;
 
 use crate::common::{
-    Fixture, WAIT, agent, append, eventually, host, lines, pipeline_config, whole_lines,
+    Fixture, WAIT, agent, append, closed_port, eventually, host, lines, pipeline_config,
+    whole_lines,
 };
 
 /// What the collector answers an export with.
@@ -297,6 +298,7 @@ fn record(i: usize) -> Record {
                 name: "logs".into(),
             },
         }),
+        threat: None,
         labels: agent_core::record::Interned::new(Labels {
             tags: vec!["site-a".into()],
             fields: BTreeMap::from([("team".to_owned(), serde_json::json!("soc"))]),
@@ -419,10 +421,8 @@ async fn each_answer_is_delivered_retried_held_or_rejected() {
             );
         }
 
-        let closed = {
-            let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-            format!("http://{}", listener.local_addr().unwrap())
-        };
+        let (_closed, address) = closed_port();
+        let closed = format!("http://{address}");
         let batch = [record(0)];
         let got = sink(&closed, protocol).deliver(&batch, soon()).await;
         assert!(
