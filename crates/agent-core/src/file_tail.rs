@@ -14,7 +14,7 @@
 //! byte offset just past the last complete line handed to the pipeline, with the head of the
 //! file it was taken in, so a file replaced while the agent was stopped is read from its start.
 //!
-//! Under [`Start::Now`] a source also stores that it has listed its patterns. A file with no
+//! A source also stores that it has listed its patterns. Under [`Start::Now`] a file with no
 //! cursor after that is one made since, and is read from its first byte.
 //!
 //! With `multiline` set, lines are joined into records. A record held in memory keeps the
@@ -1010,7 +1010,7 @@ struct Opened {
     index: Option<String>,
 }
 
-/// What a source stores once it has listed its patterns under [`Start::Now`].
+/// What a source stores once it has listed its patterns.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct Listed {
     /// When these patterns were first listed, in milliseconds since 1970.
@@ -1419,9 +1419,6 @@ impl Tail {
     /// Stores that the patterns have been listed, after the cursors of the files found. Sent
     /// again only when what it says changes.
     fn note_listed(&mut self, began: SystemTime, complete: bool) -> Result<(), Closed> {
-        if self.config.start != Start::Now {
-            return Ok(());
-        }
         let stream = Listed::stream(&self.prefix);
         self.seen.insert(stream.clone());
         let now = Listed {

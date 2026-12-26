@@ -871,9 +871,10 @@ impl Scope<'_> {
         {
             raw.push((usize::MAX, value));
         }
-        // An empty value unsets those before it too.
+        // An empty value unsets those before it too, in quotes and with a comment after it as well.
+        let is_empty = |text: &str| matches!(without_comment(text).trim(), "" | "\"\"" | "''");
         if lookup.empty_is_unset
-            && let Some(at) = raw.iter().rposition(|(_, text)| text.trim().is_empty())
+            && let Some(at) = raw.iter().rposition(|(_, text)| is_empty(text))
         {
             raw.drain(..=at);
         }
@@ -1445,6 +1446,16 @@ fn classify(dir: &Path, line: &str, ini: bool, depth: &mut usize) -> Item {
     }
 }
 
+/// Where `quote` closes in `text`. One after a backslash is part of the value.
+fn closing(text: &str, quote: char) -> Option<usize> {
+    let mut escaped = false;
+    text.char_indices().find_map(|(at, c)| {
+        let ends = c == quote && !escaped;
+        escaped = c == '\\' && !escaped;
+        ends.then_some(at)
+    })
+}
+
 /// `line` up to a `#` that follows white space, outside a quoted value.
 fn without_comment(line: &str) -> &str {
     let mut last = ' ';
@@ -1457,7 +1468,7 @@ fn without_comment(line: &str) -> &str {
         match c {
             '#' if at > 0 && last.is_whitespace() => return line[..at].trim_end(),
             // An apostrophe inside a word, or one that never closes, quotes nothing.
-            '"' | '\'' if starts && let Some(end) = line[at + 1..].find(c) => {
+            '"' | '\'' if starts && let Some(end) = closing(&line[at + 1..], c) => {
                 quoted_to = at + end + 2;
             }
             _ => {}

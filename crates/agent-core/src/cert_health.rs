@@ -25,6 +25,7 @@ use tokio_rustls::rustls::pki_types::pem::PemObject;
 use tokio_util::sync::CancellationToken;
 use x509_parser::parse_x509_certificate;
 
+use crate::pass::Pass;
 use crate::record::Record;
 use crate::secret::{Readers, read_trusted_file};
 use crate::sink::{Delivery, DeliveryFuture, ReadyFuture, Sink};
@@ -139,23 +140,21 @@ impl Loaded {
             && !self.replaced.swap(true, Ordering::Relaxed)
     }
 
-    /// Logs how long the certificate in use has left, then whether its file holds another. The
-    /// file can be on a disk that hangs, so it is read last and off the async workers.
-    async fn report(self: &Arc<Self>, now: OffsetDateTime) {
+    /// Logs, once, that the file holds another certificate than the one in use.
+    fn report_replaced(&self) {
+        if self.newly_replaced() {
+            tracing::warn!(path = %self.path.display(), "the client certificate file has changed, and the agent still uses the one it loaded: reload the agent to use the new one");
+        }
+    }
+
+    /// Logs how long the certificate in use has left.
+    fn report_dates(&self, now: OffsetDateTime) {
         let path = self.path.display();
         let window = self.cert.as_ref().map(|(_, window)| *window);
         match window.and_then(|window| expiry_message(window, now)) {
             Some((true, message)) => tracing::error!(%path, "{message}"),
             Some((false, message)) => tracing::warn!(%path, "{message}"),
             None => {}
-        }
-        let cert = Arc::clone(self);
-        match tokio::task::spawn_blocking(move || cert.newly_replaced()).await {
-            Ok(true) => {
-                tracing::warn!(%path, "the client certificate file has changed, and the agent still uses the one it loaded: reload the agent to use the new one");
-            }
-            Ok(false) => {}
-            Err(e) => tracing::warn!(%path, error = %e, "the client certificate check failed"),
         }
     }
 }
@@ -200,11 +199,20 @@ impl CertWatch {
             tokio::spawn(stop.clone().run_until_cancelled_owned(async move {
                 let mut hourly = tokio::time::interval(LOOK_EVERY);
                 let mut last = None;
+                // The file can be on a disk that hangs, and the dates are logged all the same.
+                let mut reading: Option<Pass> = None;
                 loop {
                     hourly.tick().await;
                     let now = OffsetDateTime::now_utc();
-                    if last.replace(now.date()) != Some(now.date()) {
-                        cert.report(now).await;
+                    if last.replace(now.date()) == Some(now.date()) {
+                        continue;
+                    }
+                    cert.report_dates(now);
+                    if !reading.as_mut().is_some_and(Pass::running) {
+                        let cert = Arc::clone(&cert);
+                        reading = Some(Pass::spawn("certificate-check", move || {
+                            cert.report_replaced();
+                        }));
                     }
                 }
             }));

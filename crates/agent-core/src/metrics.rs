@@ -27,7 +27,6 @@ use scalo::metrics::{MetricsConfig, MetricsManager, OtelMetricsConfig};
 use serde::Serialize;
 use sysinfo::{DiskRefreshKind, Disks, MemoryRefreshKind, Networks, System};
 use time::OffsetDateTime;
-use tokio::sync::oneshot;
 use tokio::task::JoinHandle;
 use tokio::time::MissedTickBehavior;
 use tokio_util::sync::CancellationToken;
@@ -35,6 +34,7 @@ use tokio_util::sync::CancellationToken;
 use crate::cert_health::{CertWatch, CertWindow};
 use crate::config::{HostMetricsSection, MIN_METRICS_INTERVAL_SECS, MetricsSection};
 use crate::otlp_sink::{OtlpConnection, SERVICE_NAME};
+use crate::pass::Pass;
 use crate::pipeline::PipelineStats;
 use crate::platform::{CpuMode, CpuTimes, InterfaceDrops, Platform};
 
@@ -784,45 +784,6 @@ fn read_filesystems() -> Result<Vec<FilesystemReading>, sysinfo::Error> {
     Ok(read.collect())
 }
 
-/// A job on a separate thread, which has finished once it has returned or panicked.
-///
-/// The thread is a plain `std::thread` and never tokio's blocking pool, because a runtime waits
-/// for its blocking threads when it drops, and a read stuck on a dead mount would then hold the
-/// agent at stop. A thread still stuck at exit is left behind.
-struct Pass {
-    done: oneshot::Receiver<()>,
-}
-
-impl Pass {
-    fn spawn(work: impl FnOnce() + Send + 'static) -> Self {
-        let (finished, done) = oneshot::channel();
-        let thread = std::thread::Builder::new()
-            .name("host-metrics".to_owned())
-            .spawn(move || {
-                work();
-                let _ = finished.send(());
-            });
-        if let Err(e) = thread {
-            // The job and its sender are dropped, so the pass reads as finished.
-            tracing::warn!(error = %e, "host metrics skipped: no thread to read the host on");
-        }
-        Self { done }
-    }
-
-    /// True until the job has returned.
-    fn running(&mut self) -> bool {
-        matches!(
-            self.done.try_recv(),
-            Err(oneshot::error::TryRecvError::Empty)
-        )
-    }
-
-    /// Waits for the job to return.
-    async fn finished(self) {
-        let _ = self.done.await;
-    }
-}
-
 /// The host half of the collector: the sampler, and the filters its readings pass.
 struct HostCollector {
     sampler: Arc<Mutex<HostSampler>>,
@@ -861,7 +822,7 @@ impl HostCollector {
     /// Takes the CPU baseline.
     fn prime(&self) -> Pass {
         let sampler = Arc::clone(&self.sampler);
-        Pass::spawn(move || {
+        Pass::spawn("host-metrics", move || {
             let mut sampler = sampler.lock().unwrap_or_else(PoisonError::into_inner);
             sampler.prime();
         })
@@ -871,7 +832,7 @@ impl HostCollector {
     fn pass(&self) -> Pass {
         let (sampler, filters) = (Arc::clone(&self.sampler), Arc::clone(&self.filters));
         let (live, stop) = (Arc::clone(&self.live), self.stop.clone());
-        Pass::spawn(move || {
+        Pass::spawn("host-metrics", move || {
             let mut held = sampler.lock().unwrap_or_else(PoisonError::into_inner);
             let reading = held.read();
             drop(held);
@@ -884,7 +845,7 @@ impl HostCollector {
     fn disk_pass(&self) -> Pass {
         let (filters, live) = (Arc::clone(&self.filters), Arc::clone(&self.live));
         let stop = self.stop.clone();
-        Pass::spawn(move || {
+        Pass::spawn("host-metrics", move || {
             let all = read_filesystems().unwrap_or_else(|e| {
                 tracing::warn!(error = %e, "the filesystems can't be read");
                 Vec::new()
@@ -2095,7 +2056,7 @@ mod tests {
             let start = move || {
                 let first = started.fetch_add(1, Ordering::SeqCst) == 0;
                 let (finished, release) = (Arc::clone(&finished), Arc::clone(&release));
-                Pass::spawn(move || {
+                Pass::spawn("host-metrics", move || {
                     while hang_first && first && !release.load(Ordering::SeqCst) {
                         std::thread::sleep(Duration::from_millis(1));
                     }
@@ -2190,7 +2151,7 @@ mod tests {
             let start = move || {
                 count.fetch_add(1, Ordering::SeqCst);
                 let hold = Arc::clone(&hold);
-                Pass::spawn(move || {
+                Pass::spawn("host-metrics", move || {
                     let _ = hold.lock().unwrap().recv();
                 })
             };
