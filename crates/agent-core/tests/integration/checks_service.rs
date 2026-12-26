@@ -69,13 +69,19 @@ impl Files for Held {
     }
 
     fn certificate(&self, path: &Path) -> Result<Vec<u8>, Unreadable> {
-        self.get(path, &[]).map(String::into_bytes)
+        let name = path.to_str().unwrap().replace('\\', "/");
+        let owner = self.0.get(&name).and_then(|file| file["owner"].as_str());
+        let owners: Vec<String> = owner.map(str::to_owned).into_iter().collect();
+        self.get(path, &owners).map(String::into_bytes)
     }
 
-    fn list(&self, dir: &Path) -> Result<Vec<String>, Unreadable> {
+    fn list(&self, dir: &Path) -> Result<Option<Vec<String>>, Unreadable> {
         let name = dir.to_str().unwrap().replace('\\', "/");
-        if self.0.contains_key(&name) {
-            return Err(self.get(dir, &[]).err().unwrap_or(Unreadable::NotFound));
+        if let Some(file) = self.0.get(&name) {
+            let is_denied = file.get("denied").is_some();
+            return (!is_denied)
+                .then_some(None)
+                .ok_or(Unreadable::PermissionDenied);
         }
         let names: BTreeSet<String> = (self.0.keys())
             .filter_map(|path| Path::new(path).strip_prefix(dir).ok())
@@ -85,8 +91,23 @@ impl Files for Held {
         if names.is_empty() {
             return Err(Unreadable::NotFound);
         }
-        Ok(names.into_iter().collect())
+        Ok(Some(names.into_iter().collect()))
     }
+}
+
+/// Each config case, by its file's name.
+fn cases() -> Vec<(String, Value)> {
+    let cases = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../compliance/config-cases");
+    let paths = fs::read_dir(cases)
+        .unwrap()
+        .map(|entry| entry.unwrap().path());
+    let paths = paths.filter(|path| path.extension().is_some_and(|end| end == "json"));
+    let case = |path: PathBuf| {
+        let name = path.file_stem().unwrap().to_string_lossy().into_owned();
+        let text = fs::read_to_string(&path).unwrap();
+        (name, serde_json::from_str(&text).unwrap())
+    };
+    paths.map(case).collect()
 }
 
 /// A fact as one line, for a readable difference.
@@ -97,11 +118,8 @@ fn line(check: &str, method: Method, found: &Found) -> String {
 #[test]
 fn the_reader_gives_the_facts_of_every_config_case() {
     let shared = Shared::built_in().unwrap();
-    let cases = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../compliance/config-cases");
     let (mut count, mut wrong) = (0, Vec::new());
-    for entry in fs::read_dir(cases).unwrap() {
-        let path = entry.unwrap().path();
-        let case: Value = serde_json::from_str(&fs::read_to_string(&path).unwrap()).unwrap();
+    for (name, case) in cases() {
         let text = |key: &str| case[key].as_str().unwrap();
         let uses = case.get("library").map(BTreeMap::deserialize);
         let library = Library {
@@ -141,11 +159,10 @@ fn the_reader_gives_the_facts_of_every_config_case() {
         wanted.sort();
         count += 1;
         if given != wanted {
-            let name = path.file_stem().unwrap().to_string_lossy().into_owned();
             wrong.push(format!("{name}\n  gives {given:#?}\n  wants {wanted:#?}"));
         }
     }
-    assert!(count >= 37, "{count} cases");
+    assert_eq!(count, 64, "a case was added or lost");
     assert!(
         wrong.is_empty(),
         "{} of {count} differ:\n{}",
@@ -157,11 +174,8 @@ fn the_reader_gives_the_facts_of_every_config_case() {
 #[test]
 fn a_sites_check_gets_every_value_a_services_key_is_given() {
     let shared = Shared::built_in().unwrap();
-    let cases = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../compliance/config-cases");
     let mut count = 0;
-    for entry in fs::read_dir(cases).unwrap() {
-        let path = entry.unwrap().path();
-        let case: Value = serde_json::from_str(&fs::read_to_string(&path).unwrap()).unwrap();
+    for (name, case) in cases() {
         let service = &shared.services[case["service"].as_str().unwrap()];
         let files = Held::deserialize(&case["files"]).unwrap();
         let config = Path::new(case["config"].as_str().unwrap());
@@ -173,18 +187,21 @@ fn a_sites_check_gets_every_value_a_services_key_is_given() {
                 why.transpose().unwrap(),
             );
             let given = service.setting(&files, config, setting["section"].as_str(), key);
-            assert_eq!(given, wanted, "{key} in {}", path.display());
+            assert_eq!(given, wanted, "{key} in {name}");
             count += 1;
         }
     }
-    assert!(count >= 11, "{count} settings");
+    assert_eq!(count, 15, "a setting was added or lost");
 }
 
 #[test]
 fn a_sites_check_reads_each_copy_of_a_service() {
     let shared = Shared::built_in().unwrap();
     let service = &shared.services["postgresql"];
-    let files = json!({ "/a/postgresql.conf": "port = 1", "/b/postgresql.conf": "port = 2" });
+    let files = json!({
+        "/a/postgresql.conf": "port = 1", "/a/PG_VERSION": "16",
+        "/b/postgresql.conf": "port = 2", "/b/PG_VERSION": "17",
+    });
     let port = |copies: Vec<Copy>| {
         let found: Arc<dyn discover::Service> = Arc::new(FoundService("postgresql", copies));
         let host = OnHost {
@@ -205,6 +222,11 @@ fn a_sites_check_reads_each_copy_of_a_service() {
     let not_found = Some(Unreadable::NotFound);
     assert_eq!(port(vec![a, gone, b]), (both, not_found));
     assert_eq!(port(vec![]), (Vec::new(), not_found));
+    // The first 32 are read, and one more says there are others.
+    let many = |count: usize| port(vec![a; count]);
+    assert_eq!(many(32), (vec!["1".to_owned(); 32], None));
+    let too_large = Some(Unreadable::TooLarge);
+    assert_eq!(many(33), (vec!["1".to_owned(); 32], too_large));
 }
 
 #[test]
@@ -214,6 +236,7 @@ fn a_copy_goes_by_its_configs_own_version_ahead_of_the_packages() {
     let conf = json!({ "owner": "postgres", "text": "ssl = on\n" });
     let files = Held::deserialize(json!({
         "/etc/postgresql/11/main/postgresql.conf": conf,
+        "/etc/postgresql/11/main/PG_VERSION": "11\n",
         "/var/lib/pgsql/data/postgresql.conf": conf,
         "/var/lib/pgsql/data/PG_VERSION": { "owner": "postgres", "text": "13\n" },
         "/srv/pg/postgresql.conf": conf,
@@ -290,6 +313,50 @@ fn a_copy_goes_by_its_configs_own_version_ahead_of_the_packages() {
         versions(red_hat, None, &hostile),
         given("postgresql", "17.2", 2)
     );
+}
+
+#[test]
+fn a_config_past_a_limit_says_so_beside_what_was_read() {
+    let shared = Shared::built_in().unwrap();
+    let on = "listen 443 ssl; ssl_protocols TLSv1.3;";
+    let suites =
+        |count: usize| format!("{on} ssl_ciphers {};", vec!["AES256-SHA"; count].join(":"));
+    let signed = |count: usize| {
+        let names: Vec<String> = (0..count).map(|n| format!("n{n}")).collect();
+        format!(
+            "{on} ssl_conf_command SignatureAlgorithms {};",
+            names.join(":")
+        )
+    };
+    let keys = |count: usize| format!("{on} {}", "ssl_certificate /none;".repeat(count));
+    for (own, check, is_whole) in [
+        (signed(512), "tls.signatures", true),
+        (signed(514), "tls.signatures", false),
+        (
+            suites(1100).replace("TLSv1.3", "TLSv1.2"),
+            "tls.ciphers",
+            false,
+        ),
+        (keys(512), "tls.certificate", true),
+        (keys(513), "tls.certificate", false),
+        (format!("{on} listen 1-1000;"), "tls.versions", true),
+        (format!("{on} listen 1-1001;"), "tls.versions", false),
+    ] {
+        let conf = format!("http {{ server {{ {own} }} }}");
+        let files = Held::deserialize(json!({ "/etc/nginx/nginx.conf": conf })).unwrap();
+        let version = Version::new("1.24.0");
+        let at = Installed {
+            version: version.as_ref(),
+            package: "nginx",
+            release: "",
+            config: Path::new("/etc/nginx/nginx.conf"),
+            library: &Library::default(),
+        };
+        let facts = read(&shared.services["nginx"], &shared, &files, &at);
+        let too_large = Found::Unreadable(Unreadable::TooLarge);
+        let is_told = (facts.iter()).any(|one| one.check == check && one.found == too_large);
+        assert_eq!(!is_told, is_whole, "{check}: {}", conf.len());
+    }
 }
 
 #[test]
@@ -575,7 +642,7 @@ fn a_service_takes_the_librarys_groups_and_suites_by_its_own_versions() {
     let os = |check: &str, names: &str| {
         let id = TargetId::new("os-openssl").unwrap();
         let mut target = Target::new(id, "OpenSSL default".to_owned(), Kind::Os);
-        target.version = "3.5.5".to_owned();
+        target.version = "1.1.1w".to_owned();
         let names = names.split(' ').map(str::to_owned).collect();
         Fact::new(target, check, Method::Config, Found::Values(names))
     };

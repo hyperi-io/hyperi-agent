@@ -161,7 +161,16 @@ impl Names<'_> {
 
     /// `values` by IANA name, each once, in the order found.
     pub(super) fn canonical(self, axis: Axis, values: &[String]) -> Vec<String> {
-        let name = |v: &String| self.find(axis, v).unwrap_or_else(|| clean(v, MAX_NAME));
+        let shown = |name: &str| {
+            let shown = clean(name, MAX_NAME);
+            // No name has a `?`, so one that is cut never becomes one that is known.
+            if shown.chars().count() < name.chars().count() {
+                clean(name, MAX_NAME - 1) + "?"
+            } else {
+                shown
+            }
+        };
+        let name = |v: &String| self.find(axis, v).unwrap_or_else(|| shown(v));
         distinct(values.iter().map(name))
     }
 }

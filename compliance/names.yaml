@@ -25,30 +25,30 @@ ciphers:
   TLS_RSA_WITH_NULL_MD5: { code: "0x0001", also: [NULL-MD5] }
   TLS_RSA_WITH_NULL_SHA: { code: "0x0002", also: [NULL-SHA] }
   TLS_RSA_EXPORT_WITH_RC4_40_MD5: { code: "0x0003" }
-  TLS_RSA_WITH_RC4_128_MD5: { code: "0x0004" }
-  TLS_RSA_WITH_RC4_128_SHA: { code: "0x0005" }
+  TLS_RSA_WITH_RC4_128_MD5: { code: "0x0004", also: [RC4-MD5] }
+  TLS_RSA_WITH_RC4_128_SHA: { code: "0x0005", also: [RC4-SHA] }
   TLS_RSA_EXPORT_WITH_RC2_CBC_40_MD5: { code: "0x0006" }
-  TLS_RSA_WITH_IDEA_CBC_SHA: { code: "0x0007" }
+  TLS_RSA_WITH_IDEA_CBC_SHA: { code: "0x0007", also: [IDEA-CBC-SHA] }
   TLS_RSA_EXPORT_WITH_DES40_CBC_SHA: { code: "0x0008" }
   TLS_RSA_WITH_DES_CBC_SHA: { code: "0x0009" }
-  TLS_RSA_WITH_3DES_EDE_CBC_SHA: { code: "0x000A" }
+  TLS_RSA_WITH_3DES_EDE_CBC_SHA: { code: "0x000A", also: [DES-CBC3-SHA] }
   TLS_DH_DSS_EXPORT_WITH_DES40_CBC_SHA: { code: "0x000B" }
   TLS_DH_DSS_WITH_DES_CBC_SHA: { code: "0x000C" }
-  TLS_DH_DSS_WITH_3DES_EDE_CBC_SHA: { code: "0x000D" }
+  TLS_DH_DSS_WITH_3DES_EDE_CBC_SHA: { code: "0x000D", also: [DH-DSS-DES-CBC3-SHA] }
   TLS_DH_RSA_EXPORT_WITH_DES40_CBC_SHA: { code: "0x000E" }
   TLS_DH_RSA_WITH_DES_CBC_SHA: { code: "0x000F" }
-  TLS_DH_RSA_WITH_3DES_EDE_CBC_SHA: { code: "0x0010" }
+  TLS_DH_RSA_WITH_3DES_EDE_CBC_SHA: { code: "0x0010", also: [DH-RSA-DES-CBC3-SHA] }
   TLS_DHE_DSS_EXPORT_WITH_DES40_CBC_SHA: { code: "0x0011" }
   TLS_DHE_DSS_WITH_DES_CBC_SHA: { code: "0x0012" }
-  TLS_DHE_DSS_WITH_3DES_EDE_CBC_SHA: { code: "0x0013" }
+  TLS_DHE_DSS_WITH_3DES_EDE_CBC_SHA: { code: "0x0013", also: [DHE-DSS-DES-CBC3-SHA, EDH-DSS-DES-CBC3-SHA] }
   TLS_DHE_RSA_EXPORT_WITH_DES40_CBC_SHA: { code: "0x0014" }
   TLS_DHE_RSA_WITH_DES_CBC_SHA: { code: "0x0015" }
-  TLS_DHE_RSA_WITH_3DES_EDE_CBC_SHA: { code: "0x0016" }
+  TLS_DHE_RSA_WITH_3DES_EDE_CBC_SHA: { code: "0x0016", also: [DHE-RSA-DES-CBC3-SHA, EDH-RSA-DES-CBC3-SHA] }
   TLS_DH_anon_EXPORT_WITH_RC4_40_MD5: { code: "0x0017" }
-  TLS_DH_anon_WITH_RC4_128_MD5: { code: "0x0018" }
+  TLS_DH_anon_WITH_RC4_128_MD5: { code: "0x0018", also: [ADH-RC4-MD5] }
   TLS_DH_anon_EXPORT_WITH_DES40_CBC_SHA: { code: "0x0019" }
   TLS_DH_anon_WITH_DES_CBC_SHA: { code: "0x001A" }
-  TLS_DH_anon_WITH_3DES_EDE_CBC_SHA: { code: "0x001B" }
+  TLS_DH_anon_WITH_3DES_EDE_CBC_SHA: { code: "0x001B", also: [ADH-DES-CBC3-SHA] }
   TLS_KRB5_WITH_DES_CBC_SHA: { code: "0x001E" }
   TLS_KRB5_WITH_3DES_EDE_CBC_SHA: { code: "0x001F" }
   TLS_KRB5_WITH_RC4_128_SHA: { code: "0x0020" }
@@ -109,24 +109,24 @@ ciphers:
   TLS_DHE_DSS_WITH_CAMELLIA_256_CBC_SHA: { code: "0x0087", also: [DHE-DSS-CAMELLIA256-SHA] }
   TLS_DHE_RSA_WITH_CAMELLIA_256_CBC_SHA: { code: "0x0088", also: [DHE-RSA-CAMELLIA256-SHA] }
   TLS_DH_anon_WITH_CAMELLIA_256_CBC_SHA: { code: "0x0089", also: [ADH-CAMELLIA256-SHA] }
-  TLS_PSK_WITH_RC4_128_SHA: { code: "0x008A" }
-  TLS_PSK_WITH_3DES_EDE_CBC_SHA: { code: "0x008B" }
+  TLS_PSK_WITH_RC4_128_SHA: { code: "0x008A", also: [PSK-RC4-SHA] }
+  TLS_PSK_WITH_3DES_EDE_CBC_SHA: { code: "0x008B", also: [PSK-3DES-EDE-CBC-SHA] }
   TLS_PSK_WITH_AES_128_CBC_SHA: { code: "0x008C", also: [PSK-AES128-CBC-SHA] }
   TLS_PSK_WITH_AES_256_CBC_SHA: { code: "0x008D", also: [PSK-AES256-CBC-SHA] }
-  TLS_DHE_PSK_WITH_RC4_128_SHA: { code: "0x008E" }
-  TLS_DHE_PSK_WITH_3DES_EDE_CBC_SHA: { code: "0x008F" }
+  TLS_DHE_PSK_WITH_RC4_128_SHA: { code: "0x008E", also: [DHE-PSK-RC4-SHA] }
+  TLS_DHE_PSK_WITH_3DES_EDE_CBC_SHA: { code: "0x008F", also: [DHE-PSK-3DES-EDE-CBC-SHA] }
   TLS_DHE_PSK_WITH_AES_128_CBC_SHA: { code: "0x0090", also: [DHE-PSK-AES128-CBC-SHA] }
   TLS_DHE_PSK_WITH_AES_256_CBC_SHA: { code: "0x0091", also: [DHE-PSK-AES256-CBC-SHA] }
-  TLS_RSA_PSK_WITH_RC4_128_SHA: { code: "0x0092" }
-  TLS_RSA_PSK_WITH_3DES_EDE_CBC_SHA: { code: "0x0093" }
+  TLS_RSA_PSK_WITH_RC4_128_SHA: { code: "0x0092", also: [RSA-PSK-RC4-SHA] }
+  TLS_RSA_PSK_WITH_3DES_EDE_CBC_SHA: { code: "0x0093", also: [RSA-PSK-3DES-EDE-CBC-SHA] }
   TLS_RSA_PSK_WITH_AES_128_CBC_SHA: { code: "0x0094", also: [RSA-PSK-AES128-CBC-SHA] }
   TLS_RSA_PSK_WITH_AES_256_CBC_SHA: { code: "0x0095", also: [RSA-PSK-AES256-CBC-SHA] }
-  TLS_RSA_WITH_SEED_CBC_SHA: { code: "0x0096" }
-  TLS_DH_DSS_WITH_SEED_CBC_SHA: { code: "0x0097" }
-  TLS_DH_RSA_WITH_SEED_CBC_SHA: { code: "0x0098" }
-  TLS_DHE_DSS_WITH_SEED_CBC_SHA: { code: "0x0099" }
-  TLS_DHE_RSA_WITH_SEED_CBC_SHA: { code: "0x009A" }
-  TLS_DH_anon_WITH_SEED_CBC_SHA: { code: "0x009B" }
+  TLS_RSA_WITH_SEED_CBC_SHA: { code: "0x0096", also: [SEED-SHA] }
+  TLS_DH_DSS_WITH_SEED_CBC_SHA: { code: "0x0097", also: [DH-DSS-SEED-SHA] }
+  TLS_DH_RSA_WITH_SEED_CBC_SHA: { code: "0x0098", also: [DH-RSA-SEED-SHA] }
+  TLS_DHE_DSS_WITH_SEED_CBC_SHA: { code: "0x0099", also: [DHE-DSS-SEED-SHA] }
+  TLS_DHE_RSA_WITH_SEED_CBC_SHA: { code: "0x009A", also: [DHE-RSA-SEED-SHA] }
+  TLS_DH_anon_WITH_SEED_CBC_SHA: { code: "0x009B", also: [ADH-SEED-SHA] }
   TLS_RSA_WITH_AES_128_GCM_SHA256: { code: "0x009C", also: [AES128-GCM-SHA256] }
   TLS_RSA_WITH_AES_256_GCM_SHA384: { code: "0x009D", also: [AES256-GCM-SHA384] }
   TLS_DHE_RSA_WITH_AES_128_GCM_SHA256: { code: "0x009E", also: [DHE-RSA-AES128-GCM-SHA256] }
@@ -179,33 +179,33 @@ ciphers:
   TLS_AEGIS_256_SHA512: { code: "0x1306" }
   TLS_AEGIS_128L_SHA256: { code: "0x1307" }
   TLS_ECDH_ECDSA_WITH_NULL_SHA: { code: "0xC001" }
-  TLS_ECDH_ECDSA_WITH_RC4_128_SHA: { code: "0xC002" }
-  TLS_ECDH_ECDSA_WITH_3DES_EDE_CBC_SHA: { code: "0xC003" }
+  TLS_ECDH_ECDSA_WITH_RC4_128_SHA: { code: "0xC002", also: [ECDH-ECDSA-RC4-SHA] }
+  TLS_ECDH_ECDSA_WITH_3DES_EDE_CBC_SHA: { code: "0xC003", also: [ECDH-ECDSA-DES-CBC3-SHA] }
   TLS_ECDH_ECDSA_WITH_AES_128_CBC_SHA: { code: "0xC004" }
   TLS_ECDH_ECDSA_WITH_AES_256_CBC_SHA: { code: "0xC005" }
   TLS_ECDHE_ECDSA_WITH_NULL_SHA: { code: "0xC006", also: [ECDHE-ECDSA-NULL-SHA] }
-  TLS_ECDHE_ECDSA_WITH_RC4_128_SHA: { code: "0xC007" }
-  TLS_ECDHE_ECDSA_WITH_3DES_EDE_CBC_SHA: { code: "0xC008" }
+  TLS_ECDHE_ECDSA_WITH_RC4_128_SHA: { code: "0xC007", also: [ECDHE-ECDSA-RC4-SHA] }
+  TLS_ECDHE_ECDSA_WITH_3DES_EDE_CBC_SHA: { code: "0xC008", also: [ECDHE-ECDSA-DES-CBC3-SHA] }
   TLS_ECDHE_ECDSA_WITH_AES_128_CBC_SHA: { code: "0xC009", also: [ECDHE-ECDSA-AES128-SHA] }
   TLS_ECDHE_ECDSA_WITH_AES_256_CBC_SHA: { code: "0xC00A", also: [ECDHE-ECDSA-AES256-SHA] }
   TLS_ECDH_RSA_WITH_NULL_SHA: { code: "0xC00B" }
-  TLS_ECDH_RSA_WITH_RC4_128_SHA: { code: "0xC00C" }
-  TLS_ECDH_RSA_WITH_3DES_EDE_CBC_SHA: { code: "0xC00D" }
+  TLS_ECDH_RSA_WITH_RC4_128_SHA: { code: "0xC00C", also: [ECDH-RSA-RC4-SHA] }
+  TLS_ECDH_RSA_WITH_3DES_EDE_CBC_SHA: { code: "0xC00D", also: [ECDH-RSA-DES-CBC3-SHA] }
   TLS_ECDH_RSA_WITH_AES_128_CBC_SHA: { code: "0xC00E" }
   TLS_ECDH_RSA_WITH_AES_256_CBC_SHA: { code: "0xC00F" }
   TLS_ECDHE_RSA_WITH_NULL_SHA: { code: "0xC010", also: [ECDHE-RSA-NULL-SHA] }
-  TLS_ECDHE_RSA_WITH_RC4_128_SHA: { code: "0xC011" }
-  TLS_ECDHE_RSA_WITH_3DES_EDE_CBC_SHA: { code: "0xC012" }
+  TLS_ECDHE_RSA_WITH_RC4_128_SHA: { code: "0xC011", also: [ECDHE-RSA-RC4-SHA] }
+  TLS_ECDHE_RSA_WITH_3DES_EDE_CBC_SHA: { code: "0xC012", also: [ECDHE-RSA-DES-CBC3-SHA] }
   TLS_ECDHE_RSA_WITH_AES_128_CBC_SHA: { code: "0xC013", also: [ECDHE-RSA-AES128-SHA] }
   TLS_ECDHE_RSA_WITH_AES_256_CBC_SHA: { code: "0xC014", also: [ECDHE-RSA-AES256-SHA] }
   TLS_ECDH_anon_WITH_NULL_SHA: { code: "0xC015", also: [AECDH-NULL-SHA] }
-  TLS_ECDH_anon_WITH_RC4_128_SHA: { code: "0xC016" }
-  TLS_ECDH_anon_WITH_3DES_EDE_CBC_SHA: { code: "0xC017" }
+  TLS_ECDH_anon_WITH_RC4_128_SHA: { code: "0xC016", also: [AECDH-RC4-SHA] }
+  TLS_ECDH_anon_WITH_3DES_EDE_CBC_SHA: { code: "0xC017", also: [AECDH-DES-CBC3-SHA] }
   TLS_ECDH_anon_WITH_AES_128_CBC_SHA: { code: "0xC018", also: [AECDH-AES128-SHA] }
   TLS_ECDH_anon_WITH_AES_256_CBC_SHA: { code: "0xC019", also: [AECDH-AES256-SHA] }
-  TLS_SRP_SHA_WITH_3DES_EDE_CBC_SHA: { code: "0xC01A" }
-  TLS_SRP_SHA_RSA_WITH_3DES_EDE_CBC_SHA: { code: "0xC01B" }
-  TLS_SRP_SHA_DSS_WITH_3DES_EDE_CBC_SHA: { code: "0xC01C" }
+  TLS_SRP_SHA_WITH_3DES_EDE_CBC_SHA: { code: "0xC01A", also: [SRP-3DES-EDE-CBC-SHA] }
+  TLS_SRP_SHA_RSA_WITH_3DES_EDE_CBC_SHA: { code: "0xC01B", also: [SRP-RSA-3DES-EDE-CBC-SHA] }
+  TLS_SRP_SHA_DSS_WITH_3DES_EDE_CBC_SHA: { code: "0xC01C", also: [SRP-DSS-3DES-EDE-CBC-SHA] }
   TLS_SRP_SHA_WITH_AES_128_CBC_SHA: { code: "0xC01D", also: [SRP-AES-128-CBC-SHA] }
   TLS_SRP_SHA_RSA_WITH_AES_128_CBC_SHA: { code: "0xC01E", also: [SRP-RSA-AES-128-CBC-SHA] }
   TLS_SRP_SHA_DSS_WITH_AES_128_CBC_SHA: { code: "0xC01F", also: [SRP-DSS-AES-128-CBC-SHA] }
@@ -228,8 +228,8 @@ ciphers:
   TLS_ECDHE_RSA_WITH_AES_256_GCM_SHA384: { code: "0xC030", also: [ECDHE-RSA-AES256-GCM-SHA384] }
   TLS_ECDH_RSA_WITH_AES_128_GCM_SHA256: { code: "0xC031" }
   TLS_ECDH_RSA_WITH_AES_256_GCM_SHA384: { code: "0xC032" }
-  TLS_ECDHE_PSK_WITH_RC4_128_SHA: { code: "0xC033" }
-  TLS_ECDHE_PSK_WITH_3DES_EDE_CBC_SHA: { code: "0xC034" }
+  TLS_ECDHE_PSK_WITH_RC4_128_SHA: { code: "0xC033", also: [ECDHE-PSK-RC4-SHA] }
+  TLS_ECDHE_PSK_WITH_3DES_EDE_CBC_SHA: { code: "0xC034", also: [ECDHE-PSK-3DES-EDE-CBC-SHA] }
   TLS_ECDHE_PSK_WITH_AES_128_CBC_SHA: { code: "0xC035", also: [ECDHE-PSK-AES128-CBC-SHA] }
   TLS_ECDHE_PSK_WITH_AES_256_CBC_SHA: { code: "0xC036", also: [ECDHE-PSK-AES256-CBC-SHA] }
   TLS_ECDHE_PSK_WITH_AES_128_CBC_SHA256: { code: "0xC037", also: [ECDHE-PSK-AES128-CBC-SHA256] }
@@ -378,20 +378,20 @@ ciphers:
   TLS_ECDHE_PSK_WITH_AES_128_CCM_8_SHA256: { code: "0xD003" }
   TLS_ECDHE_PSK_WITH_AES_128_CCM_SHA256: { code: "0xD005" }
 groups:
-  sect163k1: { code: "0x0001" }
+  sect163k1: { code: "0x0001", also: [K-163] }
   sect163r1: { code: "0x0002" }
-  sect163r2: { code: "0x0003" }
+  sect163r2: { code: "0x0003", also: [B-163] }
   sect193r1: { code: "0x0004" }
   sect193r2: { code: "0x0005" }
-  sect233k1: { code: "0x0006" }
-  sect233r1: { code: "0x0007" }
+  sect233k1: { code: "0x0006", also: [K-233] }
+  sect233r1: { code: "0x0007", also: [B-233] }
   sect239k1: { code: "0x0008" }
-  sect283k1: { code: "0x0009" }
-  sect283r1: { code: "0x000A" }
-  sect409k1: { code: "0x000B" }
-  sect409r1: { code: "0x000C" }
-  sect571k1: { code: "0x000D" }
-  sect571r1: { code: "0x000E" }
+  sect283k1: { code: "0x0009", also: [K-283] }
+  sect283r1: { code: "0x000A", also: [B-283] }
+  sect409k1: { code: "0x000B", also: [K-409] }
+  sect409r1: { code: "0x000C", also: [B-409] }
+  sect571k1: { code: "0x000D", also: [K-571] }
+  sect571r1: { code: "0x000E", also: [B-571] }
   secp160k1: { code: "0x000F" }
   secp160r1: { code: "0x0010" }
   secp160r2: { code: "0x0011" }
@@ -474,9 +474,9 @@ signatures:
   bign-with-hbelt: { code: "0x0710" }
   bign-with-bash384: { code: "0x0711" }
   bign-with-bash512: { code: "0x0712" }
-  rsa_pss_rsae_sha256: { code: "0x0804", also: [RSA-PSS+SHA256, RSAE-PSS/SHA256] }
-  rsa_pss_rsae_sha384: { code: "0x0805", also: [RSA-PSS+SHA384, RSAE-PSS/SHA384] }
-  rsa_pss_rsae_sha512: { code: "0x0806", also: [RSA-PSS+SHA512, RSAE-PSS/SHA512] }
+  rsa_pss_rsae_sha256: { code: "0x0804", also: [RSA-PSS+SHA256, PSS+SHA256, RSAE-PSS/SHA256] }
+  rsa_pss_rsae_sha384: { code: "0x0805", also: [RSA-PSS+SHA384, PSS+SHA384, RSAE-PSS/SHA384] }
+  rsa_pss_rsae_sha512: { code: "0x0806", also: [RSA-PSS+SHA512, PSS+SHA512, RSAE-PSS/SHA512] }
   ed25519: { code: "0x0807" }
   ed448: { code: "0x0808" }
   rsa_pss_pss_sha256: { code: "0x0809" }

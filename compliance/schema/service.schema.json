@@ -44,7 +44,7 @@
         }
       }
     },
-    "format": { "enum": ["nginx", "apache", "ini", "key-value", "words", "json", "yaml"] },
+    "format": { "enum": ["nginx", "apache", "key-value"] },
     "each": { "description": "The block that is one listener. It has a setting of its own or takes the one round it, and gives its own facts.", "type": "string", "pattern": "^[A-Za-z][A-Za-z0-9_]{0,63}$" },
     "flags": {
       "description": "Where a distribution keeps the names Apache starts with defined, which settle its IfDefine blocks. A host without the file, or a file without the key, leaves them open.",
@@ -143,6 +143,8 @@
     "part": {
       "type": "object",
       "additionalProperties": false,
+      "if": { "required": ["kind"], "properties": { "kind": { "const": "range" } } },
+      "then": { "required": ["min", "max"] },
       "properties": {
         "key": { "description": "Left out, the service has no such setting and the default is all there is.", "$ref": "#/$defs/keys" },
         "over": { "description": "Settings that win over key wherever they are given.", "type": "array", "minItems": 1, "maxItems": 4, "items": { "$ref": "#/$defs/key" } },
@@ -153,7 +155,7 @@
           "default": "list"
         },
         "split": { "description": "The characters between two names, a space by default.", "type": "string", "pattern": "^[ :,;]{1,4}$" },
-        "skip": { "description": "A name that starts with one of these adds nothing. After `!` or `-` it also takes that name out.", "type": "array", "minItems": 1, "maxItems": 8, "items": { "type": "string", "pattern": "^[!+@-]$" } },
+        "skip": { "description": "A name that starts with one of these adds nothing. After `!` or `-` it also takes out that suite, or each suite of that OpenSSL class.", "type": "array", "minItems": 1, "maxItems": 8, "items": { "type": "string", "pattern": "^[!+@-]$" } },
         "drop": { "description": "A word that is one of these is not a name.", "$ref": "#/$defs/words" },
         "unless": { "description": "A value whose first word is this is for another setting.", "type": "string", "pattern": "^[ -~]{1,64}$" },
         "suites": { "description": "Which cipher suites it sets. It counts when such a version is on, and a library default is cut to them.", "enum": ["tls12", "tls13"] },
@@ -164,6 +166,7 @@
         "library": { "description": "A name that is one of these means the library's own.", "$ref": "#/$defs/words" },
         "library_on": { "description": "The distributions whose library knows that name, each an ID or one of ID_LIKE in /etc/os-release. On any other it is not_set. Left out, all do.", "$ref": "#/$defs/words" },
         "relative_to": { "description": "The setting that names the folder of a relative path. With none, or none set, it is the config's own.", "$ref": "#/$defs/key" },
+        "curve_in": { "description": "The setting whose first file, a certificate, sets the one group where it holds EC PARAMETERS. With none set, the check is then an error in place of the default.", "$ref": "#/$defs/key" },
         "default": { "$ref": "#/$defs/default" }
       }
     }

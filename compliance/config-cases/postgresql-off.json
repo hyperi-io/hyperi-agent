@@ -5,7 +5,11 @@
   "package": "postgresql",
   "config": "/etc/postgresql/16/main/postgresql.conf",
   "files": {
-    "/etc/postgresql/16/main/postgresql.conf": "ssl = on\npassword_encryption = scram-sha-256\nssl = off\n"
+    "/etc/postgresql/16/main/postgresql.conf": "data_directory = '/var/lib/postgresql/16/main'\nssl = on\npassword_encryption = scram-sha-256\nssl = off\n",
+    "/var/lib/postgresql/16/main/PG_VERSION": {
+      "owner": "postgres",
+      "text": "16\n"
+    }
   },
   "library": {
     "tls.versions": [

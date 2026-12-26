@@ -11,17 +11,18 @@
 //! A snippet that two servers include counts in both, so a file is read each time it is named.
 //! The caps are the catalogue's.
 
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Component, Path, PathBuf};
 use std::rc::Rc;
+use std::time::Instant;
 
 use serde::Deserialize;
 
 use super::facts::Unreadable;
 use crate::catalogue::conf::{
-    MAX_DEPTH, MAX_FILES, MAX_MATCHES, MAX_TOTAL_BYTES, Node, SEGMENT, Unset, dir_of, has_wildcard,
-    logical_lines, parse_blocks, resolve, substitute, words,
+    MAX_BLOCK_DEPTH, MAX_DEPTH, MAX_FILES, MAX_MATCHES, MAX_TOTAL_BYTES, Node, SEGMENT, Unset,
+    dir_of, has_wildcard, parse_blocks, resolve, substitute, words,
 };
 use crate::catalogue::{read_for_check, read_public, reason};
 
@@ -41,12 +42,21 @@ pub trait Files {
     /// Why it was not read.
     fn certificate(&self, path: &Path) -> Result<Vec<u8>, Unreadable>;
 
-    /// The names in a folder, sorted.
+    /// The names in a folder, sorted, or None for what is there and is no folder.
     ///
     /// # Errors
     ///
     /// Why it was not listed.
-    fn list(&self, dir: &Path) -> Result<Vec<String>, Unreadable>;
+    fn list(&self, dir: &Path) -> Result<Option<Vec<String>>, Unreadable>;
+
+    /// Whether there is time left to read them in.
+    ///
+    /// # Errors
+    ///
+    /// There is none.
+    fn in_time(&self) -> Result<(), Unreadable> {
+        Ok(())
+    }
 }
 
 /// Most names one folder may hold to be listed.
@@ -80,14 +90,19 @@ impl Files for Counted<'_> {
         self.files.certificate(path)
     }
 
-    fn list(&self, dir: &Path) -> Result<Vec<String>, Unreadable> {
+    fn list(&self, dir: &Path) -> Result<Option<Vec<String>>, Unreadable> {
         if self.left.get() == 0 {
             return Err(Unreadable::TooLarge);
         }
         let names = self.files.list(dir);
-        let cost = 1 + names.as_ref().map_or(0, Vec::len);
-        self.left.set(self.left.get().saturating_sub(cost));
-        names
+        let cost = match &names {
+            Ok(names) => 1 + names.as_ref().map_or(0, Vec::len),
+            Err(Unreadable::TooLarge) => MAX_NAMES,
+            Err(_) => 1,
+        };
+        let left = self.left.get().checked_sub(cost);
+        self.left.set(left.unwrap_or_default());
+        left.map_or(Err(Unreadable::TooLarge), |_| names)
     }
 }
 
@@ -104,7 +119,10 @@ impl Files for HostFiles {
         read_public(path)
     }
 
-    fn list(&self, dir: &Path) -> Result<Vec<String>, Unreadable> {
+    fn list(&self, dir: &Path) -> Result<Option<Vec<String>>, Unreadable> {
+        if !std::fs::metadata(dir).map_err(|e| reason(&e))?.is_dir() {
+            return Ok(None);
+        }
         let entries = std::fs::read_dir(dir).map_err(|e| reason(&e))?;
         let name = |entry: std::io::Result<std::fs::DirEntry>| {
             let entry = entry.map_err(|e| reason(&e))?;
@@ -116,7 +134,53 @@ impl Files for HostFiles {
             return Err(Unreadable::TooLarge);
         }
         names.sort();
-        Ok(names)
+        Ok(Some(names))
+    }
+}
+
+/// The files of a host with each text read once, so all that is told of one config is of the
+/// same text, and with nothing read after `ends`.
+pub(super) struct Snapshot<'a> {
+    files: &'a dyn Files,
+    ends: Instant,
+    texts: RefCell<BTreeMap<PathBuf, Result<String, Unreadable>>>,
+}
+
+impl<'a> Snapshot<'a> {
+    pub(super) const fn new(files: &'a dyn Files, ends: Instant) -> Self {
+        Self {
+            files,
+            ends,
+            texts: RefCell::new(BTreeMap::new()),
+        }
+    }
+}
+
+impl Files for Snapshot<'_> {
+    fn in_time(&self) -> Result<(), Unreadable> {
+        let is_over = Instant::now() >= self.ends;
+        (!is_over).then_some(()).ok_or(Unreadable::Timeout)
+    }
+
+    fn text(&self, path: &Path, owners: &[String]) -> Result<String, Unreadable> {
+        if let Some(held) = self.texts.borrow().get(path) {
+            return held.clone();
+        }
+        self.in_time()?;
+        let text = self.files.text(path, owners);
+        let mut texts = self.texts.borrow_mut();
+        texts.insert(path.to_path_buf(), text.clone());
+        text
+    }
+
+    fn certificate(&self, path: &Path) -> Result<Vec<u8>, Unreadable> {
+        self.in_time()?;
+        self.files.certificate(path)
+    }
+
+    fn list(&self, dir: &Path) -> Result<Option<Vec<String>>, Unreadable> {
+        self.in_time()?;
+        self.files.list(dir)
     }
 }
 
@@ -161,6 +225,8 @@ pub(super) struct Tree {
     nodes: Vec<Node>,
     /// Each reason a part wasn't read.
     pub faults: Vec<Unreadable>,
+    /// The same for what is in Apache's blocks that never apply, which TLS doesn't depend on.
+    pub idle_faults: Vec<Unreadable>,
     /// Where a relative path starts.
     pub folder: PathBuf,
     /// The names Apache starts with defined, where the host says so.
@@ -190,16 +256,26 @@ impl Tree {
             defines: BTreeMap::new(),
             undone: BTreeSet::new(),
             unsure: 0,
+            idle: 0,
+            depth: 0,
+            folders: 0,
             chain: Vec::new(),
             count: 0,
             bytes: 0,
             faults: Vec::new(),
+            idle_faults: Vec::new(),
         };
         let mut nodes = reader.file(syntax, config, Missing::IsFault);
         if syntax == Syntax::KeyValue {
             let named = nodes.iter().rfind(|node| node.name == "data_directory");
-            let named = named.and_then(|node| node.args.first()).map(PathBuf::from);
-            let folder = named.map_or_else(data_folder, |named| Ok(Some(named)));
+            let named = named.and_then(|node| node.args.first());
+            let folder = match named.filter(|named| !named.is_empty()) {
+                Some(named) if Path::new(named).has_root() => joined(&reader.root, named).map(Some),
+                // It starts at the folder the server was started in, which nothing here tells.
+                Some(_) => Err(Unreadable::Error),
+                None => data_folder(),
+            };
+            let is_known = folder.is_ok();
             match folder {
                 Ok(Some(folder)) => reader.root = folder,
                 Ok(None) => {}
@@ -207,6 +283,12 @@ impl Tree {
             }
             let auto = reader.root.join("postgresql.auto.conf");
             nodes.extend(reader.file(syntax, &auto, Missing::IsFine));
+            // Every data folder has a PG_VERSION. The one in use can hold settings, so not to
+            // have found it is a part not read.
+            let is_gone = |path: &Path| files.text(path, owners) == Err(Unreadable::NotFound);
+            if is_known && is_gone(&auto) && is_gone(&reader.root.join("PG_VERSION")) {
+                reader.fault(Unreadable::NotFound);
+            }
         }
         if let Some(last) = last {
             nodes.extend(reader.file(syntax, last, Missing::IsFine));
@@ -222,6 +304,7 @@ impl Tree {
             syntax,
             nodes,
             faults: reader.faults,
+            idle_faults: reader.idle_faults,
             folder: reader.root,
             flags,
             defined,
@@ -377,17 +460,29 @@ struct Reader<'a> {
     undone: BTreeSet<String>,
     /// How many of Apache's blocks that may not apply are round the line being read.
     unsure: usize,
+    /// How many of them never apply.
+    idle: usize,
+    /// How many blocks of any kind are round it.
+    depth: usize,
+    /// How many folders are being read, each in the one before.
+    folders: usize,
     /// The files being read, each included by the one before.
     chain: Vec<PathBuf>,
     count: usize,
     bytes: usize,
     faults: Vec<Unreadable>,
+    idle_faults: Vec<Unreadable>,
 }
 
 impl Reader<'_> {
     fn fault(&mut self, why: Unreadable) {
-        if !self.faults.contains(&why) {
-            self.faults.push(why);
+        let faults = if self.idle > 0 {
+            &mut self.idle_faults
+        } else {
+            &mut self.faults
+        };
+        if !faults.contains(&why) {
+            faults.push(why);
         }
     }
 
@@ -443,6 +538,25 @@ impl Reader<'_> {
         }
     }
 
+    /// Whether what is in one of Apache's blocks never counts, as it is for a build without
+    /// `mod_ssl` or for a start name that isn't given.
+    fn is_idle(&self, node: &Node) -> bool {
+        let test = node.args.first().and_then(|test| test.strip_prefix('!'));
+        test.is_some_and(|name| match node.name.to_ascii_lowercase().as_str() {
+            "ifmodule" => is_mod_ssl(name),
+            "ifdefine" => {
+                self.flags.is_some_and(|flags| flags.contains(name)) && !self.undone.contains(name)
+            }
+            _ => false,
+        })
+    }
+
+    /// Goes into one more block, or tells that they are nested too deep.
+    const fn enter(&mut self) -> bool {
+        self.depth += 1;
+        self.depth <= MAX_BLOCK_DEPTH
+    }
+
     /// The statements of each file `pattern` names.
     fn include(&mut self, syntax: Syntax, pattern: &Path, missing: Missing) -> Vec<Node> {
         match expand(self.files, pattern) {
@@ -457,7 +571,12 @@ impl Reader<'_> {
         let mut out = Vec::new();
         for mut node in nodes {
             if node.block {
-                node.children = self.nginx(node.children);
+                node.children = if self.enter() {
+                    self.nginx(node.children)
+                } else {
+                    self.nothing(Unreadable::TooLarge)
+                };
+                self.depth -= 1;
                 out.push(node);
             } else if node.name == "include" {
                 for pattern in &node.args {
@@ -474,55 +593,70 @@ impl Reader<'_> {
     }
 
     fn apache(&mut self, text: &str) -> Vec<Node> {
-        let unsure = self.unsure;
+        let round = (self.unsure, self.idle, self.depth);
         let out = self.apache_lines(text);
-        self.unsure = unsure;
-        out
+        (self.unsure, self.idle, self.depth) = round;
+        // Nothing is left of the whole file, wherever in it the reason is.
+        out.unwrap_or_else(|why| self.nothing(why))
     }
 
-    fn apache_lines(&mut self, text: &str) -> Vec<Node> {
-        // The blocks that are open, the innermost last.
-        let mut open: Vec<Node> = Vec::new();
-        let mut unsure = Vec::new();
+    fn apache_lines(&mut self, text: &str) -> Result<Vec<Node>, Unreadable> {
+        // The blocks that are open, the innermost last, each with what it adds to `unsure` and
+        // `idle`.
+        let mut open: Vec<(Node, usize, usize)> = Vec::new();
         let mut out = Vec::new();
-        for line in logical_lines(text, "#") {
+        // Apache joins lines before it looks for a comment, so a comment can go on as well.
+        let text = text.replace("\\\r\n", "").replace("\\\n", "");
+        let lines = text.lines().map(str::trim);
+        for line in lines.filter(|line| !line.is_empty() && !line.starts_with('#')) {
             let mut done = if let Some(tag) = line.strip_prefix("</") {
                 let name = tag.trim_end_matches('>').trim();
-                let Some(block) = open.pop().filter(|b| b.name.eq_ignore_ascii_case(name)) else {
-                    return self.nothing(Unreadable::Error);
-                };
-                self.unsure -= unsure.pop().unwrap_or_default();
+                let is_it = |one: &(Node, usize, usize)| one.0.name.eq_ignore_ascii_case(name);
+                let (block, unsure, idle) = open.pop().filter(is_it).ok_or(Unreadable::Error)?;
+                self.unsure -= unsure;
+                self.idle -= idle;
+                self.depth -= 1;
                 vec![block]
             } else {
                 let tag = line.strip_prefix('<');
                 let node = self.directive(
-                    tag.map_or(&line, |tag| tag.strip_suffix('>').unwrap_or(tag)),
+                    tag.map_or(line, |tag| tag.strip_suffix('>').unwrap_or(tag)),
                     tag.is_some(),
                 );
                 if node.block {
-                    unsure.push(usize::from(self.is_conditional(&node)));
-                    self.unsure += unsure.last().copied().unwrap_or_default();
-                    open.push(node);
+                    if !self.enter() {
+                        return Err(Unreadable::TooLarge);
+                    }
+                    let unsure = usize::from(self.is_conditional(&node));
+                    let idle = usize::from(self.is_idle(&node));
+                    self.unsure += unsure;
+                    self.idle += idle;
+                    open.push((node, unsure, idle));
                     continue;
                 }
                 self.apache_statement(node)
             };
-            let round = open.last_mut().map(|block| &mut block.children);
+            let round = open.last_mut().map(|(block, ..)| &mut block.children);
             round.unwrap_or(&mut out).append(&mut done);
         }
-        if !open.is_empty() {
-            return self.nothing(Unreadable::Error);
-        }
-        out
+        open.is_empty().then_some(out).ok_or(Unreadable::Error)
     }
 
-    fn directive(&self, line: &str, block: bool) -> Node {
+    /// What one line says. The text its variables add counts with the text that was read, as each
+    /// `Define` can be the one before twice over.
+    fn directive(&mut self, line: &str, block: bool) -> Node {
         let (name, rest) = line.split_once(char::is_whitespace).unwrap_or((line, ""));
-        let filled = substitute(
-            rest,
-            &|name| self.defines.get(name).cloned().flatten(),
-            Unset::Keep,
-        );
+        let bytes = Cell::new(self.bytes);
+        let value = |name: &str| {
+            let value = self.defines.get(name)?.as_ref()?;
+            bytes.update(|bytes| bytes.saturating_add(value.len()));
+            (bytes.get() <= MAX_TOTAL_BYTES).then(|| value.clone())
+        };
+        let filled = substitute(rest, &value, Unset::Keep);
+        self.bytes = bytes.get();
+        if self.bytes > MAX_TOTAL_BYTES {
+            self.fault(Unreadable::TooLarge);
+        }
         Node {
             name: name.to_owned(),
             args: words(&filled.unwrap_or_default()),
@@ -539,6 +673,7 @@ impl Reader<'_> {
         match node.name.to_ascii_lowercase().as_str() {
             "include" => return self.apache_include(first, Missing::IsFault),
             "includeoptional" => return self.apache_include(first, Missing::IsFine),
+            _ if self.idle > 0 => {}
             "serverroot" => {
                 if self.unsure > 0 && self.root != Path::new(first) {
                     self.fault(Unreadable::Error);
@@ -560,57 +695,79 @@ impl Reader<'_> {
         vec![node]
     }
 
-    /// A folder includes every file in it.
     fn apache_include(&mut self, what: &str, missing: Missing) -> Vec<Node> {
         if what.contains("${") {
             return self.nothing(Unreadable::Error);
         }
-        let mut pattern = match joined(&self.root, what) {
-            Ok(pattern) => pattern,
+        let paths = joined(&self.root, what).and_then(|pattern| expand(self.files, &pattern));
+        match paths {
+            Ok(paths) => (paths.iter())
+                .flat_map(|path| self.apache_path(path, missing))
+                .collect(),
+            Err(why) => self.nothing(why),
+        }
+    }
+
+    /// The statements of the file at `path`, or of every file in that folder and in those inside
+    /// it. Apache takes one whose name starts with a dot there.
+    fn apache_path(&mut self, path: &Path, missing: Missing) -> Vec<Node> {
+        let names = match self.files.list(path) {
+            Ok(Some(names)) => names,
+            Ok(None) | Err(Unreadable::NotFound) => {
+                return self.file(Syntax::Apache, path, missing);
+            }
             Err(why) => return self.nothing(why),
         };
-        match self.files.list(&pattern) {
-            Ok(_) => pattern.push("*"),
-            Err(Unreadable::TooLarge) => return self.nothing(Unreadable::TooLarge),
-            Err(_) => {}
+        if self.folders == MAX_DEPTH {
+            return self.nothing(Unreadable::TooLarge);
         }
-        self.include(Syntax::Apache, &pattern, missing)
+        self.folders += 1;
+        let nodes = (names.iter())
+            .flat_map(|name| self.apache_path(&path.join(name), missing))
+            .collect();
+        self.folders -= 1;
+        nodes
     }
 
     fn key_value(&mut self, text: &str, folder: &Path) -> Vec<Node> {
         let mut out = Vec::new();
-        for (name, value) in text.lines().filter_map(setting) {
-            let is_include = matches!(
-                name.as_str(),
-                "include" | "include_if_exists" | "include_dir"
-            );
-            let path = match joined(folder, &value) {
-                Err(why) if is_include => {
+        for line in text.lines() {
+            let (name, value) = match setting(line) {
+                Ok(Some(setting)) => setting,
+                Ok(None) => continue,
+                Err(why) => {
                     self.fault(why);
                     continue;
                 }
-                path => path.unwrap_or_default(),
             };
-            match name.as_str() {
-                "include" => out.extend(self.file(Syntax::KeyValue, &path, Missing::IsFault)),
-                "include_if_exists" => {
-                    out.extend(self.file(Syntax::KeyValue, &path, Missing::IsFine));
+            let path = joined(folder, &value);
+            let path = path.and_then(|path| {
+                let is_named = !value.trim().is_empty();
+                is_named.then_some(path).ok_or(Unreadable::Error)
+            });
+            let nodes = match (name.as_str(), path) {
+                ("include", Ok(path)) => self.file(Syntax::KeyValue, &path, Missing::IsFault),
+                ("include_if_exists", Ok(path)) => {
+                    self.file(Syntax::KeyValue, &path, Missing::IsFine)
                 }
-                "include_dir" => out.extend(self.key_value_folder(&path)),
-                _ => out.push(Node {
+                ("include_dir", Ok(path)) => self.key_value_folder(&path),
+                ("include" | "include_if_exists" | "include_dir", Err(why)) => self.nothing(why),
+                _ => vec![Node {
                     name,
                     args: vec![value],
                     children: Vec::new(),
                     block: false,
-                }),
-            }
+                }],
+            };
+            out.extend(nodes);
         }
         out
     }
 
     fn key_value_folder(&mut self, folder: &Path) -> Vec<Node> {
         let names = match self.files.list(folder) {
-            Ok(names) => names,
+            Ok(Some(names)) => names,
+            Ok(None) => return self.nothing(Unreadable::Error),
             Err(why) => return self.nothing(why),
         };
         let is_conf = |name: &&String| {
@@ -624,44 +781,95 @@ impl Reader<'_> {
 }
 
 /// `path` from `base`. One with a `..` isn't followed, as what it names depends on the links
-/// before it.
+/// before it, nor is one from a folder that isn't known.
 ///
 /// # Errors
 ///
 /// [`Unreadable::Error`] for such a path.
 pub(super) fn joined(base: &Path, path: &str) -> Result<PathBuf, Unreadable> {
-    let has_parent = |path: &Path| path.components().any(|part| part == Component::ParentDir);
-    if has_parent(&base.join(path)) {
+    let whole = base.join(path);
+    let has_parent = whole.components().any(|part| part == Component::ParentDir);
+    let is_from_unknown = !path.starts_with('/') && base.to_string_lossy().contains("${");
+    if has_parent || is_from_unknown || !whole.has_root() {
         return Err(Unreadable::Error);
     }
     Ok(resolve(base, path))
 }
 
-/// The name in lower case and the value of a line of PostgreSQL's config. The `=` may be left
-/// out, and a quote in a quoted value is doubled or has a backslash.
-fn setting(line: &str) -> Option<(String, String)> {
-    let line = line.trim_start();
-    let end = line.find(|c: char| c == '=' || c == '#' || c.is_whitespace())?;
-    let (name, rest) = line.split_at(end);
-    if name.is_empty() {
-        return None;
+/// The name in lower case and the value of a line of PostgreSQL's config, or None for a line with
+/// neither. The `=` may be left out, and a quote in a quoted value is doubled or has a backslash.
+///
+/// # Errors
+///
+/// [`Unreadable::Error`] for a line PostgreSQL doesn't take, or a character given by its code.
+fn setting(line: &str) -> Result<Option<(String, String)>, Unreadable> {
+    let is_end = |rest: &str| {
+        let rest = rest.trim_start();
+        rest.is_empty() || rest.starts_with('#')
+    };
+    if is_end(line) {
+        return Ok(None);
     }
+    let line = line.trim_start();
+    let in_name = |c: char| is_letter(c) || c.is_ascii_digit() || c == '.';
+    let (name, rest) = line.split_at(line.find(|c| !in_name(c)).unwrap_or(line.len()));
     let rest = rest.trim_start();
     let rest = rest.strip_prefix('=').unwrap_or(rest).trim_start();
-    let Some(quoted) = rest.strip_prefix('\'') else {
-        let value = rest.split(|c: char| c == '#' || c.is_whitespace()).next()?;
-        return Some((name.to_ascii_lowercase(), value.to_owned()));
+    let (value, rest) = if let Some(quoted) = rest.strip_prefix('\'') {
+        unquoted(quoted).ok_or(Unreadable::Error)?
+    } else {
+        let end = rest.find(|c: char| c == '#' || c.is_whitespace());
+        let (value, rest) = rest.split_at(end.unwrap_or(rest.len()));
+        (
+            value.to_owned(),
+            is_bare(value).then_some(rest).ok_or(Unreadable::Error)?,
+        )
     };
+    let is_whole = name.starts_with(is_letter) && is_end(rest);
+    let setting = is_whole.then(|| (name.to_ascii_lowercase(), value));
+    setting.map(Some).ok_or(Unreadable::Error)
+}
+
+/// The value whose opening quote is before `text`, and what follows its closing one.
+fn unquoted(text: &str) -> Option<(String, &str)> {
     let mut value = String::new();
-    let mut chars = quoted.chars().peekable();
-    while let Some(c) = chars.next() {
-        match c {
-            '\'' if chars.next_if_eq(&'\'').is_none() => break,
-            '\\' => value.extend(chars.next()),
+    let mut chars = text.chars();
+    loop {
+        match chars.next()? {
+            '\'' if !chars.as_str().starts_with('\'') => return Some((value, chars.as_str())),
+            '\'' => value.extend(chars.next()),
+            '\\' => {
+                let c = chars.next()?;
+                if matches!(c, 'b' | 'f' | 'n' | 'r' | 't' | '0'..='7') {
+                    return None;
+                }
+                value.push(c);
+            }
             c => value.push(c),
         }
     }
-    Some((name.to_ascii_lowercase(), value))
+}
+
+const fn is_letter(c: char) -> bool {
+    c.is_ascii_alphabetic() || c == '_' || !c.is_ascii()
+}
+
+/// Whether PostgreSQL takes `value` with no quotes round it: a word that starts with a letter, or
+/// a number, a whole one with or without a unit.
+fn is_bare(value: &str) -> bool {
+    if value.starts_with(is_letter) {
+        let in_word = |c: char| is_letter(c) || c.is_ascii_digit() || "-._:/".contains(c);
+        return value.chars().all(in_word);
+    }
+    let number = value.strip_prefix(['-', '+']).unwrap_or(value);
+    if !number.starts_with(|c: char| c.is_ascii_digit() || c == '.') {
+        return false;
+    }
+    let hex = number.strip_prefix("0x").unwrap_or("-");
+    let unit = number.trim_start_matches(|c: char| c.is_ascii_digit());
+    hex.chars().all(|c| c.is_ascii_alphanumeric())
+        || unit.chars().all(|c| c.is_ascii_alphabetic())
+        || number.parse::<f64>().is_ok()
 }
 
 /// The paths `pattern` names, sorted. One with no wildcard is itself, there or not.
@@ -685,17 +893,20 @@ pub(super) fn expand(files: &dyn Files, pattern: &Path) -> Result<Vec<PathBuf>, 
         }
         // Past the first wildcard a plain name has to be there too.
         is_wild = true;
+        // glob(3) and Apache take `[^` for `[!`.
+        let segment = segment.replace("[^", "[!");
         let wanted = glob::Pattern::new(&segment).map_err(|_| Unreadable::Error)?;
         let mut next = Vec::new();
         for dir in &found {
             match files.list(dir) {
-                Ok(names) => {
+                Ok(Some(names)) => {
                     let names = names
                         .iter()
                         .filter(|name| wanted.matches_with(name, SEGMENT));
                     next.extend(names.map(|name| dir.join(name)));
                 }
-                Err(Unreadable::NotFound) => {}
+                // A plain file can sit beside the folders a wildcard names.
+                Ok(None) | Err(Unreadable::NotFound) => {}
                 Err(why) => return Err(why),
             }
         }
@@ -710,6 +921,8 @@ pub(super) fn expand(files: &dyn Files, pattern: &Path) -> Result<Vec<PathBuf>, 
 
 #[cfg(test)]
 mod tests {
+    use std::time::Duration;
+
     use super::*;
 
     /// One folder of `names`, none ending in `.conf`, and a config that lists it `times` over.
@@ -718,10 +931,25 @@ mod tests {
         line: String,
         times: usize,
         listed: Cell<usize>,
+        read: Cell<usize>,
+    }
+
+    impl Folder {
+        /// A config that says `text`, beside an empty folder.
+        fn saying(text: String) -> Self {
+            Self {
+                names: 0,
+                line: text,
+                times: 1,
+                listed: Cell::new(0),
+                read: Cell::new(0),
+            }
+        }
     }
 
     impl Files for Folder {
         fn text(&self, path: &Path, _: &[String]) -> Result<String, Unreadable> {
+            self.read.update(|read| read + 1);
             if path.ends_with("main") {
                 Ok(self.line.repeat(self.times))
             } else {
@@ -733,9 +961,12 @@ mod tests {
             Err(Unreadable::NotFound)
         }
 
-        fn list(&self, _: &Path) -> Result<Vec<String>, Unreadable> {
+        fn list(&self, dir: &Path) -> Result<Option<Vec<String>>, Unreadable> {
+            if !dir.ends_with("many") {
+                return Ok(None);
+            }
             self.listed.update(|listed| listed + 1);
-            Ok((0..self.names).map(|n| format!("n{n}")).collect())
+            Ok(Some((0..self.names).map(|n| format!("n{n}")).collect()))
         }
     }
 
@@ -752,12 +983,8 @@ mod tests {
             ("!LATE", may, may),
         ];
         for (test, known, unknown) in cases {
-            let files = Folder {
-                names: 0,
-                line: format!("Define LATE\n<IfDefine {test}>\nSSLProtocol all\n</IfDefine>\n"),
-                times: 1,
-                listed: Cell::new(0),
-            };
+            let text = format!("Define LATE\n<IfDefine {test}>\nSSLProtocol all\n</IfDefine>\n");
+            let files = Folder::saying(text);
             for (flags, wanted) in [
                 (Some(BTreeSet::from(["SSL".to_owned()])), known),
                 (None, unknown),
@@ -781,12 +1008,7 @@ mod tests {
     #[test]
     fn a_define_that_may_not_apply_leaves_no_value_and_an_undefined_flag_may_hold() {
         let protocols = |text: &str| {
-            let files = Folder {
-                names: 0,
-                line: text.to_owned(),
-                times: 1,
-                listed: Cell::new(0),
-            };
+            let files = Folder::saying(text.to_owned());
             let flags = Some(BTreeSet::from(["SSL".to_owned()]));
             let config = Path::new("/etc/main");
             let tree = Tree::read(&files, Syntax::Apache, &[], config, None, flags, || {
@@ -824,22 +1046,26 @@ mod tests {
         }
         let moved = "ServerRoot /a\n<IfDefine X>\nServerRoot /b\n</IfDefine>\n";
         assert_eq!(protocols(moved).1, [Unreadable::Error]);
+        // A block that never applies and never ends takes the whole file with it.
+        let open = "SSLProtocol all\n<IfModule !mod_ssl.c>\n";
+        assert_eq!(protocols(open), (Vec::new(), vec![Unreadable::Error]));
     }
 
     #[test]
     fn a_folder_listed_over_and_over_ends_the_read() {
         let cases = [
-            (Syntax::KeyValue, "include_dir '/many'\n", 1),
-            (Syntax::Nginx, "include /many/*.conf;\n", 1),
-            (Syntax::Apache, "IncludeOptional /many\n", 2),
+            (Syntax::KeyValue, "include_dir '/many'\n"),
+            (Syntax::Nginx, "include /many/*.conf;\n"),
+            (Syntax::Apache, "IncludeOptional /many\n"),
         ];
-        for (syntax, line, lists) in cases {
-            for (names, times, most) in [(5_000, 1_000, MAX_LISTED / 5_000), (0, 3, 3 * lists)] {
+        for (syntax, line) in cases {
+            for (names, times, most) in [(5_000, 1_000, MAX_LISTED / 5_000), (0, 3, 3)] {
                 let files = Folder {
                     names,
                     line: line.to_owned(),
                     times,
                     listed: Cell::new(0),
+                    read: Cell::new(0),
                 };
                 let config = Path::new("/etc/main");
                 let tree = Tree::read(&files, syntax, &[], config, None, None, || Ok(None));
@@ -848,5 +1074,64 @@ mod tests {
                 assert!(files.listed.get() <= most, "{syntax:?}: {:?}", files.listed);
             }
         }
+    }
+
+    #[test]
+    fn a_listing_past_what_is_left_is_not_given() {
+        let mut files = Folder::saying(String::new());
+        files.names = MAX_LISTED / 2;
+        let files = Counted::new(&files);
+        let many = Path::new("/many");
+        assert_eq!(files.list(many).unwrap().unwrap().len(), MAX_LISTED / 2);
+        assert_eq!(files.list(many), Err(Unreadable::TooLarge));
+        assert_eq!(files.list(Path::new("/file")), Err(Unreadable::TooLarge));
+    }
+
+    #[test]
+    fn blocks_in_blocks_and_variables_in_variables_end_the_read() {
+        let nested =
+            |open: &str, close: &str, deep: usize| [open.repeat(deep), close.repeat(deep)].concat();
+        let doubled = |lines: usize| {
+            let more = (1..=lines).map(|n| format!("Define V{n} ${{V{0}}}${{V{0}}}\n", n - 1));
+            format!("Define V0 0123456789\n{}", more.collect::<String>())
+        };
+        let location = |deep| nested("<Location />\n", "</Location>\n", deep);
+        let too_large = &[Unreadable::TooLarge][..];
+        for (syntax, text, wanted) in [
+            (Syntax::Nginx, nested("a {", "}", MAX_BLOCK_DEPTH), &[][..]),
+            // The parser has the same limit.
+            (
+                Syntax::Nginx,
+                nested("a {", "}", MAX_BLOCK_DEPTH + 1),
+                &[Unreadable::Error],
+            ),
+            (Syntax::Apache, location(MAX_BLOCK_DEPTH), &[]),
+            (Syntax::Apache, location(MAX_BLOCK_DEPTH + 1), too_large),
+            (Syntax::Apache, doubled(10), &[]),
+            (Syntax::Apache, doubled(60), too_large),
+        ] {
+            let start = text.get(..60).unwrap().to_owned();
+            let files = Folder::saying(text);
+            let config = Path::new("/etc/main");
+            let tree = Tree::read(&files, syntax, &[], config, None, None, || Ok(None));
+            assert_eq!(tree.faults, wanted, "{syntax:?} {start}");
+        }
+    }
+
+    #[test]
+    fn a_copy_of_the_files_reads_each_once_and_nothing_past_its_time() {
+        let files = Folder::saying("a".to_owned());
+        let (many, main) = (Path::new("/many"), Path::new("/etc/main"));
+        let late = Snapshot::new(&files, Instant::now());
+        assert_eq!(late.text(main, &[]), Err(Unreadable::Timeout));
+        assert_eq!(late.certificate(main), Err(Unreadable::Timeout));
+        assert_eq!(late.list(many), Err(Unreadable::Timeout));
+        assert_eq!(files.listed.get(), 0);
+
+        let snapshot = Snapshot::new(&files, Instant::now() + Duration::from_mins(1));
+        assert_eq!(snapshot.text(main, &[]).as_deref(), Ok("a"));
+        assert_eq!(snapshot.text(main, &[]).as_deref(), Ok("a"));
+        assert_eq!(files.read.get(), 1);
+        assert_eq!(snapshot.list(many), Ok(Some(Vec::new())));
     }
 }

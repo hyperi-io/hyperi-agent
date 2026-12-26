@@ -1,16 +1,17 @@
 {
-  "about": "A file that includes itself is read once, and each check says a part wasn't read.",
+  "about": "Files that include each other are read once, and each check says a part wasn't read.",
   "service": "nginx",
   "version": "1.24.0",
   "package": "nginx",
   "config": "/etc/nginx/nginx.conf",
   "files": {
     "/etc/nginx/nginx.conf": "http { ssl_protocols TLSv1.3; include loop.conf; server { listen 443 ssl; ssl_certificate /etc/ssl/web1.pem; } }\n",
-    "/etc/nginx/loop.conf": "include loop.conf;\nssl_ecdh_curve X25519;\n",
+    "/etc/nginx/loop.conf": "include back.conf;\nssl_ecdh_curve X25519;\n",
     "/etc/ssl/web1.pem": "-----BEGIN CERTIFICATE-----\nMIIBwTCCAUigAwIBAgIUAJSb0UHqXTvZik6yjH7Ik5RdJQcwCgYIKoZIzj0EAwMw\nFzEVMBMGA1UEAwwMd2ViMS5leGFtcGxlMCAXDTI2MTIyNTAzMzQ0M1oYDzIwNTEw\nODE2MDMzNDQzWjAXMRUwEwYDVQQDDAx3ZWIxLmV4YW1wbGUwdjAQBgcqhkjOPQIB\nBgUrgQQAIgNiAAQ6Os4WeeqgLv3MvZaCk85hAF3pVcMvg1SORw4SKwuKnvGkosfr\n/GceSLHCNaQmea9hdHH4XpJfOIo3a2v5x8r0jeLRoPT1pbebjamSegrFuvfrCmuT\nGQDbhj5cZdV6E72jUzBRMB0GA1UdDgQWBBSc/Pbc/cqfYLE3S5Dai9yKQgudZjAf\nBgNVHSMEGDAWgBSc/Pbc/cqfYLE3S5Dai9yKQgudZjAPBgNVHRMBAf8EBTADAQH/\nMAoGCCqGSM49BAMDA2cAMGQCMH2BJNIG/MwbkoWij0bUK2R4RUrjwZct/ciXmZs+\n8CBeTsxQKfVqM2+WINoO3tIWwQIwAlnpNDUbqTgHozOrkvsDpnCyGQChV09UCaZi\nE2EkcFkpC9haBtfxKWeJINsd2Iz7\n-----END CERTIFICATE-----\n",
     "/etc/ssl/web1.key": {
       "denied": true
-    }
+    },
+    "/etc/nginx/back.conf": "include loop.conf;\n"
   },
   "library": {
     "tls.versions": [

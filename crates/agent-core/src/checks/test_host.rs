@@ -48,7 +48,7 @@ impl Files for OneText {
         unimplemented!("a setting is no certificate")
     }
 
-    fn list(&self, _: &Path) -> Result<Vec<String>, Unreadable> {
-        Ok(Vec::new())
+    fn list(&self, _: &Path) -> Result<Option<Vec<String>>, Unreadable> {
+        Ok(None)
     }
 }

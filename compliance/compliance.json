@@ -132,16 +132,25 @@
         "code": "0x0003"
       },
       "TLS_RSA_WITH_RC4_128_MD5": {
-        "code": "0x0004"
+        "code": "0x0004",
+        "also": [
+          "RC4-MD5"
+        ]
       },
       "TLS_RSA_WITH_RC4_128_SHA": {
-        "code": "0x0005"
+        "code": "0x0005",
+        "also": [
+          "RC4-SHA"
+        ]
       },
       "TLS_RSA_EXPORT_WITH_RC2_CBC_40_MD5": {
         "code": "0x0006"
       },
       "TLS_RSA_WITH_IDEA_CBC_SHA": {
-        "code": "0x0007"
+        "code": "0x0007",
+        "also": [
+          "IDEA-CBC-SHA"
+        ]
       },
       "TLS_RSA_EXPORT_WITH_DES40_CBC_SHA": {
         "code": "0x0008"
@@ -150,7 +159,10 @@
         "code": "0x0009"
       },
       "TLS_RSA_WITH_3DES_EDE_CBC_SHA": {
-        "code": "0x000A"
+        "code": "0x000A",
+        "also": [
+          "DES-CBC3-SHA"
+        ]
       },
       "TLS_DH_DSS_EXPORT_WITH_DES40_CBC_SHA": {
         "code": "0x000B"
@@ -159,7 +171,10 @@
         "code": "0x000C"
       },
       "TLS_DH_DSS_WITH_3DES_EDE_CBC_SHA": {
-        "code": "0x000D"
+        "code": "0x000D",
+        "also": [
+          "DH-DSS-DES-CBC3-SHA"
+        ]
       },
       "TLS_DH_RSA_EXPORT_WITH_DES40_CBC_SHA": {
         "code": "0x000E"
@@ -168,7 +183,10 @@
         "code": "0x000F"
       },
       "TLS_DH_RSA_WITH_3DES_EDE_CBC_SHA": {
-        "code": "0x0010"
+        "code": "0x0010",
+        "also": [
+          "DH-RSA-DES-CBC3-SHA"
+        ]
       },
       "TLS_DHE_DSS_EXPORT_WITH_DES40_CBC_SHA": {
         "code": "0x0011"
@@ -177,7 +195,11 @@
         "code": "0x0012"
       },
       "TLS_DHE_DSS_WITH_3DES_EDE_CBC_SHA": {
-        "code": "0x0013"
+        "code": "0x0013",
+        "also": [
+          "DHE-DSS-DES-CBC3-SHA",
+          "EDH-DSS-DES-CBC3-SHA"
+        ]
       },
       "TLS_DHE_RSA_EXPORT_WITH_DES40_CBC_SHA": {
         "code": "0x0014"
@@ -186,13 +208,20 @@
         "code": "0x0015"
       },
       "TLS_DHE_RSA_WITH_3DES_EDE_CBC_SHA": {
-        "code": "0x0016"
+        "code": "0x0016",
+        "also": [
+          "DHE-RSA-DES-CBC3-SHA",
+          "EDH-RSA-DES-CBC3-SHA"
+        ]
       },
       "TLS_DH_anon_EXPORT_WITH_RC4_40_MD5": {
         "code": "0x0017"
       },
       "TLS_DH_anon_WITH_RC4_128_MD5": {
-        "code": "0x0018"
+        "code": "0x0018",
+        "also": [
+          "ADH-RC4-MD5"
+        ]
       },
       "TLS_DH_anon_EXPORT_WITH_DES40_CBC_SHA": {
         "code": "0x0019"
@@ -201,7 +230,10 @@
         "code": "0x001A"
       },
       "TLS_DH_anon_WITH_3DES_EDE_CBC_SHA": {
-        "code": "0x001B"
+        "code": "0x001B",
+        "also": [
+          "ADH-DES-CBC3-SHA"
+        ]
       },
       "TLS_KRB5_WITH_DES_CBC_SHA": {
         "code": "0x001E"
@@ -468,10 +500,16 @@
         ]
       },
       "TLS_PSK_WITH_RC4_128_SHA": {
-        "code": "0x008A"
+        "code": "0x008A",
+        "also": [
+          "PSK-RC4-SHA"
+        ]
       },
       "TLS_PSK_WITH_3DES_EDE_CBC_SHA": {
-        "code": "0x008B"
+        "code": "0x008B",
+        "also": [
+          "PSK-3DES-EDE-CBC-SHA"
+        ]
       },
       "TLS_PSK_WITH_AES_128_CBC_SHA": {
         "code": "0x008C",
@@ -486,10 +524,16 @@
         ]
       },
       "TLS_DHE_PSK_WITH_RC4_128_SHA": {
-        "code": "0x008E"
+        "code": "0x008E",
+        "also": [
+          "DHE-PSK-RC4-SHA"
+        ]
       },
       "TLS_DHE_PSK_WITH_3DES_EDE_CBC_SHA": {
-        "code": "0x008F"
+        "code": "0x008F",
+        "also": [
+          "DHE-PSK-3DES-EDE-CBC-SHA"
+        ]
       },
       "TLS_DHE_PSK_WITH_AES_128_CBC_SHA": {
         "code": "0x0090",
@@ -504,10 +548,16 @@
         ]
       },
       "TLS_RSA_PSK_WITH_RC4_128_SHA": {
-        "code": "0x0092"
+        "code": "0x0092",
+        "also": [
+          "RSA-PSK-RC4-SHA"
+        ]
       },
       "TLS_RSA_PSK_WITH_3DES_EDE_CBC_SHA": {
-        "code": "0x0093"
+        "code": "0x0093",
+        "also": [
+          "RSA-PSK-3DES-EDE-CBC-SHA"
+        ]
       },
       "TLS_RSA_PSK_WITH_AES_128_CBC_SHA": {
         "code": "0x0094",
@@ -522,22 +572,40 @@
         ]
       },
       "TLS_RSA_WITH_SEED_CBC_SHA": {
-        "code": "0x0096"
+        "code": "0x0096",
+        "also": [
+          "SEED-SHA"
+        ]
       },
       "TLS_DH_DSS_WITH_SEED_CBC_SHA": {
-        "code": "0x0097"
+        "code": "0x0097",
+        "also": [
+          "DH-DSS-SEED-SHA"
+        ]
       },
       "TLS_DH_RSA_WITH_SEED_CBC_SHA": {
-        "code": "0x0098"
+        "code": "0x0098",
+        "also": [
+          "DH-RSA-SEED-SHA"
+        ]
       },
       "TLS_DHE_DSS_WITH_SEED_CBC_SHA": {
-        "code": "0x0099"
+        "code": "0x0099",
+        "also": [
+          "DHE-DSS-SEED-SHA"
+        ]
       },
       "TLS_DHE_RSA_WITH_SEED_CBC_SHA": {
-        "code": "0x009A"
+        "code": "0x009A",
+        "also": [
+          "DHE-RSA-SEED-SHA"
+        ]
       },
       "TLS_DH_anon_WITH_SEED_CBC_SHA": {
-        "code": "0x009B"
+        "code": "0x009B",
+        "also": [
+          "ADH-SEED-SHA"
+        ]
       },
       "TLS_RSA_WITH_AES_128_GCM_SHA256": {
         "code": "0x009C",
@@ -798,10 +866,16 @@
         "code": "0xC001"
       },
       "TLS_ECDH_ECDSA_WITH_RC4_128_SHA": {
-        "code": "0xC002"
+        "code": "0xC002",
+        "also": [
+          "ECDH-ECDSA-RC4-SHA"
+        ]
       },
       "TLS_ECDH_ECDSA_WITH_3DES_EDE_CBC_SHA": {
-        "code": "0xC003"
+        "code": "0xC003",
+        "also": [
+          "ECDH-ECDSA-DES-CBC3-SHA"
+        ]
       },
       "TLS_ECDH_ECDSA_WITH_AES_128_CBC_SHA": {
         "code": "0xC004"
@@ -816,10 +890,16 @@
         ]
       },
       "TLS_ECDHE_ECDSA_WITH_RC4_128_SHA": {
-        "code": "0xC007"
+        "code": "0xC007",
+        "also": [
+          "ECDHE-ECDSA-RC4-SHA"
+        ]
       },
       "TLS_ECDHE_ECDSA_WITH_3DES_EDE_CBC_SHA": {
-        "code": "0xC008"
+        "code": "0xC008",
+        "also": [
+          "ECDHE-ECDSA-DES-CBC3-SHA"
+        ]
       },
       "TLS_ECDHE_ECDSA_WITH_AES_128_CBC_SHA": {
         "code": "0xC009",
@@ -837,10 +917,16 @@
         "code": "0xC00B"
       },
       "TLS_ECDH_RSA_WITH_RC4_128_SHA": {
-        "code": "0xC00C"
+        "code": "0xC00C",
+        "also": [
+          "ECDH-RSA-RC4-SHA"
+        ]
       },
       "TLS_ECDH_RSA_WITH_3DES_EDE_CBC_SHA": {
-        "code": "0xC00D"
+        "code": "0xC00D",
+        "also": [
+          "ECDH-RSA-DES-CBC3-SHA"
+        ]
       },
       "TLS_ECDH_RSA_WITH_AES_128_CBC_SHA": {
         "code": "0xC00E"
@@ -855,10 +941,16 @@
         ]
       },
       "TLS_ECDHE_RSA_WITH_RC4_128_SHA": {
-        "code": "0xC011"
+        "code": "0xC011",
+        "also": [
+          "ECDHE-RSA-RC4-SHA"
+        ]
       },
       "TLS_ECDHE_RSA_WITH_3DES_EDE_CBC_SHA": {
-        "code": "0xC012"
+        "code": "0xC012",
+        "also": [
+          "ECDHE-RSA-DES-CBC3-SHA"
+        ]
       },
       "TLS_ECDHE_RSA_WITH_AES_128_CBC_SHA": {
         "code": "0xC013",
@@ -879,10 +971,16 @@
         ]
       },
       "TLS_ECDH_anon_WITH_RC4_128_SHA": {
-        "code": "0xC016"
+        "code": "0xC016",
+        "also": [
+          "AECDH-RC4-SHA"
+        ]
       },
       "TLS_ECDH_anon_WITH_3DES_EDE_CBC_SHA": {
-        "code": "0xC017"
+        "code": "0xC017",
+        "also": [
+          "AECDH-DES-CBC3-SHA"
+        ]
       },
       "TLS_ECDH_anon_WITH_AES_128_CBC_SHA": {
         "code": "0xC018",
@@ -897,13 +995,22 @@
         ]
       },
       "TLS_SRP_SHA_WITH_3DES_EDE_CBC_SHA": {
-        "code": "0xC01A"
+        "code": "0xC01A",
+        "also": [
+          "SRP-3DES-EDE-CBC-SHA"
+        ]
       },
       "TLS_SRP_SHA_RSA_WITH_3DES_EDE_CBC_SHA": {
-        "code": "0xC01B"
+        "code": "0xC01B",
+        "also": [
+          "SRP-RSA-3DES-EDE-CBC-SHA"
+        ]
       },
       "TLS_SRP_SHA_DSS_WITH_3DES_EDE_CBC_SHA": {
-        "code": "0xC01C"
+        "code": "0xC01C",
+        "also": [
+          "SRP-DSS-3DES-EDE-CBC-SHA"
+        ]
       },
       "TLS_SRP_SHA_WITH_AES_128_CBC_SHA": {
         "code": "0xC01D",
@@ -1014,10 +1121,16 @@
         "code": "0xC032"
       },
       "TLS_ECDHE_PSK_WITH_RC4_128_SHA": {
-        "code": "0xC033"
+        "code": "0xC033",
+        "also": [
+          "ECDHE-PSK-RC4-SHA"
+        ]
       },
       "TLS_ECDHE_PSK_WITH_3DES_EDE_CBC_SHA": {
-        "code": "0xC034"
+        "code": "0xC034",
+        "also": [
+          "ECDHE-PSK-3DES-EDE-CBC-SHA"
+        ]
       },
       "TLS_ECDHE_PSK_WITH_AES_128_CBC_SHA": {
         "code": "0xC035",
@@ -1649,13 +1762,19 @@
     },
     "groups": {
       "sect163k1": {
-        "code": "0x0001"
+        "code": "0x0001",
+        "also": [
+          "K-163"
+        ]
       },
       "sect163r1": {
         "code": "0x0002"
       },
       "sect163r2": {
-        "code": "0x0003"
+        "code": "0x0003",
+        "also": [
+          "B-163"
+        ]
       },
       "sect193r1": {
         "code": "0x0004"
@@ -1664,31 +1783,55 @@
         "code": "0x0005"
       },
       "sect233k1": {
-        "code": "0x0006"
+        "code": "0x0006",
+        "also": [
+          "K-233"
+        ]
       },
       "sect233r1": {
-        "code": "0x0007"
+        "code": "0x0007",
+        "also": [
+          "B-233"
+        ]
       },
       "sect239k1": {
         "code": "0x0008"
       },
       "sect283k1": {
-        "code": "0x0009"
+        "code": "0x0009",
+        "also": [
+          "K-283"
+        ]
       },
       "sect283r1": {
-        "code": "0x000A"
+        "code": "0x000A",
+        "also": [
+          "B-283"
+        ]
       },
       "sect409k1": {
-        "code": "0x000B"
+        "code": "0x000B",
+        "also": [
+          "K-409"
+        ]
       },
       "sect409r1": {
-        "code": "0x000C"
+        "code": "0x000C",
+        "also": [
+          "B-409"
+        ]
       },
       "sect571k1": {
-        "code": "0x000D"
+        "code": "0x000D",
+        "also": [
+          "K-571"
+        ]
       },
       "sect571r1": {
-        "code": "0x000E"
+        "code": "0x000E",
+        "also": [
+          "B-571"
+        ]
       },
       "secp160k1": {
         "code": "0x000F"
@@ -2058,6 +2201,7 @@
         "code": "0x0804",
         "also": [
           "RSA-PSS+SHA256",
+          "PSS+SHA256",
           "RSAE-PSS/SHA256"
         ]
       },
@@ -2065,6 +2209,7 @@
         "code": "0x0805",
         "also": [
           "RSA-PSS+SHA384",
+          "PSS+SHA384",
           "RSAE-PSS/SHA384"
         ]
       },
@@ -2072,6 +2217,7 @@
         "code": "0x0806",
         "also": [
           "RSA-PSS+SHA512",
+          "PSS+SHA512",
           "RSAE-PSS/SHA512"
         ]
       },
@@ -6512,7 +6658,7 @@
               "SSLOpenSSLConfCmd CipherString"
             ],
             "unless": "TLSv1.3",
-            "split": ":, ",
+            "split": ":,; ",
             "skip": [
               "!",
               "+",
@@ -6530,13 +6676,6 @@
               "fedora"
             ],
             "default": [
-              {
-                "package": [
-                  "apache2",
-                  "apache2-bin"
-                ],
-                "library": true
-              },
               {
                 "values": [
                   "DEFAULT"
@@ -6566,6 +6705,7 @@
               "SSLOpenSSLConfCmd ECDHParameters"
             ],
             "split": ":",
+            "curve_in": "SSLCertificateFile",
             "default": [
               {
                 "library": true
@@ -6746,7 +6886,7 @@
             "over": [
               "ssl_conf_command CipherString"
             ],
-            "split": ":, ",
+            "split": ":,; ",
             "skip": [
               "!",
               "+",
@@ -6833,12 +6973,15 @@
       "id": "postgresql",
       "name": "PostgreSQL",
       "packages": [
+        "postgresql19-server",
         "postgresql18-server",
         "postgresql17-server",
         "postgresql16-server",
         "postgresql15-server",
         "postgresql14-server",
+        "postgresql13-server",
         "postgresql-server",
+        "postgresql-19",
         "postgresql-18",
         "postgresql-17",
         "postgresql-16",
@@ -6941,7 +7084,7 @@
         "tls.ciphers": [
           {
             "key": "ssl_ciphers",
-            "split": ":, ",
+            "split": ":,; ",
             "skip": [
               "!",
               "+",
