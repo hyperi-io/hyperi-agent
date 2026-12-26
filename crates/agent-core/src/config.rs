@@ -1390,6 +1390,9 @@ pub struct JournaldSection {
     /// Filter rules, each dropping, masking or keeping a matching record.
     #[serde(default)]
     pub filters: Vec<FilterSection>,
+    /// Read only while nothing writes this file, in its place. Only the Linux default sets it.
+    #[serde(skip)]
+    pub in_place_of: Option<PathBuf>,
 }
 
 impl JournaldSection {

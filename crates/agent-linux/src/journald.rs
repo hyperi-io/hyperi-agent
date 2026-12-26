@@ -23,10 +23,11 @@
 //! the kernel's running `audit_lost` count. Each is sent as it is, with a gap record ahead of it
 //! saying what was lost.
 
-use std::ffi::OsString;
+use std::ffi::{OsStr, OsString};
 use std::io::{self, BufReader};
 use std::process::{ChildStdout, Command, Output, Stdio};
 use std::sync::Arc;
+use std::time::SystemTime;
 
 use agent_core::child::Running;
 use agent_core::config::{JournaldSection, StartSection};
@@ -155,11 +156,37 @@ impl JournaldSource {
                 )));
             }
         }
+        Ok(Self::unchecked(config))
+    }
+
+    /// A source for `config`, whether or not its program runs.
+    #[must_use]
+    pub fn unchecked(config: JournaldConfig) -> Self {
         let stream = StreamId(format!("journald:{}", config.name));
-        Ok(Self {
+        Self {
             config: Arc::new(config),
             stream,
-        })
+        }
+    }
+
+    /// The stream every entry is in.
+    pub(crate) const fn stream(&self) -> &StreamId {
+        &self.stream
+    }
+
+    /// The position after the last entry written by `at`.
+    pub(crate) async fn position_at(&self, at: SystemTime) -> Result<Cursor, SourceError> {
+        let config = Arc::clone(&self.config);
+        let found = tokio::task::spawn_blocking(move || last_by(&config.program, at));
+        found
+            .await
+            .map_err(|e| e.to_string())
+            .and_then(|found| found)
+            .map(|position| position.encode())
+            .map_err(|message| SourceError {
+                source_name: self.config.name.clone(),
+                message,
+            })
     }
 }
 
@@ -191,6 +218,33 @@ impl Source for JournaldSource {
         };
         let handle = Handle::current();
         tokio::task::spawn_blocking(move || run.run(&handle))
+    }
+}
+
+/// The position after the last entry `program` shows written by `at`.
+///
+/// `-r` makes every systemd look back from `at`. Without it an older one takes the journal's last
+/// entry and then leaves it out as too new.
+fn last_by(program: &OsStr, at: SystemTime) -> Result<Position, String> {
+    let at = at
+        .duration_since(SystemTime::UNIX_EPOCH)
+        .unwrap_or_default();
+    let output = Command::new(program)
+        .args(["-q", "--no-pager", "-r", "-n", "1", "-o", "json"])
+        .arg(format!(
+            "--until=@{}.{:06}",
+            at.as_secs(),
+            at.subsec_micros()
+        ))
+        .stdin(Stdio::null())
+        .output()
+        .map_err(|e| format!("cannot run `{}`: {e}", program.to_string_lossy()))?;
+    if !output.status.success() {
+        return Err(failure(&output));
+    }
+    match output.stdout.split(|&b| b == b'\n').next() {
+        None | Some([]) => Ok(Position::Oldest),
+        Some(line) => Ok(Position::After(parse_entry(line)?.cursor)),
     }
 }
 
@@ -347,7 +401,7 @@ impl Run {
             .output()
             .map_err(|e| self.cannot_run(&e))?;
         if !output.status.success() {
-            return Err(failed(&output));
+            return Err(Halt::Failed(failure(&output)));
         }
         Ok(String::from_utf8_lossy(&output.stdout)
             .lines()
@@ -369,7 +423,7 @@ impl Run {
         if String::from_utf8_lossy(&output.stderr).contains("cursor") {
             return Ok(false);
         }
-        Err(failed(&output))
+        Err(Halt::Failed(failure(&output)))
     }
 
     /// Sends every entry `stdout` carries, until it closes.
@@ -510,12 +564,12 @@ impl Run {
     }
 }
 
-fn failed(output: &Output) -> Halt {
-    Halt::Failed(format!(
+fn failure(output: &Output) -> String {
+    format!(
         "journalctl ended with {}: {}",
         output.status,
         String::from_utf8_lossy(&output.stderr).trim()
-    ))
+    )
 }
 
 /// `journalctl` arguments for the entries `reach` takes in from `position` on.
@@ -950,6 +1004,7 @@ mod tests {
             units: Vec::new(),
             start: StartSection::Now,
             filters: Vec::new(),
+            in_place_of: None,
         };
         let (out, receiver) = tokio::sync::mpsc::channel(16);
         let ctx = SourceCtx {
@@ -1150,6 +1205,7 @@ mod tests {
             units: Vec::new(),
             start: StartSection::Now,
             filters: Vec::new(),
+            in_place_of: None,
         };
         let mut config = JournaldConfig::from_section(&section, &host, &agent);
         config.program = OsString::from("journalctl-not-installed");

@@ -26,6 +26,7 @@ use tokio_util::sync::CancellationToken;
 use crate::catalogue::{Catalogue, Origin};
 use crate::config::{DiscoverSection, FileSection, FilterSection, ServiceOverride, SourceSection};
 use crate::cursor::StreamId;
+use crate::pipeline::Backoff;
 use crate::platform::Detected;
 use crate::source::{Source, SourceCtx, SourceError};
 
@@ -268,8 +269,8 @@ pub type BuildSource = Arc<dyn Fn(&SourceSection) -> Result<Arc<dyn Source>, Str
 /// Runs discovery at start and on every rescan, and reads each service it finds.
 ///
 /// Each found log is a child source with its own name, so a service installed after start
-/// is picked up at the next rescan and its cursors survive a restart. A child that stops
-/// fails this source, which the pipeline restarts from the positions it acknowledged.
+/// is picked up at the next rescan and its cursors survive a restart. A child that stops on
+/// its own starts again from its stored positions after a wait, and the others read on.
 pub struct ServicesSource {
     services: Arc<Vec<Arc<dyn Service>>>,
     section: Arc<DiscoverSection>,
@@ -314,6 +315,13 @@ struct Child {
     task: JoinHandle<Result<(), SourceError>>,
     section: serde_json::Value,
     stop: CancellationToken,
+    started: Instant,
+}
+
+/// The wait of a child that stopped on its own.
+struct Retry {
+    backoff: Backoff,
+    at: Instant,
 }
 
 /// The first child to stop, by name, with how it ended.
@@ -377,10 +385,8 @@ impl Source for ServicesSource {
         let said = Arc::clone(&self.said);
         let rescan = self.rescan;
         tokio::spawn(async move {
-            let healthy_at = Instant::now() + rescan;
             let mut children: HashMap<String, Child> = HashMap::new();
-            // The children's own stop, so one that fails takes the others down with it.
-            let stop = ctx.shutdown.child_token();
+            let mut retries: HashMap<String, Retry> = HashMap::new();
             loop {
                 let (services, section) = (Arc::clone(&services), Arc::clone(&section));
                 let report =
@@ -423,8 +429,11 @@ impl Source for ServicesSource {
                         let _ = child.task.await;
                     }
                 }
+                // One time for the whole pass, or a retry due while others are built is missed.
+                let began = Instant::now();
                 for (name, found) in wanted.into_iter().flatten() {
-                    if children.contains_key(&name) {
+                    let waits = retries.get(&name).is_some_and(|r| r.at > began);
+                    if waits || children.contains_key(&name) {
                         continue;
                     }
                     match build(&found.section) {
@@ -434,7 +443,7 @@ impl Source for ServicesSource {
                             if ctx.shutdown.is_cancelled() {
                                 break;
                             }
-                            let own = stop.child_token();
+                            let own = ctx.shutdown.child_token();
                             let child_ctx = SourceCtx {
                                 cursors,
                                 stored: ctx.stored.clone(),
@@ -447,6 +456,7 @@ impl Source for ServicesSource {
                                 task: source.spawn(child_ctx),
                                 section: shape(&found.section),
                                 stop: own,
+                                started: Instant::now(),
                             };
                             children.insert(name, child);
                         }
@@ -455,37 +465,33 @@ impl Source for ServicesSource {
                         }
                     }
                 }
+                let now = Instant::now();
+                let due = retries
+                    .values()
+                    .map(|r| r.at)
+                    .filter(|at| *at > began)
+                    .min();
+                let look_again = due.map_or(now + rescan, |at| at.min(now + rescan));
                 // Shutdown first, as it stops the children too.
                 let (name, ended) = tokio::select! {
                     biased;
                     () = ctx.shutdown.cancelled() => break,
                     stopped = first_stopped(&mut children) => stopped,
-                    () = tokio::time::sleep(rescan) => continue,
+                    () = tokio::time::sleep_until(look_again) => continue,
                 };
-                children.remove(&name);
+                let ran = children.remove(&name).map(|child| child.started.elapsed());
                 let why = match ended {
                     Ok(Ok(())) => "stopped without being asked to".to_owned(),
                     Ok(Err(e)) => e.message,
                     Err(e) => format!("ended abnormally: {e}"),
                 };
                 tracing::warn!(source = %name, %why, "a discovered source stopped");
-                ctx.registry.source(&name).note_error(&why);
-                // The others read on until this run has lasted a rescan, so a child that fails at
-                // every start does not keep them stopped through the supervisor's backoff.
-                tokio::select! {
-                    biased;
-                    () = ctx.shutdown.cancelled() => break,
-                    () = tokio::time::sleep_until(healthy_at) => {}
-                }
-                // A stopped child fails the whole source, so the supervisor's backoff applies to it.
-                stop.cancel();
-                for (_, child) in children {
-                    let _ = child.task.await;
-                }
-                return Err(SourceError {
-                    source_name: name,
-                    message: why,
+                ctx.registry.note_restart(&name, &why);
+                let retry = retries.entry(name).or_insert_with(|| Retry {
+                    backoff: ctx.registry.backoff(),
+                    at: now,
                 });
+                retry.at = Instant::now() + retry.backoff.after_run(ran.unwrap_or_default());
             }
             for (_, child) in children {
                 let _ = child.task.await;

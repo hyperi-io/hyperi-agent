@@ -10,7 +10,7 @@ A journal read takes every boot the journal holds, so entries from before a rest
 
 On Linux each `collection.level` holds the one below, and `auto` starts at `medium`.
 
-- `low`: the `auth` source reads `auth.log` or `secure`, else the journal's auth and authpriv entries. RHEL and its rebuilds keep auth entries, such as systemd-logind's sessions, out of `secure`, so `auth-journal` reads those from the journal. Where nothing has written the auth log for 24 hours when the sources start, `auth-journal` reads both beside it from then on, and a record can arrive twice if the log comes back to life. The `audit` source reads `/var/log/audit/audit.log`, where auditd writes, including the keyed rules edge-integration-linux installs.
+- `low`: the `auth` source reads `auth.log` or `secure`, else the journal's auth and authpriv entries. RHEL and its rebuilds keep auth entries, such as systemd-logind's sessions, out of `secure`, so `auth-journal` reads those from the journal. Once nothing has written the auth log for 24 hours, as when its syslog daemon is removed, the journal is read in its place from a minute before the log's last line until the log is written again. That source is `auth-journal` beside `auth.log` and `auth-journal-secure` beside `secure`. The `audit` source reads `/var/log/audit/audit.log`, where auditd writes, including the keyed rules edge-integration-linux installs.
 - `medium`: the `system` source reads the journal at notice and above, else `/var/log/syslog` or `/var/log/messages`. The `packages` source reads `dpkg.log`, `dnf.rpm.log`, `yum.log` or zypper's `history`, whichever the host has.
 - `high`: the `system` source reads the journal down to info.
 

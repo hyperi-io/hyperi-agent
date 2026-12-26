@@ -6,7 +6,7 @@
 // License:   Apache-2.0
 // Copyright: (c) 2026 HYPERI PTY LIMITED
 
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use agent_core::config::{CollectionSection, Level};
@@ -16,6 +16,7 @@ use agent_core::level::{
 };
 use agent_core::record::{AgentInfo, Host, Record, SourceInfo};
 use agent_core::source::{Envelope, Source, SourceCtx, SourceError};
+use agent_core::source_stats::SourceRegistry;
 use bytes::Bytes;
 use tokio::sync::mpsc;
 use tokio::task::JoinHandle;
@@ -321,4 +322,103 @@ async fn a_source_a_level_starts_sees_what_the_pipeline_stores_after_it_started(
     assert_eq!(seen.cursor, cursor);
     shutdown.cancel();
     running.await.unwrap().unwrap();
+}
+
+/// Sends one record a start, then fails, as a `journalctl` that can't read its cursor does.
+struct Failing {
+    /// The start number and resumed position of every start.
+    starts: Arc<Mutex<Vec<(u32, u64)>>>,
+}
+
+impl Source for Failing {
+    fn name(&self) -> &'static str {
+        "failing"
+    }
+
+    fn owns(&self, stream: &StreamId) -> bool {
+        stream.0 == "fake:failing"
+    }
+
+    fn spawn(&self, ctx: SourceCtx) -> JoinHandle<Result<(), SourceError>> {
+        let starts = Arc::clone(&self.starts);
+        tokio::spawn(async move {
+            let stream = StreamId("fake:failing".into());
+            let from = ctx.cursors.get(&stream);
+            let n = from
+                .and_then(|c| <[u8; 8]>::try_from(c.0.as_ref()).ok())
+                .map_or_default(u64::from_le_bytes);
+            starts.lock().unwrap().push((ctx.start_no, n));
+            let envelope = Envelope {
+                stream,
+                record: Some(record(n + 1)),
+                cursor: Cursor(Bytes::copy_from_slice(&(n + 1).to_le_bytes())),
+                start_no: ctx.start_no,
+            };
+            let _ = ctx.out.send(envelope).await;
+            Err(SourceError {
+                source_name: "failing".into(),
+                message: "no such cursor".into(),
+            })
+        })
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_source_that_keeps_failing_starts_again_alone_and_never_holds_up_the_rest() {
+    let control = LevelControl::new(&CollectionSection::default(), Selection::Fixed);
+    let starts: Arc<Mutex<Vec<(u32, u64)>>> = Arc::default();
+    let sources: Vec<Arc<dyn Source>> = vec![
+        fake_at(Level::Low),
+        Arc::new(Failing {
+            starts: Arc::clone(&starts),
+        }),
+    ];
+    let build: BuildLevel = Arc::new(|_| Err("never built again".into()));
+    let source = LeveledSource::new(control, build, sources);
+    let shutdown = CancellationToken::new();
+    let registry = Arc::new(SourceRegistry::default());
+    let (tx, mut rx) = mpsc::channel::<Envelope>(1024);
+    let running = source.spawn(SourceCtx {
+        cursors: Cursors::default(),
+        stored: agent_core::cursor::StoredCursors::default(),
+        out: tx,
+        shutdown: shutdown.clone(),
+        start_no: 7,
+        registry: Arc::clone(&registry),
+    });
+    // Each record of the healthy source comes 0.5 s after the one before, whatever the other does.
+    let (mut last, mut longest, mut healthy, mut other) =
+        (Instant::now(), Duration::ZERO, Vec::new(), Vec::new());
+    let until = Instant::now() + Duration::from_mins(20);
+    while Instant::now() < until {
+        let envelope = rx.recv().await.unwrap();
+        let n = u64::from_le_bytes(<[u8; 8]>::try_from(envelope.cursor.0.as_ref()).unwrap());
+        if envelope.stream.0 == STREAM {
+            longest = longest.max(last.elapsed());
+            last = Instant::now();
+            healthy.push(n);
+        } else {
+            other.push(n);
+        }
+    }
+    shutdown.cancel();
+    running.await.unwrap().unwrap();
+    assert!(longest <= Duration::from_secs(1), "held up for {longest:?}");
+    assert!(healthy.iter().copied().eq(1..=healthy.len() as u64));
+    assert!(
+        other.iter().copied().eq(1..=other.len() as u64),
+        "{other:?}"
+    );
+
+    let starts = starts.lock().unwrap().clone();
+    let resumed: Vec<(u32, u64)> = (0..starts.len() as u64).map(|n| (7, n)).collect();
+    assert_eq!(
+        starts, resumed,
+        "from its last cursor, under the same number"
+    );
+    // 0.5 s doubled to 5 minutes, half jittered, over 20 minutes.
+    assert!((10..=20).contains(&starts.len()), "{}", starts.len());
+    let counts = registry.find("failing").unwrap().snapshot("failing");
+    assert_eq!(counts.errors, starts.len() as u64);
+    assert_eq!(counts.last_error.as_deref(), Some("no such cursor"));
 }

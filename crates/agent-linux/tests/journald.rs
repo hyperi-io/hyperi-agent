@@ -14,13 +14,14 @@
 
 use std::os::unix::fs::PermissionsExt;
 use std::process::Command;
-use std::time::Duration;
+use std::time::{Duration, SystemTime};
 
 use agent_core::config::StartSection;
 use agent_core::cursor::{Cursor, Cursors, StreamId};
 use agent_core::record::{AgentInfo, Host, Record};
 use agent_core::source::{Envelope, Source, SourceCtx, SourceError};
 use agent_linux::journald::{JournaldConfig, JournaldSource};
+use agent_linux::quiet::{Quiet, QuietSource};
 use bytes::Bytes;
 use tokio::sync::mpsc;
 use tokio::task::JoinHandle;
@@ -137,7 +138,10 @@ struct Running {
 }
 
 fn start(config: JournaldConfig, cursors: Cursors) -> Running {
-    let source = JournaldSource::try_new(config).unwrap();
+    start_source(&JournaldSource::try_new(config).unwrap(), cursors)
+}
+
+fn start_source(source: &dyn Source, cursors: Cursors) -> Running {
     let (out, receiver) = mpsc::channel(64);
     let shutdown = CancellationToken::new();
     let handle = source.spawn(SourceCtx {
@@ -285,7 +289,8 @@ async fn a_restart_resumes_after_the_stored_cursor_without_a_repeat() {
 
 /// Prints entries 2 and 3 of an earlier boot and 4 of this one as `journalctl` does on systemd
 /// 252: `-f` prints the current boot alone, and `--after-cursor` skips two entries that fit the
-/// matches. Entry 1 fits no match, so only the check that the journal holds a cursor prints it.
+/// matches. Entry 1 fits no match, so only the check that the journal holds a cursor prints it,
+/// and a run that asks for the last entry `--until` a time, which it writes down.
 const STUB: &str = r#"#!/bin/sh
 at=0 skip=0 first=2 check=
 for arg; do
@@ -295,6 +300,7 @@ for arg; do
         1) check=1 ;;
         --cursor=*) at=${arg##*=} ;;
         --after-cursor=*) at=${arg##*=} skip=2 ;;
+        --until=*) at=1; echo "${arg#*@}" >"$0.until" ;;
     esac
 done
 if [ -n "$check" ]; then
@@ -551,6 +557,155 @@ async fn a_client_that_writes_journalds_suppression_notice_is_an_entry_and_no_ga
     );
     assert!(forged.event.get("gap").is_none(), "{}", forged.event);
     running.quiet().await;
+    running.stop().await;
+    no_child_left(&tag);
+}
+
+/// The messages of the records up to the stub's last.
+async fn take(running: &mut Running) -> Vec<String> {
+    let mut got = Vec::new();
+    while got.last().is_none_or(|m| m != "4") {
+        if let Some(record) = running.next().await.record {
+            got.push(message(&record).to_owned());
+        }
+    }
+    got
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_journal_is_read_from_a_files_last_write_while_nothing_writes_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let program = dir.path().join("journalctl");
+    std::fs::write(&program, STUB).unwrap();
+    std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let file = dir.path().join("auth.log");
+    std::fs::write(&file, "a line\n").unwrap();
+    let written = |minutes_ago: u64| {
+        let at = SystemTime::now() - Duration::from_mins(minutes_ago);
+        let open = std::fs::File::options().write(true).open(&file).unwrap();
+        open.set_modified(at).unwrap();
+        at.duration_since(SystemTime::UNIX_EPOCH).unwrap()
+    };
+    let asked_from = || -> Duration {
+        let text = std::fs::read_to_string(dir.path().join("journalctl.until")).unwrap();
+        let (secs, micros) = text.trim().split_once('.').unwrap();
+        Duration::new(secs.parse().unwrap(), 0) + Duration::from_micros(micros.parse().unwrap())
+    };
+    let source = || {
+        let mut config = config(&["A=1".to_owned()], StartSection::Now);
+        config.program = program.clone().into();
+        QuietSource::new(
+            JournaldSource::try_new(config).unwrap(),
+            Quiet {
+                file: file.clone(),
+                after: Duration::from_hours(1),
+                check: Duration::from_millis(50),
+            },
+        )
+    };
+    let stream = StreamId("journald:journal".into());
+    let mut running = start_source(&source(), Cursors::new());
+    let marker = running.next().await;
+    assert!(marker.record.is_none(), "the position behind the file");
+    assert_eq!(marker.cursor.0, "s=a;i=1");
+    running.quiet().await;
+    let first_look = asked_from() + Duration::from_mins(1);
+    let now = SystemTime::now().duration_since(SystemTime::UNIX_EPOCH);
+    assert!(first_look.abs_diff(now.unwrap()) < Duration::from_mins(1));
+
+    let last_line = written(120);
+    assert_eq!(take(&mut running).await, ["2", "3", "4"]);
+    // Written again, so the journal is left, and the position goes just behind the new line.
+    written(0);
+    let marker = running.next().await;
+    assert!(marker.record.is_none());
+    assert!(asked_from() > last_line);
+    running.quiet().await;
+    running.stop().await;
+
+    // Started again while the file is quiet, empty or gone, it reads on from the stored position.
+    let stored = Cursors::from([(stream, Cursor(Bytes::from_static(b"s=a;i=3")))]);
+    let emptied = dir.path().join("emptied");
+    for file_is in ["quiet", "empty", "gone"] {
+        match file_is {
+            "quiet" => _ = written(90),
+            "empty" => {
+                std::fs::write(&emptied, "").unwrap();
+                let open = std::fs::File::options().write(true).open(&emptied).unwrap();
+                open.set_modified(SystemTime::now() - Duration::from_mins(80))
+                    .unwrap();
+                std::fs::rename(&emptied, &file).unwrap();
+            }
+            _ => {
+                std::fs::remove_file(&file).unwrap();
+            }
+        }
+        let mut again = start_source(&source(), stored.clone());
+        if file_is == "gone" {
+            again.quiet().await;
+        } else {
+            assert_eq!(take(&mut again).await, ["4"], "{file_is}");
+        }
+        again.stop().await;
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_host_with_no_journalctl_reads_its_log_file_and_only_a_quiet_one_is_an_error() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("auth.log");
+    std::fs::write(&file, "a line\n").unwrap();
+    for (after, ends) in [(Duration::from_hours(1), false), (Duration::ZERO, true)] {
+        let mut config = config(&["A=1".to_owned()], StartSection::Now);
+        config.program = "journalctl-not-installed".into();
+        let quiet = Quiet {
+            file: file.clone(),
+            after,
+            check: Duration::from_millis(50),
+        };
+        let source = QuietSource::new(JournaldSource::unchecked(config), quiet);
+        let mut running = start_source(&source, Cursors::new());
+        if ends {
+            let ended = timeout(Duration::from_secs(20), running.handle).await;
+            let error = ended.unwrap().unwrap().unwrap_err().to_string();
+            assert!(error.contains("journalctl-not-installed"), "{error}");
+        } else {
+            running.quiet().await;
+            running.stop().await;
+        }
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "needs a journal this account can read: run with --run-ignored on a systemd host"]
+async fn the_hosts_own_journal_is_read_from_just_before_a_quiet_files_last_line() {
+    if !usable("quiet").await {
+        return;
+    }
+    let tag = tag_for("quiet");
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("auth.log");
+    std::fs::write(&file, "a line\n").unwrap();
+    write_entry(&tag, "since");
+    // The file's last line is one minute ahead, so the position is now less the overlap of one.
+    let quiet = Quiet {
+        file: file.clone(),
+        after: Duration::from_hours(1),
+        check: Duration::from_millis(50),
+    };
+    let source = QuietSource::new(
+        JournaldSource::try_new(config(&tag_match(&tag), StartSection::Now)).unwrap(),
+        quiet,
+    );
+    let mut running = start_source(&source, Cursors::new());
+    let marker = running.next().await;
+    assert!(marker.record.is_none());
+    assert!(marker.cursor.0.starts_with(b"s="), "a real entry's cursor");
+    let open = std::fs::File::options().write(true).open(&file).unwrap();
+    open.set_modified(SystemTime::now() - Duration::from_hours(2))
+        .unwrap();
+    let (record, _) = running.next_record().await;
+    assert_eq!(message(&record), "since");
     running.stop().await;
     no_child_left(&tag);
 }
