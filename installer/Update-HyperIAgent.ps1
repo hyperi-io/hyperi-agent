@@ -181,8 +181,9 @@ function Get-UpdateSettings {
 }
 
 function Remove-Registration {
+    [void](Resolve-CutWatch)
     Unregister-ScheduledTask -TaskPath $TaskPath -TaskName $TaskName -Confirm:$false -ErrorAction SilentlyContinue
-    Remove-Item -LiteralPath $SettingsFile, $ReplacedFile, "$ReplacedFile.new", $StatusFile, $WatchFile, $OldVersionFile -Force -ErrorAction SilentlyContinue
+    Remove-Item -LiteralPath $SettingsFile, $ReplacedFile, "$ReplacedFile.new", $StatusFile, $OldVersionFile -Force -ErrorAction SilentlyContinue
 }
 
 function Save-ReplacedSettings {

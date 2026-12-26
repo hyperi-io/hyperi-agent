@@ -1995,7 +1995,7 @@ struct TlsExceptionSchema {
 #[expect(dead_code, reason = "read only by schemars")]
 enum TlsExceptionForms {
     BuiltIn(BuiltInException),
-    Own(TlsExceptionSchema),
+    Own(Box<TlsExceptionSchema>),
 }
 
 /// The exceptions scalo has by name.

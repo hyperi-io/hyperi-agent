@@ -25,11 +25,11 @@
 
 use std::ffi::{OsStr, OsString};
 use std::io::{self, BufReader, Read as _};
-use std::process::{ChildStdout, Command, Output, Stdio};
+use std::process::{ChildStdout, Command, Stdio};
 use std::sync::Arc;
 use std::time::{Duration, SystemTime};
 
-use agent_core::child::Running;
+use agent_core::child::{Ended, Running};
 use agent_core::config::{JournaldSection, StartSection};
 use agent_core::cursor::{Cursor, StoredCursors, StreamId};
 use agent_core::lines::{Line, read_capped_line};
@@ -282,18 +282,52 @@ fn last_by(
             at.as_secs(),
             at.subsec_micros()
         ));
-    let (running, mut stdout) = Running::spawn(&mut command, stop, handle)
-        .map_err(|e| format!("cannot run `{}`: {e}", program.to_string_lossy()))?;
-    let mut entry = Vec::new();
-    let read = stdout.read_to_end(&mut entry);
-    let ended = running.finish();
+    let (entry, ended) = answer(&mut command, stop, handle)?;
     if !ended.success {
         return Err(format!("journalctl ended with {}", ended.text));
     }
-    read.map_err(|e| format!("cannot read journalctl's output: {e}"))?;
     match entry.split(|&b| b == b'\n').next() {
         None | Some([]) => Ok(Position::Oldest),
         Some(line) => Ok(Position::After(parse_entry(line)?.cursor)),
+    }
+}
+
+/// What `command` prints until it ends, or is killed when `stop` is cancelled.
+fn answer(
+    command: &mut Command,
+    stop: &CancellationToken,
+    handle: &Handle,
+) -> Result<(Vec<u8>, Ended), String> {
+    let (running, mut stdout) = Running::spawn(command, stop, handle)
+        .map_err(|e| format!("cannot run `{}`: {e}", command.get_program().display()))?;
+    let mut printed = Vec::new();
+    let read = stdout.read_to_end(&mut printed);
+    let ended = running.finish();
+    read.map_err(|e| format!("cannot read journalctl's output: {e}"))?;
+    Ok((printed, ended))
+}
+
+/// [`answer`], which fails when `command` takes longer than `limit` and closes at `shutdown`.
+fn answer_within(
+    command: &mut Command,
+    limit: Duration,
+    shutdown: &CancellationToken,
+    handle: &Handle,
+) -> Result<(Vec<u8>, Ended), Halt> {
+    let stop = shutdown.child_token();
+    let late = stop.clone();
+    let timer = handle.spawn(async move {
+        tokio::time::sleep(limit).await;
+        late.cancel();
+    });
+    let answered = answer(command, &stop, handle);
+    timer.abort();
+    match answered.map_err(Halt::Failed)? {
+        (_, ended) if !ended.success && shutdown.is_cancelled() => Err(Halt::Closed),
+        (_, ended) if !ended.success && stop.is_cancelled() => Err(Halt::Failed(format!(
+            "no answer from journalctl within {limit:?}"
+        ))),
+        answered => Ok(answered),
     }
 }
 
@@ -374,7 +408,7 @@ impl Run {
     }
 
     fn follow(&mut self, handle: &Handle) -> Result<(), Halt> {
-        self.position = self.starting_position()?;
+        self.position = self.starting_position(handle)?;
         self.read(Reach::Held, handle)?;
         if self.ctx.shutdown.is_cancelled() {
             return Ok(());
@@ -407,7 +441,7 @@ impl Run {
 
     /// Where reading starts. Fixes the starting point of a stream with no cursor and sends it
     /// as a position marker, and sends a gap record for a cursor the journal no longer holds.
-    fn starting_position(&self) -> Result<Position, Halt> {
+    fn starting_position(&self, handle: &Handle) -> Result<Position, Halt> {
         let own = self.ctx.cursors.get(&self.emit.stream);
         let taken = match own {
             Some(_) => None,
@@ -416,7 +450,7 @@ impl Run {
         let Some(stored) = own.or(taken.as_ref()) else {
             let position = match self.config.start {
                 StartSection::Now => self
-                    .journal_tail()?
+                    .journal_tail(handle)?
                     .map_or(Position::Oldest, Position::After),
                 StartSection::Oldest => Position::Oldest,
             };
@@ -424,7 +458,7 @@ impl Run {
             return Ok(position);
         };
         let held = match Position::decode(stored) {
-            Ok(Position::After(cursor)) if !self.holds(&cursor)? => Err(cursor),
+            Ok(Position::After(cursor)) if !self.holds(&cursor, handle)? => Err(cursor),
             decoded => decoded,
         };
         let lost = match held {
@@ -460,36 +494,34 @@ impl Run {
     }
 
     /// The cursor of the newest entry, or none when the journal has no entries.
-    fn journal_tail(&self) -> Result<Option<String>, Halt> {
-        let output = self
-            .journalctl()
-            .args(["-n", "0", "--show-cursor"])
-            .output()
-            .map_err(|e| self.cannot_run(&e))?;
-        if !output.status.success() {
-            return Err(Halt::Failed(failure(&output)));
+    fn journal_tail(&self, handle: &Handle) -> Result<Option<String>, Halt> {
+        let mut command = self.journalctl();
+        command.args(["-n", "0", "--show-cursor"]);
+        let (printed, ended) =
+            answer_within(&mut command, LOOKUP_LIMIT, &self.ctx.shutdown, handle)?;
+        if !ended.success {
+            return Err(failure(&ended));
         }
-        Ok(String::from_utf8_lossy(&output.stdout)
+        Ok(String::from_utf8_lossy(&printed)
             .lines()
             .find_map(|line| line.strip_prefix("-- cursor: "))
             .map(str::to_owned))
     }
 
     /// Whether the journal still holds the entry `cursor` names.
-    fn holds(&self, cursor: &str) -> Result<bool, Halt> {
-        let output = self
-            .journalctl()
-            .args(["-n", "1", "-o", "json"])
-            .arg(format!("--cursor={cursor}"))
-            .output()
-            .map_err(|e| self.cannot_run(&e))?;
-        if output.status.success() {
-            return Ok(first_entry_is(&output.stdout, cursor));
+    fn holds(&self, cursor: &str, handle: &Handle) -> Result<bool, Halt> {
+        let mut command = self.journalctl();
+        command.args(["-n", "1", "-o", "json"]);
+        command.arg(format!("--cursor={cursor}"));
+        let (printed, ended) =
+            answer_within(&mut command, LOOKUP_LIMIT, &self.ctx.shutdown, handle)?;
+        if ended.success {
+            return Ok(first_entry_is(&printed, cursor));
         }
-        if String::from_utf8_lossy(&output.stderr).contains("cursor") {
+        if ended.text.contains("cursor") {
             return Ok(false);
         }
-        Err(Halt::Failed(failure(&output)))
+        Err(failure(&ended))
     }
 
     /// Sends every entry `stdout` carries, until it closes.
@@ -630,12 +662,8 @@ impl Run {
     }
 }
 
-fn failure(output: &Output) -> String {
-    format!(
-        "journalctl ended with {}: {}",
-        output.status,
-        String::from_utf8_lossy(&output.stderr).trim()
-    )
+fn failure(ended: &Ended) -> Halt {
+    Halt::Failed(format!("journalctl ended with {}", ended.text))
 }
 
 /// `journalctl` arguments for the entries `reach` takes in from `position` on.
@@ -1234,6 +1262,29 @@ mod tests {
             Position::decode(&Cursor(Bytes::from_static(b"nope"))),
             Err("nope".to_owned())
         );
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 1)]
+    async fn an_answer_that_never_comes_fails_at_the_limit_and_closes_at_shutdown() {
+        for (limit, stops) in [(Duration::from_millis(50), false), (LOOKUP_LIMIT, true)] {
+            let shutdown = CancellationToken::new();
+            if stops {
+                shutdown.cancel();
+            }
+            let handle = Handle::current();
+            let asked = tokio::task::spawn_blocking(move || {
+                let mut command = Command::new("sleep");
+                answer_within(command.arg("600"), limit, &shutdown, &handle).err()
+            });
+            let halt = tokio::time::timeout(Duration::from_secs(20), asked).await;
+            match halt.expect("it ends").unwrap() {
+                Some(Halt::Closed) => assert!(stops),
+                Some(Halt::Failed(why)) => {
+                    assert!(!stops && why.contains("within 50ms"), "{why}");
+                }
+                None => panic!("the program answered"),
+            }
+        }
     }
 
     #[test]
