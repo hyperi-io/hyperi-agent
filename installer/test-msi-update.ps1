@@ -89,8 +89,12 @@ function Get-AgentEventText([datetime] $since) {
 }
 
 $modulus = [Convert]::ToBase64String($updateKey.ExportParameters($false).Modulus)
-Msiexec 'i' $First 'install-task.log' @('ADDLOCAL=Agent,UpdateTask', "UPDATEFEED=$siteFeed", "UPDATEKEY=$modulus", 'UPDATERING=50')
-WaitFor { (Get-Service $Service).Status -eq 'Running' } 60 'the service runs with the update task selected'
+Msiexec 'i' $First 'install-agent.log'
+WaitFor { (Get-Service $Service).Status -eq 'Running' } 60 'the service runs with no update task'
+$running = (Get-CimInstance Win32_Service -Filter "Name='$Service'").ProcessId
+Msiexec 'i' $First 'install-task.log' @('ADDLOCAL=UpdateTask', "UPDATEFEED=$siteFeed", "UPDATEKEY=$modulus", 'UPDATERING=50')
+Check ((Get-CimInstance Win32_Service -Filter "Name='$Service'").ProcessId -eq $running) 'the update task is added with the service left running'
+Check (-not (Select-String -Path 'install-task.log' -SimpleMatch -Pattern 'ActionStart(Name=WaitForExe' -Quiet)) 'and with no wait for the exe'
 $task = Get-ScheduledTask -TaskPath '\HyperI\' -TaskName 'Agent update' -ErrorAction SilentlyContinue
 Check ([bool]$task) 'the update task is registered'
 Check ($task.Principal.UserId -in 'SYSTEM', 'S-1-5-18') "the update task runs as SYSTEM (found $($task.Principal.UserId))"
@@ -269,6 +273,7 @@ $holder = Start-Job -ArgumentList $Service, $Bin {
 }
 WaitFor { (Receive-Job $holder -Keep) -contains 'ready' } 60 'the job that holds the exe has started'
 Msiexec 'i' $First 'downgrade-again.log' @('ALLOWDOWNGRADE=1')
+Check (Select-String -Path 'downgrade-again.log' -SimpleMatch -Pattern 'ActionStart(Name=WaitForExe' -Quiet) 'the install waits for the exe'
 $held = @(Receive-Job $holder -Wait -AutoRemoveJob)[-1]
 Check ($held -eq 'held') "the exe was held as the install replaced it ($held)"
 
