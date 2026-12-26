@@ -254,8 +254,8 @@ CHOICES = (
     ),
 )
 
-# The `type` of each source and format the agent has on another OS alone.
-NOT_ON_MACOS = {"windows_event_log", "journald", "windows-dns-debug"}
+# The `type` of each source the agent has on another OS alone.
+NOT_ON_MACOS = {"windows_event_log", "journald"}
 
 # How many entries the agent takes in a list, where the schema doesn't say.
 ENTRIES = {
@@ -580,8 +580,12 @@ def adml(settings: list[Setting]) -> str:
     return "\n".join(out)
 
 
-def plain(schema: Schema, node: dict) -> dict:
-    """`node` as Jamf's form editor reads it: references resolved, secret keys left out."""
+def plain(schema: Schema, node: dict, whole: bool = False) -> dict:
+    """`node` as Jamf's form editor reads it: references resolved, secret keys left out.
+
+    `whole` is for an entry of a list, which replaces the file's list. A section merges over the
+    file's own, so its required keys can come from there.
+    """
     node = schema.resolve(node)
     out: dict = {}
     if "description" in node:
@@ -600,17 +604,20 @@ def plain(schema: Schema, node: dict) -> dict:
             out[key] = node[key]
     if "properties" in node:
         out["properties"] = {
-            k: plain(schema, v)
+            k: plain(schema, v, whole)
             for k, v in node["properties"].items()
             if not is_secret(k)
         }
-        if required := [k for k in node.get("required", []) if not is_secret(k)]:
+        required = [k for k in node.get("required", []) if not is_secret(k)]
+        if whole and required:
             out["required"] = required
     if "items" in node:
-        out["items"] = plain(schema, node["items"])
+        out["items"] = plain(schema, node["items"], whole=True)
     for key in ("oneOf", "anyOf"):
         if key in node:
-            branches = [plain(schema, v) for v in node[key] if on_macos(schema, v)]
+            branches = [
+                plain(schema, v, whole) for v in node[key] if on_macos(schema, v)
+            ]
             if len(branches) == 1:
                 out = {**branches[0], **out}
             else:

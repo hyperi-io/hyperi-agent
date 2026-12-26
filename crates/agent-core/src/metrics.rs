@@ -616,7 +616,9 @@ fn record_host(reading: &HostReading, filters: &HostFilters, live: &Live) {
 /// Records the filesystems `filters` let through, which are then all that is reported.
 fn record_filesystems(all: &[FilesystemReading], filters: &HostFilters, live: &Live) {
     let (mut usage, mut utilization) = (Vec::new(), Vec::new());
-    for fs in (all.iter()).filter(|fs| filters.filesystem(&fs.mountpoint, &fs.fs_type)) {
+    // sysinfo leaves the total at 0 when the OS gives no size, as for a share whose server died.
+    let known = all.iter().filter(|fs| fs.total > 0);
+    for fs in known.filter(|fs| filters.filesystem(&fs.mountpoint, &fs.fs_type)) {
         let used = fs.total.saturating_sub(fs.available);
         let mode = if fs.read_only { "ro" } else { "rw" };
         let labels = |state: &str| {
@@ -873,9 +875,7 @@ impl HostCollector {
             let mut held = sampler.lock().unwrap_or_else(PoisonError::into_inner);
             let reading = held.read();
             drop(held);
-            if !stop.is_cancelled() {
-                record_host(&reading, &filters, &live);
-            }
+            live.record_until(&stop, |live| record_host(&reading, &filters, live));
         })
     }
 
@@ -889,9 +889,7 @@ impl HostCollector {
                 tracing::warn!(error = %e, "the filesystems can't be read");
                 Vec::new()
             });
-            if !stop.is_cancelled() {
-                record_filesystems(&all, &filters, &live);
-            }
+            live.record_until(&stop, |live| record_filesystems(&all, &filters, live));
         })
     }
 }
@@ -1056,6 +1054,9 @@ impl Export {
     /// Starts sampling for one pipeline run, until `stop` is cancelled, and installs the push
     /// first when this is the first run with an OTLP destination. A run with none samples
     /// nothing, as nothing would send it. `None` when nothing is sampled.
+    ///
+    /// Wait for the task after `stop` and before the next run, or its last counts can land on
+    /// this run's transport and the next one's.
     pub async fn run(
         &mut self,
         run: &Run<'_>,
@@ -1101,9 +1102,7 @@ impl Export {
         }
         let period = Duration::from_secs(run.config.interval_secs.max(MIN_METRICS_INTERVAL_SECS));
         // What the last run read isn't this one's until it has read it too.
-        for name in LIVE {
-            self.live.set(name, Vec::new());
-        }
+        self.live.clear(LIVE);
         let platform = run.platform.map(Arc::clone);
         if run.config.host.enabled
             && let Some(host) = HostCollector::new(
@@ -1216,7 +1215,11 @@ async fn sample_host(period: Duration, host: HostCollector) {
         run_passes(period, host.stop.clone(), || host.pass(), || {}).await;
     };
     // Nobody knows how full a disk that doesn't answer is.
-    let forget = || record_filesystems(&[], &host.filters, &host.live);
+    let forget = || {
+        (host.live).record_until(&host.stop, |live| {
+            record_filesystems(&[], &host.filters, live);
+        });
+    };
     let disks = run_passes(period, host.stop.clone(), || host.disk_pass(), forget);
     tokio::join!(rest, disks);
 }
@@ -1336,6 +1339,44 @@ mod tests {
             fs("tmpfs", "/run", "tmpfs"),
             fs("/dev/sdb1", "/mnt/data", "xfs"),
         ]
+    }
+
+    #[test]
+    fn a_filesystem_whose_size_the_os_does_not_give_is_left_out() {
+        let mut all = mounted();
+        all.push(FilesystemReading {
+            device: "files:/share".into(),
+            mountpoint: "/mnt/share".into(),
+            fs_type: "xfs".into(),
+            read_only: false,
+            total: 0,
+            available: 0,
+        });
+        let live = Live::default();
+        record_filesystems(&all, &filters(&serde_json::json!({})), &live);
+        let lines = live_lines(&live);
+        assert!(lines.iter().any(|line| line.contains("/mnt/data")));
+        assert!(
+            !lines.iter().any(|line| line.contains("/mnt/share")),
+            "{lines:?}"
+        );
+    }
+
+    #[test]
+    fn a_pass_of_a_run_that_ended_records_nothing_once_the_next_has_cleared() {
+        let live = Live::default();
+        let defaults = filters(&serde_json::json!({}));
+        let ended = CancellationToken::new();
+        let record = || {
+            live.record_until(&ended, |live| {
+                record_filesystems(&mounted(), &defaults, live);
+            });
+            live_lines(&live).len()
+        };
+        assert_ne!(record(), 0);
+        ended.cancel();
+        live.clear(LIVE);
+        assert_eq!(record(), 0);
     }
 
     fn reading() -> HostReading {

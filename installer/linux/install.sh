@@ -89,11 +89,13 @@ put_program() {
 	mv -f "$2.new" "$2"
 }
 
-# Copies the licence files in the tarball to folder $1.
+# Copies the licence files in the tarball to folder $1. The program is in place by then, so a folder
+# that can't be written is told and the install goes on.
 put_licences() {
-	install -d -m 0755 "$1"
+	install -d -m 0755 "$1" || true
 	for file in LICENSE THIRD-PARTY-NOTICES; do
-		if [ -f "${work}/${file}" ]; then install -m 0644 "${work}/${file}" "$1/${file}"; fi
+		[ -f "${work}/${file}" ] || continue
+		install -m 0644 "${work}/${file}" "$1/${file}" || echo "install.sh: couldn't write $1/${file}" >&2
 	done
 }
 
@@ -194,8 +196,9 @@ service_running() {
 	elif [ -d /run/systemd/system ]; then
 		systemctl is-active --quiet hyperi-agent
 	elif command -v rc-service >/dev/null; then
+		rc-service hyperi-agent status >/dev/null 2>&1 || return 1
 		# The supervisor counts as started while the agent it starts again and again is down.
-		rc-service hyperi-agent status >/dev/null 2>&1 && pidof hyperi-agent >/dev/null 2>&1
+		! command -v pidof >/dev/null || pidof hyperi-agent >/dev/null
 	else
 		pidof hyperi-agent >/dev/null 2>&1
 	fi

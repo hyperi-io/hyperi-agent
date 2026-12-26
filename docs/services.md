@@ -105,7 +105,7 @@ icacls "$env:SystemDrive\inetpub\logs\LogFiles" /grant "${agent}:(OI)(CI)(RX)" /
 ```
 
 - By hand, run the last command on each folder the sites log to. The script takes them from IIS's config.
-- A log folder on a network share, or at the top of a drive, gets no access from the script.
+- A log folder on a network share, at the top of a drive or reached through a link gets no access from the script. Neither does one that doesn't exist yet, so run the script again once a site logs to a new folder.
 - A site added later needs no new grant, because its folder takes the rights of the one above.
 - The agent finds the logs at its next look, within 5 minutes by default (`discover.rescan_secs`).
 

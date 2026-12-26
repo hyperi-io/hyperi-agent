@@ -2478,6 +2478,17 @@
       },
       "additionalProperties": false
     },
+    "TlsExceptionForms": {
+      "description": "The name of a built-in exception, `public-rest`, or an exception of the site's.",
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "$ref": "#/$defs/TlsExceptionSchema"
+        }
+      ]
+    },
     "TlsExceptionSchema": {
       "description": "A named widening of the TLS profile for one sink. Each axis adds names after the profile's own.",
       "type": "object",
@@ -2576,7 +2587,7 @@
           "description": "What this sink adds to `cnsa2` or `public-web` for a receiver that can't meet it, such as TLS 1.2 for a receiver with no TLS 1.3. Logged at start with its reason.",
           "anyOf": [
             {
-              "$ref": "#/$defs/TlsExceptionSchema"
+              "$ref": "#/$defs/TlsExceptionForms"
             },
             {
               "type": "null"

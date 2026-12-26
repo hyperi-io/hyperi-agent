@@ -44,6 +44,9 @@ struct Inner {
     file: Mutex<Option<(File, Option<FileId>)>>,
 }
 
+/// The most bytes [`NdjsonFile::copy_lines`] holds of one line.
+const COPIED_LINE_MAX: u64 = 1 << 20;
+
 impl NdjsonFile {
     /// A writer for `path`. Nothing is opened until the first write.
     #[must_use]
@@ -90,17 +93,34 @@ impl NdjsonFile {
     }
 
     /// Appends each line `from` gives until it ends, blocking the calling thread. Lines that come
-    /// together share one sync. Those the file can't take go to `refused` with why.
+    /// together share one sync. A line the file can't take goes to `refused` with why, and one over
+    /// [`COPIED_LINE_MAX`] is cut into lines of that length.
     pub fn copy_lines(&self, from: impl Read, mut refused: impl FnMut(&io::Error, &[u8])) {
         let mut reader = BufReader::new(from);
         let mut lines = Vec::new();
-        while matches!(reader.read_until(b'\n', &mut lines), Ok(n) if n > 0) {
+        loop {
+            match (&mut reader)
+                .take(COPIED_LINE_MAX)
+                .read_until(b'\n', &mut lines)
+            {
+                Ok(0) => return,
+                Ok(_) => {}
+                Err(e) => return refused(&e, &lines),
+            }
+            if !lines.ends_with(b"\n") {
+                lines.push(b'\n');
+            }
             if let Some(last) = memchr::memrchr(b'\n', reader.buffer()) {
                 lines.extend_from_slice(&reader.buffer()[..=last]);
                 reader.consume(last + 1);
             }
-            if let Err(e) = self.append_raw_blocking(&lines) {
-                refused(&e, &lines);
+            if self.append_raw_blocking(&lines).is_err() {
+                // None of them were kept, and the file can have room for some.
+                for line in lines.split_inclusive(|byte| *byte == b'\n') {
+                    if let Err(e) = self.append_raw_blocking(line) {
+                        refused(&e, line);
+                    }
+                }
             }
             lines.clear();
         }
@@ -269,8 +289,10 @@ mod tests {
     #[test]
     fn copied_lines_all_land_and_those_the_file_refuses_are_handed_back() {
         let dir = tempfile::tempdir().unwrap();
-        // Longer than one read of the source, with an end that has no newline.
+        // Longer than one read of the source, with an end that has no newline and gets one, as the
+        // next open cuts a line without.
         let text = "a line of the log\n".repeat(1000) + "cut";
+        let want = format!("{text}\n");
         let roomy = Rotation {
             max_bytes: u64::MAX,
             keep: 0,
@@ -288,7 +310,7 @@ mod tests {
                 (refused, written)
             };
             assert!(none.is_empty(), "{name}");
-            assert_eq!(all, text.as_bytes(), "{name}");
+            assert_eq!(all, want.as_bytes(), "{name}");
         }
     }
 
@@ -509,5 +531,34 @@ mod tests {
         let mode = |p: &Path| fs::metadata(p).unwrap().permissions().mode() & 0o777;
         assert_eq!(mode(path.parent().unwrap()), 0o700, "folder");
         assert_eq!(mode(&path), 0o600, "file");
+    }
+
+    #[test]
+    fn copied_lines_are_cut_at_a_length_and_refused_one_by_one() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("agent.log");
+        let rotation = Rotation {
+            max_bytes: 10 << 20,
+            keep: 1,
+        };
+        let file = NdjsonFile::new(&path, rotation);
+        let most = usize::try_from(COPIED_LINE_MAX).unwrap();
+        let mut text = vec![b'x'; most + 5];
+        text.extend_from_slice(b"\nshort\nno newline");
+        file.copy_lines(text.as_slice(), |e, _| panic!("{e}"));
+        let lengths: Vec<usize> = fs::read_to_string(&path)
+            .unwrap()
+            .lines()
+            .map(str::len)
+            .collect();
+        assert_eq!(lengths, [most, 5, 5, 10]);
+
+        // A folder in the file's place takes no line.
+        let file = NdjsonFile::new(dir.path(), rotation);
+        let mut refused = Vec::new();
+        file.copy_lines(b"one\ntwo\n".as_slice(), |_, line| {
+            refused.push(line.to_vec());
+        });
+        assert_eq!(refused, [b"one\n", b"two\n"]);
     }
 }

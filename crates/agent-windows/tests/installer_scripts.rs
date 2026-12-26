@@ -108,7 +108,7 @@ function Assert-MsiHash { }
 function Get-InstalledVersion { $world.listed }
 function Get-ExeVersion { $world.disk }
 function Test-ServiceRunning { $world.running }
-function Get-ServiceStart { if ($world.running) { (Get-Date).AddHours(-1) } }
+function Get-ServiceStart { if ($world.running) { (Get-Date).AddMinutes(-30) } }
 function Wait-ServiceRunning { $world.running }
 function Stop-Service { }
 function Start-Service { }
@@ -129,7 +129,7 @@ function Write-AgentEvent([int] $Id, [string] $Type, [string] $Message) { $world
 function Invoke-Run {
     $StatusFile = Join-Path $world.folder 'update-status.json'
     $WatchFile = Join-Path $world.folder 'update-watch.json'
-    $staging = $null; $locks = New-Object Collections.ArrayList
+    $staging = $null; $watching = $false; $locks = New-Object Collections.ArrayList
     try { & $run | Out-Null } catch { return $_.Exception.Message }
     return ''
 }
@@ -177,7 +177,7 @@ $cases = @(
     @{ down = 1; crash = 1; before = 'Failing'; back = 1; want = '' },
     @{ down = 1; crash = 1; before = 'Failing'; want = 'is not running' }
 )
-function Wait-ServiceRunning { [bool]$case.back }
+function Wait-ServiceRunning { if ($case.back) { $case.down = 0 }; [bool]$case.back }
 $number = 0
 foreach ($row in $cases) {
     $case = @{ crash = 0; event = 0; down = 0; back = 0; before = '' }
@@ -216,6 +216,7 @@ $before = @{ Stopped = $false; Failing = $true; ConfigRefused = $false; SinkFail
 $cases = @(
     @{ crash = $true; left = 2; want = '' },
     @{ crash = $true; left = 3; want = '*terminated unexpectedly*3 times*' },
+    @{ crash = $true; left = 3; seconds = 180; want = '*terminated unexpectedly*3 times*' },
     @{ stop = $true; left = 2; want = '' },
     @{ stop = $true; left = 3; want = '*event 3*3 times*' },
     @{ crash = $true; stop = $true; left = 2; want = '' },
@@ -227,7 +228,8 @@ foreach ($case in $cases) {
     New-Item -ItemType Directory (Join-Path $state 'events') | Out-Null
     $start = [datetime]::Now
     $sim = @{ start = $start; now = $start; left = $case.left; crash = $case['crash']; stop = $case['stop']; crashes = @() }
-    $said = [string](Test-ReleaseHealth $start 900 $before $state)
+    $seconds = if ($case['seconds']) { $case['seconds'] } else { 900 }
+    $said = [string](Test-ReleaseHealth $start $seconds $before $state)
     Check ($said -like $case.want) "case ${number}: wanted '$($case.want)', and it said '$said'"
 }
 "#;
@@ -313,6 +315,23 @@ Check (-not (Test-Path "$file.rollback")) 'the pending file was left behind'
 [IO.File]::Delete($file)
 Restore-StateFile $copy $file $dir
 Check ([IO.File]::ReadAllText($file) -eq 'saved') 'a file the newer release removed was not put back'
+
+$open = [IO.File]::Open($file, 'Open', 'Read', 'ReadWrite, Delete')
+try {
+    Check (Test-OpenFile $open $file $dir) 'an open file is not itself'
+    [IO.File]::Delete($file)
+    [IO.File]::WriteAllText($file, 'replaced')
+    Check (-not (Test-OpenFile $open $file $dir)) 'a replaced file passed for the one in its place'
+} finally { $open.Dispose() }
+$taken = Join-Path $dir 'taken'
+Copy-StateFile $file $taken $dir
+Check ([IO.File]::ReadAllText($taken) -eq 'replaced') 'the file was not copied'
+$held = Open-Folder $cursors
+try {
+    $moved = $true
+    try { [IO.Directory]::Move($cursors, "$cursors.moved") } catch { $moved = $false }
+    Check (-not $moved) 'a folder held open was renamed'
+} finally { $held.Dispose() }
 
 foreach ($name in 'last-good-config.yaml', 'last-good-policy.json') { [IO.File]::WriteAllText((Join-Path $dir $name), 'kept') }
 $names = @(Get-StateFiles @{ StateFolder = $dir } | Split-Path -Leaf) -join ' '
@@ -495,6 +514,13 @@ foreach ($case in @(@{ text = 'whole'; want = '40: *watched 0.9.0*' }, @{ text =
     Check (-not (Test-Path $watch)) 'the watch file was left behind'
     if ($case.text) { Check (-not (Test-Path $left)) 'the staging folder was left behind' }
 }
+$world = New-World @{}
+$watch = Join-Path $world.folder 'update-watch.json'
+[IO.File]::WriteAllText($watch, '{}')
+function Get-UpdateSettings { throw 'no settings' }
+$threw = Invoke-Run
+Check ($threw -eq 'no settings') "it threw '$threw'"
+Check (Test-Path $watch) 'a run without settings lost what the last one left'
 "#;
     powershell(&format!("{UPDATE_FUNCTIONS}{UPDATE_RUN}{script}"));
 }
@@ -503,7 +529,7 @@ foreach ($case in @(@{ text = 'whole'; want = '40: *watched 0.9.0*' }, @{ text =
 fn a_state_file_reached_through_a_link_is_neither_copied_nor_written() {
     let script = r#"
 $state = Join-Path $dir 'state'
-$elsewhere = Join-Path $dir 'elsewhere'
+$elsewhere = Join-Path $dir 'other\state\cursors'
 New-Item -ItemType Directory $state, $elsewhere | Out-Null
 [IO.File]::WriteAllText((Join-Path $elsewhere 'cursors.json'), 'not ours')
 New-Item -ItemType Junction -Path (Join-Path $state 'cursors') -Value $elsewhere | Out-Null
@@ -529,18 +555,30 @@ fn a_config_an_untrusted_account_owns_is_set_aside_and_a_new_one_written() {
     powershell(
         r#"
 $script = Join-Path $installer 'Write-AgentConfig.ps1'
-foreach ($case in @(@{ owner = '*S-1-5-32-544'; kept = $true }, @{ owner = '*S-1-5-32-545'; kept = $false })) {
+foreach ($case in @(
+        @{ owner = '*S-1-5-32-544'; kept = $true },
+        @{ owner = '*S-1-5-32-545'; kept = $false },
+        @{ owner = '*S-1-5-32-545'; hidden = $true; kept = $false },
+        @{ link = "$env:SystemRoot\System32"; kept = $false })) {
     $folder = Join-Path $dir ([guid]::NewGuid().ToString('N'))
     New-Item -ItemType Directory $folder | Out-Null
     $config = Join-Path $folder 'agent.yaml'
-    [IO.File]::WriteAllText($config, 'theirs')
-    & icacls.exe $config /setowner $case.owner | Out-Null
-    if ($LASTEXITCODE) { throw "icacls exited $LASTEXITCODE" }
+    if ($case['link']) {
+        New-Item -ItemType Junction -Path $config -Value $case.link | Out-Null
+    } else {
+        [IO.File]::WriteAllText($config, 'theirs')
+        & icacls.exe $config /setowner $case.owner | Out-Null
+        if ($LASTEXITCODE) { throw "icacls exited $LASTEXITCODE" }
+        if ($case['hidden']) { [IO.File]::SetAttributes($config, 'Hidden') }
+    }
     & powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File $script -Path $config -Endpoint 'https://intake.example/ingest'
-    if ($LASTEXITCODE) { throw "the script exited $LASTEXITCODE for $($case.owner)" }
-    $aside = @(Get-ChildItem $folder -Filter 'agent.yaml.*.untrusted')
+    if ($LASTEXITCODE) { throw "the script exited $LASTEXITCODE for $($case['owner'])$($case['link'])" }
+    if (Get-ChildItem $folder -Filter '*.new') { throw 'the pending config was left behind' }
+    $aside = @(Get-ChildItem $folder -Force -Filter 'agent.yaml.*.untrusted')
     $kept = [IO.File]::ReadAllText($config) -eq 'theirs'
-    if ($kept -ne $case.kept -or $aside.Count -ne [int](-not $case.kept)) { throw "$($case.owner): kept $kept, set aside $($aside.Count)" }
+    if ($kept -ne $case.kept -or $aside.Count -ne [int](-not $case.kept)) { throw "$($case['owner'])$($case['link']): kept $kept, set aside $($aside.Count)" }
+    # By its own name, as a recursive delete would follow it.
+    if ($case['link']) { [IO.Directory]::Delete($aside[0].FullName) }
 }
 "#,
     );
@@ -576,16 +614,68 @@ $config = @"
     <site name="two" id="2"><logFile directory="D:\" /></site>
     <site name="three" id="3"><logFile directory="\\server\share\logs" /></site>
     <site name="four" id="4"><logFile enabled="false" /></site>
+    <site name="five" id="5"><logFile directory="$logs\..\linked" /></site>
     <siteDefaults><logFile logFormat="W3C" directory="%SystemDrive%\hyperi-no-such-folder" /></siteDefaults>
   </sites>
 </system.applicationHost></configuration>
 "@
+New-Item -ItemType Junction -Path (Join-Path $dir 'linked') -Value $env:SystemRoot | Out-Null
 $found = @(Get-LogFolders $config)
-Check ($found.Count -eq 4) "found $($found -join ' | ')"
+Check ($found.Count -eq 5) "found $($found -join ' | ')"
 $granted = @($found | Where-Object { -not (Get-Refusal $_) })
 Check ($granted.Count -eq 1 -and $granted[0] -eq $logs) "granted $($granted -join ' | ')"
-foreach ($case in @(@{ at = 'D:'; why = '*top of a drive' }, @{ at = '\\server\share\logs'; why = '*local drive' }, @{ at = 'C:\hyperi-no-such-folder'; why = '*not exist yet' })) {
+foreach ($case in @(@{ at = 'D:'; why = '*top of a drive' }, @{ at = '\\server\share\logs'; why = '*local drive' }, @{ at = 'C:\hyperi-no-such-folder'; why = '*not exist yet' }, @{ at = 'C:Windows'; why = '*local drive' }, @{ at = (Join-Path $dir 'linked\System32'); why = '*through the link*' })) {
     Check ((Get-Refusal $case.at) -like $case.why) "$($case.at): $(Get-Refusal $case.at)"
+}
+foreach ($top in 'C:\.', 'C:\Windows\..') {
+    $config = "<configuration><system.applicationHost><sites><site><logFile directory=`"$top`" /></site></sites></system.applicationHost></configuration>"
+    Check ((Get-LogFolders $config) -contains 'C:') "$top is $(Get-LogFolders $config)"
+}
+[IO.Directory]::Delete((Join-Path $dir 'linked'))
+"#;
+    powershell(&format!("{}{script}", functions_of("Set-IisAccess.ps1")));
+}
+
+#[test]
+fn iis_access_is_recorded_undone_and_revoked_and_a_sites_own_entry_is_kept() {
+    let script = r#"
+$Icacls = Join-Path $env:SystemRoot 'System32\icacls.exe'
+$Added = 2; $Kept = 1
+$Sid = 'S-1-5-32-546'
+$logs = Join-Path $dir 'logs'
+$theirs = Join-Path $dir 'theirs'
+$first, $second, $linked = 'W3SVC1', 'W3SVC2', 'W3SVC9' | ForEach-Object { Join-Path $logs $_ }
+New-Item -ItemType Directory $first, $theirs | Out-Null
+New-Item -ItemType Junction -Path $linked -Value $theirs | Out-Null
+& $Icacls $theirs /grant "*${Sid}:(R)" | Out-Null
+$name = 'Software\HyperIAgentTest-' + [guid]::NewGuid().ToString('N')
+$key = [Microsoft.Win32.Registry]::CurrentUser.CreateSubKey($name)
+try {
+    Check ((Get-SiteFolders $logs) -join ' ' -eq $first) "sites: $(Get-SiteFolders $logs)"
+    foreach ($path in $logs, $first, $theirs) { Add-Entry $key $path '(OI)(CI)(RX)' }
+    Check ((Test-Entry $logs) -and (Test-Entry $first)) 'no entry was added'
+    Check (($key.GetValueNames() | Sort-Object) -join '|' -eq "$logs|$first") "recorded $($key.GetValueNames() -join '|')"
+
+    # An install before this one added the first, and this one the second.
+    $key.SetValue($logs, $Kept, 'DWord')
+    $key.SetValue($first, $Kept, 'DWord')
+    New-Item -ItemType Directory $second | Out-Null
+    & $Icacls $second /inheritance:r /grant '*S-1-5-32-544:(OI)(CI)F' "*$([Security.Principal.WindowsIdentity]::GetCurrent().User):(OI)(CI)F" | Out-Null
+    Add-Entry $key $second '(OI)(CI)(RX)'
+    Remove-Entries $key $true
+    Check (-not (Test-Entry $second)) 'the undo left its entry'
+    Check ((Test-Entry $logs) -and (Test-Entry $first)) 'the undo took an earlier entry'
+
+    # A site added since the grant has an entry of its own that was never recorded.
+    & $Icacls $second /grant "*${Sid}:(RX)" | Out-Null
+    Remove-Entries $key $false
+    foreach ($path in $logs, $first, $second) { Check (-not (Test-Entry $path)) "an entry is left on $path" }
+    Check (Test-Entry $theirs) "the site's own entry is gone"
+    Check ($key.ValueCount -eq 0) "left recorded: $($key.GetValueNames() -join '|')"
+} finally {
+    $key.Dispose()
+    [Microsoft.Win32.Registry]::CurrentUser.DeleteSubKey($name)
+    [IO.Directory]::Delete($linked)
 }
 "#;
     powershell(&format!("{}{script}", functions_of("Set-IisAccess.ps1")));

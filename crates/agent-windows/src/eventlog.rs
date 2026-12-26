@@ -216,6 +216,8 @@ enum Stop {
 enum Waiting {
     Missing,
     Denied,
+    /// It was missing first.
+    DeniedSinceMissing,
 }
 
 struct Pending {
@@ -352,7 +354,12 @@ impl Reader {
                 opened
             }
             Some(_) => oldest(&signal, &query),
-            None if self.config.start == StartSection::Now && retried != Some(Waiting::Missing) => {
+            None if self.config.start == StartSection::Now
+                && !matches!(
+                    retried,
+                    Some(Waiting::Missing | Waiting::DeniedSinceMissing)
+                ) =>
+            {
                 self.after_newest(&signal, &query)
                     .map(|(subscription, bookmark, cursor)| {
                         marker = Some(cursor);
@@ -432,7 +439,12 @@ impl Reader {
         {
             Waiting::Missing
         } else if code.is_denied() {
-            Waiting::Denied
+            // A channel that was missing starts at its oldest event, whatever it answers since.
+            if retried == Some(Waiting::Missing) {
+                Waiting::DeniedSinceMissing
+            } else {
+                retried.unwrap_or(Waiting::Denied)
+            }
         } else if code.is_bad_query() {
             return Err(self.failed(&format!(
                 "query {} for channel {}: the Event Log refused the XPath ({code})",
@@ -452,7 +464,7 @@ impl Reader {
                 "optional channel not on this host; looking again every {}s",
                 RETRY.as_secs()
             ),
-            (false, Waiting::Denied) => tracing::warn!(
+            (false, Waiting::Denied | Waiting::DeniedSinceMissing) => tracing::warn!(
                 agent_event = Kind::ChannelDenied.name(),
                 source = %self.config.name,
                 channel = %query.channel,
@@ -523,8 +535,15 @@ impl Reader {
             return Ok(());
         };
         stream.batch = next_batch(stream.batch, true);
+        // A restart reads on from the stored cursor, and the oldest event would send all again.
         let positioned = ffi::render_bookmark(&stream.bookmark, &mut self.buffer)
-            .is_ok_and(|xml| xml.contains("RecordId"));
+            .map_err(|c| {
+                Stop::Failed(error(
+                    &self.config.name,
+                    &format!("channel {}: bookmark: {c}", stream.query.channel),
+                ))
+            })?
+            .contains("RecordId");
         let start = if positioned {
             StartAt::After(&stream.bookmark)
         } else {

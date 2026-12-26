@@ -192,13 +192,15 @@ function Enable-TaskOnBattery($Task) {
 
 function Remove-Registration {
     Unregister-ScheduledTask -TaskPath $TaskPath -TaskName $TaskName -Confirm:$false -ErrorAction SilentlyContinue
-    Remove-Item -LiteralPath $SettingsFile, $ReplacedFile, $StatusFile, $WatchFile, $OldVersionFile -Force -ErrorAction SilentlyContinue
+    Remove-Item -LiteralPath $SettingsFile, $ReplacedFile, "$ReplacedFile.new", $StatusFile, $WatchFile, $OldVersionFile -Force -ErrorAction SilentlyContinue
 }
 
 function Save-ReplacedSettings {
     [IO.File]::Delete($ReplacedFile)
     $replaced = if (Test-Path -LiteralPath $SettingsFile) { [IO.File]::ReadAllText($SettingsFile) } else { '' }
-    [IO.File]::WriteAllText($ReplacedFile, $replaced)
+    # Under its name once whole, as an empty one says there was no registration.
+    [IO.File]::WriteAllText("$ReplacedFile.new", $replaced)
+    [IO.File]::Move("$ReplacedFile.new", $ReplacedFile)
 }
 
 # Does nothing when the failed install never reached its registration.
@@ -561,6 +563,13 @@ function Test-ReleaseHealth([datetime] $Since, [int] $Seconds, [hashtable] $Befo
     $until = (Get-Date).AddSeconds($Seconds)
     $times = @()
     do {
+        $last = (Get-Date) -ge $until
+        # A failure `$Before` excuses can come so late that Windows has yet to start the service again.
+        if ($last -and $Before.Failing -and -not (Test-ServiceRunning) -and
+            (Get-ServiceFailure (Get-Date).AddMinutes(-2) $StateFolder) -and (Wait-ServiceRunning 90)) {
+            # The service says it runs some seconds before it writes event 30.
+            Start-Sleep -Seconds 15
+        }
         $failure = Get-ServiceFailure $Since $StateFolder
         if ($failure -and -not $Before.Failing) { return $failure }
         if ($failure) {
@@ -572,11 +581,9 @@ function Test-ReleaseHealth([datetime] $Since, [int] $Seconds, [hashtable] $Befo
         if (-not $Before.ConfigRefused -and (Test-AgentEventSince $StateFolder 30 $Since)) {
             return 'the agent wrote event 30'
         }
-        Start-Sleep -Seconds 10
-    } while ((Get-Date) -lt $until)
-    # A failure `$Before` excuses can come so late that Windows has yet to start the service again.
-    $restarting = $Before.Failing -and (Get-ServiceFailure (Get-Date).AddMinutes(-2) $StateFolder)
-    if (-not (Test-ServiceRunning) -and -not ($restarting -and (Wait-ServiceRunning 90))) {
+        if (-not $last) { Start-Sleep -Seconds 10 }
+    } until ($last)
+    if (-not (Test-ServiceRunning)) {
         return "the service is not running $Seconds s after the install"
     }
     if (-not $Before.SinkFailing -and (Test-SinkFailing $StateFolder $Since)) {
@@ -643,60 +650,109 @@ function Assert-NoLink([string] $StateFolder, [string] $File) {
     throw "$File is not inside the state folder $StateFolder."
 }
 
-# Throws unless the open `$Stream` is `$File` inside the state folder and has no second name. It asks
-# the handle, as the agent's account could put a link in the path and take it away again.
-function Assert-OpenFile([IO.FileStream] $Stream, [string] $File, [string] $StateFolder) {
-    if (-not ('HyperI.OpenFile' -as [type])) {
-        Add-Type -Namespace HyperI -Name OpenFile -MemberDefinition @'
+# Compiles the Windows calls below, which takes seconds, so it comes before a file is opened.
+function Import-FileCalls {
+    if ('HyperI.OpenFile' -as [type]) { return }
+    Add-Type -Namespace HyperI -Name OpenFile -MemberDefinition @'
+[DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+public static extern Microsoft.Win32.SafeHandles.SafeFileHandle CreateFileW(string path, uint access, uint share, IntPtr security, uint disposition, uint flags, IntPtr template);
 [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
 public static extern uint GetFinalPathNameByHandleW(SafeHandle file, System.Text.StringBuilder path, uint size, uint flags);
 [DllImport("kernel32.dll", SetLastError = true)]
 public static extern bool GetFileInformationByHandle(SafeHandle file, [Out] uint[] information);
+[DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+public static extern bool MoveFileExW(string from, string to, uint flags);
 '@
-    }
+}
+
+# Opens the folder `$Path`. Until the handle is closed, nothing can rename or delete the folder.
+function Open-Folder([string] $Path) {
+    Import-FileCalls
+    # FILE_LIST_DIRECTORY, shared for reading and writing, OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS.
+    $handle = [HyperI.OpenFile]::CreateFileW($Path, 1, 3, [IntPtr]::Zero, 3, 0x02000000, [IntPtr]::Zero)
+    if ($handle.IsInvalid) { throw "Windows could not open the folder ${Path}: error $([Runtime.InteropServices.Marshal]::GetLastWin32Error())." }
+    return $handle
+}
+
+# Where the open `$Handle` is, with no link in the path.
+function Get-OpenPath([Runtime.InteropServices.SafeHandle] $Handle) {
     $path = New-Object Text.StringBuilder 32768
-    $length = [HyperI.OpenFile]::GetFinalPathNameByHandleW($Stream.SafeFileHandle, $path, $path.Capacity, 0)
+    $length = [HyperI.OpenFile]::GetFinalPathNameByHandleW($Handle, $path, $path.Capacity, 0)
+    if (-not $length -or $length -ge $path.Capacity) { throw 'Windows did not say where an open file is.' }
+    return $path.ToString().TrimEnd('\')
+}
+
+# Throws unless the open `$Handle` is `$Path` inside the state folder. It asks the handle, as the
+# agent's account could put a link in the path and take it away again.
+function Assert-OpenPath([Runtime.InteropServices.SafeHandle] $Handle, [string] $Path, [string] $StateFolder) {
+    $folder = Open-Folder $StateFolder
+    try { $top = Get-OpenPath $folder } finally { $folder.Dispose() }
+    $below = [IO.Path]::GetFullPath($Path).Substring([IO.Path]::GetFullPath($StateFolder).TrimEnd('\').Length).TrimEnd('\')
+    $at = Get-OpenPath $Handle
+    if ($at -ne "$top$below") { throw "$Path led to $at through a link, so the task does not use it." }
+}
+
+# Whether the open `$Stream` is still `$File`, which the agent replaces after each batch. Throws when
+# it is another file or has a second name.
+function Test-OpenFile([IO.FileStream] $Stream, [string] $File, [string] $StateFolder) {
+    $elsewhere = $null
+    try { Assert-OpenPath $Stream.SafeFileHandle $File $StateFolder } catch { $elsewhere = $_ }
     # BY_HANDLE_FILE_INFORMATION is 13 of these, and the eleventh is the number of names.
     $information = New-Object 'uint32[]' 13
-    if (-not $length -or $length -ge $path.Capacity -or -not [HyperI.OpenFile]::GetFileInformationByHandle($Stream.SafeFileHandle, $information)) {
+    if (-not [HyperI.OpenFile]::GetFileInformationByHandle($Stream.SafeFileHandle, $information)) {
         throw "Windows did not say which file $File is, so the task does not use it."
     }
-    $above = ([string](Split-Path -Parent ([IO.Path]::GetFullPath($StateFolder).TrimEnd('\')))).TrimEnd('\')
-    $inside = [IO.Path]::GetFullPath($File).Substring($above.Length)
-    if (-not $path.ToString().EndsWith($inside, [StringComparison]::OrdinalIgnoreCase)) {
-        throw "$File led to $path through a link, so the task does not use it."
-    }
+    # A replaced file has no name and no path, so this comes before what the path says.
+    if ($information[10] -eq 0) { return $false }
+    if ($elsewhere) { throw $elsewhere }
     if ($information[10] -ne 1) { throw "$File is a hard link, so the task does not use it." }
+    return $true
 }
 
 function Copy-StateFile([string] $File, [string] $Copy, [string] $StateFolder) {
-    Assert-NoLink $StateFolder $File
-    $from = [IO.File]::Open($File, [IO.FileMode]::Open, [IO.FileAccess]::Read, [IO.FileShare]'ReadWrite, Delete')
-    try {
-        Assert-OpenFile $from $File $StateFolder
-        $to = [IO.File]::Open($Copy, [IO.FileMode]::CreateNew, [IO.FileAccess]::Write)
-        try { $from.CopyTo($to) } finally { $to.Dispose() }
-    } finally {
-        $from.Dispose()
+    Import-FileCalls
+    foreach ($try in 1..20) {
+        Assert-NoLink $StateFolder $File
+        $from = [IO.File]::Open($File, [IO.FileMode]::Open, [IO.FileAccess]::Read, [IO.FileShare]'ReadWrite, Delete')
+        try {
+            if (Test-OpenFile $from $File $StateFolder) {
+                $to = [IO.File]::Open($Copy, [IO.FileMode]::CreateNew, [IO.FileAccess]::Write)
+                try { $from.CopyTo($to) } finally { $to.Dispose() }
+                return
+            }
+        } finally {
+            $from.Dispose()
+        }
     }
+    throw "$File was replaced each time the task opened it, so there is no copy of it to roll back to."
 }
 
 # Puts `$Copy` back as `$File`, as a new file that takes its access from the folder, so a link the
-# agent's account left under either name is removed and never written through.
+# agent's account left under either name is replaced and never written through.
 function Restore-StateFile([string] $Copy, [string] $File, [string] $StateFolder) {
-    Assert-NoLink $StateFolder (Split-Path -Parent $File)
-    $pending = "$File.rollback"
-    [IO.File]::Delete($pending)
-    $bytes = [IO.File]::ReadAllBytes($Copy)
-    $stream = [IO.File]::Open($pending, [IO.FileMode]::CreateNew, [IO.FileAccess]::Write)
+    $parent = Split-Path -Parent $File
+    Assert-NoLink $StateFolder $parent
+    # Held open, so the folder can't turn into a link while its files are replaced.
+    $held = Open-Folder $parent
     try {
-        Assert-OpenFile $stream $pending $StateFolder
-        $stream.Write($bytes, 0, $bytes.Length)
+        Assert-OpenPath $held $parent $StateFolder
+        $pending = "$File.rollback"
+        [IO.File]::Delete($pending)
+        $bytes = [IO.File]::ReadAllBytes($Copy)
+        $stream = [IO.File]::Open($pending, [IO.FileMode]::CreateNew, [IO.FileAccess]::Write)
+        try {
+            $stream.Write($bytes, 0, $bytes.Length)
+            $stream.Flush($true)
+        } finally {
+            $stream.Dispose()
+        }
+        # MOVEFILE_REPLACE_EXISTING and MOVEFILE_WRITE_THROUGH, so a power cut leaves one file or the other.
+        if (-not [HyperI.OpenFile]::MoveFileExW($pending, $File, 9)) {
+            throw "Windows could not put $File back: error $([Runtime.InteropServices.Marshal]::GetLastWin32Error())."
+        }
     } finally {
-        $stream.Dispose()
+        $held.Dispose()
     }
-    [IO.File]::Delete($File)
-    [IO.File]::Move($pending, $File)
 }
 
 # Waits up to `$Seconds` for the service to run, as the MSI starts it without waiting.
@@ -739,6 +795,7 @@ if ($Register) {
 }
 
 $staging = $null
+$watching = $false
 $locks = New-Object Collections.ArrayList
 try {
     $settings = Get-UpdateSettings
@@ -825,6 +882,7 @@ try {
     $before = Get-Trouble $settings.StateFolder
 
     Write-JsonFile $WatchFile @{ version = [string]$wanted; staging = $staging }
+    $watching = $true
     $since = Get-Date
     $atRestart = Invoke-Msiexec $msi (Join-Path $staging 'msiexec.log')
     $unhealthy = Test-ReleaseHealth $since $settings.HealthWindowSeconds $before $settings.StateFolder
@@ -837,7 +895,7 @@ try {
         exit 0
     }
     if (-not $previous) {
-        Write-UpdateStatus 'current' $wanted $minimumSafe $false $null
+        Write-UpdateStatus 'current' $wanted $minimumSafe ([bool]($minimumSafe -and $wanted -lt $minimumSafe)) $null
         throw "$wanted is unhealthy: $unhealthy.$previousNote"
     }
     try {
@@ -875,7 +933,8 @@ try {
 } finally {
     foreach ($lock in $locks) { $lock.Dispose() }
     if ($staging) { Remove-Item -LiteralPath $staging -Recurse -Force -ErrorAction SilentlyContinue }
-    [IO.File]::Delete($WatchFile)
+    # One an earlier run left is told by the next run that can read the settings.
+    if ($watching) { [IO.File]::Delete($WatchFile) }
     # Registration leaves a running task alone, so one an older release registered is changed here,
     # last, where being ended by the change loses nothing.
     try {

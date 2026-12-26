@@ -114,7 +114,7 @@ One YAML file, as in the quick start. A key the agent doesn't know is an error n
 
 Leave `sources` out and the agent picks a default for the OS. On Linux that's the auth and audit logs, the system log and the package logs. On Windows it's the Event Log selection for the host's roles, and on macOS the unified log, or the macOS endpoint integration's spool where that is installed. Root or the agent's account alone may write a config or credential file, and nobody else may read a credential. Windows also trusts SYSTEM, Administrators and TrustedInstaller.
 
-A config change applies on a reload: `systemctl reload hyperi-agent` (`rc-service hyperi-agent reload` on Alpine), `kill -HUP` on macOS, `sc.exe control HyperIAgent paramchange` on Windows. `tap.enabled` and `pipeline.cpu_cap_percent` wait for a restart. A config the agent refuses leaves it running on the one it has.
+A config change applies on a reload: `systemctl reload hyperi-agent` (`rc-service hyperi-agent reload` on Alpine), `kill -HUP` on macOS, `sc.exe control HyperIAgent paramchange` on Windows. `tap.enabled`, `pipeline.cpu_cap_percent` and the metrics connection wait for a restart. A config the agent refuses leaves it running on the one it has.
 
 The keys most sites touch are in [configuration](docs/configuration.md). Every key, with its type and default, is in the [config reference](docs/reference/agent-config.md), generated from [the schema](schema/agent-config.schema.json).
 

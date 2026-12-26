@@ -117,16 +117,18 @@ if ($Revoke) {
         ForEachChannel (SavedNames $values) {
             param($name)
             $log = Log $name
-            if (-not $log) { return }
-            $original = $values.$name
-            $current = $log.SecurityDescriptor
-            $restored = if ($current -eq (WithEntry $original)) { $original } else { $current.Replace($Entry, '') }
-            if ($restored -ne $current) {
-                SetAccess $log $restored
-                Write-Host "restored access on $name"
+            if ($log) {
+                $original = $values.$name
+                $current = $log.SecurityDescriptor
+                $restored = if ($current -eq (WithEntry $original)) { $original } else { $current.Replace($Entry, '') }
+                if ($restored -ne $current) {
+                    SetAccess $log $restored
+                    Write-Host "restored access on $name"
+                }
             }
+            # Not reached for a channel that failed, so its original is there for the next -Revoke.
+            Remove-ItemProperty -Path $Saved -Name $name
         }
-        Remove-Item -Path $Saved -Recurse -Force
     }
     # Variable names ignore case, so this one must differ from the key's.
     $turnedOn = Get-ItemProperty -Path $Enabled -ErrorAction SilentlyContinue
@@ -139,11 +141,11 @@ if ($Revoke) {
                 $log.SaveChanges()
                 Write-Host "disabled $name"
             }
+            Remove-ItemProperty -Path $Enabled -Name $name
         }
-        Remove-Item -Path $Enabled -Recurse -Force
     }
-    # The keys above it, which only this script makes, go too once nothing else is in them.
-    foreach ($key in 'HKLM:\SOFTWARE\HyperI\Agent', 'HKLM:\SOFTWARE\HyperI') {
+    # The keys above them, which the agent's scripts alone make, go too once nothing is in them.
+    foreach ($key in $Saved, $Enabled, 'HKLM:\SOFTWARE\HyperI\Agent', 'HKLM:\SOFTWARE\HyperI') {
         $item = Get-Item -Path $key -ErrorAction SilentlyContinue
         if ($item -and $item.SubKeyCount -eq 0 -and $item.ValueCount -eq 0) {
             Remove-Item -Path $key -Force

@@ -76,18 +76,23 @@ fn copy_stderr(path: &Path, rotation: Rotation) -> io::Result<ServiceLog> {
         .name("service-log".into())
         .spawn(move || {
             let mut reported = false;
-            // launchd never rotates its file.
-            let mut room = rotation.max_bytes;
-            file.copy_lines(reader, |e, lines| {
-                if !reported {
-                    reported = true;
-                    let _ = writeln!(original, "cannot write {}: {e}", file.path().display());
-                }
-                let bytes = u64::try_from(lines.len()).unwrap_or(u64::MAX);
-                if let Some(left) = room.checked_sub(bytes) {
-                    room = left;
-                    let _ = original.write_all(lines);
-                }
+            // launchd never rotates its file, so what earlier runs left there counts too.
+            let used = original.metadata().map_or(0, |file| file.len());
+            let mut room = rotation.max_bytes.saturating_sub(used);
+            // The agent's log goes to the pipe this thread alone empties, so a line about the file
+            // written there would block it or come round for ever.
+            tracing::subscriber::with_default(tracing::subscriber::NoSubscriber::new(), || {
+                file.copy_lines(reader, |e, line| {
+                    if !reported {
+                        reported = true;
+                        let _ = writeln!(original, "cannot write {}: {e}", file.path().display());
+                    }
+                    let bytes = u64::try_from(line.len()).unwrap_or(u64::MAX);
+                    if let Some(left) = room.checked_sub(bytes) {
+                        room = left;
+                        let _ = original.write_all(line);
+                    }
+                });
             });
         })?;
     let pointed = point_stderr_at(writer.as_fd());
@@ -159,11 +164,10 @@ mod tests {
             keep: 1,
         };
         let log = copy_stderr(&path, rotation).unwrap();
-        for text in ["the reason\n", "more than there is room for\n", "short\n"] {
-            io::stderr().write_all(text.as_bytes()).unwrap();
-            // Apart, as lines that come together are written together.
-            thread::sleep(std::time::Duration::from_millis(200));
-        }
+        // Together or apart, each is judged alone.
+        io::stderr()
+            .write_all(b"the reason\nmore than there is room for\nshort\n")
+            .unwrap();
         drop(log);
         let text = std::fs::read_to_string(&first).unwrap();
         let lines: Vec<&str> = text.lines().collect();

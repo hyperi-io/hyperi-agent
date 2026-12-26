@@ -1912,7 +1912,7 @@ pub struct TlsSection {
     #[serde(default)]
     pub profile: TlsProfile,
     /// What this sink adds to `cnsa2` or `public-web` for a receiver that can't meet it, such as TLS 1.2 for a receiver with no TLS 1.3. Logged at start with its reason.
-    #[schemars(with = "Option<TlsExceptionSchema>")]
+    #[schemars(with = "Option<TlsExceptionForms>")]
     pub exception: Option<scalo::tls::TlsException>,
 }
 
@@ -1977,6 +1977,15 @@ struct TlsExceptionSchema {
     groups: Option<Names>,
     /// Signature schemes, or `public_pki` for a public CA's RSA or ECDSA chain.
     signatures: Option<Names>,
+}
+
+/// The name of a built-in exception, `public-rest`, or an exception of the site's.
+#[derive(JsonSchema)]
+#[serde(untagged)]
+#[expect(dead_code, reason = "read only by schemars")]
+enum TlsExceptionForms {
+    BuiltIn(String),
+    Own(TlsExceptionSchema),
 }
 
 /// One name, a comma-separated list, or a list.

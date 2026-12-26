@@ -16,6 +16,7 @@ use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex, PoisonError};
 
 use opentelemetry::KeyValue;
+use tokio_util::sync::CancellationToken;
 
 use super::{DESCRIPTORS, Descriptor};
 use crate::otlp_sink::SERVICE_NAME;
@@ -25,18 +26,44 @@ pub(super) type Series = (Vec<(&'static str, String)>, f64);
 
 /// The last reading of each gauge, by name.
 #[derive(Debug, Default)]
-pub(super) struct Live(Mutex<BTreeMap<&'static str, Vec<Series>>>);
+pub(super) struct Live {
+    series: Mutex<BTreeMap<&'static str, Vec<Series>>>,
+    /// Held while a run records or a new run clears, so a late pass can't come after the clearing.
+    recording: Mutex<()>,
+}
 
 impl Live {
+    /// Has `record` set gauges unless `ended`, the end of the run that read them, has come.
+    pub(super) fn record_until(&self, ended: &CancellationToken, record: impl FnOnce(&Self)) {
+        let _recording = self
+            .recording
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        if !ended.is_cancelled() {
+            record(self);
+        }
+    }
+
+    /// Ends every series of `names`. An earlier run has ended by then and records nothing more.
+    pub(super) fn clear(&self, names: &[&'static str]) {
+        let _recording = self
+            .recording
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        for name in names {
+            self.set(name, Vec::new());
+        }
+    }
+
     /// Makes `series` all there is of the gauge called `name`.
     pub(super) fn set(&self, name: &'static str, series: Vec<Series>) {
-        let mut held = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut held = self.series.lock().unwrap_or_else(PoisonError::into_inner);
         held.insert(name, series);
     }
 
     /// The series of `name` in its last reading.
     pub(super) fn series(&self, name: &str) -> Vec<Series> {
-        let held = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        let held = self.series.lock().unwrap_or_else(PoisonError::into_inner);
         held.get(name).cloned().unwrap_or_default()
     }
 

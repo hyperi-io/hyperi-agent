@@ -539,7 +539,8 @@ fn serve(port: RawHandle) {
         let wait = if unlocked.is_empty() {
             INFINITE
         } else {
-            UNLOCKED_MS
+            let waited = u32::try_from(renewed.elapsed().as_millis()).unwrap_or(UNLOCKED_MS);
+            UNLOCKED_MS.saturating_sub(waited)
         };
         let mut bytes = 0;
         let mut key = 0;
@@ -570,7 +571,13 @@ fn serve(port: RawHandle) {
         // whose count `ask` left for this.
         let leased = unsafe { Arc::from_raw(overlapped.cast_const().cast::<Leased>()) };
         if leased.answer(ended_well != 0) {
-            unlocked.push(Arc::downgrade(&leased));
+            let file = Arc::downgrade(&leased);
+            if unlocked.is_empty() {
+                renewed = Instant::now();
+            }
+            if !unlocked.iter().any(|held| held.ptr_eq(&file)) {
+                unlocked.push(file);
+            }
         }
     }
 }

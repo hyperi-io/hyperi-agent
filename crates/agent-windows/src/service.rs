@@ -215,7 +215,7 @@ const HEALTH_KINDS: [Kind; 4] = [
 ];
 
 /// How often a health event's time is tried, and the wait between two tries.
-const HEALTH_TRIES: u32 = 10;
+const HEALTH_TRIES: u32 = 50;
 const HEALTH_RETRY: Duration = Duration::from_millis(20);
 
 /// Writes when `kind` last happened to `<state>\events\<id>.last`, for the update task.
@@ -232,15 +232,31 @@ pub fn note_health(state: &Path, kind: Kind, at: std::time::SystemTime) {
     };
     let (folder, name) = (state.join("events"), format!("{}.last", kind.id()));
     let seconds = since.as_secs().to_string();
+    let write = move || replace_private_file(&folder, &name, seconds.as_bytes());
+    if write().is_ok() {
+        return;
+    }
     // The task's read holds the file for a moment, and Windows refuses to replace it meanwhile.
-    for tries_left in (0..HEALTH_TRIES).rev() {
-        match replace_private_file(&folder, &name, seconds.as_bytes()) {
-            Ok(()) => return,
-            Err(_) if tries_left > 0 => std::thread::sleep(HEALTH_RETRY),
-            Err(e) => {
-                tracing::warn!(error = %e, "the event time for the update task was not written");
+    let retry = move || {
+        for tries_left in (0..HEALTH_TRIES).rev() {
+            std::thread::sleep(HEALTH_RETRY);
+            match write() {
+                Ok(()) => return,
+                Err(e) if tries_left == 0 => {
+                    tracing::warn!(error = %e, "the event time for the update task was not written");
+                }
+                Err(_) => {}
             }
         }
+    };
+    if kind == Kind::ServiceFailed {
+        // The process ends next, and a thread with it.
+        retry();
+    } else {
+        // The caller can be in the middle of a delivery.
+        let _ = std::thread::Builder::new()
+            .name("event-time".into())
+            .spawn(retry);
     }
 }
 

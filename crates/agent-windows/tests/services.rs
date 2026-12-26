@@ -281,7 +281,7 @@ fn iis_application_host_config_cases() {
             "<configuration><system.applicationHost>{body}</system.applicationHost></configuration>"
         )
     };
-    let cases: [(&str, String, Patterns); 9] = [
+    let cases: [(&str, String, Patterns); 10] = [
         (
             "central w3c",
             wrap(
@@ -325,7 +325,15 @@ fn iis_application_host_config_cases() {
         (
             "no directory anywhere",
             wrap(r#"<sites><siteDefaults><logFile logFormat="W3C" /></siteDefaults></sites>"#),
-            Err("has no log directory"),
+            Ok([
+                r"C:\inetpub\logs\LogFiles\W3SVC*\ex*.log",
+                r"C:\inetpub\logs\LogFiles\W3SVC*\u_ex*.log",
+            ]),
+        ),
+        (
+            "white space around the default directory",
+            wrap(r#"<sites><siteDefaults><logFile directory=" D:\l " /></siteDefaults></sites>"#),
+            Ok([r"D:\l\W3SVC*\ex*.log", r"D:\l\W3SVC*\u_ex*.log"]),
         ),
         (
             "relative directory",

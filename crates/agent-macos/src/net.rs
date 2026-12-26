@@ -281,14 +281,26 @@ mod tests {
         let changed = Arc::new(Notify::new());
         let watch = net.watch(Arc::clone(&changed));
         assert!(watch.is_some(), "the path monitor started");
-        let link = net.link();
-        assert_eq!(
-            link.source, "NWPathMonitor",
-            "asked before the first report"
-        );
-        assert!(link.metered.is_some(), "{link:?}");
         let woke = tokio::time::timeout(Duration::from_secs(10), changed.notified()).await;
         assert!(woke.is_ok(), "no first path within 10 s");
+        let link = net.link();
+        assert_eq!(link.source, "NWPathMonitor");
+        assert!(link.metered.is_some(), "{link:?}");
+    }
+
+    #[test]
+    fn the_first_question_waits_for_the_first_report() {
+        let net = MacosNet::default();
+        let reported = Arc::clone(&net.link);
+        let monitor = std::thread::spawn(move || {
+            std::thread::sleep(FIRST_REPORT / 10);
+            reported.set(Link {
+                source: "test",
+                ..Link::default()
+            });
+        });
+        assert_eq!(net.link().source, "test");
+        monitor.join().unwrap();
     }
 
     #[test]

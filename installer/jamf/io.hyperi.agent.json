@@ -246,76 +246,80 @@
               "title": "TLS exception",
               "description": "What this sink adds to cnsa2 or public-web for a receiver that can't meet it, such as TLS 1.2 for a receiver with no TLS 1.3. Logged at start with its reason. Applies when the sink type is http or syslog or grpc or otlp.",
               "property_order": 13,
-              "type": "object",
-              "properties": {
-                "ciphers": {
-                  "description": "Cipher suites, by IANA name.",
-                  "anyOf": [
-                    {
-                      "type": "string"
-                    },
-                    {
-                      "type": "array",
-                      "items": {
-                        "type": "string"
-                      }
-                    }
-                  ]
-                },
-                "groups": {
-                  "description": "Key exchange groups, such as x25519 or secp256r1.",
-                  "anyOf": [
-                    {
-                      "type": "string"
-                    },
-                    {
-                      "type": "array",
-                      "items": {
-                        "type": "string"
-                      }
-                    }
-                  ]
-                },
-                "name": {
-                  "description": "Labels the sink's handshakes in tls_client_handshakes_total: letters, digits, ., _ and -, at most 63.",
+              "anyOf": [
+                {
                   "type": "string"
                 },
-                "reason": {
-                  "description": "Why the receiver can't meet the profile, logged at start.",
-                  "type": "string"
-                },
-                "signatures": {
-                  "description": "Signature schemes, or public_pki for a public CA's RSA or ECDSA chain.",
-                  "anyOf": [
-                    {
+                {
+                  "description": "A named widening of the TLS profile for one sink. Each axis adds names after the profile's own.",
+                  "type": "object",
+                  "properties": {
+                    "ciphers": {
+                      "description": "Cipher suites, by IANA name.",
+                      "anyOf": [
+                        {
+                          "type": "string"
+                        },
+                        {
+                          "type": "array",
+                          "items": {
+                            "type": "string"
+                          }
+                        }
+                      ]
+                    },
+                    "groups": {
+                      "description": "Key exchange groups, such as x25519 or secp256r1.",
+                      "anyOf": [
+                        {
+                          "type": "string"
+                        },
+                        {
+                          "type": "array",
+                          "items": {
+                            "type": "string"
+                          }
+                        }
+                      ]
+                    },
+                    "name": {
+                      "description": "Labels the sink's handshakes in tls_client_handshakes_total: letters, digits, ., _ and -, at most 63.",
                       "type": "string"
                     },
-                    {
-                      "type": "array",
-                      "items": {
-                        "type": "string"
-                      }
-                    }
-                  ]
-                },
-                "versions": {
-                  "description": "TLS versions, or tls12, which adds TLS 1.2 and its ECDHE AES-256-GCM suites.",
-                  "anyOf": [
-                    {
+                    "reason": {
+                      "description": "Why the receiver can't meet the profile, logged at start.",
                       "type": "string"
                     },
-                    {
-                      "type": "array",
-                      "items": {
-                        "type": "string"
-                      }
+                    "signatures": {
+                      "description": "Signature schemes, or public_pki for a public CA's RSA or ECDSA chain.",
+                      "anyOf": [
+                        {
+                          "type": "string"
+                        },
+                        {
+                          "type": "array",
+                          "items": {
+                            "type": "string"
+                          }
+                        }
+                      ]
+                    },
+                    "versions": {
+                      "description": "TLS versions, or tls12, which adds TLS 1.2 and its ECDHE AES-256-GCM suites.",
+                      "anyOf": [
+                        {
+                          "type": "string"
+                        },
+                        {
+                          "type": "array",
+                          "items": {
+                            "type": "string"
+                          }
+                        }
+                      ]
                     }
-                  ]
+                  }
                 }
-              },
-              "required": [
-                "name",
-                "reason"
               ],
               "options": {
                 "infoText": "Config key: sink.tls.exception"
@@ -731,6 +735,48 @@
                     "type": "string",
                     "enum": [
                       "docker-json"
+                    ]
+                  },
+                  {
+                    "description": "Windows DNS Server debug log (dns.log): each PACKET line is a record, with ECS fields under event (dns.question.name, dns.question.type, dns.response_code, dns.type, dns.id, dns.op_code, dns.header_flags, dns.thread_id, dns.packet_id, network.transport, network.direction) and the remote peer as source.ip on a received packet or destination.ip on a sent one. The record's time is the line's, host-local. A line that is not a PACKET line is dropped, and one that is but does not parse keeps its message with event.parse_error.",
+                    "type": "object",
+                    "properties": {
+                      "windows-dns-debug": {
+                        "description": "Windows DNS Server debug log settings.",
+                        "type": "object",
+                        "properties": {
+                          "date_order": {
+                            "description": "The order of day, month and year in the date the server writes, which is the short date format of the host (sShortDate). Read it wrong and a day of 12 or less is read as the other of month and day, with no error. A day over 12 in the month place is an error.",
+                            "default": "mdy",
+                            "anyOf": [
+                              {
+                                "description": "Month, day, year: 4/11/2026 is 11 April.",
+                                "type": "string",
+                                "enum": [
+                                  "mdy"
+                                ]
+                              },
+                              {
+                                "description": "Day, month, year: 11/04/2026 and 11.04.2026 are 11 April.",
+                                "type": "string",
+                                "enum": [
+                                  "dmy"
+                                ]
+                              },
+                              {
+                                "description": "Year, month, day: 2026-04-11 is 11 April.",
+                                "type": "string",
+                                "enum": [
+                                  "ymd"
+                                ]
+                              }
+                            ]
+                          }
+                        }
+                      }
+                    },
+                    "required": [
+                      "windows-dns-debug"
                     ]
                   }
                 ]
@@ -1315,76 +1361,80 @@
                   "title": "Metrics TLS exception",
                   "description": "What this sink adds to cnsa2 or public-web for a receiver that can't meet it, such as TLS 1.2 for a receiver with no TLS 1.3. Logged at start with its reason.",
                   "property_order": 29,
-                  "type": "object",
-                  "properties": {
-                    "ciphers": {
-                      "description": "Cipher suites, by IANA name.",
-                      "anyOf": [
-                        {
-                          "type": "string"
-                        },
-                        {
-                          "type": "array",
-                          "items": {
-                            "type": "string"
-                          }
-                        }
-                      ]
-                    },
-                    "groups": {
-                      "description": "Key exchange groups, such as x25519 or secp256r1.",
-                      "anyOf": [
-                        {
-                          "type": "string"
-                        },
-                        {
-                          "type": "array",
-                          "items": {
-                            "type": "string"
-                          }
-                        }
-                      ]
-                    },
-                    "name": {
-                      "description": "Labels the sink's handshakes in tls_client_handshakes_total: letters, digits, ., _ and -, at most 63.",
+                  "anyOf": [
+                    {
                       "type": "string"
                     },
-                    "reason": {
-                      "description": "Why the receiver can't meet the profile, logged at start.",
-                      "type": "string"
-                    },
-                    "signatures": {
-                      "description": "Signature schemes, or public_pki for a public CA's RSA or ECDSA chain.",
-                      "anyOf": [
-                        {
+                    {
+                      "description": "A named widening of the TLS profile for one sink. Each axis adds names after the profile's own.",
+                      "type": "object",
+                      "properties": {
+                        "ciphers": {
+                          "description": "Cipher suites, by IANA name.",
+                          "anyOf": [
+                            {
+                              "type": "string"
+                            },
+                            {
+                              "type": "array",
+                              "items": {
+                                "type": "string"
+                              }
+                            }
+                          ]
+                        },
+                        "groups": {
+                          "description": "Key exchange groups, such as x25519 or secp256r1.",
+                          "anyOf": [
+                            {
+                              "type": "string"
+                            },
+                            {
+                              "type": "array",
+                              "items": {
+                                "type": "string"
+                              }
+                            }
+                          ]
+                        },
+                        "name": {
+                          "description": "Labels the sink's handshakes in tls_client_handshakes_total: letters, digits, ., _ and -, at most 63.",
                           "type": "string"
                         },
-                        {
-                          "type": "array",
-                          "items": {
-                            "type": "string"
-                          }
-                        }
-                      ]
-                    },
-                    "versions": {
-                      "description": "TLS versions, or tls12, which adds TLS 1.2 and its ECDHE AES-256-GCM suites.",
-                      "anyOf": [
-                        {
+                        "reason": {
+                          "description": "Why the receiver can't meet the profile, logged at start.",
                           "type": "string"
                         },
-                        {
-                          "type": "array",
-                          "items": {
-                            "type": "string"
-                          }
+                        "signatures": {
+                          "description": "Signature schemes, or public_pki for a public CA's RSA or ECDSA chain.",
+                          "anyOf": [
+                            {
+                              "type": "string"
+                            },
+                            {
+                              "type": "array",
+                              "items": {
+                                "type": "string"
+                              }
+                            }
+                          ]
+                        },
+                        "versions": {
+                          "description": "TLS versions, or tls12, which adds TLS 1.2 and its ECDHE AES-256-GCM suites.",
+                          "anyOf": [
+                            {
+                              "type": "string"
+                            },
+                            {
+                              "type": "array",
+                              "items": {
+                                "type": "string"
+                              }
+                            }
+                          ]
                         }
-                      ]
+                      }
                     }
-                  },
-                  "required": [
-                    "name",
-                    "reason"
                   ],
                   "options": {
                     "infoText": "Config key: metrics.otlp.tls.exception"

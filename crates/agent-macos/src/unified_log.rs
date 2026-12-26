@@ -78,6 +78,9 @@ const RESUME_MICROS: i64 = 2_000_000;
 /// some of them a second time.
 const HELD_MAX: usize = 10_000;
 
+/// The most bytes of them held.
+const HELD_BYTES_MAX: usize = 16 << 20;
+
 /// The most bytes of the live stream held for sending. Past it `log show` reads the rest again.
 const LIVE_ROOM: usize = 8 << 20;
 
@@ -200,6 +203,7 @@ impl Source for UnifiedLogSource {
             ),
             ctx,
             last: RefCell::new(Position::Oldest),
+            too_long: Cell::new(0),
             live_room: self.live_room,
             stale: Cell::new(false),
             skipped: Skipped::default(),
@@ -253,6 +257,8 @@ impl Position {
 /// which the stream may send again.
 struct Overlap {
     opened: i64,
+    /// Records `log show` reads from before this are left out, as it starts on a whole second.
+    from: i64,
     ids: HashSet<String>,
     /// Until `log show` reaches the last record sent before a restart.
     resume: Option<Resume>,
@@ -265,6 +271,8 @@ struct Resume {
     id: String,
     /// The records read ahead of it, with their times, sent if it is never read.
     held: Vec<(i64, Vec<u8>)>,
+    /// How much of the log they take.
+    bytes: usize,
 }
 
 /// What `log stream` prints, read as it comes: it drops records without a word when its reader
@@ -278,7 +286,10 @@ struct Live {
 }
 
 impl Live {
-    fn read(mut stdout: BufReader<ChildStdout>, room: usize) -> Self {
+    /// # Errors
+    ///
+    /// Returns the error from starting the thread that reads.
+    fn read(mut stdout: BufReader<ChildStdout>, room: usize) -> io::Result<Self> {
         let (sender, lines) = mpsc::channel();
         let reader = Self {
             lines,
@@ -287,7 +298,7 @@ impl Live {
         };
         let (held, full) = (Arc::clone(&reader.held), Arc::clone(&reader.full));
         // It ends with the child, or once `lines` is dropped.
-        thread::spawn(move || {
+        let work = move || {
             loop {
                 let mut line = Vec::new();
                 let read = match read_capped_line(&mut stdout, &mut line, MAX_RECORD_BYTES) {
@@ -297,17 +308,20 @@ impl Live {
                     Err(e) => Err(e),
                 };
                 let bytes = held_bytes(&read);
-                if held.fetch_add(bytes, Ordering::Relaxed) + bytes > room {
+                let failed = read.is_err();
+                if held.fetch_add(bytes, Ordering::Relaxed) + bytes > room && !failed {
                     full.store(true, Ordering::Relaxed);
                     return;
                 }
-                let failed = read.is_err();
                 if sender.send(read).is_err() || failed {
                     return;
                 }
             }
-        });
-        reader
+        };
+        thread::Builder::new()
+            .name("unified-log".into())
+            .spawn(work)
+            .map(|_| reader)
     }
 
     /// The next line, or `None` when the stream has ended or `full` is set.
@@ -333,6 +347,8 @@ struct Run {
     ctx: SourceCtx,
     /// The position last sent, or stored before a restart, which a dropped record keeps.
     last: RefCell<Position>,
+    /// How many records too long were dropped since a record moved `last`.
+    too_long: Cell<u64>,
     /// The bytes of the live stream held before it is `stale`.
     live_room: usize,
     /// The live stream lost records after `last`.
@@ -373,7 +389,13 @@ impl Run {
     /// stream is stale.
     fn read(&self, catch_up: Option<&Position>, handle: &Handle) -> Result<(), Halt> {
         let (stream, stdout) = self.start(&self.stream_args(), handle)?;
-        let live = Live::read(stdout, self.live_room);
+        let live = match Live::read(stdout, self.live_room) {
+            Ok(live) => live,
+            Err(e) => {
+                let _ = stream.finish();
+                return Err(Halt::Failed(format!("no thread to read log: {e}")));
+            }
+        };
         // `log stream` prints a line of its own once the stream is open.
         let first = live.next();
         let resume = match catch_up {
@@ -381,11 +403,17 @@ impl Run {
                 after: *after,
                 id: id.clone(),
                 held: Vec::new(),
+                bytes: 0,
             }),
             _ => None,
         };
+        let from = match catch_up {
+            Some(Position::After(after, None)) => *after,
+            _ => i64::MIN,
+        };
         let mut overlap = Overlap {
             opened: micros(OffsetDateTime::now_utc()),
+            from,
             ids: HashSet::new(),
             resume,
         };
@@ -447,7 +475,8 @@ impl Run {
                 StartSection::Oldest => Position::Oldest,
             };
             self.send(None, &position)?;
-            return Ok((position == Position::Oldest).then_some(position));
+            // The stream opens some time after this, and `log show` reads what comes meanwhile.
+            return Ok(Some(position));
         };
         match Position::decode(stored) {
             Ok(Position::After(after, _))
@@ -471,8 +500,9 @@ impl Run {
                         "lost_before_time": log_time(now),
                     }),
                 );
-                self.send(Some(gap), &Position::After(now, None))?;
-                Ok(None)
+                let now = Position::After(now, None);
+                self.send(Some(gap), &now)?;
+                Ok(Some(now))
             }
             Ok(position) => {
                 self.last.replace(position.clone());
@@ -488,11 +518,9 @@ impl Run {
                     &text,
                     serde_json::json!({ "lost_after_cursor": text }),
                 );
-                self.send(
-                    Some(gap),
-                    &Position::After(micros(OffsetDateTime::now_utc()), None),
-                )?;
-                Ok(None)
+                let now = Position::After(micros(OffsetDateTime::now_utc()), None);
+                self.send(Some(gap), &now)?;
+                Ok(Some(now))
             }
         }
     }
@@ -622,18 +650,26 @@ impl Run {
                 return Ok(());
             }
         };
+        if (noting.as_ref()).is_some_and(|overlap| entry.micros < overlap.from) {
+            return Ok(());
+        }
         let id = self.id(&entry);
         if let Some(overlap) = noting.as_deref_mut()
             && let Some(resume) = overlap.resume.as_mut()
         {
             if resume.id == id {
+                if entry.micros >= overlap.opened - OVERLAP_MICROS {
+                    overlap.ids.insert(id);
+                }
                 // Sent before the restart, with every record ahead of it but those within
                 // REORDER_MICROS.
                 return self.release(overlap, entry.micros.saturating_sub(REORDER_MICROS));
             }
             if entry.micros <= resume.after.saturating_add(RESUME_MICROS)
                 && resume.held.len() < HELD_MAX
+                && resume.bytes < HELD_BYTES_MAX
             {
+                resume.bytes += line.len();
                 resume.held.push((entry.micros, line.to_vec()));
                 return Ok(());
             }
@@ -643,6 +679,8 @@ impl Run {
             && !overlap.ids.is_empty()
         {
             if overlap.ids.contains(&id) {
+                // `log show` told of the loss, and has yet to read what the stream lost.
+                self.stale.set(self.stale.get() || entry.loss);
                 return Ok(());
             }
             if entry.micros > overlap.opened + OVERLAP_MICROS {
@@ -661,9 +699,11 @@ impl Run {
         }
         let mut position = Position::After(entry.micros, Some(id.clone()));
         if entry.loss {
+            // The gap comes first, and a stop between the two must read the record again.
+            let before = self.last.borrow().clone();
             if streamed {
                 // What was lost lies after the last record sent.
-                position = self.last.borrow().clone();
+                position = before.clone();
                 self.stale.set(true);
             }
             let message = entry.event["message"].as_str().unwrap_or("records lost");
@@ -673,7 +713,7 @@ impl Run {
                 &id,
                 serde_json::json!({ "lost_before_time": entry.event["time"] }),
             );
-            self.send(Some(gap), &position)?;
+            self.send(Some(gap), &before)?;
         }
         let record = self.emit.record(id, Some(entry.time), entry.event);
         self.send(Some(record), &position)
@@ -691,18 +731,25 @@ impl Run {
         self.emit.stats.note_dropped();
         // Not the time now: during a catch-up that would skip what is still to read.
         let position = self.last.borrow().clone();
-        // The same gap when it is read again from there, so the two carry one id.
+        // The same gaps when they are read again from there, so each keeps its id.
+        let mut place = String::from_utf8_lossy(&position.encode().0).into_owned();
+        let before = self.too_long.replace(self.too_long.get() + 1);
+        if before > 0 {
+            place = format!("{place}#{before}");
+        }
         let gap = self.emit.gap(
             "record_too_long",
             &format!("a unified log record over {MAX_RECORD_BYTES} bytes was dropped"),
-            &String::from_utf8_lossy(&position.encode().0),
+            &place,
             serde_json::json!({}),
         );
         self.send(Some(gap), &position)
     }
 
     fn send(&self, record: Option<Record>, position: &Position) -> Result<(), Halt> {
-        self.last.replace(position.clone());
+        if self.last.replace(position.clone()) != *position {
+            self.too_long.set(0);
+        }
         self.emit.send(record, position.encode())
     }
 }
@@ -888,6 +935,7 @@ mod tests {
             config: Arc::new(config),
             ctx,
             last: RefCell::new(Position::Oldest),
+            too_long: Cell::new(0),
             live_room: LIVE_ROOM,
             stale: Cell::new(false),
             skipped: Skipped::default(),
@@ -1067,6 +1115,7 @@ mod tests {
         let entry = parse_entry(SSHD.as_bytes(), "mac").unwrap().unwrap();
         let mut overlap = Overlap {
             opened: entry.micros,
+            from: i64::MIN,
             ids: HashSet::new(),
             resume: None,
         };
@@ -1137,11 +1186,13 @@ mod tests {
             let id = run.id(&parse_entry(last.as_bytes(), "mac").unwrap().unwrap());
             let mut overlap = Overlap {
                 opened: t + 10_000_000,
+                from: i64::MIN,
                 ids: HashSet::new(),
                 resume: Some(Resume {
                     after: t + 40_000,
                     id,
                     held: Vec::new(),
+                    bytes: 0,
                 }),
             };
             for line in &show {
@@ -1176,7 +1227,6 @@ mod tests {
                 assert!(envelopes.is_empty());
                 continue;
             }
-            assert_eq!(from, None, "no catch-up from a time ahead of the clock");
             let [envelope] = envelopes.as_slice() else {
                 panic!("one gap, not {envelopes:?}")
             };
@@ -1187,7 +1237,46 @@ mod tests {
                 panic!("the cursor moves to the time now: {:?}", envelope.cursor)
             };
             assert!((now..now + 5_000_000).contains(&at), "{at}");
+            assert_eq!(from, Some(Position::After(at, None)));
         }
+    }
+
+    #[test]
+    fn a_catch_up_from_a_time_sends_what_came_after_it_and_a_loss_keeps_its_place_until_sent() {
+        let (run, mut rx) = run(config(), Cursors::new());
+        let parsed = |line: &str| parse_entry(line.as_bytes(), "mac").unwrap().unwrap();
+        let sshd = parsed(SSHD);
+        let loss = with_all(&[
+            ("eventType", r#""lossEvent""#),
+            ("timestamp", r#""2026-11-20 13:33:10.000000+1100""#),
+        ]);
+        let mut overlap = Overlap {
+            opened: sshd.micros,
+            from: sshd.micros,
+            ids: HashSet::new(),
+            resume: None,
+        };
+        let early = with_all(&[("timestamp", r#""2026-11-20 13:33:08.000000+1100""#)]);
+        for line in [&early, SSHD, &loss] {
+            run.entry(line.as_bytes(), Some(&mut overlap), None)
+                .unwrap();
+        }
+        let cursors: Vec<Position> = sent(&mut rx)
+            .iter()
+            .map(|e| Position::decode(&e.cursor).unwrap())
+            .collect();
+        let after = |line: &str| {
+            let entry = parsed(line);
+            Position::After(entry.micros, Some(run.id(&entry)))
+        };
+        assert_eq!(cursors, [after(SSHD), after(SSHD), after(&loss)]);
+        assert!(!run.stale.get());
+
+        // The stream prints the loss that was read, which still stands for records it lost.
+        run.entry(loss.as_bytes(), None, Some(&mut overlap))
+            .unwrap();
+        assert!(sent(&mut rx).is_empty());
+        assert!(run.stale.get());
     }
 
     #[test]
@@ -1214,10 +1303,20 @@ mod tests {
         );
         assert_eq!(Position::decode(&envelopes[0].cursor), Ok(stored));
         assert_eq!(envelopes[2].cursor, envelopes[1].cursor);
-        run.oversize().unwrap();
         let id = |envelope: &Envelope| envelope.record.as_ref().unwrap().id.clone();
-        assert_eq!(id(&sent(&mut rx)[0]), id(&envelopes[2]), "read again");
         assert_ne!(id(&envelopes[0]), id(&envelopes[2]));
+        run.oversize().unwrap();
+        let next = id(&sent(&mut rx)[0]);
+        assert_ne!(next, id(&envelopes[2]), "the next one is another gap");
+
+        let stream = StreamId("unified_log:syslog".into());
+        let stored = Cursors::from([(stream, envelopes[1].cursor.clone())]);
+        let (again, mut rx) = super::tests::run(config(), stored);
+        again.starting_position().unwrap();
+        again.oversize().unwrap();
+        again.oversize().unwrap();
+        let ids: Vec<_> = sent(&mut rx).iter().map(id).collect();
+        assert_eq!(ids, [id(&envelopes[2]), next], "read again");
     }
 
     #[test]
@@ -1458,6 +1557,12 @@ mod tests {
             times,
             [rfc3339(&ago(900)), rfc3339(&ago(600)), rfc3339(&ago(300))]
         );
+        let reopened = tokio::time::timeout(WAIT, async {
+            while calls(dir.path())[1..] != ["stream", "show", "stream", "show"] {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        });
+        assert!(reopened.await.is_ok(), "the third line passed the room");
         source.stop().await;
     }
 

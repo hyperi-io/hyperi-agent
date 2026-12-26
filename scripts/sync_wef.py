@@ -93,9 +93,9 @@ def main() -> int:
     ref = args.ref or (pinned_ref() if args.pinned else latest_release())
 
     stale = []
-    for name in NAMES:
+    # All read before one is written, so a failed download leaves the copies on one release.
+    for name, wanted in [(name, render(name, ref)) for name in NAMES]:
         path = ASSETS / f"hyperi-wef-{name}.xml"
-        wanted = render(name, ref)
         if path.read_text(encoding="utf-8") == wanted:
             continue
         stale.append(path.name)

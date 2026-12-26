@@ -19,7 +19,7 @@ use agent_core::config::{FormatSection, SourceSection};
 use agent_core::discover::{Installed, LogSource, Logs, escape_glob};
 use roxmltree::{Document, Node};
 
-use super::{absolute_dir, expand, file_log, join};
+use super::{absolute_dir, file_log, join};
 
 const HTTP_KEY: &str = r"SYSTEM\CurrentControlSet\Services\HTTP\Parameters";
 const HTTPERR_DEFAULT: &str = r"%SystemRoot%\System32\LogFiles";
@@ -184,7 +184,7 @@ pub fn logs_from_application_host(
             let central = log.and_then(|l| child(l, "centralW3CLogFile"));
             let dir = central
                 .and_then(|c| c.attribute("directory"))
-                .ok_or("centralLogFileMode is CentralW3C but centralW3CLogFile has no directory")?;
+                .unwrap_or(LOG_DIR);
             if is_off(central.and_then(|c| c.attribute("enabled"))) {
                 return Err("centralW3CLogFile is disabled".into());
             }
@@ -205,6 +205,9 @@ fn w3c_source(kind: Kind, patterns: BTreeSet<String>) -> LogSource {
     log
 }
 
+/// Where IIS logs when its config names no directory.
+const LOG_DIR: &str = r"%SystemDrive%\inetpub\logs\LogFiles";
+
 /// What a line about `siteDefaults` starts with.
 const SITE_DEFAULTS: &str = "the site defaults";
 
@@ -213,9 +216,7 @@ fn site_logs(host: Node<'_, '_>, env: &dyn Fn(&str) -> Option<String>) -> Result
     let defaults = sites
         .and_then(|s| child(s, "siteDefaults"))
         .and_then(|d| child(d, "logFile"));
-    let default_dir = defaults
-        .and_then(|d| d.attribute("directory"))
-        .and_then(|raw| expand(raw, env).ok());
+    let default_dir = absolute_dir(attr(None, defaults, "directory").unwrap_or(LOG_DIR), env).ok();
     let mut patterns: BTreeMap<Kind, BTreeSet<String>> = BTreeMap::new();
     let mut off: Vec<String> = Vec::new();
     let mut passed_over: Vec<String> = Vec::new();
@@ -236,10 +237,7 @@ fn site_logs(host: Node<'_, '_>, env: &dyn Fn(&str) -> Option<String>) -> Result
             passed_over.push(format!("{label} writes W3C logs to ETW, not to files"));
             return;
         }
-        let Some(raw) = attr(site, defaults, "directory") else {
-            passed_over.push(format!("{label} has no log directory"));
-            return;
-        };
+        let raw = attr(site, defaults, "directory").unwrap_or(LOG_DIR);
         let dir = match absolute_dir(raw, env) {
             Ok(dir) => dir,
             Err(why) => {

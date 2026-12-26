@@ -501,6 +501,10 @@ service: `sshd` is `sshd.service`. Default: `[]`.
     - <a id="-defs/SyslogTransport/oneOf/1"></a>*string*: Plain TCP. Must be: `"tcp"`.
 - <a id="-defs/TapSection"></a>**`TapSection`** *(object)*: The live local view, `hyperi-agent tap`. Cannot contain additional properties.
   - <a id="-defs/TapSection/properties/enabled"></a>**`enabled`** *(boolean)*: Lets an administrator watch records live with `hyperi-agent tap`: root and the agent's own account through a socket in the state folder on Linux and macOS, SYSTEM, Administrators and the agent's account through a local named pipe on Windows. Off, the agent opens neither. A change takes effect at the next restart, not on a config reload. Default: `true`.
+- <a id="-defs/TlsExceptionForms"></a>**`TlsExceptionForms`**: The name of a built-in exception, `public-rest`, or an exception of the site's.
+  - **Any of**
+    - <a id="-defs/TlsExceptionForms/anyOf/0"></a>*string*
+    - <a id="-defs/TlsExceptionForms/anyOf/1"></a>: Refer to *[#/$defs/TlsExceptionSchema](#-defs/TlsExceptionSchema)*.
 - <a id="-defs/TlsExceptionSchema"></a>**`TlsExceptionSchema`** *(object)*: A named widening of the TLS profile for one sink. Each axis adds names after the profile's own. Cannot contain additional properties.
   - <a id="-defs/TlsExceptionSchema/properties/ciphers"></a>**`ciphers`**: Cipher suites, by IANA name.
     - **Any of**
@@ -529,7 +533,7 @@ service: `sshd` is `sshd.service`. Default: `[]`.
   - <a id="-defs/TlsSection/properties/client_identity"></a>**`client_identity`** *(string or null)*: Absolute path of a PEM file with a client certificate chain and key.
   - <a id="-defs/TlsSection/properties/exception"></a>**`exception`**: What this sink adds to `cnsa2` or `public-web` for a receiver that can't meet it, such as TLS 1.2 for a receiver with no TLS 1.3. Logged at start with its reason.
     - **Any of**
-      - <a id="-defs/TlsSection/properties/exception/anyOf/0"></a>: Refer to *[#/$defs/TlsExceptionSchema](#-defs/TlsExceptionSchema)*.
+      - <a id="-defs/TlsSection/properties/exception/anyOf/0"></a>: Refer to *[#/$defs/TlsExceptionForms](#-defs/TlsExceptionForms)*.
       - <a id="-defs/TlsSection/properties/exception/anyOf/1"></a>*null*
   - <a id="-defs/TlsSection/properties/exclusive"></a>**`exclusive`** *(boolean)*: Trust only `extra_ca`, which then needs at least one file. Default: `false`.
   - <a id="-defs/TlsSection/properties/extra_ca"></a>**`extra_ca`** *(array)*: Absolute paths of PEM files with roots added to the OS's. Each holds a certificate. Default: `[]`.
