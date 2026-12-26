@@ -50,16 +50,18 @@ const PUBLISHER_RETRY: Duration = Duration::from_secs(600);
 /// language is all that is tried. A host in another language has no en-US text of most providers.
 const ENGLISH_TRIES: u8 = 8;
 
-/// The key of the tables that give an event of `provider` its text. Windows Server 2025 and
+/// Writes the key of the tables that give an event of `provider` its text over `key`. Windows Server 2025 and
 /// Windows 11 24H2 give each event of one open provider the task and opcode text of the first, so
 /// each task and opcode has tables of its own.
-fn tables_key(provider: &str, xml: &str) -> String {
+fn tables_key(key: &mut String, provider: &str, xml: &str) {
     let number = |open: &str| {
         let (_, rest) = xml.split_once(open).unwrap_or_default();
         rest.split_once('<').map_or("", |(number, _)| number)
     };
-    let (task, opcode) = (number("<Task>"), number("<Opcode>"));
-    format!("{task} {opcode} {provider}")
+    key.clear();
+    for part in [number("<Task>"), " ", number("<Opcode>"), " ", provider] {
+        key.push_str(part);
+    }
 }
 
 /// The `Name` of the `Provider` element in an event's XML.
@@ -263,6 +265,8 @@ struct Reader {
     pending: Vec<Pending>,
     buffer: Vec<u16>,
     publishers: HashMap<String, Publisher>,
+    /// The last event's key in `publishers`.
+    key: String,
     stamps: event::Stamps,
 }
 
@@ -278,7 +282,7 @@ struct Publisher {
     opened: Instant,
 }
 
-/// Drops the entry `key` when it found no tables long enough ago to look again, and every
+/// Drops the entry `key` when it found no tables long enough ago to look again, and the oldest
 /// entry when there is no room for a new one.
 fn make_room(publishers: &mut HashMap<String, Publisher>, key: &str, now: Instant) {
     if let Some(known) = publishers.get(key) {
@@ -287,7 +291,10 @@ fn make_room(publishers: &mut HashMap<String, Publisher>, key: &str, now: Instan
             publishers.remove(key);
         }
     } else if publishers.len() >= MAX_PUBLISHERS {
-        publishers.clear();
+        let oldest = publishers.iter().min_by_key(|(_, known)| known.opened);
+        if let Some(oldest) = oldest.map(|(key, _)| key.clone()) {
+            publishers.remove(&oldest);
+        }
     }
 }
 
@@ -311,6 +318,7 @@ impl Reader {
             pending: Vec::new(),
             buffer: Vec::new(),
             publishers: HashMap::new(),
+            key: String::new(),
         }
     }
 
@@ -618,15 +626,21 @@ impl Reader {
             return xml;
         };
         let now = Instant::now();
-        let key = tables_key(provider, &xml);
-        make_room(&mut self.publishers, &key, now);
-        let publisher = self.publishers.entry(key).or_insert_with(|| Publisher {
-            english: open_publisher(provider, ffi::EN_US),
-            english_misses: Some(0),
-            local: None,
-            local_tried: false,
-            opened: now,
-        });
+        tables_key(&mut self.key, provider, &xml);
+        make_room(&mut self.publishers, &self.key, now);
+        if !self.publishers.contains_key(&self.key) {
+            let publisher = Publisher {
+                english: open_publisher(provider, ffi::EN_US),
+                english_misses: Some(0),
+                local: None,
+                local_tried: false,
+                opened: now,
+            };
+            self.publishers.insert(self.key.clone(), publisher);
+        }
+        let Some(publisher) = self.publishers.get_mut(&self.key) else {
+            return xml;
+        };
         if let Some(english) = &publisher.english
             && let Ok(text) = ffi::render_event_text(english, event, &mut self.buffer)
         {
@@ -796,7 +810,9 @@ mod tests {
             ("<Task>1</Task>", "1  A"),
             ("<Task>1", "  A"),
         ] {
-            assert_eq!(tables_key("A", xml), want, "{xml}");
+            let mut key = "the last one".to_owned();
+            tables_key(&mut key, "A", xml);
+            assert_eq!(key, want, "{xml}");
         }
     }
 
@@ -861,14 +877,20 @@ mod tests {
         reader
     }
 
+    /// Server 2025 and Windows 11 24H2 alone give an event another's text from one open provider.
     #[test]
     fn each_event_has_the_text_new_tables_give_it() {
         let mut reader = system_log();
         let mut events = Vec::new();
+        let mut batch = BATCH;
         while events.len() < 500 {
-            match ffi::next(&reader.streams[0].subscription, 31) {
-                Ok(more) if !more.is_empty() => events.extend(more),
-                _ => break,
+            match ffi::next(&reader.streams[0].subscription, batch) {
+                Ok(more) if more.is_empty() => break,
+                Ok(more) => events.extend(more),
+                Err(code) => {
+                    assert!(batch > 1, "{code}");
+                    batch = next_batch(batch, true);
+                }
             }
         }
         assert!(!events.is_empty(), "the System log is empty");

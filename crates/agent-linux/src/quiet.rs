@@ -95,10 +95,23 @@ enum Look {
     Failed,
 }
 
+/// Whether the file's own reader takes `meta`, a look that follows no link: a plain file with one
+/// name.
+pub(crate) fn is_log(meta: &std::fs::Metadata) -> bool {
+    #[cfg(unix)]
+    if std::os::unix::fs::MetadataExt::nlink(meta) != 1 {
+        return false;
+    }
+    meta.is_file()
+}
+
 /// Looks at the file off the runtime, as a mount that hangs holds the call. It is opened, as one
 /// this account can't read is no use to the file's own reader either.
 async fn look(file: PathBuf) -> Look {
     let found = tokio::task::spawn_blocking(move || {
+        if !is_log(&std::fs::symlink_metadata(&file)?) {
+            return Ok(Look::Failed);
+        }
         let meta = std::fs::File::open(file)?.metadata()?;
         io::Result::Ok(Look::File(meta.modified()?, meta.len()))
     });
@@ -338,6 +351,29 @@ impl Run {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The file's own reader takes no link, so a look at one has to say that it can't be read.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_look_fails_for_each_file_the_reader_would_not_take() {
+        let dir = tempfile::tempdir().unwrap();
+        let at = |name: &str| dir.path().join(name);
+        std::fs::write(at("plain"), "x").unwrap();
+        std::fs::write(at("twice"), "x").unwrap();
+        std::fs::hard_link(at("twice"), at("hard")).unwrap();
+        std::os::unix::fs::symlink(at("plain"), at("soft")).unwrap();
+        std::fs::create_dir(at("folder")).unwrap();
+        for (name, want) in [
+            ("plain", "File"),
+            ("none", "Missing"),
+            ("hard", "Failed"),
+            ("soft", "Failed"),
+            ("folder", "Failed"),
+        ] {
+            let found = format!("{:?}", look(at(name)).await);
+            assert!(found.starts_with(want), "{name}: {found}");
+        }
+    }
 
     #[test]
     fn a_file_is_quiet_a_day_after_its_last_line_and_a_rotation_or_a_deletion_is_no_line() {

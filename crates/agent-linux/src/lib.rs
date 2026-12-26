@@ -38,7 +38,7 @@ use agent_core::record::{AgentInfo, Host};
 use agent_core::source::Source;
 
 use crate::journald::{JournaldConfig, JournaldSource};
-use crate::quiet::{Quiet, QuietSource};
+use crate::quiet::{Quiet, QuietSource, is_log};
 
 /// Authentication logs, by distribution family.
 const AUTH_LOGS: &[&str] = &["/var/log/auth.log", "/var/log/secure"];
@@ -259,13 +259,16 @@ fn system_journal(level: Level, audit_log: bool) -> JournaldSection {
 }
 
 /// The first of `candidates` that exists, as the `auth` source, else the journal's auth
-/// facilities while `journald` exists. Rotated copies are left out, as `auth.log.2.gz` is not
-/// text. Either way cron's root sessions are dropped.
+/// facilities while `journald` exists. The journal is read too in place of a link, which the file
+/// source passes over. Rotated copies are left out, as `auth.log.2.gz` is not text. Either way
+/// cron's root sessions are dropped.
 ///
 /// The journal is read beside the file for what a `secure` file leaves out, and in place of a file
 /// nothing writes, which a removed syslog daemon leaves behind.
 fn detect_auth(candidates: &[&str], journald: &Path) -> Vec<Detected> {
-    let path = candidates.iter().find(|p| Path::new(p).exists());
+    let there = candidates.iter().find(|p| Path::new(p).exists());
+    let is_read = |p: &&&str| std::fs::symlink_metadata(p).is_ok_and(|meta| is_log(&meta));
+    let path = there.filter(|p| is_read(p) || !journald.exists());
     let mut found = Vec::new();
     if let Some(p) = path {
         let mut file = FileSection::new("auth", vec![(*p).to_owned()]);
@@ -280,9 +283,13 @@ fn detect_auth(candidates: &[&str], journald: &Path) -> Vec<Detected> {
     }
     let journal = journald.display();
     let Some(p) = path else {
+        let without = there.map_or_else(
+            || format!("no {}", candidates.join(" or ")),
+            |p| format!("{p} is a link"),
+        );
         found.push(Detected {
             section: auth_journal("auth", AUTH_FACILITIES, None),
-            reason: format!("no {} but {journal} exists", candidates.join(" or ")),
+            reason: format!("{without} but {journal} exists"),
         });
         return found;
     };
@@ -370,6 +377,21 @@ mod tests {
                 row("auth-journal-secure", "SYSLOG_FACILITY=10", true)
             ]
         );
+
+        // The file source takes no link, so the journal is read where there is one.
+        #[cfg(unix)]
+        {
+            let (soft, hard) = (path("soft"), path("hard"));
+            std::os::unix::fs::symlink(&other, &soft).unwrap();
+            std::fs::hard_link(&other, &hard).unwrap();
+            for link in [soft, hard] {
+                let found = detect_auth(&[&link], dir);
+                let is_journal = matches!(&found[0].section, SourceSection::Journald(_));
+                assert!(is_journal && found.len() == 1, "{}", found[0].reason);
+                let alone = detect_auth(&[&link], Path::new("/no/such/journal"));
+                assert!(matches!(&alone[0].section, SourceSection::File(_)));
+            }
+        }
 
         let none = ["/no/such/auth.log", "/no/such/secure"];
         let found = detect_auth(&none, dir);

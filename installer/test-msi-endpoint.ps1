@@ -102,5 +102,6 @@ try {
 }
 finally { $held.Dispose() }
 Check ($p.ExitCode -eq 3010) "an uninstall with the exe held asks for a restart and does not start one (exit $($p.ExitCode))"
+Check (Select-String -Path 'uninstall-no-config.log' -SimpleMatch -Pattern 'ActionStart(Name=WaitForExe' -Quiet) 'and it waited for the exe first'
 Check (-not (Test-Path $EventSourceKey)) 'the uninstall removes the Application log source'
 Remove-Item -LiteralPath $tokenDir -Recurse -Force
