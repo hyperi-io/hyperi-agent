@@ -464,7 +464,8 @@ jobs:
           }
           # The Feed workflow can have changed the live feed since the sign job read it.
           $live = "$env:PREFIX/latest/feed.json"
-          $count = aws s3api list-objects-v2 --bucket bin-repo --prefix $live --query KeyCount --output text --endpoint-url $env:R2_ENDPOINT
+          # The CLI drops KeyCount from a listing it pages through, so the keys are counted here.
+          $count = aws s3api list-objects-v2 --bucket bin-repo --prefix $live --query 'length(Contents || `[]`)' --output text --endpoint-url $env:R2_ENDPOINT
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           if ([int]$count -gt 0) {
             aws s3 cp "s3://bin-repo/$live" now.json --endpoint-url $env:R2_ENDPOINT --only-show-errors
