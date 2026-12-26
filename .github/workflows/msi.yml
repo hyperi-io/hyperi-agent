@@ -38,13 +38,14 @@ permissions:
   contents: read
 
 jobs:
-  # Builds and tests with no secrets. The jobs below hold the signing key and the R2 keys.
+  # Builds with no secrets. The jobs below hold the signing key and the R2 keys.
   msi:
     runs-on: ${{ inputs.runner || fromJSON(vars.HYPERCI_RUNNERS || '{}')[(github.event.pull_request.head.repo.fork || github.event.repository.visibility == 'public') && 'public' || 'private']['windows-x64'].large }}
     timeout-minutes: 40
     outputs:
       version: ${{ steps.build.outputs.version }}
       first: ${{ steps.build.outputs.first }}
+      second: ${{ steps.build.outputs.second }}
       prefix: ${{ steps.build.outputs.prefix }}
       channel: ${{ steps.build.outputs.channel }}
     steps:
@@ -159,9 +160,7 @@ jobs:
           }
           "VERSION=$v" >> $env:GITHUB_ENV
           "PREFIX=$prefix" >> $env:GITHUB_ENV
-          "FIRST=hyperi-agent-$v.msi" >> $env:GITHUB_ENV
-          "SECOND=hyperi-agent-$next.msi" >> $env:GITHUB_ENV
-          foreach ($line in "version=$v", "first=hyperi-agent-$v.msi", "prefix=$prefix", "channel=$channel") {
+          foreach ($line in "version=$v", "first=hyperi-agent-$v.msi", "second=hyperi-agent-$next.msi", "prefix=$prefix", "channel=$channel") {
             $line | Out-File -Append -Encoding ascii $env:GITHUB_OUTPUT
           }
 
@@ -181,46 +180,62 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           Copy-Item hyperi-agent.cdx.json "hyperi-agent-$env:VERSION.cdx.json"
 
-      # The three test steps take about 8 minutes. The watcher ends one that hangs, which a step's
-      # limit doesn't. A runner that stops loses the log of the step it was in, so each stage has one.
-      - name: Watch for a hang
-        shell: powershell
-        run: Start-Process powershell.exe -WindowStyle Hidden -ArgumentList '-NoProfile -ExecutionPolicy Bypass -File installer\test-watch.ps1 -Minutes 18'
-
-      - name: Install, upgrade and uninstall
-        shell: powershell
-        timeout-minutes: 15
-        run: .\installer\test-msi.ps1 -First "$env:FIRST" -Second "$env:SECOND" -Stage install
-
-      - name: Update task
-        shell: powershell
-        timeout-minutes: 15
-        run: .\installer\test-msi.ps1 -First "$env:FIRST" -Second "$env:SECOND" -Stage update
-
-      - name: Config from ENDPOINT
-        shell: powershell
-        timeout-minutes: 15
-        run: .\installer\test-msi.ps1 -First "$env:FIRST" -Second "$env:SECOND" -Stage endpoint
-
-      - name: Keep the MSI and the installer logs
-        if: always()
+      - name: Keep the MSIs
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: msi${{ inputs.release-version && format('-{0}', inputs.release-version) || '' }}
           path: |
             *.msi
-            *.log
             hyperi-agent-*.cdx.json
           overwrite: true
-          if-no-files-found: ignore
+          if-no-files-found: error
 
+  test:
+    needs: msi
+    uses: ./.github/workflows/msi-test.yml # zizmor: ignore[self-repository] actionlint 1.7.12 rejects the $/ form
+    with:
+      runner: ${{ inputs.runner || fromJSON(vars.HYPERCI_RUNNERS || '{}')[(github.event.pull_request.head.repo.fork || github.event.repository.visibility == 'public') && 'public' || 'private']['windows-x64'].large }}
+      ref: ${{ inputs.release-version && format('v{0}', inputs.release-version) || '' }}
+      artifact: msi${{ inputs.release-version && format('-{0}', inputs.release-version) || '' }}
+      first: ${{ needs.msi.outputs.first }}
+      second: ${{ needs.msi.outputs.second }}
+      logs: msi-logs${{ inputs.release-version && format('-{0}', inputs.release-version) || '' }}
+
+  # On another host, and only when the first one stopped. A test that failed is not run again.
+  test-again:
+    needs: [msi, test]
+    if: "!cancelled() && needs.msi.result == 'success' && needs.test.outputs.result == ''"
+    uses: ./.github/workflows/msi-test.yml # zizmor: ignore[self-repository] actionlint 1.7.12 rejects the $/ form
+    with:
+      runner: ${{ inputs.runner || fromJSON(vars.HYPERCI_RUNNERS || '{}')[(github.event.pull_request.head.repo.fork || github.event.repository.visibility == 'public') && 'public' || 'private']['windows-x64'].large }}
+      ref: ${{ inputs.release-version && format('v{0}', inputs.release-version) || '' }}
+      artifact: msi${{ inputs.release-version && format('-{0}', inputs.release-version) || '' }}
+      first: ${{ needs.msi.outputs.first }}
+      second: ${{ needs.msi.outputs.second }}
+      logs: msi-logs-again${{ inputs.release-version && format('-{0}', inputs.release-version) || '' }}
+
+  tested:
+    needs: [msi, test, test-again]
+    if: "!cancelled()"
+    runs-on: ${{ fromJSON(vars.HYPERCI_RUNNERS || '{}')[(github.event.pull_request.head.repo.fork || github.event.repository.visibility == 'public') && 'public' || 'private']['linux-x64'].light }}
+    timeout-minutes: 5
+    steps:
+      - name: Check the MSI passed on one host
+        env:
+          FIRST_HOST: ${{ needs.test.outputs.result }}
+          SECOND_HOST: ${{ needs.test-again.outputs.result }}
+        run: |
+          echo "first host: ${FIRST_HOST:-stopped before the tests ended}"
+          [ -n "$FIRST_HOST" ] || echo "second host: ${SECOND_HOST:-stopped before the tests ended}"
+          [ "${FIRST_HOST:-$SECOND_HOST}" = success ]
 
   # Signs the tested MSI and the agent inside it through SignPath, once the repo has a SignPath
   # project (vars.SIGNPATH_ORGANIZATION_ID set). The signed MSI replaces the unsigned one in the
   # artifact, so the feed hashes and the publish job uploads the signed bytes.
   signpath:
-    needs: msi
-    if: inputs.release-version != '' && vars.SIGNPATH_ORGANIZATION_ID != ''
+    needs: [msi, tested]
+    # GitHub skips a job behind one that was skipped, as test-again mostly is, unless told not to.
+    if: "!cancelled() && needs.tested.result == 'success' && inputs.release-version != '' && vars.SIGNPATH_ORGANIZATION_ID != ''"
     runs-on: ${{ fromJSON(vars.HYPERCI_RUNNERS || '{}')[(github.event.pull_request.head.repo.fork || github.event.repository.visibility == 'public') && 'public' || 'private']['linux-x64'].light }}
     timeout-minutes: 120
     steps:
@@ -295,12 +310,12 @@ jobs:
           overwrite: true
           if-no-files-found: error
 
-  # Holds the signing key and runs nothing but the signing, on the MSI the msi job tested. A
+  # Holds the signing key and runs nothing but the signing, on the MSI the jobs above tested. A
   # GitHub-hosted runner, as the Windows runner also builds pull request code.
   sign:
-    needs: [msi, signpath]
+    needs: [msi, tested, signpath]
     if: >-
-      !cancelled() && inputs.release-version != '' && needs.msi.result == 'success'
+      !cancelled() && inputs.release-version != '' && needs.tested.result == 'success'
       && contains(fromJSON('["success", "skipped"]'), needs.signpath.result)
     runs-on: ${{ fromJSON(vars.HYPERCI_RUNNERS || '{}')[(github.event.pull_request.head.repo.fork || github.event.repository.visibility == 'public') && 'public' || 'private']['linux-x64'].light }}
     timeout-minutes: 10
