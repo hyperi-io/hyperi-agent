@@ -27,11 +27,14 @@ fn powershell(script: &str) {
     let file = dir.path().join("test.ps1");
     let work = dir.path().join("work");
     fs::create_dir(&work).unwrap();
+    // %TEMP% can hold a short name, such as RUNNER~1, which the scripts' own paths spell out.
+    let work = fs::canonicalize(&work).unwrap().display().to_string();
+    let work = work.trim_start_matches(r"\\?\");
     let head = format!(
         "$ErrorActionPreference = 'Stop'\nSet-StrictMode -Version Latest\n\
          $installer = '{}'\n$dir = '{}'\n",
         installer().display(),
-        work.display()
+        work
     );
     fs::write(&file, head + script).unwrap();
     let output = Command::new("powershell.exe")

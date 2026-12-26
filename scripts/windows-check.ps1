@@ -12,6 +12,8 @@ param([string] $Work, [string] $Run)
 
 $ErrorActionPreference = 'Continue'
 $env:CARGO_INCREMENTAL = '0'
+# GitHub's runner has a short %TEMP%, C:\Users\RUNNER~1, which .NET spells out in the paths it returns.
+$env:TEMP = $env:TMP = (New-Object -ComObject Scripting.FileSystemObject).GetFolder($env:TEMP).ShortPath
 $env:CARGO_TARGET_DIR = Join-Path $Work 'hyperi-agent\target'
 $src = Join-Path $Work $Run
 $tar = Join-Path $HOME "$Run.tar"
