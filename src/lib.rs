@@ -827,14 +827,15 @@ enum Start {
     Reload,
 }
 
-/// The hash of each certificate and key file `config` names, whose content the config leaves out.
+/// The hash of each certificate, key and query list file `config` names, whose content the config
+/// leaves out.
 fn key_files(config: &serde_json::Value, found: &mut BTreeMap<String, Option<String>>) {
     match config {
         serde_json::Value::Object(settings) => {
             for (key, value) in settings {
                 if matches!(
                     key.as_str(),
-                    "client_identity" | "extra_ca" | "hash_key_file"
+                    "client_identity" | "extra_ca" | "hash_key_file" | "query_list"
                 ) {
                     let paths = value
                         .as_array()
@@ -889,9 +890,19 @@ impl Current {
                 config.as_object_mut()?.remove("log");
                 let mut files = BTreeMap::new();
                 key_files(&config, &mut files);
+                // The query lists the platform built, which a section leaves out when written down.
+                let lists: Vec<_> = setup
+                    .chosen
+                    .iter()
+                    .filter_map(|(section, _)| match section {
+                        SourceSection::WindowsEventLog(log) => log.query_list_text.as_deref(),
+                        _ => None,
+                    })
+                    .collect();
                 Some(serde_json::json!({
                     "config": config,
                     "files": files,
+                    "query_lists": lists,
                     "sources": serde_json::to_value(&setup.chosen).ok()?,
                     "catalogue": setup
                         .config
@@ -2120,6 +2131,44 @@ mod tests {
     }
 
     #[test]
+    fn a_reload_reads_a_named_file_again_when_its_content_changed() {
+        let dir = tempfile::tempdir().unwrap();
+        let named = dir.path().join("named.pem");
+        for config in [
+            serde_json::json!({ "sink": { "tls": { "client_identity": named } } }),
+            serde_json::json!({ "sink": { "routes": [{ "sink": { "tls": { "extra_ca": [named] } } }] } }),
+            serde_json::json!({ "scrub": { "hash_key_file": named } }),
+            serde_json::json!({ "sources": [{ "query_list": named }] }),
+        ] {
+            let hashed = |content: &str| {
+                std::fs::write(&named, content).unwrap();
+                let mut files = BTreeMap::new();
+                key_files(&config, &mut files);
+                files
+            };
+            assert_eq!(hashed("one"), hashed("one"), "{config}");
+            assert_ne!(hashed("one"), hashed("two"), "{config}");
+        }
+
+        let config = dir.path().join("agent.yaml");
+        std::fs::write(&config, reload_config_text(dir.path(), "")).unwrap();
+        let mut setup = Setup::load(platform().as_ref(), Some(config)).unwrap();
+        let mut with_list = |text: &str| {
+            let mut section: SourceSection = serde_json::from_value(
+                serde_json::json!({ "type": "windows_event_log", "name": "w", "channel": "System" }),
+            )
+            .unwrap();
+            if let SourceSection::WindowsEventLog(log) = &mut section {
+                log.query_list_text = Some(text.into());
+            }
+            setup.chosen = vec![(section, String::new())];
+            Current::of(&setup).fingerprint.unwrap()
+        };
+        assert_eq!(with_list("one"), with_list("one"));
+        assert_ne!(with_list("one"), with_list("two"));
+    }
+
+    #[test]
     fn a_reload_restarts_unless_only_the_log_level_changed_or_the_config_is_refused() {
         #[derive(Debug, PartialEq)]
         enum Reloaded {
@@ -2242,23 +2291,6 @@ mod tests {
                 );
                 good = kept;
             }
-        }
-
-        // Each kind of file the config names is read again when its content changed.
-        let named = dir.path().join("named.pem");
-        for config in [
-            serde_json::json!({ "sink": { "tls": { "client_identity": named } } }),
-            serde_json::json!({ "sink": { "routes": [{ "sink": { "tls": { "extra_ca": [named] } } }] } }),
-            serde_json::json!({ "scrub": { "hash_key_file": named } }),
-        ] {
-            let hashed = |content: &str| {
-                std::fs::write(&named, content).unwrap();
-                let mut files = BTreeMap::new();
-                key_files(&config, &mut files);
-                files
-            };
-            assert_eq!(hashed("one"), hashed("one"), "{config}");
-            assert_ne!(hashed("one"), hashed("two"), "{config}");
         }
 
         // A config that builds and can't start is not kept, so the next start has one to fall
