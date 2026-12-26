@@ -1264,6 +1264,7 @@ mod tests {
         );
     }
 
+    #[cfg(unix)]
     #[tokio::test(flavor = "multi_thread", worker_threads = 1)]
     async fn an_answer_that_never_comes_fails_at_the_limit_and_closes_at_shutdown() {
         for (limit, stops) in [(Duration::from_millis(50), false), (LOOKUP_LIMIT, true)] {
