@@ -33,6 +33,8 @@ const PROTOCOLS: [(&str, &str); 5] = [
     ("TLSv1.0", "TLS 1.0"),
     ("SSLv3", "SSL 3.0"),
 ];
+/// Windows 10 1607 and Server 2016, the first build with SSL 3.0 off.
+const SSL_3_OFF: u32 = 14393;
 /// The first build with TLS 1.3, Server 2022.
 const HAS_1_3: u32 = 20348;
 /// The last build whose TLS 1.0 and 1.1 are known to be on, by a handshake with Windows 11's
@@ -71,9 +73,11 @@ fn facts(os_targets: &BTreeMap<String, String>, read: Read<'_>) -> Vec<Fact> {
     let Some(mut target) = os_target("os-schannel", os_targets) else {
         return Vec::new();
     };
-    let build = names(read, WINDOWS, "CurrentBuildNumber").ok().flatten();
-    let build = build.and_then(|text| text.first()?.parse().ok());
-    if let Some(build) = build {
+    let build = names(read, WINDOWS, "CurrentBuildNumber").and_then(|text| {
+        let build = text.and_then(|text| text.first()?.parse().ok());
+        build.ok_or(Unreadable::Error)
+    });
+    if let Ok(build) = build {
         let update = number(read, WINDOWS, "UBR").ok().flatten();
         let update = update.map_or_else(String::new, |update| format!(".{update}"));
         target.version = format!("10.0.{build}{update}");
@@ -110,61 +114,79 @@ fn facts(os_targets: &BTreeMap<String, String>, read: Read<'_>) -> Vec<Fact> {
 }
 
 /// The versions on for one side, and beside them that others are not known to be.
-fn versions(target: &Target, read: Read<'_>, side: &str, build: Option<u32>) -> Vec<Fact> {
+fn versions(
+    target: &Target,
+    read: Read<'_>,
+    side: &str,
+    build: Result<u32, Unreadable>,
+) -> Vec<Fact> {
     let fact = |method, found| Fact::new(target.clone(), "tls.versions", method, found);
-    let (mut on, mut is_known, mut method) = (Vec::new(), true, Method::Default);
+    let (mut on, mut unread, mut method) = (Vec::new(), None, Method::Default);
     for (version, key) in PROTOCOLS {
         let key = format!(r"{SCHANNEL}\Protocols\{key}\{side}");
         let set = number(read, &key, "Enabled")
             .and_then(|enabled| Ok((enabled, number(read, &key, "DisabledByDefault")?)));
-        let (enabled, off_by_default) = match set {
-            Ok(set) => set,
-            Err(why) => return vec![fact(Method::Registry, Found::Unreadable(why))],
-        };
-        if enabled.or(off_by_default).is_some() {
+        if set.is_ok_and(|(enabled, off)| enabled.or(off).is_some()) {
             method = Method::Registry;
         }
-        match is_on(version, build, enabled, off_by_default) {
-            Some(true) => on.push(version.to_owned()),
-            Some(false) => {}
-            None => is_known = false,
+        match set.and_then(|(enabled, off)| is_on(version, build, enabled, off)) {
+            Ok(true) => on.push(version.to_owned()),
+            Ok(false) => {}
+            Err(why) => {
+                // A default nobody knows says less than a value that can't be read.
+                if unread.is_none_or(|had| had == Unreadable::NotSet) {
+                    unread = Some(why);
+                }
+            }
         }
     }
     let mut facts = Vec::new();
     if !on.is_empty() {
-        facts.push(fact(method, Found::Values(on)));
-    } else if is_known {
+        let mut on = fact(method, Found::Values(on));
+        on.available = build.ok().map(|build| {
+            let versions = PROTOCOLS.into_iter().map(|(version, _)| version);
+            let versions = versions.filter(|version| has(version, build));
+            versions.map(str::to_owned).collect()
+        });
+        facts.push(on);
+    } else if unread.is_none() {
         facts.push(fact(method, Found::Off));
     }
-    if !is_known {
-        facts.push(fact(Method::Default, Found::Unreadable(Unreadable::NotSet)));
+    if let Some(why) = unread {
+        let method = if why == Unreadable::NotSet {
+            Method::Default
+        } else {
+            Method::Registry
+        };
+        facts.push(fact(method, Found::Unreadable(why)));
     }
     facts
 }
 
-/// Whether `version` is on, given its two registry values. None where neither is set and
-/// `build`'s default is not known.
+/// Whether `build` can use `version` at all, whatever its key says.
+fn has(version: &str, build: u32) -> bool {
+    version != "TLSv1.3" || build >= HAS_1_3
+}
+
+/// Whether `version` is on, given its two registry values, or why that is not known.
 fn is_on(
     version: &str,
-    build: Option<u32>,
+    build: Result<u32, Unreadable>,
     enabled: Option<u32>,
     off_by_default: Option<u32>,
-) -> Option<bool> {
-    let is_1_3 = version == "TLSv1.3";
-    if is_1_3 && build.is_some_and(|build| build < HAS_1_3) {
-        return Some(false);
-    }
+) -> Result<bool, Unreadable> {
     if enabled == Some(0) || off_by_default.is_some_and(|off| off != 0) {
-        return Some(false);
+        return Ok(false);
     }
-    if enabled.or(off_by_default).is_some() {
-        return Some(true);
+    if enabled.or(off_by_default).is_some() && version != "TLSv1.3" {
+        return Ok(true);
     }
     let build = build?;
     match version {
-        "TLSv1.3" | "TLSv1.2" => Some(true),
-        "TLSv1.1" | "TLSv1.0" => (build <= HAD_1_0).then_some(true),
-        _ => Some(false),
+        "TLSv1.3" | "TLSv1.2" => Ok(has(version, build)),
+        "TLSv1.1" | "TLSv1.0" if build <= HAD_1_0 => Ok(true),
+        "SSLv3" if build >= SSL_3_OFF => Ok(false),
+        _ => Err(Unreadable::NotSet),
     }
 }
 
@@ -184,16 +206,18 @@ mod host {
     }
 
     fn read(path: &str, name: &str) -> Result<Option<Data>, Unreadable> {
-        Ok(value(path, name)?.map(|data| match data {
-            trusted_key::Data::Number(number) => {
-                Data::Number(u32::try_from(number).unwrap_or(u32::MAX))
-            }
-            trusted_key::Data::Texts(texts) => {
-                let names = texts.iter().flat_map(|text| text.split(','));
-                let names = names.map(|name| name.trim().to_owned());
-                Data::Names(names.filter(|name| !name.is_empty()).collect())
-            }
-        }))
+        let texts = match value(path, name)? {
+            None => return Ok(None),
+            Some(trusted_key::Data::Number(number)) => return Ok(Some(Data::Number(number))),
+            // No setting of Schannel's has this type.
+            Some(trusted_key::Data::Long(_)) => return Err(Unreadable::Error),
+            Some(trusted_key::Data::Text(text)) => vec![text],
+            Some(trusted_key::Data::Texts(texts)) => texts,
+        };
+        let names = texts.iter().flat_map(|text| text.split(','));
+        let names = names.map(|name| name.trim().to_owned());
+        let names = names.filter(|name| !name.is_empty()).collect();
+        Ok(Some(Data::Names(names)))
     }
 
     #[cfg(test)]
@@ -218,7 +242,8 @@ mod host {
                 let fact = facts.iter().find(|fact| fact.check == check);
                 assert!(fact.as_ref().is_some_and(has_values), "{check}: {fact:?}");
             }
-            let suites = facts.iter().find_map(|fact| fact.available.as_ref());
+            let suites = facts.iter().find(|fact| fact.check == "tls.ciphers");
+            let suites = suites.and_then(|fact| fact.available.as_ref());
             assert!(suites.is_some_and(|suites| suites.len() > 10), "{suites:?}");
         }
     }
@@ -249,6 +274,7 @@ mod tests {
     #[test]
     fn a_version_is_on_by_its_two_values_and_then_by_the_build() {
         let not_set = Found::Unreadable(Unreadable::NotSet);
+        let error = Found::Unreadable(Unreadable::Error);
         let on = |versions: &str| Found::Values(versions.split(' ').map(str::to_owned).collect());
         let number = Data::Number;
         let (server_1_0, server_1_3) = (r"\TLS 1.0\Server", r"\TLS 1.3\Server");
@@ -262,7 +288,23 @@ mod tests {
                 vec![],
                 vec![on("TLSv1.3 TLSv1.2"), not_set.clone()],
             ),
-            ("none", vec![], vec![not_set]),
+            // SSL 3.0 is on in the releases before 1607.
+            (
+                "10586",
+                vec![],
+                vec![on("TLSv1.2 TLSv1.1 TLSv1.0"), not_set],
+            ),
+            ("none", vec![], vec![error.clone()]),
+            // TLS 1.3 turned on says nothing without the build.
+            (
+                "none",
+                vec![
+                    (server_1_3, "Enabled", number(1)),
+                    (r"\TLS 1.2\Server", "Enabled", number(1)),
+                    (r"\Server", "Enabled", number(0)),
+                ],
+                vec![on("TLSv1.2"), error.clone()],
+            ),
             // No build before Server 2022 has TLS 1.3, whatever its key says.
             (
                 "17763",
@@ -293,7 +335,12 @@ mod tests {
             (
                 "20348",
                 vec![(server_1_0, "Enabled", list(&["1"]))],
-                vec![Found::Unreadable(Unreadable::Error)],
+                vec![on("TLSv1.3 TLSv1.2 TLSv1.1"), error.clone()],
+            ),
+            (
+                "29000",
+                vec![(server_1_0, "Enabled", list(&["1"]))],
+                vec![on("TLSv1.3 TLSv1.2"), error],
             ),
             (
                 "20348",
@@ -311,6 +358,21 @@ mod tests {
             let client = stock.iter().filter(|f| f.target.role == Some(End::Client));
             let client: Vec<Found> = client.map(|f| f.found.clone()).collect();
             assert_eq!(of(End::Client), client, "{build} {set:?}");
+        }
+    }
+
+    #[test]
+    fn a_build_says_which_versions_it_could_be_set_to() {
+        let set = [(r"\TLS 1.2\Server", "Enabled", Data::Number(1))];
+        for (build, has_1_3) in [
+            ("17763", Some(false)),
+            ("20348", Some(true)),
+            ("none", None),
+        ] {
+            let facts = facts_with(build, &set);
+            let available = facts[0].available.as_ref();
+            let told = available.map(|all| all.iter().any(|version| version == "TLSv1.3"));
+            assert_eq!(told, has_1_3, "{build}");
         }
     }
 

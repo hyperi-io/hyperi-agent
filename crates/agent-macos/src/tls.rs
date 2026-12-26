@@ -18,7 +18,7 @@ use std::ptr;
 
 use agent_core::catalogue::read_for_check;
 use agent_core::checks::defaults::{self, Defaults, default_of, os_target};
-use agent_core::checks::facts::{Fact, Found, Method, Unreadable};
+use agent_core::checks::facts::{End, Fact, Found, Method, Unreadable};
 use agent_core::platform::os_version;
 
 /// Apple's build of `LibreSSL`'s program, whose version is the library's.
@@ -43,6 +43,8 @@ fn facts_at(
         let Some(mut target) = os_target(id, os_targets) else {
             continue;
         };
+        // Both were measured by what a client offers.
+        target.role = Some(End::Client);
         let library = version.as_deref().unwrap_or_default();
         library.clone_into(&mut target.version);
         let row = defaults.row("macos", &target.id, os, library);
@@ -155,6 +157,7 @@ mod tests {
                 &shared.defaults,
             );
             assert_eq!(facts.len(), 8, "{os}");
+            assert!(facts.iter().all(|f| f.target.role == Some(End::Client)));
             let has_values = |fact: &Fact| matches!(&fact.found, Found::Values(v) if !v.is_empty());
             for fact in &facts[..4] {
                 assert_eq!(fact.target.version, os);
