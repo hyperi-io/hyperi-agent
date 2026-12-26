@@ -386,10 +386,8 @@ jobs:
             throw "$base/feed.json answered $($live.StatusCode), so its minimum_safe could not be kept."
           }
           $sha384 = (Get-FileHash -LiteralPath $env:FIRST -Algorithm SHA384).Hash
-          # v0.3.8's update task reads sha256 alone.
-          $sha256 = (Get-FileHash -LiteralPath $env:FIRST -Algorithm SHA256).Hash
           $expires = [DateTime]::UtcNow.AddDays(90).ToString("yyyy-MM-dd'T'HH:mm:ss'Z'", [Globalization.CultureInfo]::InvariantCulture)
-          $feed = @{ version = $env:VERSION; msi = $env:FIRST; sha384 = $sha384; sha256 = $sha256; channel = $env:CHANNEL; expires = $expires }
+          $feed = @{ version = $env:VERSION; msi = $env:FIRST; sha384 = $sha384; channel = $env:CHANNEL; expires = $expires }
           $feed += $keep
           $feed | ConvertTo-Json -Depth 4 -EscapeHandling EscapeNonAscii | Set-Content -Encoding ascii feed.json
           $signature = $rsa.SignData([IO.File]::ReadAllBytes("$PWD/feed.json"), $sha384Name, $padding)

@@ -272,8 +272,7 @@ macos() {
 	${local_pkgs} || verify_macos
 	unpack
 	kind=install
-	# v0.3.11 and before put the program itself where the link goes.
-	if [ -e "${program}" ] || [ -e "${command_link}" ]; then kind=upgrade; fi
+	if [ -e "${program}" ]; then kind=upgrade; fi
 	sh "${work}/preinstall.sh" "${kind}"
 	mkdir -p /usr/local/bin "${logs}"
 	install -d -o root -g wheel -m 0755 "${support%/*}" "${support}" "${program%/*}"
@@ -281,8 +280,7 @@ macos() {
 	put_licences "${support}/doc"
 	macos_stop
 	ln -sfn "${program}" "${command_link}" || echo "install.sh: no link at ${command_link}, so run ${program}" >&2
-	sed "s|<string>${command_link}</string>|<string>${program}</string>|" "${work}/${label}.plist" >"${work}/daemon.plist"
-	install -o root -g wheel -m 0644 "${work}/daemon.plist" "${plist}"
+	install -o root -g wheel -m 0644 "${work}/${label}.plist" "${plist}"
 	launchctl bootstrap system "${plist}"
 	finish "$("${program}" --version)" "${support}/agent.yaml" "${logs}/agent.log"
 }
