@@ -353,6 +353,9 @@ impl Source for Failing {
     fn spawn(&self, ctx: SourceCtx) -> JoinHandle<Result<(), SourceError>> {
         let starts = Arc::clone(&self.starts);
         tokio::spawn(async move {
+            if ctx.shutdown.is_cancelled() {
+                return Ok(());
+            }
             let stream = StreamId("fake:failing".into());
             let from = ctx.cursors.get(&stream);
             let n = from
@@ -438,6 +441,7 @@ async fn a_source_that_keeps_failing_starts_again_alone_and_never_holds_up_the_r
     );
     // 0.5 s doubled to 5 minutes, half jittered, over 20 minutes.
     assert!((10..=20).contains(&starts.len()), "{}", starts.len());
+    assert!(other.len() >= starts.len() - 1, "{} records", other.len());
     let counts = registry.find("failing").unwrap().snapshot("failing");
     assert_eq!(counts.errors, starts.len() as u64);
     assert_eq!(counts.last_error.as_deref(), Some("no such cursor"));

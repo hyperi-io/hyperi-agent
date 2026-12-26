@@ -853,7 +853,7 @@ mod spool {
     use agent_core::source::Source;
     use tokio::time::Instant;
 
-    use super::{assert_at_least_once_in_order, every_line_in, numbered};
+    use super::{assert_at_least_once_in_order, every_line_in};
     use crate::common::{Fixture, WAIT, append, eventually, lines, pipeline_config};
 
     /// A file sink that answers Retry until `open`, and then refuses any record whose message is
@@ -1109,7 +1109,7 @@ mod spool {
             running.stop().await;
             assert!(all_in, "{max_kib} KiB: not every line arrived in time");
             let mut number_of = std::collections::BTreeMap::new();
-            for (message, _, seq) in numbered(&fixture) {
+            for (message, _, seq) in super::numbered(&fixture) {
                 let first = number_of.entry(seq).or_insert_with(|| message.clone());
                 assert_eq!(*first, message, "{seq} is the number of two lines");
             }
@@ -1117,51 +1117,6 @@ mod spool {
             assert_eq!(seqs, (1..=written.len() as u64).collect::<Vec<u64>>());
             let in_order: Vec<String> = number_of.into_values().collect();
             assert_eq!(in_order, written, "{max_kib} KiB: numbered out of order");
-        }
-    }
-
-    /// The spool folder v0.3.11 left on a stop with its sink down: 6 of the agent's own events
-    /// and `old-00000` to `old-00029`, none delivered.
-    const PREVIOUS_SPOOL: &[u8] = include_bytes!("../fixtures/spool-v0.3.11.q");
-
-    fn leave_previous_spool(dir: &std::path::Path) {
-        fs::create_dir_all(dir.join("version")).unwrap();
-        fs::write(dir.join("version").join("contents"), "0.8.0\n").unwrap();
-        fs::write(dir.join("recv-metadata"), [0_u8; 16]).unwrap();
-        fs::write(dir.join("0.q"), PREVIOUS_SPOOL).unwrap();
-    }
-
-    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-    async fn a_spool_an_earlier_release_left_is_sent_whether_the_spool_is_on_or_off() {
-        for on in [true, false] {
-            let fixture = Fixture::new();
-            let (open, stats) = (Arc::new(AtomicBool::new(true)), Arc::default());
-            let mut config = fixture.spooled(4096);
-            let dir = config.spool.as_ref().unwrap().dir.clone();
-            leave_previous_spool(&dir);
-            // A sync slower than an attempt sends its batch again.
-            config.attempt_timeout = WAIT;
-            if !on {
-                config.left_over_spool = config.spool.take().map(|s| s.dir);
-            }
-            append(&fixture.log("app.log"), &lines("new", 0..5));
-            let running = start(&fixture, &open, config, &stats);
-            let all = [lines("old", 0..30), lines("new", 0..5)].concat();
-            let all_in = eventually(WAIT, || every_line_in(fixture.delivered(), &all)).await;
-            // Off, the heartbeat has no spool once what it held is sent.
-            let gone = eventually(WAIT, || {
-                stats.snapshot().spool.map(|s| s.records) == on.then_some(0)
-            });
-            assert!(gone.await, "on: {on}, {:?}", stats.snapshot());
-            running.stop().await;
-            assert!(all_in, "on: {on}, {:?}", fixture.delivered());
-            let old: Vec<(String, u64)> = numbered(&fixture)
-                .into_iter()
-                .filter(|(message, ..)| message.starts_with("old-"))
-                .map(|(message, _, seq)| (message, seq))
-                .collect();
-            let want: Vec<(String, u64)> = lines("old", 0..30).into_iter().zip(1..).collect();
-            assert_eq!(old, want, "on: {on}");
         }
     }
 

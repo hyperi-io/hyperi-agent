@@ -113,7 +113,8 @@ impl Tail {
         self.shutdown.cancel();
         // Records sent as it stops count too, and a full channel would hold the stop up.
         self.until(Duration::from_secs(30), |_| false).await;
-        self.task.await.unwrap().unwrap();
+        let ended = tokio::time::timeout(Duration::from_secs(30), &mut self.task).await;
+        ended.expect("the tail never stopped").unwrap().unwrap();
         self.messages
     }
 }

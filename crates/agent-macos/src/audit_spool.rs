@@ -194,27 +194,21 @@ impl Position {
 
     fn encode(&self) -> Cursor {
         let name = |s: &str| if s.is_empty() { "-" } else { s }.to_owned();
-        let mut text = format!(
-            "{FORMAT} {} {} {}",
+        Cursor(Bytes::from(format!(
+            "{FORMAT} {} {} {} {}",
             name(&self.segment),
             self.offset,
             name(self.done.as_deref().unwrap_or_default()),
-        );
-        // Left out at 0, so an agent from before it still reads the cursor.
-        if self.dropped > 0 {
-            text = format!("{text} {}", self.dropped);
-        }
-        Cursor(Bytes::from(text))
+            self.dropped,
+        )))
     }
 
     /// The position a stored cursor holds, or none when it holds none.
     fn decode(cursor: &Cursor) -> Option<Self> {
         let text = std::str::from_utf8(&cursor.0).ok()?;
         let parts: Vec<&str> = text.split(' ').collect();
-        let (segment, offset, done, dropped) = match parts.as_slice() {
-            [FORMAT, segment, offset, done] => (segment, offset, done, "0"),
-            [FORMAT, segment, offset, done, dropped] => (segment, offset, done, *dropped),
-            _ => return None,
+        let [FORMAT, segment, offset, done, dropped] = parts.as_slice() else {
+            return None;
         };
         let name = |s: &str| match s {
             "-" => Some(None),
@@ -989,14 +983,14 @@ mod tests {
         }
         for text in [
             "",
-            "2 - 0 -",
-            "1 - 0",
-            "1 0 - 0 -",
+            "2 - 0 - 0",
+            "1 - 0 -",
+            "1 0 - 0 0",
             "1 - 0 - x",
             "1 - 0 - 7 7",
-            "1 .last 0 -",
-            "1 raw.fifo 0 -",
-            "1 - -1 -",
+            "1 .last 0 - 0",
+            "1 raw.fifo 0 - 0",
+            "1 - -1 - 0",
         ] {
             assert_eq!(
                 Position::decode(&Cursor(Bytes::copy_from_slice(text.as_bytes()))),
@@ -1412,18 +1406,7 @@ mod tests {
     fn what_the_file_no_longer_names_is_older_than_a_segment_read_whole() {
         let h = Harness::new();
         h.drop_file(&dropped(5000, &[(MINUTE - 5, 3), (MINUTE - 1, 9)]));
-        let old = Cursor(Bytes::from(format!("1 {0} 0 {0}", seg(MINUTE - 5, 0))));
-        let (mut run, mut rx) = h.run(Cursors::from([(stream(), old)]));
-        run.poll().unwrap();
-        let name = Value::from(seg(MINUTE - 1, 0));
-        assert_eq!(losses(&mut rx), [(9, name.clone(), name)]);
-    }
-
-    #[test]
-    fn a_cursor_from_before_the_count_reports_the_whole_of_it() {
-        let h = Harness::new();
-        h.drop_file(&dropped(9, &[(MINUTE - 1, 9)]));
-        let old = Cursor(Bytes::from(format!("1 {0} 0 {0}", seg(MINUTE - 5, 0))));
+        let old = Cursor(Bytes::from(format!("1 {0} 0 {0} 0", seg(MINUTE - 5, 0))));
         let (mut run, mut rx) = h.run(Cursors::from([(stream(), old)]));
         run.poll().unwrap();
         let name = Value::from(seg(MINUTE - 1, 0));
