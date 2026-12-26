@@ -335,7 +335,7 @@ impl Position {
 
 /// When the entry `cursor` names was logged, in microseconds since the epoch. A cursor that
 /// doesn't say is taken as the oldest.
-fn logged_at(cursor: &Cursor) -> u64 {
+pub(crate) fn logged_at(cursor: &Cursor) -> u64 {
     let text = std::str::from_utf8(&cursor.0).unwrap_or_default();
     let time = text.split(';').find_map(|field| field.strip_prefix("t="));
     time.and_then(|time| u64::from_str_radix(time, 16).ok())

@@ -28,7 +28,7 @@ use tokio::sync::mpsc;
 use tokio::task::JoinHandle;
 use tokio::time::sleep;
 
-use crate::journald::{JournaldSource, behind};
+use crate::journald::{JournaldSource, behind, logged_at};
 
 /// How far behind the file's last line the position stays, as a daemon that stops can leave out
 /// entries the journal already had. What is read again was sent from the file.
@@ -95,10 +95,11 @@ enum Look {
     Failed,
 }
 
-/// Looks at the file off the runtime, as a mount that hangs holds the call.
+/// Looks at the file off the runtime, as a mount that hangs holds the call. It is opened, as one
+/// this account can't read is no use to the file's own reader either.
 async fn look(file: PathBuf) -> Look {
     let found = tokio::task::spawn_blocking(move || {
-        let meta = std::fs::metadata(file)?;
+        let meta = std::fs::File::open(file)?.metadata()?;
         io::Result::Ok(Look::File(meta.modified()?, meta.len()))
     });
     match found.await {
@@ -108,21 +109,15 @@ async fn look(file: PathBuf) -> Look {
     }
 }
 
-/// What the first look at the file found.
-#[derive(Debug, Clone, Copy)]
-struct FirstLook {
-    at: SystemTime,
-    was_quiet: bool,
-}
-
 /// Reads the journal while [`Quiet::file`] goes unwritten.
 pub struct QuietSource {
     journal: JournaldSource,
     /// Holds the position behind the file. The journal's own stream holds what has been read.
     behind: StreamId,
     quiet: Quiet,
-    /// Kept over restarts, so a journal that couldn't be read then is still read from there.
-    first: Arc<OnceLock<FirstLook>>,
+    /// When the file was first looked at. Kept over restarts of the source, so a journal that
+    /// couldn't be read then is still read from there.
+    first: Arc<OnceLock<SystemTime>>,
 }
 
 impl QuietSource {
@@ -156,7 +151,6 @@ impl Source for QuietSource {
             first: Arc::clone(&self.first),
             seen: Seen::default(),
             followed: None,
-            waited_from: None,
             ctx,
         };
         tokio::spawn(run.run())
@@ -170,12 +164,10 @@ struct Run {
     journal: JournaldSource,
     behind: StreamId,
     quiet: Quiet,
-    first: Arc<OnceLock<FirstLook>>,
+    first: Arc<OnceLock<SystemTime>>,
     seen: Seen,
     /// The file's last line when the position behind it was last moved.
     followed: Option<SystemTime>,
-    /// The time that position was taken for while no look had found a line.
-    waited_from: Option<SystemTime>,
     ctx: SourceCtx,
 }
 
@@ -227,40 +219,30 @@ impl Run {
     async fn look(&mut self) -> bool {
         let found = look(self.quiet.file.clone()).await;
         let at = SystemTime::now();
-        let was_quiet = self.seen.look(found, at, self.quiet.after);
-        self.first.get_or_init(|| FirstLook { at, was_quiet });
-        was_quiet
+        self.first.get_or_init(|| at);
+        self.seen.look(found, at, self.quiet.after)
     }
 
     /// Moves the position behind the file's last line, once that line is an hour newer or the
-    /// last there will be. A file already quiet at the first look can be years old, so with no
-    /// position stored the journal is read from that look.
+    /// last there will be. A dead file's line can be years old, so one that was already quiet at
+    /// the stored position, or at the first look with none stored, moves nothing back to it.
     async fn follow(&mut self, is_quiet: bool) -> Result<Result<(), Stopped>, SourceError> {
-        let placed = self.ctx.cursors.contains_key(&self.behind);
-        let first = self.first.get().copied().filter(|_| !placed);
-        if let Some(first) = first.filter(|first| first.was_quiet) {
-            let cursor = self.journal.position_at(first.at).await?;
-            // Stored alone, the position behind the file would move to the file's old line.
-            let reading = self.journal.stream().clone();
-            if self.place(reading, cursor.clone()).await.is_err() {
-                return Ok(Err(Stopped));
-            }
-            return Ok(self.place(self.behind.clone(), cursor).await);
-        }
+        let first = self.first.get().copied().unwrap_or(SystemTime::UNIX_EPOCH);
+        let placed = self.ctx.cursors.get(&self.behind).map(logged_at);
+        let from = placed.map_or(first, |micros| {
+            SystemTime::UNIX_EPOCH + Duration::from_micros(micros)
+        });
         let line = self.seen.line.filter(|line| {
-            // A file first seen after looks that failed can be as old as one at the first look.
-            let age = self.waited_from.map(|from| from.duration_since(*line));
-            let history = age.is_some_and(|age| age.is_ok_and(|age| age > self.quiet.after));
+            let age = from.duration_since(*line).unwrap_or_default();
             let moved = |was| *line > was + FOLLOW_EVERY || (is_quiet && *line != was);
-            !history && self.followed.is_none_or(moved)
+            age <= self.quiet.after && self.followed.is_none_or(moved)
         });
         let behind_line = line.and_then(|line| line.checked_sub(OVERLAP));
-        let Some(at) = behind_line.or_else(|| first.map(|first| first.at)) else {
+        let Some(at) = behind_line.or_else(|| placed.is_none().then_some(first)) else {
             return Ok(Ok(()));
         };
         let cursor = self.journal.position_at(at).await?;
         self.followed = line.or(self.followed);
-        self.waited_from = line.is_none().then_some(at);
         Ok(self.place(self.behind.clone(), cursor).await)
     }
 

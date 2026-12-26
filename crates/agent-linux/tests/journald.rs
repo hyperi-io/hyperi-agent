@@ -320,7 +320,12 @@ for arg; do
         1) check=1 ;;
         --cursor=*) at=${arg##*=} named=${arg#*=} ;;
         --after-cursor=*) at=${arg##*=} skip=2 ;;
-        --until=*) [ -e "$0.fails" ] && exit 1; at=1; echo "${arg#*@}" >"$0.until" ;;
+        --until=*)
+            [ -e "$0.fails" ] && exit 1
+            at=1 until=${arg#*@}
+            echo "$until" >"$0.until"
+            [ -e "$0.times" ] && named="s=a;t=$(printf %x "${until%.*}${until#*.}");i=1"
+            ;;
     esac
 done
 if [ -n "$check" ]; then
@@ -991,14 +996,21 @@ async fn a_source_goes_on_from_the_one_it_replaces_where_it_has_no_position_of_i
 async fn a_dead_file_first_seen_after_failed_looks_is_history_too() {
     let rig = QuietRig::new();
     rig.written(Duration::from_hours(5000));
+    // Its cursors hold the time, as the real ones do.
+    std::fs::write(rig.dir.path().join("journalctl.times"), "").unwrap();
     // A path through a file fails with "not a directory", which isn't "not found".
     let link = rig.dir.path().join("link");
     std::fs::write(&link, "").unwrap();
     let before = SystemTime::now().duration_since(SystemTime::UNIX_EPOCH);
     let mut running = start_source(&rig.source(link.join("auth.log")), Cursors::new());
-    assert_eq!(position(&mut running).await.0, "/behind");
+    let (suffix, behind) = position(&mut running).await;
+    assert_eq!(suffix, "/behind");
+    // Over a restart too, as only the stored position says when the looks began.
+    running.stop().await;
     std::fs::remove_file(&link).unwrap();
     std::os::unix::fs::symlink(rig.dir.path(), &link).unwrap();
+    let stored = Cursors::from([(StreamId("journald:journal/behind".into()), behind)]);
+    let mut running = start_source(&rig.source(link.join("auth.log")), stored);
     assert_eq!(position(&mut running).await.0, "");
     assert_eq!(running.entry().await, "2");
     assert!(rig.asked() + Duration::from_millis(1) > before.unwrap());
