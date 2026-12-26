@@ -10,7 +10,7 @@
 //!
 //! The unit's `ExecStart` names the config the daemon is started with, and its `Environment`
 //! settings fill in the `$VAR` references in it. Drop-ins under `/etc/systemd/system/<unit>.d`
-//! are read after the unit. An `EnvironmentFile` is read only when a caller asks.
+//! are read after the unit, then each `EnvironmentFile`.
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -57,10 +57,12 @@ pub struct Unit {
     pub exec_start: Vec<String>,
     /// Every `Environment` setting, later ones replacing earlier.
     pub env: BTreeMap<String, String>,
-    /// Each `EnvironmentFile` as written, in order.
-    env_files: Vec<String>,
-    /// Each unit file or drop-in not read, and why.
+    /// Each unit file, drop-in or untrusted environment file not read, and why.
     pub refused: Vec<String>,
+    /// Each environment file the unit needs that can't be read, and why.
+    pub env_unread: Vec<String>,
+    /// Each `EnvironmentFile` as written. Their settings replace those of `Environment`.
+    env_files: Vec<String>,
 }
 
 impl Unit {
@@ -82,28 +84,25 @@ impl Unit {
                 unit.apply_file(host, &drop_in.join(file));
             }
         }
-        Some(unit)
-    }
-
-    /// Adds what each `EnvironmentFile` sets, which wins over `Environment`.
-    ///
-    /// # Errors
-    ///
-    /// Names the file that was not read.
-    pub fn add_env_files(&mut self, host: &dyn Probe) -> Result<(), String> {
-        for file in std::mem::take(&mut self.env_files) {
+        for file in std::mem::take(&mut unit.env_files) {
             let path = Path::new(file.trim_start_matches('-'));
+            // With a `-` the unit starts without the file.
             if file.starts_with('-') && !has_wildcard(&file) && !host.exists(path) {
                 continue;
             }
-            let text = host
-                .read_text(path)
-                .map_err(|why| format!("{}: {why}", path.display()))?;
-            let set = logical_lines(&text, "#;");
-            self.env
-                .extend(set.iter().filter_map(|line| name_value(line)));
+            match host.read_text(path) {
+                Ok(text) => {
+                    let set = logical_lines(&text, "#;");
+                    unit.env
+                        .extend(set.iter().filter_map(|line| name_value(line)));
+                }
+                Err(Unread::Untrusted(why)) => unit.refused.push(refusal(path, &why)),
+                Err(Unread::Failed(why)) => {
+                    unit.env_unread.push(format!("{}: {why}", path.display()));
+                }
+            }
         }
-        Ok(())
+        Some(unit)
     }
 
     fn apply_file(&mut self, host: &dyn Probe, path: &Path) {

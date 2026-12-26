@@ -235,6 +235,14 @@
     <CustomAction Id="SetAsideState" BinaryRef="Wix4UtilCA_$(sys.BUILDARCHSHORT)"
                   DllEntry="WixQuietExec" Execute="deferred" Return="check" Impersonate="no" />
 
+    <!-- Windows can hold the exe for a moment after the service reports it has stopped, and the
+         installer then asks for a restart to replace it. 30 s at most. $Binary is 2 where the exe is
+         removed and 3 where it is put in, and a change of another feature leaves the service running. -->
+    <SetProperty Id="WaitForExe" Sequence="execute" Before="WaitForExe"
+                 Value="&quot;[System64Folder]WindowsPowerShell\v1.0\powershell.exe&quot; -NoProfile -NonInteractive -Command &quot;$exe = '[INSTALLFOLDER]hyperi-agent.exe'; for ($i = 0; $i -lt 300 -and (Test-Path -LiteralPath $exe); $i++) { try { (Get-Item -LiteralPath $exe).Open('Open', 'ReadWrite', 'None').Close(); break } catch { Start-Sleep -Milliseconds 100 } }; exit 0&quot;" />
+    <CustomAction Id="WaitForExe" BinaryRef="Wix4UtilCA_$(sys.BUILDARCHSHORT)"
+                  DllEntry="WixQuietExec" Execute="deferred" Return="ignore" Impersonate="no" />
+
     <!-- The recovery actions run on an error stop as well as a crash, as the agent stops with an
          error on a fault a restart may clear. util:ServiceConfig has no setting for this. -->
     <SetProperty Id="RestartOnErrorStop" Sequence="execute" Before="RestartOnErrorStop"
@@ -302,9 +310,8 @@
     <CustomAction Id="UnregisterUpdateTask" BinaryRef="Wix4UtilCA_$(sys.BUILDARCHSHORT)"
                   DllEntry="WixQuietExec" Execute="deferred" Return="ignore" Impersonate="no" />
 
-    <!-- What a failed install puts back. In an upgrade the old product still needs the first two,
-         IIS loses the entries this package added alone, and the update task gets back the settings
-         it replaced. -->
+    <!-- What a failed install puts back. In an upgrade the old product still needs the first
+         three, and the update task gets back the settings it replaced. -->
     <SetProperty Id="UndoJoinEventLogReaders" Sequence="execute" Before="UndoJoinEventLogReaders"
                  Value="[LeaveEventLogReaders]" />
     <CustomAction Id="UndoJoinEventLogReaders" BinaryRef="Wix4UtilCA_$(sys.BUILDARCHSHORT)"
@@ -314,7 +321,7 @@
     <CustomAction Id="UndoGrantChannelAccess" BinaryRef="Wix4UtilCA_$(sys.BUILDARCHSHORT)"
                   DllEntry="WixQuietExec" Execute="rollback" Return="ignore" Impersonate="no" />
     <SetProperty Id="UndoGrantIisAccess" Sequence="execute" Before="UndoGrantIisAccess"
-                 Value="&quot;[System64Folder]WindowsPowerShell\v1.0\powershell.exe&quot; -NoProfile -NonInteractive -ExecutionPolicy Bypass -File &quot;[INSTALLFOLDER]Set-IisAccess.ps1&quot; -Undo -Sid $(ServiceSid)" />
+                 Value="[RevokeIisAccess]" />
     <CustomAction Id="UndoGrantIisAccess" BinaryRef="Wix4UtilCA_$(sys.BUILDARCHSHORT)"
                   DllEntry="WixQuietExec" Execute="rollback" Return="ignore" Impersonate="no" />
     <SetProperty Id="UndoRegisterUpdateTask" Sequence="execute" Before="UndoRegisterUpdateTask"
@@ -329,6 +336,8 @@
     <InstallExecuteSequence>
       <Custom Action="CheckDataFolders" Before="CreateFolders" Condition="$(FirstInstall)" />
       <Custom Action="SetAsideState" After="CreateFolders" Condition="$(FirstInstall)" />
+      <Custom Action="WaitForExe" After="StopServices"
+              Condition="$Binary &gt; 1 AND NOT ($(FirstInstall)) AND NOT UPGRADINGPRODUCTCODE" />
       <Custom Action="UndoJoinEventLogReaders" Before="JoinEventLogReaders" Condition="$(FirstInstall)" />
       <Custom Action="UndoGrantChannelAccess" Before="GrantChannelAccess" Condition="$(FirstInstall)" />
       <Custom Action="UndoRegisterUpdateTask" Before="RegisterUpdateTask" Condition="&amp;UpdateTask=3" />
@@ -337,7 +346,7 @@
       <Custom Action="LeaveEventLogReaders" Before="DeleteServices"
               Condition="REMOVE~=&quot;ALL&quot; AND NOT UPGRADINGPRODUCTCODE" />
       <Custom Action="GrantChannelAccess" After="InstallServices" Condition="NOT REMOVE" />
-      <Custom Action="UndoGrantIisAccess" Before="GrantIisAccess" Condition="IISACCESS = &quot;1&quot; AND NOT REMOVE" />
+      <Custom Action="UndoGrantIisAccess" Before="GrantIisAccess" Condition="IISACCESS = &quot;1&quot; AND $(FirstInstall)" />
       <Custom Action="GrantIisAccess" After="GrantChannelAccess" Condition="IISACCESS = &quot;1&quot; AND NOT REMOVE" />
       <!-- First, as RevokeChannelAccess removes the registry key above both once it is empty. -->
       <Custom Action="RevokeIisAccess" Before="RevokeChannelAccess"

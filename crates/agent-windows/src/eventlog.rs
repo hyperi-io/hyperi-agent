@@ -40,7 +40,7 @@ const RETRY: Duration = Duration::from_secs(60);
 /// Events taken per `EvtNext`, at most. Above 31 the call can fail with error 1734, and large
 /// events can make it fail below that, so a stream halves its batch on 1734.
 const BATCH: usize = 31;
-/// Providers whose message tables are kept open, more than a host reads events of. An event
+/// Kinds of event whose provider's message tables are kept open, more than a host reads. An event
 /// names its own provider, so any account that can write one can name another.
 const MAX_PUBLISHERS: usize = 512;
 /// How long a provider with no message tables is left before they are looked for again, as one
@@ -49,6 +49,18 @@ const PUBLISHER_RETRY: Duration = Duration::from_secs(600);
 /// Events a provider's en-US tables give no text for, before any they do, until the host's own
 /// language is all that is tried. A host in another language has no en-US text of most providers.
 const ENGLISH_TRIES: u8 = 8;
+
+/// The key of the tables that give an event of `provider` its text. Windows Server 2025 and
+/// Windows 11 24H2 give each event of one open provider the task and opcode text of the first, so
+/// each task and opcode has tables of its own.
+fn tables_key(provider: &str, xml: &str) -> String {
+    let number = |open: &str| {
+        let (_, rest) = xml.split_once(open).unwrap_or_default();
+        rest.split_once('<').map_or("", |(number, _)| number)
+    };
+    let (task, opcode) = (number("<Task>"), number("<Opcode>"));
+    format!("{task} {opcode} {provider}")
+}
 
 /// The `Name` of the `Provider` element in an event's XML.
 fn provider_name(xml: &str) -> Option<&str> {
@@ -266,13 +278,13 @@ struct Publisher {
     opened: Instant,
 }
 
-/// Drops `provider`'s entry when it found no tables long enough ago to look again, and every
+/// Drops the entry `key` when it found no tables long enough ago to look again, and every
 /// entry when there is no room for a new one.
-fn make_room(publishers: &mut HashMap<String, Publisher>, provider: &str, now: Instant) {
-    if let Some(known) = publishers.get(provider) {
+fn make_room(publishers: &mut HashMap<String, Publisher>, key: &str, now: Instant) {
+    if let Some(known) = publishers.get(key) {
         let missing = known.english.is_none() && known.local.is_none();
         if missing && now.saturating_duration_since(known.opened) >= PUBLISHER_RETRY {
-            publishers.remove(provider);
+            publishers.remove(key);
         }
     } else if publishers.len() >= MAX_PUBLISHERS {
         publishers.clear();
@@ -606,17 +618,15 @@ impl Reader {
             return xml;
         };
         let now = Instant::now();
-        make_room(&mut self.publishers, provider, now);
-        let publisher = self
-            .publishers
-            .entry(provider.to_owned())
-            .or_insert_with(|| Publisher {
-                english: open_publisher(provider, ffi::EN_US),
-                english_misses: Some(0),
-                local: None,
-                local_tried: false,
-                opened: now,
-            });
+        let key = tables_key(provider, &xml);
+        make_room(&mut self.publishers, &key, now);
+        let publisher = self.publishers.entry(key).or_insert_with(|| Publisher {
+            english: open_publisher(provider, ffi::EN_US),
+            english_misses: Some(0),
+            local: None,
+            local_tried: false,
+            opened: now,
+        });
         if let Some(english) = &publisher.english
             && let Ok(text) = ffi::render_event_text(english, event, &mut self.buffer)
         {
@@ -778,6 +788,18 @@ mod tests {
         }
     }
 
+    #[test]
+    fn each_task_and_opcode_of_a_provider_has_its_own_tables() {
+        for (xml, want) in [
+            ("<Task>1</Task><Opcode>0</Opcode><Data>x</Data>", "1 0 A"),
+            ("<Task>5</Task><Opcode>0</Opcode>", "5 0 A"),
+            ("<Task>1</Task>", "1  A"),
+            ("<Task>1", "  A"),
+        ] {
+            assert_eq!(tables_key("A", xml), want, "{xml}");
+        }
+    }
+
     fn no_tables(opened: Instant) -> Publisher {
         Publisher {
             english: None,
@@ -805,10 +827,8 @@ mod tests {
         }
     }
 
-    /// Takes an event off the subscription without keeping it, as a failed read does, then asks
-    /// for fewer. The System log always holds events, and no test clears it.
-    #[test]
-    fn a_1734_before_the_first_event_or_after_one_passes_nothing_over() {
+    /// A reader of the System log, which always holds events, and no test clears it.
+    fn system_log() -> Reader {
         let (out, _received) = tokio::sync::mpsc::channel(16);
         let host = Host {
             id: None,
@@ -838,6 +858,38 @@ mod tests {
         let mut reader = Reader::new(Arc::new(config), "test:".into(), ctx);
         let opened = reader.open(query::from_xpath("System", None), None);
         assert!(opened.is_ok(), "the System log did not open");
+        reader
+    }
+
+    #[test]
+    fn each_event_has_the_text_new_tables_give_it() {
+        let mut reader = system_log();
+        let mut events = Vec::new();
+        while events.len() < 500 {
+            match ffi::next(&reader.streams[0].subscription, 31) {
+                Ok(more) if !more.is_empty() => events.extend(more),
+                _ => break,
+            }
+        }
+        assert!(!events.is_empty(), "the System log is empty");
+        for event in &events {
+            let xml = ffi::render_event(event, &mut reader.buffer).unwrap();
+            let provider = provider_name(&xml).unwrap().to_owned();
+            let given = reader.with_text(event, xml);
+            let Ok(tables) = ffi::open_publisher(&provider, ffi::EN_US) else {
+                continue;
+            };
+            if let Ok(text) = ffi::render_event_text(&tables, event, &mut reader.buffer) {
+                assert_eq!(given, text);
+            }
+        }
+    }
+
+    /// Takes an event off the subscription without keeping it, as a failed read does, then asks
+    /// for fewer.
+    #[test]
+    fn a_1734_before_the_first_event_or_after_one_passes_nothing_over() {
+        let mut reader = system_log();
         let take = |reader: &mut Reader| {
             let events = ffi::next(&reader.streams[0].subscription, 1).unwrap();
             let event = events.into_iter().next().expect("the System log is empty");

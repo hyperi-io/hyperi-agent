@@ -89,8 +89,12 @@ function Get-AgentEventText([datetime] $since) {
 }
 
 $modulus = [Convert]::ToBase64String($updateKey.ExportParameters($false).Modulus)
-Msiexec 'i' $First 'install-task.log' @('ADDLOCAL=Agent,UpdateTask', "UPDATEFEED=$siteFeed", "UPDATEKEY=$modulus", 'UPDATERING=50')
-WaitFor { (Get-Service $Service).Status -eq 'Running' } 60 'the service runs with the update task selected'
+Msiexec 'i' $First 'install-agent.log'
+WaitFor { (Get-Service $Service).Status -eq 'Running' } 60 'the service runs with no update task'
+$running = (Get-CimInstance Win32_Service -Filter "Name='$Service'").ProcessId
+Msiexec 'i' $First 'install-task.log' @('ADDLOCAL=UpdateTask', "UPDATEFEED=$siteFeed", "UPDATEKEY=$modulus", 'UPDATERING=50')
+Check ((Get-CimInstance Win32_Service -Filter "Name='$Service'").ProcessId -eq $running) 'the update task is added with the service left running'
+Check (-not (Select-String -Path 'install-task.log' -SimpleMatch -Pattern 'ActionStart(Name=WaitForExe' -Quiet)) 'and with no wait for the exe'
 $task = Get-ScheduledTask -TaskPath '\HyperI\' -TaskName 'Agent update' -ErrorAction SilentlyContinue
 Check ([bool]$task) 'the update task is registered'
 Check ($task.Principal.UserId -in 'SYSTEM', 'S-1-5-18') "the update task runs as SYSTEM (found $($task.Principal.UserId))"
@@ -104,13 +108,12 @@ Check ($settings.healthWindowSeconds -eq 900) "the health window is 15 minutes (
 Set-UpdateSetting 'healthWindowSeconds' 45
 $firstVersion = Get-AgentVersion
 # The installed release, published beside latest/ as a release is, for the rollback to fetch.
-# Its feed has SHA-256 alone, as v0.3.8's does.
 $previousDir = Join-Path $feedRoot "v$firstVersion"
 New-Item -ItemType Directory -Force $previousDir | Out-Null
 Copy-Item $First (Join-Path $previousDir 'hyperi-agent-first.msi')
 Write-SignedJson (Join-Path $previousDir 'feed.json') @{
     version = $firstVersion; msi = 'hyperi-agent-first.msi'; channel = $channel; expires = UtcIn -1
-    sha256 = (Get-FileHash -LiteralPath $First -Algorithm SHA256).Hash
+    sha384 = (Get-FileHash -LiteralPath $First -Algorithm SHA384).Hash
 } $updateKey
 
 # A registration given no feed or key keeps the site's, and takes the package's new defaults,
@@ -145,17 +148,8 @@ Remove-Item -LiteralPath $configKeep
 Start-Service $Service -ErrorAction SilentlyContinue
 WaitFor { (Get-Service $Service).Status -eq 'Running' } 60 'the service runs after the failed upgrade'
 
-# Releases before this one registered the task with Windows' default of mains power alone.
-function Get-BatteryLimits {
-    $s = (Get-ScheduledTask -TaskPath '\HyperI\' -TaskName 'Agent update').Settings
-    $s.DisallowStartIfOnBatteries -or $s.StopIfGoingOnBatteries
-}
-Check (-not (Get-BatteryLimits)) 'the task runs on battery'
-$limited = Get-ScheduledTask -TaskPath '\HyperI\' -TaskName 'Agent update'
-$limited.Settings.DisallowStartIfOnBatteries = $true
-$limited.Settings.StopIfGoingOnBatteries = $true
-Set-ScheduledTask -InputObject $limited | Out-Null
-Check (Get-BatteryLimits) 'the task is limited to mains power, as an older release left it'
+$power = (Get-ScheduledTask -TaskPath '\HyperI\' -TaskName 'Agent update').Settings
+Check (-not ($power.DisallowStartIfOnBatteries -or $power.StopIfGoingOnBatteries)) 'the task runs on battery'
 
 # Another product's malformed entry: a DWORD of one byte, which Get-ItemProperty throws on.
 $malformed = 'hyperi-agent-test-malformed'
@@ -167,9 +161,8 @@ Check (Test-Path (Join-Path $UninstallKeys $malformed)) 'another product has a m
 
 foreach ($case in @(
         @{ change = @{ sha384 = ('0' * 96) }; signer = $updateKey; reason = 'has SHA-384'; what = 'a wrong hash' },
-        @{ change = @{ sha384 = $null; sha256 = ('0' * 64) }; signer = $updateKey; reason = 'has SHA-256'; what = 'a wrong hash in a feed with SHA-256 alone' },
         @{ change = @{}; signer = $otherKey; reason = 'not signed by a pinned update key'; what = 'a feed signed by another key' },
-        @{ change = @{}; signer = $updateKey; hash = 'SHA1'; reason = 'not signed by a pinned update key'; what = 'a feed signed over SHA-1' },
+        @{ change = @{}; signer = $updateKey; hash = 'SHA256'; reason = 'not signed by a pinned update key'; what = 'a feed signed over SHA-256' },
         @{ change = @{}; signer = $null; reason = 'feed.json.sig'; what = 'an unsigned feed' },
         @{ change = @{ version = '0.0.1' }; signer = $updateKey; reason = 'older than the installed'; what = 'a downgrade' },
         @{ change = @{ msi = '..\hyperi-agent-next.msi' }; signer = $updateKey; reason = 'not a plain MSI file name'; what = 'an MSI named by a path' },
@@ -184,14 +177,12 @@ foreach ($case in @(
     Check ($said -like "*$($case.reason)*") "$($case.what) is refused for its reason, '$($case.reason)': $said"
 }
 
-# Signed over SHA-256, as releases before SHA-384 are: reaching held means the signature passed.
-Write-Feed $updateKey @{ hold = 'a bad release under test' } 'SHA256'
+Write-Feed $updateKey @{ hold = 'a bad release under test' }
 $started = Get-Date
 $result = Invoke-UpdateTask
 Check ($result -eq 0 -and (Get-AgentVersion) -eq $firstVersion) "a held release is not installed (task result $result)"
 Check ((Get-UpdateStatus).state -eq 'held' -and (Get-UpdateStatus).latest -eq $SecondVersion) 'the status says held, with the feed''s version'
 Check ((Get-AgentEventText $started) -like '*a bad release under test*') 'the hold''s reason is in the Application log'
-Check (-not (Get-BatteryLimits)) 'a run of the task lifted the mains power limit'
 
 # Bucket 50 waits while the stage reached offers 50 percent, whatever a later stage offers.
 $stages = @(@{ from = (UtcIn -2); percent = 10 }, @{ from = (UtcIn -1); percent = 50 }, @{ from = (UtcIn 1); percent = 100 })
@@ -253,11 +244,30 @@ WaitFor { (Get-Service $Service).Status -eq 'Running' } 60 'the service runs aft
 [IO.File]::WriteAllText((Join-Path $Data 'agent.yaml'), $goodConfig)
 Restart-Service $Service
 
+# The exe stays held for 3 s after the service stops, and the install waits for it, not a restart.
+$holder = Start-Job -ArgumentList $Service, $Bin {
+    param($service, $exe)
+    'ready'
+    $until = (Get-Date).AddSeconds(120)
+    while ((Get-Service $service).Status -ne 'Stopped') {
+        if ((Get-Date) -gt $until) { return 'the service never stopped' }
+        Start-Sleep -Milliseconds 10
+    }
+    $file = [IO.File]::Open($exe, 'Open', 'Read', 'Read')
+    Start-Sleep 3
+    $file.Close()
+    'held'
+}
+WaitFor { (Receive-Job $holder -Keep) -contains 'ready' } 60 'the job that holds the exe has started'
+Msiexec 'i' $First 'downgrade-again.log' @('ALLOWDOWNGRADE=1')
+Check (Select-String -Path 'downgrade-again.log' -SimpleMatch -Pattern 'ActionStart(Name=WaitForExe' -Quiet) 'the install waits for the exe'
+$held = @(Receive-Job $holder -Wait -AutoRemoveJob)[-1]
+Check ($held -eq 'held') "the exe was held as the install replaced it ($held)"
+
 # A rollback Windows Installer refuses leaves the newer release installed and running. The first
 # release stands in for the installed one, published with a file that is not an MSI. The agent
 # crashes as the task starts, and Windows starts it again 60 s later, so the task waits for it and
 # still watches the release. A crash loosens the check of every later update for a day.
-Msiexec 'i' $First 'downgrade-again.log' @('ALLOWDOWNGRADE=1')
 WaitFor { (Get-Service $Service).Status -eq 'Running' } 60 'the service runs before the second update'
 Set-UpdateSetting 'ring' 0
 $notAnMsi = Join-Path $previousDir 'hyperi-agent-broken.msi'

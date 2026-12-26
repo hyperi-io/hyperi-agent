@@ -692,6 +692,21 @@ fn the_api_server_audit_log_is_read_where_its_flag_or_rke2_puts_it() {
             Some("/new/audit.log"),
         ),
         (
+            "k3s with a drop-in that empties the arg",
+            Fs::default()
+                .unit("k3s.service", "")
+                .file(
+                    "/etc/rancher/k3s/config.yaml",
+                    "kube-apiserver-arg: [audit-log-path=/old/audit.log]\n",
+                )
+                .file(
+                    "/etc/rancher/k3s/config.yaml.d/10-audit.yaml",
+                    "kube-apiserver-arg: []\n",
+                ),
+            "k3s",
+            None,
+        ),
+        (
             "k3s with a drop-in that adds the arg",
             Fs::default()
                 .unit("k3s.service", "")
@@ -965,7 +980,7 @@ fn nginx_takes_the_config_its_unit_names_and_says_when_it_is_missing() {
 
 #[test]
 fn nginx_with_nothing_readable_names_why_for_each_target() {
-    let conf = "error_log stderr;\naccess_log logs/a.log;\naccess_log syslog:server=10.0.0.1;\naccess_log off;\n";
+    let conf = "error_log stderr;\nhttp {\n  access_log logs/a.log;\n  access_log syslog:server=10.0.0.1;\n  access_log off;\n}\n";
     let host = Fs::default().file("/etc/nginx/nginx.conf", conf).host();
     let why = resolve(nginx(&host).as_ref()).unwrap_err();
     for needle in [
@@ -985,6 +1000,28 @@ fn nginx_with_nothing_readable_names_why_for_each_target() {
             ("access", strings(&["/var/log/nginx/access.log"])),
         ]
     );
+    // A server with no log of its own writes to the default, whatever another block sets.
+    let (error, access) = ("/var/log/nginx/error.log", "/var/log/nginx/access.log");
+    let api = "server { error_log /srv/api-error.log; access_log /srv/api.log; }";
+    for (conf, errors, accesses) in [
+        (
+            format!("http {{ server {{ location /up {{ access_log off; }} }} {api} }}\n"),
+            vec!["/srv/api-error.log", error],
+            vec!["/srv/api.log", access],
+        ),
+        (
+            format!("error_log /srv/e.log;\nhttp {{ access_log off; {api} }}\n"),
+            vec!["/srv/e.log", "/srv/api-error.log"],
+            vec!["/srv/api.log"],
+        ),
+    ] {
+        let host = Fs::default().file("/etc/nginx/nginx.conf", &conf).host();
+        assert_eq!(
+            shape(&logs_of(nginx(&host).as_ref())),
+            [("error", strings(&errors)), ("access", strings(&accesses))],
+            "{conf}"
+        );
+    }
     let host = Fs::default()
         .file("/etc/nginx/nginx.conf", "http {\n")
         .host();
@@ -2338,6 +2375,31 @@ fn a_flag_in_a_container_hosts_unit_is_read_as_the_service_does() {
             &["log_driver `local` writes no file"],
         ),
         (
+            "dockerd's data-root from an environment file, and a remapped user",
+            "docker",
+            with(
+                "docker.service",
+                "/etc/docker/daemon.json",
+                "{\"userns-remap\": \"default\"}",
+            )
+            .unit(
+                "docker.service",
+                "Environment=ROOT=/srv/old\nEnvironmentFile=/etc/gone\nEnvironmentFile=-/etc/default/docker\nExecStart=/usr/bin/dockerd --data-root ${ROOT}\n",
+            )
+            .file("/etc/default/docker", "# moved\nROOT=\"/srv/d\"\n"),
+            vec![
+                journal("docker.service"),
+                (
+                    "containers",
+                    strings(&[
+                        "/srv/d/containers/*/*-json.log",
+                        "/srv/d/*.*/containers/*/*-json.log",
+                    ]),
+                ),
+            ],
+            &[],
+        ),
+        (
             "dockerd's log-driver flag, and a daemon.json that isn't there",
             "docker",
             Fs::default().unit(
@@ -2438,7 +2500,7 @@ fn a_flag_a_comment_or_an_empty_value_is_read_as_the_service_does() {
             with(
                 "dovecot.service",
                 "/etc/dovecot/dovecot.conf",
-                "log_path = /srv/d.log\ninfo_log_path = /srv/old.log\ninfo_log_path =\ndebug_log_path =\n",
+                "log_path = /srv/d.log\ninfo_log_path = /srv/old.log\ninfo_log_path = \"\" # none\ndebug_log_path =\n",
             ),
             vec![log("/srv/d.log")],
             &[],
@@ -2515,7 +2577,7 @@ fn a_flag_a_comment_or_an_empty_value_is_read_as_the_service_does() {
             )
             .file(
                 "/etc/apache2/envvars",
-                "export APACHE_LOG_DIR=/srv/a # moved; export APACHE_LOG_DIR=/srv/b\n",
+                "export LOCK=/a && export APACHE_LOG_DIR=/srv/a # moved; export APACHE_LOG_DIR=/srv/b\n",
             ),
             vec![("error", strings(&["/srv/a/error.log"]))],
             &[],
@@ -2620,7 +2682,7 @@ fn a_haproxy_folder_of_more_configs_than_are_read_says_so() {
 /// Two logs of one part, a file and the journal, are two sources.
 #[test]
 fn logs_that_share_a_part_name_are_each_read() {
-    let text = "id: site\nname: Site\nos: linux\ninstalled:\n  - unit: site.service\nvalues:\n  dir:\n    unit_arg: { unit: site.service, flag: -d }\n    default: /srv\nlogs:\n  - part: main\n    file: '{dir}/site.log'\n  - part: main\n    each: { const: x }\n    rules:\n      - { journal: true }\n  - part: journal\n    file: /srv/other.log\n";
+    let text = "id: site\nname: Site\nos: linux\ninstalled:\n  - unit: site.service\nvalues:\n  dir:\n    unit_arg: { unit: site.service, flag: -d }\n    default: /srv\nlogs:\n  - part: main\n    file: '{dir}/site.log'\n  - part: main\n    each: { const: x }\n    rules:\n      - { journal: true }\n  - part: other\n    file: /srv/other.log\n";
     let definition = agent_core::catalogue::parse(text, "site.yaml").unwrap();
     // A folder in the drop-in's place fails the read.
     let drop_in = "/etc/systemd/system/site.service.d/x.conf";
@@ -2646,11 +2708,10 @@ fn logs_that_share_a_part_name_are_each_read() {
             (d.section.name(), file)
         })
         .collect();
-    // The last one keeps the plain name, and the positions stored under it.
     let want = [
         ("site-main", true),
-        ("site-journal-2", false),
-        ("site-journal", true),
+        ("site-journal", false),
+        ("site-other", true),
     ];
     assert_eq!(names, want);
     let unread = |line: &String| line.contains(drop_in);
@@ -2756,7 +2817,7 @@ fn an_include_or_a_log_folder_others_can_write_is_refused_and_named() {
     let nginx_files: Files = &[
         (
             "conf/service.conf",
-            "error_log @/logs/error.log;\ninclude @/inc/*.conf;\n",
+            "error_log @/logs/error.log;\nhttp {\n  include @/inc/*.conf;\n}\n",
         ),
         ("inc/site.conf", "access_log @/inclogs/access.log;\n"),
     ];

@@ -247,8 +247,7 @@ impl Handler for PostgreSql {
         };
         // The part that wasn't read may name another data folder.
         if *self == Self::ForChecks {
-            let failed = unit.add_env_files(host).err();
-            unit.refused.extend(failed);
+            unit.refused.append(&mut unit.env_unread);
             if !unit.refused.is_empty() {
                 return Some(Err(unit.refused.join("; ")));
             }

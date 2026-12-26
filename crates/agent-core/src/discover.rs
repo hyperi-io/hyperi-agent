@@ -12,21 +12,17 @@
 //! its config, and which logs does that config name. An override replaces step 2 or step 3.
 
 use std::collections::{HashMap, HashSet};
-use std::future::{Future, poll_fn};
 use std::path::{Path, PathBuf};
-use std::pin::Pin;
 use std::sync::{Arc, Mutex, PoisonError};
-use std::task::Poll;
 use std::time::Duration;
 
-use tokio::task::{JoinError, JoinHandle};
-use tokio::time::Instant;
+use tokio::task::JoinHandle;
 use tokio_util::sync::CancellationToken;
 
 use crate::catalogue::{Catalogue, Origin};
 use crate::config::{DiscoverSection, FileSection, FilterSection, ServiceOverride, SourceSection};
 use crate::cursor::StreamId;
-use crate::pipeline::Backoff;
+use crate::pipeline::{Supervisor, supervise};
 use crate::platform::Detected;
 use crate::source::{Source, SourceCtx, SourceError};
 
@@ -394,33 +390,11 @@ impl ServicesSource {
     }
 }
 
-/// A discovered source running, the section it was built from and its own stop.
+/// A discovered source under its supervisor, the section it was built from and its own stop.
 struct Child {
-    task: JoinHandle<Result<(), SourceError>>,
+    task: JoinHandle<()>,
     section: serde_json::Value,
     stop: CancellationToken,
-    started: Instant,
-}
-
-/// The wait of a child that stopped on its own.
-struct Retry {
-    backoff: Backoff,
-    at: Instant,
-}
-
-/// The first child to stop, by name, with how it ended.
-async fn first_stopped(
-    children: &mut HashMap<String, Child>,
-) -> (String, Result<Result<(), SourceError>, JoinError>) {
-    poll_fn(|cx| {
-        for (name, child) in &mut *children {
-            if let Poll::Ready(ended) = Pin::new(&mut child.task).poll(cx) {
-                return Poll::Ready((name.clone(), ended));
-            }
-        }
-        Poll::Pending
-    })
-    .await
 }
 
 /// Warns of each line of `skipped` that is not in `said`, the lines of the pass before, other
@@ -470,7 +444,6 @@ impl Source for ServicesSource {
         let rescan = self.rescan;
         tokio::spawn(async move {
             let mut children: HashMap<String, Child> = HashMap::new();
-            let mut retries: HashMap<String, Retry> = HashMap::new();
             loop {
                 let (services, section) = (Arc::clone(&services), Arc::clone(&section));
                 let listed = Arc::clone(&taken);
@@ -491,9 +464,6 @@ impl Source for ServicesSource {
                         None
                     }
                 };
-                if let Some(wanted) = &wanted {
-                    retries.retain(|name, _| wanted.contains_key(name));
-                }
                 let ended: Vec<String> = children
                     .iter()
                     .filter(|(name, child)| {
@@ -517,34 +487,19 @@ impl Source for ServicesSource {
                         let _ = child.task.await;
                     }
                 }
-                // One time for the whole pass, or a retry due while others are built is missed.
-                let began = Instant::now();
                 for (name, found) in wanted.into_iter().flatten() {
-                    let waits = retries.get(&name).is_some_and(|r| r.at > began);
-                    if waits || children.contains_key(&name) {
+                    if children.contains_key(&name) {
                         continue;
                     }
                     match build(&found.section) {
                         Ok(source) => {
                             tracing::info!(source = %name, reason = %found.reason, "reading a discovered service");
-                            let cursors = ctx.stored.matching(|stream| source.owns(stream)).await;
-                            if ctx.shutdown.is_cancelled() {
-                                break;
-                            }
-                            let own = ctx.shutdown.child_token();
-                            let child_ctx = SourceCtx {
-                                cursors,
-                                stored: ctx.stored.clone(),
-                                out: ctx.out.clone(),
-                                shutdown: own.clone(),
-                                start_no: ctx.registry.next_start(),
-                                registry: Arc::clone(&ctx.registry),
-                            };
+                            let stop = ctx.shutdown.child_token();
+                            let supervisor = Supervisor::within(&ctx, stop.clone());
                             let child = Child {
-                                task: source.spawn(child_ctx),
+                                task: tokio::spawn(supervise(source, supervisor)),
                                 section: shape(&found.section),
-                                stop: own,
-                                started: Instant::now(),
+                                stop,
                             };
                             children.insert(name, child);
                         }
@@ -553,33 +508,12 @@ impl Source for ServicesSource {
                         }
                     }
                 }
-                let now = Instant::now();
-                let due = retries
-                    .values()
-                    .map(|r| r.at)
-                    .filter(|at| *at > began)
-                    .min();
-                let look_again = due.map_or(now + rescan, |at| at.min(now + rescan));
                 // Shutdown first, as it stops the children too.
-                let (name, ended) = tokio::select! {
+                tokio::select! {
                     biased;
                     () = ctx.shutdown.cancelled() => break,
-                    stopped = first_stopped(&mut children) => stopped,
-                    () = tokio::time::sleep_until(look_again) => continue,
-                };
-                let ran = children.remove(&name).map(|child| child.started.elapsed());
-                let why = match ended {
-                    Ok(Ok(())) => "stopped without being asked to".to_owned(),
-                    Ok(Err(e)) => e.message,
-                    Err(e) => format!("ended abnormally: {e}"),
-                };
-                tracing::warn!(source = %name, %why, "a discovered source stopped");
-                ctx.registry.note_restart(&name, &why);
-                let retry = retries.entry(name).or_insert_with(|| Retry {
-                    backoff: ctx.registry.backoff(),
-                    at: now,
-                });
-                retry.at = Instant::now() + retry.backoff.after_run(ran.unwrap_or_default());
+                    () = tokio::time::sleep(rescan) => {}
+                }
             }
             for (_, child) in children {
                 let _ = child.task.await;

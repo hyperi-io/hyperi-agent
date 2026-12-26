@@ -61,11 +61,12 @@ if ($found) {
         } catch {
             Write-Host "The owner of $Path can't be read: $($_.Exception.Message)"
         }
-        if (-not $owner -or $owner -in $Trusted) {
+        # An account can shut SYSTEM out of a file it planted, so an unread owner is not trusted.
+        if ($owner -in $Trusted) {
             Write-Host "$Path exists, so it is kept."
             exit 0
         }
-        $why = "belonged to $owner"
+        $why = if ($owner) { "belonged to $owner" } else { "had an owner that can't be read" }
     }
 }
 

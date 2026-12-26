@@ -2074,6 +2074,8 @@ struct TlsExceptionSchema {
     name: String,
     /// Why the receiver can't meet the profile, logged at start.
     reason: String,
+    /// Published lists to add: `mozilla-modern`, `mozilla-intermediate` or `iana-recommended`.
+    extends: Option<Names>,
     /// TLS versions, or `tls12`, which adds TLS 1.2 and its ECDHE AES-256-GCM suites.
     versions: Option<Names>,
     /// Cipher suites, by IANA name.
@@ -2089,8 +2091,17 @@ struct TlsExceptionSchema {
 #[serde(untagged)]
 #[expect(dead_code, reason = "read only by schemars")]
 enum TlsExceptionForms {
-    BuiltIn(String),
-    Own(TlsExceptionSchema),
+    BuiltIn(BuiltInException),
+    Own(Box<TlsExceptionSchema>),
+}
+
+/// The exceptions scalo has by name.
+#[derive(JsonSchema)]
+#[serde(rename_all = "kebab-case")]
+#[expect(dead_code, reason = "read only by schemars")]
+enum BuiltInException {
+    /// X25519 key exchange and the certificates public CAs issue.
+    PublicRest,
 }
 
 /// One name, a comma-separated list, or a list.
@@ -2763,8 +2774,8 @@ impl AgentConfig {
         Self::validate_sink(&check, "sink", &self.sink)
     }
 
-    /// The settings that load but can't do what they say. Refusing one would stop an agent that
-    /// an earlier release started.
+    /// The settings that load but can't do what they say. Refusing one would stop the agent over a
+    /// setting it can run without.
     fn find_warnings(&self) -> Vec<String> {
         let mut found = Vec::new();
         let listed = self.sources.iter().flatten().enumerate();
@@ -5810,6 +5821,8 @@ sink:
         let hub = settings(
             "  tls: { exception: { name: esh-intake, reason: TLS 1.2 only, versions: tls12 } }\n",
         );
+        let public = settings("  tls: { exception: public-rest }\n").exception;
+        assert_eq!(public.unwrap().name(), "public-rest");
         let exception = hub.exception.unwrap();
         assert_eq!(exception.name(), "esh-intake");
         assert_eq!(exception.reason(), "TLS 1.2 only");

@@ -13,8 +13,8 @@
 //! sends nothing and keeps a position in the journal just behind the file's last line. Once the
 //! file goes quiet it reads on from there.
 //!
-//! What has been read is stored in a stream of its own, which exists only while the journal
-//! stands in. A restart or a level change then goes on with the reading, whatever the file does
+//! What has been read is stored in a stream of its own, which rests while the file is written. A
+//! restart or a level change goes on with a reading that has begun, whatever the file does
 //! meanwhile.
 
 use std::io;
@@ -28,7 +28,7 @@ use tokio::sync::mpsc;
 use tokio::task::JoinHandle;
 use tokio::time::sleep;
 
-use crate::journald::{JournaldSource, behind, logged_at};
+use crate::journald::{JournaldSource, behind, logged_at, resting, rests};
 
 /// How far behind the file's last line the position stays, as a daemon that stops can leave out
 /// entries the journal already had. What is read again was sent from the file.
@@ -179,7 +179,7 @@ impl Run {
                 return Ok(());
             };
             let reading = self.journal.stream().clone();
-            if self.ctx.cursors.contains_key(&reading) {
+            if self.is_reading() {
                 if self.stand_in(is_quiet).await?.is_err() {
                     return Ok(());
                 }
@@ -198,7 +198,7 @@ impl Run {
                     tracing::debug!(source = self.journal.name(), error = %e, "the journal can't be read; it is only needed once the log file goes quiet");
                 }
             }
-            if self.ctx.cursors.contains_key(&reading) {
+            if self.is_reading() {
                 continue;
             }
             if let Some(from) = behind.filter(|_| is_quiet) {
@@ -213,6 +213,12 @@ impl Run {
                 return Ok(());
             }
         }
+    }
+
+    /// Whether the journal stands in for the file.
+    fn is_reading(&self) -> bool {
+        let read = self.ctx.cursors.get(self.journal.stream());
+        read.is_some_and(|cursor| !rests(cursor))
     }
 
     /// Looks at the file, and says whether nothing has written it for [`Quiet::after`].
@@ -248,11 +254,7 @@ impl Run {
 
     /// Stores `cursor` as the position of `stream`.
     async fn place(&mut self, stream: StreamId, cursor: Cursor) -> Result<(), Stopped> {
-        if cursor.is_forget() {
-            self.ctx.cursors.remove(&stream);
-        } else {
-            self.ctx.cursors.insert(stream.clone(), cursor.clone());
-        }
+        self.ctx.cursors.insert(stream.clone(), cursor.clone());
         let marker = Envelope {
             stream,
             record: None,
@@ -331,7 +333,7 @@ impl Run {
         {
             return Ok(Err(Stopped));
         }
-        Ok(self.place(reading, Cursor::forget()).await)
+        Ok(self.place(reading, resting()).await)
     }
 }
 

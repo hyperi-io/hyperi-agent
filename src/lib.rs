@@ -12,11 +12,12 @@
 
 mod tap;
 
-use std::collections::HashSet;
+use std::collections::{BTreeMap, HashSet};
 use std::fmt;
 use std::io::{self, Write as _};
 use std::path::{Path, PathBuf};
 use std::pin::pin;
+use std::slice;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
@@ -826,10 +827,42 @@ enum Start {
     Reload,
 }
 
+/// The hash of each certificate and key file `config` names, whose content the config leaves out.
+fn key_files(config: &serde_json::Value, found: &mut BTreeMap<String, Option<String>>) {
+    match config {
+        serde_json::Value::Object(settings) => {
+            for (key, value) in settings {
+                if matches!(
+                    key.as_str(),
+                    "client_identity" | "extra_ca" | "hash_key_file"
+                ) {
+                    let paths = value
+                        .as_array()
+                        .map_or_else(|| slice::from_ref(value), Vec::as_slice);
+                    found.extend(
+                        paths
+                            .iter()
+                            .filter_map(serde_json::Value::as_str)
+                            .map(|path| (path.to_owned(), hashes::file_hash(Path::new(path)).ok())),
+                    );
+                } else {
+                    key_files(value, found);
+                }
+            }
+        }
+        serde_json::Value::Array(items) => {
+            for item in items {
+                key_files(item, found);
+            }
+        }
+        _ => {}
+    }
+}
+
 /// What a running pipeline was built from, to tell what a reload changes.
 struct Current {
-    /// Everything in the config but the log, with the sources chosen and the service
-    /// definitions. None when it could not be written down, which no reload equals.
+    /// Everything in the config but the log, with the files it names by hash, the sources chosen
+    /// and the service definitions. None when it could not be written down, which no reload equals.
     fingerprint: Option<serde_json::Value>,
     log: LogLevel,
     /// The file the config was read from, whose control the checks look at.
@@ -854,8 +887,11 @@ impl Current {
             .ok()
             .and_then(|mut config| {
                 config.as_object_mut()?.remove("log");
+                let mut files = BTreeMap::new();
+                key_files(&config, &mut files);
                 Some(serde_json::json!({
                     "config": config,
+                    "files": files,
                     "sources": serde_json::to_value(&setup.chosen).ok()?,
                     "catalogue": setup
                         .config
@@ -1240,6 +1276,10 @@ async fn run_pipelines(
         let (next, next_running) = loop {
             tokio::select! {
                 outcome = &mut current => {
+                    stop.cancel();
+                    if let Some(sampling) = sampling {
+                        let _ = sampling.await;
+                    }
                     outcome.context("pipeline stopped")?;
                     tracing::info!("agent stopped");
                     return Ok(());
@@ -1426,15 +1466,26 @@ fn drop_old_trials(state: &Path, current: &Path) -> io::Result<()> {
                 .and_then(|name| name.strip_prefix(TRIAL_FOLDER));
             hash.is_some_and(|h| h.len() == 64 && h.bytes().all(|b| b.is_ascii_hexdigit()))
         })
-        .filter(|entry| entry.path() != current)
+        .filter(|entry| {
+            let is_folder = entry.file_type().is_ok_and(|kind| kind.is_dir());
+            is_folder && entry.path() != current
+        })
         .filter_map(|entry| Some((entry.metadata().ok()?.modified().ok()?, entry.path())))
         .collect();
     trials.sort();
     let extra = trials.len().saturating_sub(TRIAL_FOLDERS);
-    trials
-        .iter()
-        .take(extra)
-        .try_for_each(|(_, folder)| std::fs::remove_dir_all(folder))
+    // One that can't be removed leaves the rest to go.
+    let mut outcome = Ok(());
+    for (_, folder) in trials.iter().take(extra) {
+        let removed = std::fs::remove_dir_all(folder);
+        if removed
+            .as_ref()
+            .is_err_and(|e| e.kind() != io::ErrorKind::NotFound)
+        {
+            outcome = removed;
+        }
+    }
+    outcome
 }
 
 /// This install's id, with the host id and name it was minted on.
@@ -1901,6 +1952,8 @@ mod tests {
         for other in &others {
             std::fs::create_dir(other).unwrap();
         }
+        // A file can't be removed as a folder is, and the folders after it still go.
+        std::fs::write(folder(999), "").unwrap();
         std::thread::sleep(Duration::from_millis(20));
         for n in 0..TRIAL_FOLDERS + 3 {
             std::fs::create_dir(folder(n)).unwrap();
@@ -2189,6 +2242,23 @@ mod tests {
                 );
                 good = kept;
             }
+        }
+
+        // Each kind of file the config names is read again when its content changed.
+        let named = dir.path().join("named.pem");
+        for config in [
+            serde_json::json!({ "sink": { "tls": { "client_identity": named } } }),
+            serde_json::json!({ "sink": { "routes": [{ "sink": { "tls": { "extra_ca": [named] } } }] } }),
+            serde_json::json!({ "scrub": { "hash_key_file": named } }),
+        ] {
+            let hashed = |content: &str| {
+                std::fs::write(&named, content).unwrap();
+                let mut files = BTreeMap::new();
+                key_files(&config, &mut files);
+                files
+            };
+            assert_eq!(hashed("one"), hashed("one"), "{config}");
+            assert_ne!(hashed("one"), hashed("two"), "{config}");
         }
 
         // A config that builds and can't start is not kept, so the next start has one to fall

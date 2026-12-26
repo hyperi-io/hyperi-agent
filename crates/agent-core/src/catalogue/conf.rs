@@ -631,6 +631,8 @@ fn tree_settings(value: &serde_json::Value) -> Option<Vec<Setting>> {
             Value::String(text) => text.trim().to_owned(),
             Value::Number(n) => n.to_string(),
             Value::Bool(b) => b.to_string(),
+            // An empty list is still a value, which takes the place of an earlier file's.
+            Value::Array(items) if items.is_empty() => String::new(),
             Value::Array(items) => {
                 for item in items {
                     walk(name, item, out);
@@ -1190,26 +1192,30 @@ fn fill(text: &str, defines: &BTreeMap<String, String>, unset: Unset) -> String 
     substitute(text, &|name| defines.get(name).cloned(), unset).unwrap_or_default()
 }
 
-/// The shell commands of a line. A `;` outside quotes ends one, and a `#` that starts a word
-/// ends the line.
+/// The shell commands of a line. A `;` or `&` outside quotes ends one, and a `#` that starts a
+/// word ends the line.
 fn commands(line: &str) -> Vec<&str> {
     let (mut found, mut from) = (Vec::new(), 0);
     let (mut quote, mut escaped, mut last) = (None, false, ' ');
     for (at, c) in line.char_indices() {
         if escaped {
             escaped = false;
-        } else if c == '\\' && quote != Some('\'') {
+            // An escaped space or `;` ends no word.
+            last = '\\';
+            continue;
+        }
+        if c == '\\' && quote != Some('\'') {
             escaped = true;
         } else if quote == Some(c) {
             quote = None;
         } else if quote.is_none() {
             match c {
                 '"' | '\'' => quote = Some(c),
-                '#' if last.is_whitespace() || last == ';' => {
+                '#' if last.is_whitespace() || matches!(last, ';' | '&') => {
                     found.push(&line[from..at]);
                     return found;
                 }
-                ';' => {
+                ';' | '&' => {
                     found.push(&line[from..at]);
                     from = at + 1;
                 }

@@ -406,6 +406,16 @@
       },
       "additionalProperties": false
     },
+    "BuiltInException": {
+      "description": "The exceptions scalo has by name.",
+      "oneOf": [
+        {
+          "description": "X25519 key exchange and the certificates public CAs issue.",
+          "type": "string",
+          "const": "public-rest"
+        }
+      ]
+    },
     "CheckedSection": {
       "description": "The network a `checked` proof matches.",
       "type": "object",
@@ -2564,7 +2574,7 @@
       "description": "The name of a built-in exception, `public-rest`, or an exception of the site's.",
       "anyOf": [
         {
-          "type": "string"
+          "$ref": "#/$defs/BuiltInException"
         },
         {
           "$ref": "#/$defs/TlsExceptionSchema"
@@ -2577,6 +2587,17 @@
       "properties": {
         "ciphers": {
           "description": "Cipher suites, by IANA name.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Names"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "extends": {
+          "description": "Published lists to add: `mozilla-modern`, `mozilla-intermediate` or `iana-recommended`.",
           "anyOf": [
             {
               "$ref": "#/$defs/Names"
