@@ -19,7 +19,7 @@ use tokio_util::sync::CancellationToken;
 /// How much of a child's stderr is kept for an error message.
 const STDERR_KEEP: u64 = 2048;
 
-/// A running child, killed at shutdown.
+/// A running child, killed at shutdown or when this is dropped.
 pub struct Running {
     child: Arc<Mutex<Child>>,
     diagnostics: thread::JoinHandle<String>,
@@ -61,14 +61,22 @@ impl Running {
         let child = Arc::new(Mutex::new(child));
         // A thread of its own, not a runtime task: a runtime that is shutting down drops its
         // tasks, and the child must still be killed so its reader can end.
-        let (done, finished) = tokio::sync::oneshot::channel::<()>();
+        let (done, mut finished) = tokio::sync::oneshot::channel::<()>();
         let watcher = {
             let (child, shutdown, handle) = (Arc::clone(&child), shutdown.clone(), handle.clone());
             thread::spawn(move || {
                 handle.block_on(async move {
-                    tokio::select! {
-                        () = shutdown.cancelled() => kill(&child),
-                        _ = finished => {}
+                    let ended = tokio::select! {
+                        () = shutdown.cancelled() => {
+                            kill(&child);
+                            finished.await
+                        }
+                        ended = &mut finished => ended,
+                    };
+                    // Dropped with no `finish`, so nothing else ends the child or collects it.
+                    if ended.is_err() {
+                        kill(&child);
+                        let _ = child.lock().unwrap_or_else(PoisonError::into_inner).wait();
                     }
                 });
             })
@@ -119,4 +127,35 @@ fn keep_stderr(mut stderr: ChildStderr) -> String {
     let _ = (&mut stderr).take(STDERR_KEEP).read_to_end(&mut kept);
     let _ = io::copy(&mut stderr, &mut io::sink());
     String::from_utf8_lossy(&kept).trim().to_owned()
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use std::time::Duration;
+
+    use super::*;
+
+    #[tokio::test]
+    async fn a_child_dropped_without_a_finish_is_killed_and_collected() {
+        let mut command = Command::new("sleep");
+        let stop = CancellationToken::new();
+        let (running, mut stdout) =
+            Running::spawn(command.arg("60"), &stop, &Handle::current()).unwrap();
+        let id = running.child.lock().unwrap().id().to_string();
+        drop(running);
+        let read = tokio::task::spawn_blocking(move || stdout.read_to_end(&mut Vec::new()));
+        let read = tokio::time::timeout(Duration::from_secs(30), read).await;
+        assert_eq!(read.expect("the child still runs").unwrap().unwrap(), 0);
+        let is_listed = || {
+            let listed = Command::new("ps").args(["-p", &id]).output().unwrap();
+            listed.status.success()
+        };
+        let collected = async {
+            while is_listed() {
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+        };
+        let collected = tokio::time::timeout(Duration::from_secs(30), collected).await;
+        assert!(collected.is_ok(), "the child is left as a zombie");
+    }
 }

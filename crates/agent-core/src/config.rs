@@ -3363,22 +3363,36 @@ impl AgentConfig {
         Ok(())
     }
 
-    /// The sink's client certificate file, when it has one. A routes sink gives the first
-    /// route's that has one.
+    /// The client certificate files the sink uses, each once. A routes sink gives every route's.
+    /// Not that of `metrics.otlp`, whose connection keeps the certificate it started with through
+    /// a reload.
     #[must_use]
-    pub fn client_identity(&self) -> Option<&Path> {
-        fn of(sink: &SinkSection) -> Option<&Path> {
+    pub fn client_identities(&self) -> Vec<PathBuf> {
+        fn add<'a>(sink: &'a SinkSection, found: &mut Vec<&'a TlsSection>) {
             let tls = match sink {
                 SinkSection::Http(s) => &s.tls,
                 SinkSection::Syslog(s) => &s.tls,
                 SinkSection::Grpc(s) => &s.tls,
                 SinkSection::Otlp(s) => &s.tls,
-                SinkSection::File(_) => return None,
-                SinkSection::Routes(r) => return r.routes.iter().find_map(|r| of(&r.sink)),
+                SinkSection::File(_) => return,
+                SinkSection::Routes(r) => {
+                    return r.routes.iter().for_each(|r| add(&r.sink, found));
+                }
             };
-            tls.client_identity.as_deref()
+            found.push(tls);
         }
-        of(&self.sink)
+        let mut sections = Vec::new();
+        add(&self.sink, &mut sections);
+        let mut paths: Vec<PathBuf> = Vec::new();
+        for path in sections
+            .iter()
+            .filter_map(|tls| tls.client_identity.as_ref())
+        {
+            if !paths.contains(path) {
+                paths.push(path.clone());
+            }
+        }
+        paths
     }
 
     /// The pipeline tuning.
@@ -4969,6 +4983,42 @@ sink:
             assert!(source.is_none(), "a cause could hold it: {source:?}");
             let error = error.to_string();
             assert!(error.contains(needle), "wanted `{needle}` in: {error}");
+        }
+    }
+
+    #[test]
+    fn each_client_certificate_file_is_listed_once() {
+        let with = |file: &str| format!("tls: {{ client_identity: /etc/agent/{file} }}");
+        let route = |name: &str, sink: &str| {
+            format!("    - {{ name: {name}, proof: static, sink: {{ {sink} }} }}\n")
+        };
+        let http = "type: http, endpoints: [{ url: 'https://a.example/x' }]";
+        let grpc = "type: grpc, url: 'https://b.example:6000'";
+        let routes = format!(
+            "sink:\n  type: routes\n  routes:\n{}{}{}{}",
+            route("lan", &format!("{http}, {}", with("one.pem"))),
+            route("vpn", http),
+            route("wan", &format!("{grpc}, {}", with("two.pem"))),
+            route("web", &format!("{http}, {}", with("one.pem"))),
+        );
+        let sources = GOOD.split("sink:\n").next().unwrap();
+        let otlp = format!("endpoint: 'https://c.example:4317', {}", with("three.pem"));
+        let metrics = format!("metrics: {{ otlp: {{ {otlp} }} }}\n");
+        for (text, files) in [
+            (GOOD.to_owned(), &[][..]),
+            (format!("{sources}{routes}"), &["one.pem", "two.pem"]),
+            (
+                format!("{metrics}{sources}{routes}"),
+                &["one.pem", "two.pem"],
+            ),
+            (format!("{metrics}{GOOD}"), &[]),
+        ] {
+            let found = load(&text).unwrap().client_identities();
+            let wanted: Vec<PathBuf> = files
+                .iter()
+                .map(|file| Path::new("/etc/agent").join(file))
+                .collect();
+            assert_eq!(found, wanted, "{text}");
         }
     }
 
