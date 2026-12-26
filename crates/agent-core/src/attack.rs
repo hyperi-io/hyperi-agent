@@ -27,6 +27,8 @@ use crate::record::Record;
 const DATA_JSON: &str = include_str!("../../../attack/attack.json");
 const WINDOWS_EVENTS: &str = include_str!("../../../labels/windows-events.csv");
 const LINUX_EVENTS: &str = include_str!("../../../labels/linux-events.csv");
+/// The audit keys edge-integration-linux writes with no id in them.
+const AUDIT_KEYS: &str = include_str!("../../../labels/audit-keys.csv");
 
 /// The `framework` of every label.
 const FRAMEWORK: &str = "MITRE ATT&CK";
@@ -200,6 +202,7 @@ struct SiteRule {
 pub struct Labeller {
     windows: HashMap<u64, Vec<WindowsEvent>>,
     programs: HashMap<&'static str, Vec<LinuxEvent>>,
+    audit_keys: HashMap<&'static str, Vec<&'static str>>,
     rules: Vec<SiteRule>,
 }
 
@@ -263,6 +266,9 @@ impl Labeller {
                 });
             }
         }
+        let audit_keys = rows(AUDIT_KEYS)
+            .map(|[key, ids]| (key, table_ids(ids)))
+            .collect();
         let rules = rules
             .iter()
             .enumerate()
@@ -271,6 +277,7 @@ impl Labeller {
         Ok(Self {
             windows,
             programs,
+            audit_keys,
             rules,
         })
     }
@@ -344,7 +351,7 @@ impl Labeller {
         if text(event, "_AUDIT_TYPE_NAME") == Some("SYSCALL")
             && let Some(key) = text(event, "_AUDIT_FIELD_KEY")
         {
-            found.audit_key(key);
+            self.audit_key(key, found);
         }
         if let (Some(program), Some(message)) =
             (text(event, "SYSLOG_IDENTIFIER"), text(event, "MESSAGE"))
@@ -353,11 +360,37 @@ impl Labeller {
         }
     }
 
+    /// An auditd `key=` value: quoted, or in hex when a rule has more than one key.
+    fn audit_key(&self, value: &str, found: &mut Found) {
+        if let Some(quoted) = value.strip_prefix('"') {
+            self.one_audit_key(quoted.trim_end_matches('"'), found);
+            return;
+        }
+        let Some(bytes) = unhex(value) else {
+            self.one_audit_key(value, found);
+            return;
+        };
+        // The kernel joins a rule's keys with this byte.
+        for key in bytes.split(|b| *b == 1) {
+            if let Ok(key) = str::from_utf8(key) {
+                self.one_audit_key(key, found);
+            }
+        }
+    }
+
+    fn one_audit_key(&self, key: &str, found: &mut Found) {
+        if let Some(ids) = self.audit_keys.get(key) {
+            found.all(ids);
+        } else {
+            found.key(key);
+        }
+    }
+
     /// A line of the audit log or a syslog file. Both are tried, as a program's message can hold
     /// text that reads as an audit record.
     fn line(&self, line: &str, found: &mut Found) {
         if let Some(key) = audit_key(line) {
-            found.audit_key(key);
+            self.audit_key(key, found);
         }
         if let Some((program, message)) = syslog_program(line) {
             self.program(program, message, found);
@@ -449,24 +482,6 @@ impl Found {
             && let Status::Current(id) = DATA.status(id)
         {
             self.all(&[id]);
-        }
-    }
-
-    /// An auditd `key=` value: quoted, or in hex when a rule has more than one key.
-    fn audit_key(&mut self, value: &str) {
-        if let Some(quoted) = value.strip_prefix('"') {
-            self.key(quoted);
-            return;
-        }
-        let Some(bytes) = unhex(value) else {
-            self.key(value);
-            return;
-        };
-        // The kernel joins a rule's keys with this byte.
-        for key in bytes.split(|b| *b == 1) {
-            if let Ok(key) = str::from_utf8(key) {
-                self.key(key);
-            }
         }
     }
 
@@ -627,6 +642,13 @@ mod tests {
             read += 1;
         }
         assert_eq!(read, all(LINUX_EVENTS));
+        read = 0;
+        for [key, techniques] in rows(AUDIT_KEYS) {
+            assert_eq!(leading_id(key), None);
+            assert_eq!(table_ids(techniques).len(), techniques.split(' ').count());
+            read += 1;
+        }
+        assert_eq!(read, all(AUDIT_KEYS));
     }
 
     #[test]
@@ -691,7 +713,13 @@ mod tests {
             (forwarded, &["T1071"]),
             (audit("CONFIG_CHANGE", TWO_KEYS), none),
             (audit("SYSCALL", "(null)\u{1d}ARCH=x86_64"), none),
-            (audit("SYSCALL", "\"audittools\""), none),
+            // edge-integration-linux's keys, the second a rule's two in hex.
+            (audit("SYSCALL", "\"sniff\""), &["T1040", "T1049"]),
+            (
+                audit("SYSCALL", "6375726C01737573705F6163746976697479"),
+                &["T1105"],
+            ),
+            (audit("SYSCALL", "\"sniffer\""), none),
             (audit("SYSCALL", ""), none),
             (inside, none),
         ] {

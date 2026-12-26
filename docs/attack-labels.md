@@ -25,7 +25,7 @@ The fields are ECS's. An id is in its list once, its name is at the same place i
 
 ## What is labelled
 
-- The Linux audit log, by file or journal: the rule's key when it starts with an id, such as `-k T1059.004_shell`. Only the `SYSCALL` record gets the label.
+- The Linux audit log, by file or journal: the rule's key when it starts with an id, such as `-k T1059.004_shell`, or when it is one of edge-integration-linux's keys in [audit-keys.csv](../labels/audit-keys.csv), such as `-k root_tmp`. A rule of your own with one of those keys gets the same label. Only the `SYSCALL` record is labelled.
 - The Linux journal, `auth.log` and `secure`: the program and what it said. [linux-events.csv](../labels/linux-events.csv) covers logins, `sudo`, accounts, groups, passwords and crontabs.
 - The Windows Event Log: the channel, provider and event id, in [windows-events.csv](../labels/windows-events.csv).
 - Sysmon: `technique_id=` in the rule's name.

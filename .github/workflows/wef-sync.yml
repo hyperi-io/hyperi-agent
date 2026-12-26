@@ -1,6 +1,6 @@
 # Project:   hyperi-agent
 # File:      .github/workflows/wef-sync.yml
-# Purpose:   Fails when the WEF query lists the Windows agent embeds differ from edge-integration-windows
+# Purpose:   Fails when the WEF query lists or audit keys the agent embeds differ from the integration they come from
 #
 # License:   Apache-2.0 - HYPERI PTY LIMITED
 # Copyright: (c) 2026 HYPERI PTY LIMITED
@@ -13,6 +13,8 @@ name: WEF lists
     paths:
       - "crates/agent-windows/assets/hyperi-wef-*.xml"
       - "scripts/sync_wef.py"
+      - "labels/audit-keys.csv"
+      - "scripts/sync_audit_keys.py"
       - ".github/workflows/wef-sync.yml"
   schedule:
     - cron: "17 21 * * *"
@@ -35,7 +37,7 @@ jobs:
         uses: hyperi-io/hyperi-ci/.github/actions/setup-uv@main # zizmor: ignore[unpinned-uses] hyperi-ci tracks main behind an interface gate
 
       # A pull request checks the copies against the release they name. The daily run checks them
-      # against the latest release, so a list edge-integration-windows changes fails here.
+      # against the latest release, so a list or a key an integration changes fails here.
       - name: Check the copies
         env:
           EVENT: ${{ github.event_name }}
@@ -43,6 +45,8 @@ jobs:
         run: |
           if [ "$EVENT" = pull_request ]; then
             uv run scripts/sync_wef.py --pinned --check
+            uv run scripts/sync_audit_keys.py --pinned --check
           else
             uv run scripts/sync_wef.py --check
+            uv run scripts/sync_audit_keys.py --check
           fi
