@@ -19,7 +19,7 @@ import hashlib
 import json
 import re
 import sys
-from collections.abc import Iterator, Mapping, Sequence
+from collections.abc import Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
@@ -116,7 +116,7 @@ def norm(name: str) -> str:
 
 def rsa_bits(name: str) -> int | None:
     """Return the size in an RSA key's name, or None for any other name."""
-    size = re.fullmatch(r"rsa_([1-9]\d{2,4})", norm(name))
+    size = re.fullmatch(r"rsa_([1-9][0-9]{2,4})", norm(name))
     return int(size[1]) if size else None
 
 
@@ -160,10 +160,12 @@ def labelled(value: Any, limit: int) -> str:
     return clean(text, limit) if isinstance(text, str) else ""
 
 
-def unknown(name: str) -> str:
-    """Return a name nothing knows, a cut one with an end that no name can have."""
-    kept = clean(name, MAX_NAME)
-    return kept if len(name) == len(kept) else clean(name, MAX_NAME - 1) + "?"
+def named(names: Iterable[str]) -> list[str]:
+    """Return names as a record shows them, a cut one with an end that no name can have."""
+    kept = {name: clean(name, MAX_NAME) for name in names}
+    cut = {name: clean(name, MAX_NAME - 1) + "?" for name in kept}
+    shown = (kept[n] if len(n) == len(kept[n]) else cut[n] for n in kept)
+    return list(dict.fromkeys(shown))
 
 
 def as_list(value: Any) -> list[Any]:
@@ -195,15 +197,20 @@ class Axis:
         """Return the axis with each name it requires accepted too."""
         allow = [*self.allow]
         for name, _ in self.require:
-            if not match(name, [*allow, *(n for n, _ in self.until)]):
+            # The date of a smaller RSA key is no date for the size it requires.
+            if match(name, [*allow, *dict(self.until)]) not in (name, *allow):
                 allow.append(name)
         return replace(self, allow=tuple(allow))
 
+    def entry(self, name: str) -> str | None:
+        """Return what says what name gets, for an RSA key the one nearest its size."""
+        return match(name, [*self.allow, *dict(self.until)])
+
     def accepts(self, name: str, today: date) -> bool:
         """Return whether a name passes today, with a warning or without."""
-        return bool(match(name, self.allow)) or any(
-            match(name, [n]) and today <= day for n, day in self.until
-        )
+        entry = self.entry(name)
+        dated = dict(self.until)
+        return entry is not None and (entry not in dated or today <= dated[entry])
 
 
 def match(name: str, entries: Sequence[str]) -> str | None:
@@ -245,9 +252,8 @@ class Names:
         return self.index[axis].get(norm(name))
 
     def canonical(self, axis: str, values: Sequence[str]) -> list[str]:
-        """Return values by IANA name, each once, in the order found."""
-        found = (self.find(axis, v) or unknown(v) for v in values)
-        return list(dict.fromkeys(found))
+        """Return values by IANA name or as written, each once, in the order found."""
+        return list(dict.fromkeys(self.find(axis, v) or v for v in values))
 
 
 @dataclass(frozen=True, slots=True)
@@ -296,15 +302,47 @@ def read_axis(key: str, value: Any, names: Names) -> Axis:
         else:
             require.append((known(entry), None))
     allow = [known(name) for name in as_list(body.get("allow"))]
+    for names_of_one in ([*(n for n, _ in until), *allow], [n for n, _ in require]):
+        twice = (n for i, n in enumerate(names_of_one) if n in names_of_one[:i])
+        if (name := next(twice, None)) is not None:
+            raise ProfileError(f"{key}: {name} is there twice")
     return Axis(tuple(allow), tuple(until), tuple(require))
 
 
 def merge(base: Axis, more: Axis) -> Axis:
-    """Return base with more added, a name now allowed losing its end date."""
-    allow = tuple(dict.fromkeys([*base.allow, *more.allow]))
+    """Return base with more added, whose word on a name wins."""
+    kept = [name for name in base.allow if name not in dict(more.until)]
+    allow = tuple(dict.fromkeys([*kept, *more.allow]))
     until = {n: day for n, day in [*base.until, *more.until] if n not in allow}
     require = dict([*base.require, *more.require])
     return Axis(allow, tuple(until.items()), tuple(require.items()))
+
+
+def own_names_hold(names: Doc) -> bool:
+    """Return whether each spelling of a profile's own names is of one name.
+
+    A word such as AES128 or ECDHE+AESGCM is a class of cipher suites in OpenSSL, and each
+    suite's name has a dash or an underscore. TLSv1.2 is one too, however it's spelled.
+    """
+    for axis, rows in names.items():
+        spelled = [
+            {norm(s) for s in (name, *row.get("also", []), row.get("code", name))}
+            for name, row in rows.items()
+        ]
+        spellings = [spelling for of_one in spelled for spelling in of_one]
+        reserved = {norm(word) for word in KEYWORDS}
+        if len(set(spellings)) != len(spellings) or reserved & set(spellings):
+            return False
+        words = [s for name, row in rows.items() for s in (name, *row.get("also", []))]
+        # An RSA key's size is no other algorithm's name, as any larger one passes for it.
+        if any(rsa_bits(s) is not None for s in words):
+            return False
+        if axis == "ciphers" and any(
+            "+" in s or not re.search("[-_]", s) or norm(s).startswith("tlsv")
+            for s in words
+        ):
+            return False
+    return True
 
 
 def load_profile(
@@ -319,22 +357,18 @@ def load_profile(
     known = schema("profile")["properties"]
     if odd := sorted(str(key) for key in doc if key not in known):
         raise ProfileError(f"{clean(odd[0], MAX_NAME)} is not a key of a profile")
-    if wrong := mistakes("profile", doc):
-        tops = {path[0] for path in wrong if path}
-        first = next((key for key in known if key in tops), "")
-        where = "the profile" if [] in wrong else first
-        raise ProfileError(f"{where} is not valid")
-    if doc["name"] in builtin and doc != builtin[doc["name"]]:
-        raise ProfileError(f"name: {doc['name']} is a built-in profile's")
-    for rows in doc.get("names", {}).values():
-        spelled = [
-            {norm(s) for s in (name, *row.get("also", []), row.get("code", name))}
-            for name, row in rows.items()
-        ]
-        spellings = [spelling for of_one in spelled for spelling in of_one]
-        reserved = {norm(word) for word in KEYWORDS}
-        if len(set(spellings)) != len(spellings) or reserved & set(spellings):
-            raise ProfileError("names is not valid")
+    wrong = mistakes("profile", doc)
+    if [] in wrong:
+        raise ProfileError("the profile is not valid")
+    tops = {path[0] for path in wrong}
+    taken = isinstance(doc["name"], str) and doc["name"] in builtin
+    if taken and doc != builtin[doc["name"]]:
+        if not {"schema", "name"} & tops:
+            raise ProfileError(f"name: {doc['name']} is a built-in profile's")
+    if "names" not in tops and not own_names_hold(doc.get("names", {})):
+        tops.add("names")
+    if first := next((key for key in known if key in tops), ""):
+        raise ProfileError(f"{first} is not valid")
     names = Names.load(names_doc, doc.get("names", {}))
     base = doc.get("extends")
     under = builtin[base] if base else {}
@@ -420,11 +454,20 @@ class Verdict:
     outside: str = ""
     until: str = ""
     live: str = ""
-    values: tuple[str, ...] = ()
+    lines: str = ""
+
+    def note(self, word: str, texts: Iterable[str]) -> None:
+        """Add a line of word for each text, by its length so no two lists read the same."""
+        for text in texts:
+            self.lines += f"{word} {len(text.encode('utf-8'))}:{text}\n"
+
+    def told(self) -> str:
+        """Return all that one fact came to, its own code first."""
+        return f"code {len(self.code)}:{self.code}\n{self.lines}"
 
     def seen(self) -> str:
-        """Return the SHA-256 of every value found, as a record holds one fact's and cuts it."""
-        return hashlib.sha256("\n".join(self.values).encode("utf-8")).hexdigest()
+        """Return the SHA-256 of all that was found, as a list in a record can be cut."""
+        return hashlib.sha256(self.lines.encode("utf-8")).hexdigest()
 
 
 def why_unreadable(fact: Doc) -> str | None:
@@ -439,8 +482,7 @@ def why_unreadable(fact: Doc) -> str | None:
 def unreadable(code: str, wanted: str) -> Verdict:
     """Return the verdict on a fact nothing could read."""
     verdict = Verdict(UNKNOWN, code, UNREADABLE[code], wanted=wanted)
-    # The next scan's is compared with it, as a value is.
-    verdict.values = (code,)
+    verdict.note("unread", [code])
     return verdict
 
 
@@ -463,11 +505,10 @@ def grade(
     for name in found:
         if names.find(key, name) is None:
             grades.unknown.append(name)
-        elif not match(name, axis.allow):
-            entry = match(name, list(until))
-            if entry is None:
-                grades.refused.append(name)
-            elif today > until[entry]:
+        elif (entry := axis.entry(name)) is None:
+            grades.refused.append(name)
+        elif entry in until:
+            if today > until[entry]:
                 grades.expired.append(name)
             else:
                 grades.dated.append((name, until[entry]))
@@ -484,15 +525,25 @@ def version_limited(
         return False
     available = names.canonical(key, fact["available"])
     none_fits = not any(axis.accepts(name, today) for name in available)
+    fits = [name for name in available if axis.accepts(name, today)]
     return none_fits or any(
-        not any(match(value, [name]) for value in available) for name in absent
+        not any(match(value, [name]) for value in fits) for name in absent
     )
 
 
 def judge_axis(
-    fact: Doc, live: Doc | None, key: str, profile: Profile, names: Names, today: date
+    fact: Doc,
+    live: Doc | None,
+    key: str,
+    profile: Profile,
+    names: Names,
+    today: date,
+    is_part: bool,
 ) -> Verdict:
-    """Judge one TLS fact, with the live test of it where there was one."""
+    """Judge one TLS fact, with the live test of it where there was one.
+
+    With is_part another fact says that there may be more, so no name counts as missing.
+    """
     axis = profile.axes.get(key)
     if axis is None:
         return Verdict(OTHER, "not_in_profile", "the profile sets nothing for it")
@@ -503,38 +554,54 @@ def judge_axis(
     readable = why is None
     values = names.canonical(key, fact.get("values", [])) if readable else []
     seen = names.canonical(key, live.get("values", [])) if live else []
-    extra = [name for name in seen if name not in values]
+    listed = names.canonical(key, live["listed"]) if live else []
+    extra = [name for name in seen if name not in values and name not in listed]
     refused = [
         name
         for name in values
         if key == "versions" and live and "values" in live
-        if name in ASKED and name not in seen
+        if name in ASKED and name not in seen and not live.get("partial", False)
     ]
     state = ""
     if live and "values" not in live:
         state = "failed"
     elif live:
-        state = "only" if not readable else "differs" if extra or refused else "agrees"
+        state = "differs" if extra or refused else "agrees"
+        # What one address does says nothing of the one that didn't answer.
+        if live.get("partial", False) and not extra:
+            state = "failed"
+        if not readable:
+            state = "only"
     if why is not None:
         verdict = unreadable(why, axis.wanted())
-        verdict.found = joined(seen)
+        verdict.found = joined(named(seen))
     elif not values and not seen:
         return Verdict(OTHER, "tls_off", "TLS is off", wanted=axis.wanted(), live=state)
     else:
-        shown = [f"{name} (refused)" if name in refused else name for name in values]
-        shown += [f"{name} (live)" for name in extra]
+        shown = [
+            f"{name} (refused)" if name in refused else name for name in named(values)
+        ]
+        shown += [f"{name} (live)" for name in named(extra)]
         verdict = Verdict(PASS, "met", found=joined(shown), wanted=axis.wanted())
-    seen_why = (why,) if why else ()
-    verdict.live, verdict.values = state, (*values, *extra, *seen_why)
+    verdict.live = state
     from_config = grade(values, key, axis, names, today)
     both = grade([*values, *extra], key, axis, names, today)
     missing = [
         (n, day)
         for n, day in axis.require
-        if readable and not any(match(value, [n]) for value in values)
+        if readable and not is_part and not any(match(value, [n]) for value in values)
     ]
     absent = [name for name, day in missing if day is None or today >= day]
-    verdict.outside = joined([*both.refused, *both.expired])
+    outside = [*both.refused, *both.expired]
+    verdict.outside = joined(outside)
+    for word, texts in (
+        ("value", values),
+        ("live", extra),
+        ("refused", refused),
+        ("outside", outside),
+        ("missing", absent),
+    ):
+        verdict.note(word, texts)
     if both.refused or both.expired or absent:
         parts = [
             f"{said}: {joined(found, MAX_PART)}"
@@ -560,7 +627,7 @@ def judge_axis(
         verdict.detail = joined(parts, MAX_DETAIL)
     elif readable and both.unknown:
         verdict.result, verdict.code = UNKNOWN, "unrecognized"
-        verdict.detail = f"not recognised: {joined(both.unknown, MAX_PART)}"
+        verdict.detail = f"not recognised: {joined(named(both.unknown), MAX_PART)}"
     elif readable and (both.dated or missing):
         last_days = [day for _, day in both.dated]
         last_days += [day - timedelta(days=1) for _, day in missing if day]
@@ -628,7 +695,8 @@ def judge_value(fact: Doc, check: Doc) -> Verdict:
         wrong = bool(outside)
     said = list(dict.fromkeys(shown(value, check) for value in values)) or ["absent"]
     verdict = Verdict(PASS, "met", found=joined(said), wanted=asked)
-    verdict.values = tuple(values)
+    verdict.note("value", values)
+    verdict.note("outside", outside)
     if wrong:
         verdict.result, verdict.code = FAIL, "not_allowed"
         verdict.outside = joined(
@@ -782,6 +850,13 @@ def rank(verdict: Verdict) -> tuple[int, bool, int]:
     return WORSE.index(verdict.result), verdict.code != "not_set", last
 
 
+def side(fact: Doc) -> tuple[str, ...]:
+    """Return what a fact is about: a check on one side of one library or service."""
+    target = fact["target"]
+    ends = (target.get(key, "") for key in ("role", "version"))
+    return (target["id"], fact["check"], *ends)
+
+
 def judge_all(
     case: Doc, checks: Mapping[str, Doc], profile: Profile, names: Names, today: date
 ) -> list[tuple[Doc, Doc, Verdict]]:
@@ -790,26 +865,37 @@ def judge_all(
     for fact in (fact for fact in case["facts"] if fact["method"] == "live"):
         key = (fact["target"]["id"], fact["check"])
         # Every value any of the live tests saw, as each may have asked another address.
-        both = [*tested.get(key, {}).get("values", []), *fact.get("values", [])]
-        tested[key] = {"values": both} if both else tested.get(key, fact)
+        held = tested.setdefault(key, {"partial": False, "listed": []})
+        if "values" in fact and why_unreadable(fact) is None:
+            held["values"] = [*held.get("values", []), *fact["values"]]
+        else:
+            # What the others saw stays, and nothing is told as refused.
+            held["partial"] = True
+    for fact in (fact for fact in case["facts"] if fact["method"] != "live"):
+        key = (fact["target"]["id"], fact["check"])
+        if key in tested and why_unreadable(fact) is None:
+            tested[key]["listed"] += fact.get("values", [])
+    # Each side of each library or service with a part that wasn't read.
+    parts = [
+        side(fact) for fact in case["facts"] if fact["method"] != "live" and why_unreadable(fact)
+    ]
     worst: dict[tuple[str, str], tuple[Doc, Doc, Verdict]] = {}
-    values: dict[tuple[str, str], list[str]] = {}
+    lines: dict[tuple[str, str], str] = {}
     for fact in (fact for fact in case["facts"] if fact["method"] != "live"):
         if fact["check"] not in checks:
             continue
         check, key = checks[fact["check"]], (fact["target"]["id"], fact["check"])
         if axis := check["want"].get("profile"):
-            verdict = judge_axis(fact, tested.get(key), axis, profile, names, today)
+            verdict = judge_axis(
+                fact, tested.get(key), axis, profile, names, today, side(fact) in parts
+            )
         else:
             verdict = judge_value(fact, check)
-        # An empty line between two facts, so a value that moves from one to the other counts.
-        values[key] = (
-            [*values[key], "", *verdict.values] if key in values else [*verdict.values]
-        )
+        lines[key] = lines.get(key, "") + verdict.told()
         if key not in worst or rank(verdict) > rank(worst[key][2]):
             worst[key] = (fact, check, verdict)
     for key, (_, _, verdict) in worst.items():
-        verdict.values = tuple(values[key])
+        verdict.lines = lines[key]
     return list(worst.values())
 
 
@@ -951,7 +1037,14 @@ def check_case(path: Path, shared: Doc, write: bool) -> list[str]:
     rule("case").validate(case)
     records, state = run_scan(case, shared)
     judged = rule("record")
-    problems = []
+    # A name spelled wrong would leave a check out, and the others could pass.
+    told = {fact["check"] for fact in case["facts"] if fact["method"] != "live"}
+    if "checks" in case:
+        asked = {check["id"] for check in case["checks"]}
+        astray = asked ^ told if records[-1]["profile"]["hash"] else set()
+    else:
+        astray = told - {check["id"] for check in shared["checks"]["checks"]}
+    problems = [f"{name} has no check or no fact" for name in sorted(astray)]
     for sent in records:
         size = len(json.dumps(sent, separators=(",", ":")))
         problems += [f"{e.json_path} {e.message}" for e in judged.iter_errors(sent)]

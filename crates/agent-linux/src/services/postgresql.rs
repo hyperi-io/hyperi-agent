@@ -133,8 +133,16 @@ fn alpine_version<'a>(host: &dyn Host, installed: &'a Installed) -> Option<&'a s
 /// starts at the config's own folder.
 fn alpine_config(host: &dyn Host, version: &str) -> Result<PathBuf, String> {
     let own = data_folder(version);
-    // Of several data folders, the folder with no version is for the one its config names.
-    let is_shared = data_folders(host).len() == 1 || shared_data(host).is_some_and(|at| at == own);
+    // Of several data folders, the folder with no version is for the one its config names, else
+    // for the highest version.
+    let highest = || {
+        let mut folders = (1..100)
+            .rev()
+            .map(|version| data_folder(&version.to_string()));
+        folders.find(|folder| host.exists(&folder.join("PG_VERSION")))
+    };
+    let is_shared = data_folders(host).len() == 1
+        || (shared_data(host).or_else(highest)).is_some_and(|at| at == own);
     let mut folders = std::iter::once(PathBuf::from(format!("{CLUSTERS}{version}")))
         .chain(is_shared.then(|| PathBuf::from(CLUSTERS)))
         .chain([own]);
@@ -196,7 +204,9 @@ fn suse_data(host: &dyn Host, unit: &Unit) -> Result<Option<PathBuf>, String> {
     } else {
         String::new()
     };
-    let set = shell_setting(&text, "POSTGRES_DATADIR").filter(|set| !set.is_empty());
+    let set = shell_setting(&text, "POSTGRES_DATADIR");
+    let set = set.map_err(|_| format!("{SUSE_SETTINGS} takes a shell to read"))?;
+    let set = set.filter(|set| !set.is_empty());
     let set = set.unwrap_or_else(|| "~postgres/data".to_owned());
     let home = Path::new(SUSE_HOME);
     let in_home = set.strip_prefix("~postgres/").map(|rest| home.join(rest));
@@ -230,11 +240,18 @@ impl Handler for PostgreSql {
             return Some(Ok(conf));
         }
         let unit_name = unit_name(installed);
-        let Some(unit) = Unit::read(host, &unit_name) else {
+        let Some(mut unit) = Unit::read(host, &unit_name) else {
             let version = alpine_version(host, installed).filter(|_| *self == Self::ForChecks);
             let gone = || Err(format!("unit {unit_name} is gone"));
             return Some(version.map_or_else(gone, |version| alpine_config(host, version)));
         };
+        // The part that wasn't read may name another data folder.
+        if *self == Self::ForChecks {
+            unit.refused.append(&mut unit.env_unread);
+            if !unit.refused.is_empty() {
+                return Some(Err(unit.refused.join("; ")));
+            }
+        }
         let named = unit
             .path_after(&["-D"])
             .or_else(|| unit.var("PGDATA").map(PathBuf::from));

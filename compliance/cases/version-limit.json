@@ -352,21 +352,21 @@
       "os-schannel/tls.versions": {
         "status_id": 3,
         "status_code": "not_allowed",
-        "seen": "339c4303e18d75a3e14beee5d6d62227ee357b32d6853402409f32477a1797de",
+        "seen": "113839bc5b89cc57e5a37615e25db93997cd57d3b2ff4331ffc1701036e2cea7",
         "name": "Windows default",
         "kind": "os"
       },
       "os-schannel/tls.groups": {
         "status_id": 3,
         "status_code": "version_limit",
-        "seen": "03ec53961ce85a649186060b48decdd5fb81ec82c97b25ea568b054547c62800",
+        "seen": "c225ba674940097fd11087c5e7e1ae3d2280de32ad9b25a11212d4dc19bdae51",
         "name": "Windows default",
         "kind": "os"
       },
       "etcd/tls.ciphers": {
         "status_id": 3,
         "status_code": "version_limit",
-        "seen": "231646632f7663f74cef4f7856a439370e1e5b2621cb9d3d6aef3881ab2d9d2b",
+        "seen": "f1ffd4009f6940cb4970aa3c594cdab9c7c17597a8ff6f7ce0d68bfeff506c48",
         "name": "etcd",
         "kind": "service"
       }

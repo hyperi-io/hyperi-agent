@@ -238,10 +238,6 @@ fn otlp_config(url: String, protocol: OtlpProtocol) -> OtlpSinkConfig {
 /// the type of the sink the logs go to.
 async fn export_metrics(connection: &OtlpConnection, transport: &'static str) {
     let stats = Arc::new(PipelineStats::default());
-    let logs = stats.sources.source("logs");
-    for _ in 0..4 {
-        logs.note_read();
-    }
     stats.record_delivery(3);
     let config = MetricsSection {
         host: HostMetricsSection {
@@ -270,6 +266,10 @@ async fn export_metrics(connection: &OtlpConnection, transport: &'static str) {
         sampling.is_some(),
         "a run with an OTLP destination is sampled"
     );
+    let logs = stats.sources.source("logs");
+    for _ in 0..4 {
+        logs.note_read();
+    }
     record_send(transport, Duration::from_millis(30));
     stop.cancel();
     export.finish(&stats).await;
@@ -397,9 +397,8 @@ async fn a_reload_ends_the_queue_depth_of_a_source_it_removes() {
     };
     let depth = |source: &str| labelled("agent_source_queue_depth", ("source", source));
     let there = |unit: &str| Some((unit.to_owned(), true));
+    let stats = Arc::new(PipelineStats::default());
     for (source, gone) in [("logs", None), ("web", Some("logs"))] {
-        let stats = Arc::new(PipelineStats::default());
-        stats.sources.source(source).note_read();
         let run = Run {
             config: &config,
             transport: "otlp",
@@ -410,6 +409,7 @@ async fn a_reload_ends_the_queue_depth_of_a_source_it_removes() {
         };
         let stop = CancellationToken::new();
         let sampling = export.run(&run, &stats, stop.clone()).await.unwrap();
+        stats.sources.source(source).note_read();
         let is_sent = || {
             let is_used = labelled(
                 "system.filesystem.usage",

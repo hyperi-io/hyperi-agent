@@ -19,11 +19,14 @@ use std::time::{Duration, Instant};
 
 use serde::Deserialize;
 
-use super::conf_tree::{Files, Given, Level, Snapshot, Standing, Syntax, Tree, expand, joined};
+use super::conf_tree::{
+    Counted, Files, Given, Level, Snapshot, Standing, Syntax, Tree, expand, joined,
+};
 use super::defaults::library_version;
 use super::facts::{End, Fact, Found, Kind, Method, Target, TargetId, Unreadable};
 use super::live::{self, Door};
 use super::names::{Axis, Index, Names, norm};
+use super::openssl::OpenSsl;
 use super::{Shared, Version};
 use crate::catalogue::conf::shell_setting;
 use crate::config::ServiceOverride;
@@ -34,7 +37,7 @@ const VERSIONS: [&str; 4] = ["TLSv1", "TLSv1.1", "TLSv1.2", "TLSv1.3"];
 /// Most copies of one service read, as the service's own account can make more.
 const MAX_COPIES: usize = 32;
 /// How long reading the services of one scan may take.
-const READING: Duration = Duration::from_secs(45);
+pub(super) const READING: Duration = Duration::from_secs(45);
 
 /// Most addresses taken from one config, which can list any number.
 const MAX_ADDRESSES: usize = 64;
@@ -49,76 +52,11 @@ const MAX_WORDS: usize = 1024;
 
 /// The check whose values say which cipher suites count.
 const VERSIONS_CHECK: &str = "tls.versions";
+const CIPHERS_CHECK: &str = "tls.ciphers";
+/// Ends the address of a listener for datagrams.
+const DATAGRAM: &str = " udp";
 /// The checks whose values can be names that only TLS 1.3 uses.
 pub(super) const TLS13_NAMES: [&str; 2] = ["tls.groups", "tls.signatures"];
-/// OpenSSL's classes of cipher suites, from `cipher_aliases` in its `ssl/ssl_ciph.c` and in 1.0.2's,
-/// each with the parts of an IANA name that put a suite in it.
-const CLASSES: &[(&str, &[&str])] = &[
-    ("aNULL", &["_ANON_"]),
-    ("ADH", &["_DH_ANON_"]),
-    ("AECDH", &["_ECDH_ANON_"]),
-    ("eNULL", &["_NULL_"]),
-    ("NULL", &["_NULL_"]),
-    ("EXP", &["_EXPORT_"]),
-    ("EXPORT", &["_EXPORT_"]),
-    ("EXPORT40", &["_EXPORT_"]),
-    ("SSLv2", &[]),
-    ("LOW", &["_DES_"]),
-    ("MEDIUM", &["_RC4_128_", "_SEED_", "_IDEA_", "_3DES_"]),
-    ("DES", &["_DES_"]),
-    ("3DES", &["_3DES_"]),
-    ("RC2", &["_RC2_"]),
-    ("RC4", &["_RC4_"]),
-    ("IDEA", &["_IDEA_"]),
-    ("SEED", &["_SEED_"]),
-    ("ARIA", &["_ARIA_"]),
-    ("ARIA128", &["_ARIA_128_"]),
-    ("ARIA256", &["_ARIA_256_"]),
-    ("ARIAGCM", &["_ARIA_128_GCM_", "_ARIA_256_GCM_"]),
-    ("CAMELLIA", &["_CAMELLIA_"]),
-    ("CAMELLIA128", &["_CAMELLIA_128_"]),
-    ("CAMELLIA256", &["_CAMELLIA_256_"]),
-    ("CHACHA20", &["_CHACHA20_"]),
-    ("AES", &["_AES_"]),
-    ("AES128", &["_AES_128_"]),
-    ("AES256", &["_AES_256_"]),
-    ("AESGCM", &["_AES_128_GCM_", "_AES_256_GCM_"]),
-    ("AESCCM", &["_CCM_"]),
-    ("AESCCM8", &["_CCM_8_"]),
-    ("CBC", &["_CBC_"]),
-    ("MD5", &["_MD5_"]),
-    ("SHA", &["_SHA_"]),
-    ("SHA1", &["_SHA_"]),
-    ("SHA256", &["_CBC_SHA256_", "_NULL_SHA256_"]),
-    ("SHA384", &["_CBC_SHA384_", "_NULL_SHA384_"]),
-    ("PSK", &["_PSK_"]),
-    ("aPSK", &["_TLS_PSK_", "_DHE_PSK_", "_ECDHE_PSK_"]),
-    ("kPSK", &["_TLS_PSK_"]),
-    ("kRSAPSK", &["_RSA_PSK_"]),
-    ("kDHEPSK", &["_DHE_PSK_"]),
-    ("kECDHEPSK", &["_ECDHE_PSK_"]),
-    ("SRP", &["_SRP_"]),
-    ("kSRP", &["_SRP_"]),
-    ("KRB5", &["_KRB5_"]),
-    ("DSS", &["_DSS_"]),
-    ("aDSS", &["_DSS_"]),
-    ("ECDSA", &["_ECDHE_ECDSA_"]),
-    ("aECDSA", &["_ECDHE_ECDSA_"]),
-    ("aRSA", &["_TLS_RSA_", "_DHE_RSA_", "_ECDHE_RSA_"]),
-    ("kRSA", &["_TLS_RSA_WITH_", "_TLS_RSA_EXPORT_"]),
-    ("RSA", &["_TLS_RSA_WITH_", "_TLS_RSA_EXPORT_"]),
-    ("DHE", &["_DHE_RSA_", "_DHE_DSS_"]),
-    ("EDH", &["_DHE_RSA_", "_DHE_DSS_"]),
-    ("DH", &["_DHE_RSA_", "_DHE_DSS_", "_DH_ANON_"]),
-    ("kDHE", &["_DHE_RSA_", "_DHE_DSS_", "_DH_ANON_"]),
-    ("kEDH", &["_DHE_RSA_", "_DHE_DSS_", "_DH_ANON_"]),
-    ("ECDHE", &["_ECDHE_RSA_", "_ECDHE_ECDSA_"]),
-    ("EECDH", &["_ECDHE_RSA_", "_ECDHE_ECDSA_"]),
-    ("ECDH", &["_ECDHE_RSA_", "_ECDHE_ECDSA_", "_ECDH_ANON_"]),
-    ("kECDHE", &["_ECDHE_RSA_", "_ECDHE_ECDSA_", "_ECDH_ANON_"]),
-    ("kEECDH", &["_ECDHE_RSA_", "_ECDHE_ECDSA_", "_ECDH_ANON_"]),
-    ("aECDH", &["_ECDH_RSA_", "_ECDH_ECDSA_"]),
-];
 /// The target of the library that services use.
 pub(super) const OPENSSL: &str = "os-openssl";
 /// The address of a server that names none.
@@ -197,7 +135,7 @@ impl Flags {
                 tracing::debug!(file = %self.file.display(), ?why, "a service's start flags were not read");
             })
             .ok()?;
-        let set = shell_setting(&text, &self.key)?;
+        let set = shell_setting(&text, &self.key).ok()??;
         if set.contains(['$', '`']) {
             return None;
         }
@@ -216,6 +154,9 @@ struct When {
     word: Vec<String>,
     #[serde(default)]
     is: Vec<String>,
+    /// What turns it off, where the service refuses any other word.
+    #[serde(default)]
+    is_off: Vec<String>,
     without: Option<Key>,
 }
 
@@ -224,6 +165,9 @@ struct When {
 struct Listener {
     key: Key,
     default: Vec<String>,
+    /// The words that make it one for UDP, which is another listener than TCP's at that address.
+    #[serde(default)]
+    datagram: Vec<String>,
     before: Version,
     checks: BTreeSet<String>,
 }
@@ -305,6 +249,8 @@ struct Part {
     skip: Vec<char>,
     #[serde(default)]
     drop: Vec<String>,
+    #[serde(default)]
+    blank: bool,
     unless: Option<String>,
     suites: Option<Suites>,
     #[serde(default)]
@@ -344,6 +290,8 @@ enum Suites {
 #[serde(deny_unknown_fields)]
 struct Bound {
     key: Keys,
+    #[serde(default)]
+    blank: bool,
     default: Vec<Row>,
 }
 
@@ -578,6 +526,8 @@ pub struct Reading {
 /// One block that is judged alone, as its settings and those round it.
 struct Block {
     levels: Vec<Level>,
+    /// It takes datagrams alone, which QUIC sends and with TLS 1.3 only.
+    is_datagram: bool,
     /// The levels its settings of the listener's checks come from: its own, or a default block's.
     shared: Vec<Vec<Level>>,
 }
@@ -745,6 +695,10 @@ impl Service {
         section: Option<&str>,
         key: &str,
     ) -> (Vec<String>, Option<Unreadable>) {
+        if section.is_some() && self.syntax == Syntax::KeyValue {
+            // Such a config has no sections, so the check can't be what its writer meant.
+            return (Vec::new(), Some(Unreadable::Error));
+        }
         let tree = self.tree(files, config);
         let key = Key::from(key.to_owned());
         let settings = tree.every(section);
@@ -754,6 +708,7 @@ impl Service {
     }
 
     /// Each address this host has where the config at `config` turns TLS on, in its order.
+    /// PostgreSQL has one port with TLS or without, so it counts with TLS off too.
     pub(super) fn doors(
         &self,
         shared: &Shared,
@@ -777,8 +732,17 @@ impl Service {
             is_whole: tree.faults.is_empty(),
             folder: tree.folder.clone(),
         };
+        let (mut blocks, _) = reader.blocks(&tree);
+        if blocks.is_empty() && self.live.as_ref().is_some_and(|live| live.postgresql) {
+            let levels = tree.blocks(self.each.as_deref()).into_iter();
+            blocks.extend(levels.map(|levels| Block {
+                levels,
+                is_datagram: false,
+                shared: Vec::new(),
+            }));
+        }
         let mut out: Vec<Door> = Vec::new();
-        for block in reader.blocks(&tree).0 {
+        for block in blocks {
             for door in reader.doors(&block, own) {
                 if out.len() == MAX_ADDRESSES {
                     return out;
@@ -792,6 +756,7 @@ impl Service {
     }
 
     fn tree(&self, files: &dyn Files, config: &Path) -> Tree {
+        let files = &Counted::new(files);
         let flags = self.flags.as_ref().and_then(|flags| flags.read(files));
         let place = (self.config.iter()).find(|place| {
             config
@@ -799,7 +764,7 @@ impl Service {
                 .is_some_and(|path| stars(&place.path, path).is_some())
         });
         let last = place.and_then(|place| place.last.as_deref());
-        Tree::read(
+        let mut tree = Tree::read(
             files,
             self.syntax,
             &self.owners,
@@ -807,7 +772,25 @@ impl Service {
             last,
             flags,
             || self.data_folder(files, config),
-        )
+        );
+        let settings = tree.top(self.each.as_deref());
+        // The last use of a key alone counts in PostgreSQL's format.
+        let most = if self.syntax == Syntax::KeyValue {
+            1
+        } else {
+            usize::MAX
+        };
+        let is_odd = |when: &When| {
+            let said = (settings.iter().rev()).filter_map(|given| when.key.value(given));
+            let mut said = said.take(most);
+            let knows = |word: &String| is_one_of(word, &when.is) || is_one_of(word, &when.is_off);
+            !when.is_off.is_empty() && said.any(|words| !words.iter().all(knows))
+        };
+        if self.when.iter().flatten().any(is_odd) {
+            // The service keeps the value it had, which nothing here tells.
+            tree.faults.push(Unreadable::Error);
+        }
+        tree
     }
 
     /// The version the config at `config` says it is for, by its path, or a file in its data
@@ -975,6 +958,7 @@ impl Reader<'_> {
             }
             out.push(Block {
                 levels: levels.clone(),
+                is_datagram: !secured.is_empty() && secured.iter().all(|at| at.ends_with(DATAGRAM)),
                 shared,
             });
         }
@@ -983,6 +967,7 @@ impl Reader<'_> {
         if service.syntax == Syntax::Apache && self.is_said_on(&main) {
             out.push(Block {
                 shared: vec![main.clone()],
+                is_datagram: false,
                 levels: main,
             });
         }
@@ -1011,9 +996,15 @@ impl Reader<'_> {
                 return (out, false);
             };
             let is_secure = self.turns_on(words);
-            let is_default = words.iter().any(|word| listener.default.contains(word));
+            let has = |list: &[String]| words.iter().any(|word| list.contains(word));
+            let is_default = has(&listener.default);
+            let over = if has(&listener.datagram) {
+                DATAGRAM
+            } else {
+                ""
+            };
             out.extend(addresses.into_iter().map(|address| At {
-                address,
+                address: address + over,
                 is_secure,
                 is_default,
             }));
@@ -1027,7 +1018,7 @@ impl Reader<'_> {
             return Vec::new();
         };
         let uses = |key: &Key| {
-            let mut uses = every(&block.levels, std::slice::from_ref(key));
+            let mut uses = every(&block.levels, std::slice::from_ref(key), Outer::Replaced);
             // Its last value alone counts in PostgreSQL's format.
             if self.service.syntax == Syntax::KeyValue {
                 uses.drain(..uses.len() - 1);
@@ -1040,8 +1031,10 @@ impl Reader<'_> {
         };
         let places = |uses: Vec<Vec<String>>| {
             let words = uses.concat();
-            let words = words.iter().flat_map(|word| word.split([',', ' ']));
-            words.filter_map(place).collect::<Vec<_>>()
+            let words = words.iter().flat_map(|word| word.split([',', ' ', '\t']));
+            let words = words.filter(|word| !word.is_empty());
+            let words = words.flat_map(each_port).take(MAX_ADDRESSES);
+            words.filter_map(|word| place(&word)).collect::<Vec<_>>()
         };
         let mut ports = places(live.ports.as_ref().map_or_default(uses));
         ports.retain(|(_, port)| port.is_some());
@@ -1204,6 +1197,10 @@ impl Reader<'_> {
                     })
                     .map(|part| self.pieces(check, part, levels))
                     .collect();
+                if block.is_datagram && check == VERSIONS_CHECK {
+                    let all = pieces.iter_mut().flatten();
+                    all.for_each(|piece| self.keep_tls13(piece));
+                }
                 if TLS13_NAMES.contains(&check.as_str()) && !uses.tls13 {
                     pieces
                         .iter_mut()
@@ -1224,6 +1221,17 @@ impl Reader<'_> {
                     out.add_row(check, row);
                 }
             }
+        }
+    }
+
+    /// Drops every version but TLS 1.3 where that is one of them.
+    fn keep_tls13(&self, piece: &mut Piece) {
+        let is_it = |value: &String| {
+            let named = self.openssl().find(Axis::Versions, value);
+            named.is_some_and(|named| named == "TLSv1.3")
+        };
+        if piece.values.iter().any(is_it) {
+            piece.values.retain(is_it);
         }
     }
 
@@ -1271,10 +1279,13 @@ impl Reader<'_> {
             tls13: false,
         };
         for levels in self.levels_for(VERSIONS_CHECK, block) {
-            for piece in parts
+            for mut piece in parts
                 .iter()
                 .flat_map(|part| self.pieces(VERSIONS_CHECK, part, levels))
             {
+                if block.is_datagram {
+                    self.keep_tls13(&mut piece);
+                }
                 if !piece.faults.is_empty() {
                     return both;
                 }
@@ -1309,6 +1320,9 @@ impl Reader<'_> {
     }
 
     fn lists(&self, check: &str, part: &Part, levels: &[Level]) -> Vec<Piece> {
+        if !part.blank && is_blank(&part.key, levels) {
+            return vec![Piece::fault(Unreadable::Error, true)];
+        }
         (self.values_of(levels, part).into_iter())
             .map(|value| match value {
                 Candidate::Words(words) => self.list(check, part, &words.join(" ")),
@@ -1326,23 +1340,63 @@ impl Reader<'_> {
     fn list(&self, check: &str, part: &Part, text: &str) -> Piece {
         let split: &str = part.split.as_deref().unwrap_or(" ");
         let mut piece = Piece::set(Vec::new());
+        let axis = match check {
+            "tls.groups" => Some(Axis::Groups),
+            "tls.signatures" => Some(Axis::Signatures),
+            _ => None,
+        };
+        if let Some(axis) = axis.filter(|_| !is_one_of(text, &part.library)) {
+            if text.split([':', '/']).nth(MAX_VALUES).is_some() {
+                return Piece::fault(Unreadable::TooLarge, true);
+            }
+            return match self.openssl().offered(axis, text) {
+                Err(why) => Piece::fault(why, true),
+                Ok(given) => {
+                    piece.values = given.values;
+                    if !given.is_whole || given.is_unsure || piece.values.is_empty() {
+                        piece.note(Unreadable::Error);
+                    }
+                    piece
+                }
+            };
+        }
         // What `!` takes out can't come back.
         let mut banned: Vec<&str> = Vec::new();
+        let is_cipher_string = check == CIPHERS_CHECK && part.skip.contains(&'!');
         let words = text.split(|c| split.contains(c));
         let words = words.filter(|word| !word.is_empty() && !is_one_of(word, &part.drop));
         for (count, word) in words.enumerate() {
-            if count == MAX_WORDS || piece.values.len() > MAX_VALUES {
+            if count == MAX_WORDS {
                 return Piece::fault(Unreadable::TooLarge, true);
+            }
+            if check == VERSIONS_CHECK && self.is_misspelled(word) {
+                piece.note(Unreadable::Error);
+                continue;
             }
             if word.starts_with(part.skip.as_slice()) {
                 if let Some(out) = word.strip_prefix(['!', '-']) {
-                    self.take_out(out, &mut piece);
+                    if !self.openssl().take_out(out, &mut piece.values) {
+                        piece.note(Unreadable::Error);
+                    }
                     banned.extend(word.strip_prefix('!'));
                 }
                 continue;
             }
             let mut more = Piece::set(vec![word.to_owned()]);
-            if is_one_of(word, &part.library) {
+            let is_library = is_one_of(word, &part.library);
+            let is_tls13 = check == CIPHERS_CHECK && matches!(part.suites, Some(Suites::Tls13));
+            if is_tls13 && !is_library && !self.openssl().is_tls13_word(word) {
+                piece.note(Unreadable::Error);
+                continue;
+            }
+            if is_cipher_string {
+                match self.openssl().takes(word) {
+                    Some(true) => {}
+                    Some(false) => continue,
+                    None => piece.note(Unreadable::Error),
+                }
+            }
+            if is_library {
                 let is_known = self.is_on_one_of(&part.library_on);
                 let own = is_known.then(|| self.library(check, part.suites));
                 more.values = own.flatten().unwrap_or_default();
@@ -1351,9 +1405,14 @@ impl Reader<'_> {
                 }
             }
             for word in &banned {
-                self.take_out(word, &mut more);
+                if !self.openssl().take_out(word, &mut more.values) {
+                    more.note(Unreadable::Error);
+                }
             }
             piece.values.append(&mut more.values);
+            if piece.values.len() > MAX_VALUES {
+                return Piece::fault(Unreadable::TooLarge, true);
+            }
             for why in more.faults {
                 piece.note(why);
             }
@@ -1364,61 +1423,26 @@ impl Reader<'_> {
         piece
     }
 
-    /// Takes each suite `word` stands for out of `piece`, and notes an error where nobody can tell
-    /// whether it stands for one of them.
-    fn take_out(&self, word: &str, piece: &mut Piece) {
-        let mut is_sure = true;
-        piece.values.retain(|name| {
-            let is_out = self.stands_for(word, name);
-            is_sure &= is_out.is_some();
-            is_out != Some(true)
-        });
-        if !is_sure {
-            piece.note(Unreadable::Error);
-        }
-    }
-
-    /// Whether OpenSSL's `word`, a suite, a class or several with a `+`, takes in the suite
-    /// `name`, or None where that isn't known.
-    fn stands_for(&self, word: &str, name: &str) -> Option<bool> {
-        if norm(word) == norm(name) {
-            return Some(true);
-        }
-        // A keyword such as HIGH stays, as the judge never passes it.
-        let Some(suite) = self.suite(name) else {
-            return Some(false);
-        };
-        if let Some(named) = self.suite(word) {
-            return Some(named == suite);
-        }
-        let suite = format!("_{}_", suite.to_ascii_uppercase());
-        let holds = |class: &str| {
-            let known = CLASSES.iter().find(|(name, _)| *name == class);
-            // No class has a dash, so this is a suite `names.yaml` doesn't have.
-            if known.is_none() && class.contains('-') {
-                return Some(false);
-            }
-            Some(known?.1.iter().any(|part| suite.contains(part)))
-        };
-        let each: Vec<Option<bool>> = word.split('+').map(holds).collect();
-        if each.contains(&Some(false)) {
-            return Some(false);
-        }
-        (!each.contains(&None)).then_some(true)
-    }
-
-    /// Whether the first certificate file the part names sets the one group in use.
+    /// Whether a certificate file the part names, one that may be the first, sets the one group in
+    /// use.
     fn curve_in(&self, part: &Part, levels: &[Level]) -> Result<bool, Unreadable> {
         let Some(key) = &part.curve_in else {
             return Ok(false);
         };
-        let first = every(levels, std::slice::from_ref(key)).into_iter().next();
-        let Some(Candidate::Words(words)) = first else {
-            return Ok(false);
-        };
-        let path = words.first().map_or("", String::as_str);
-        let pem = self.certificate_file(&self.folder, path)?;
-        Ok(pem_label(&pem, &["EC PARAMETERS"]).is_some())
+        for given in levels.iter().rev().flat_map(|level| level.iter()) {
+            let Some(words) = key.value(given) else {
+                continue;
+            };
+            let path = words.first().map_or("", String::as_str);
+            let pem = self.certificate_file(&self.folder, path)?;
+            if pem_block(&pem, &["EC PARAMETERS"]).is_some() {
+                return Ok(true);
+            }
+            if given.standing == Standing::Holds {
+                break;
+            }
+        }
+        Ok(false)
     }
 
     /// Whether the host is one of `distributions` or built from one, or there are none to be.
@@ -1428,19 +1452,28 @@ impl Reader<'_> {
         }
         let about = self.files.text(Path::new("/etc/os-release"), &[]);
         let about = about.unwrap_or_default();
-        let names = ["ID", "ID_LIKE"].map(|key| shell_setting(&about, key).unwrap_or_default());
+        let names = ["ID", "ID_LIKE"].map(|key| {
+            let set = shell_setting(&about, key).unwrap_or_default();
+            set.unwrap_or_default()
+        });
         (names.iter().flat_map(|names| names.split_whitespace()))
             .any(|name| is_one_of(name, distributions))
     }
 
-    /// The IANA name of a cipher suite.
-    fn suite(&self, name: &str) -> Option<String> {
-        let own = Index::default();
-        let names = Names {
-            shared: self.names,
-            own: &own,
-        };
-        names.find(Axis::Ciphers, name)
+    /// The library the service uses.
+    const fn openssl(&self) -> OpenSsl<'_> {
+        OpenSsl {
+            names: self.names,
+            version: self.at.library.version.as_ref(),
+        }
+    }
+
+    /// Whether `name` is a version as a profile may write it and no service takes it, such as
+    /// `TLS1.3`.
+    fn is_misspelled(&self, name: &str) -> bool {
+        let same = |known: &&str| known.eq_ignore_ascii_case(name);
+        !VERSIONS.iter().chain(&["SSLv2", "SSLv3"]).any(same)
+            && self.openssl().find(Axis::Versions, name).is_some()
     }
 
     /// Names that are turned on and off, a bare one turning off all before it.
@@ -1457,6 +1490,9 @@ impl Reader<'_> {
                     if is_all && word.starts_with('-') {
                         on.clear();
                         continue;
+                    }
+                    if check == VERSIONS_CHECK && self.is_misspelled(name) {
+                        return Piece::fault(Unreadable::Error, true);
                     }
                     let names = if is_all {
                         self.row(check, &part.all, part.suites)
@@ -1489,6 +1525,9 @@ impl Reader<'_> {
     fn ranges(&self, check: &str, part: &Part, levels: &[Level]) -> Vec<Piece> {
         let ends = |bound: Option<&Bound>| -> Vec<Piece> {
             bound.map_or_default(|bound| {
+                if !bound.blank && is_blank(&bound.key, levels) {
+                    return vec![Piece::fault(Unreadable::Error, true)];
+                }
                 (self.candidates(levels, &bound.key.0, None).into_iter())
                     .map(|value| match value {
                         Candidate::Unset => self.default(check, &bound.default, None),
@@ -1502,15 +1541,28 @@ impl Reader<'_> {
             .filter_map(|i| {
                 let low = low.get(i).or_else(|| low.last())?;
                 let high = high.get(i).or_else(|| high.last())?;
-                Some(between(low, high))
+                let mut ends = low.values.iter().chain(&high.values);
+                Some(if ends.any(|name| self.is_misspelled(name)) {
+                    Piece::fault(Unreadable::Error, true)
+                } else {
+                    between(low, high)
+                })
             })
             .collect()
     }
 
     /// The key of each certificate, or why it can't be told.
     fn certificates(&self, check: &str, part: &Part, levels: &[Level]) -> Piece {
+        if is_blank(&part.key, levels) {
+            return Piece::fault(Unreadable::Error, true);
+        }
         let given = if part.repeat {
-            every(levels, &part.key.0)
+            let outer = if self.service.syntax == Syntax::Apache {
+                Outer::ByPlace
+            } else {
+                Outer::Replaced
+            };
+            every(levels, &part.key.0, outer)
         } else {
             self.values_of(levels, part)
         };
@@ -1606,6 +1658,8 @@ impl Reader<'_> {
     /// What the TLS library uses, cut to one kind of cipher suite. One it has none of isn't known,
     /// as the library left it out for its own versions and not the service's.
     fn library(&self, check: &str, suites: Option<Suites>) -> Option<Vec<String>> {
+        let is_tls13 =
+            |name: &String| is_tls13(self.openssl().suite(name).as_ref().unwrap_or(name));
         let is_wanted = |name: &&String| match suites {
             None => true,
             Some(Suites::Tls12) => !is_tls13(name),
@@ -1636,19 +1690,50 @@ fn stars<'a>(pattern: &str, path: &'a str) -> Option<Vec<&'a str>> {
     Some(out)
 }
 
-/// Every value of a setting whose uses all count, from the nearest level that has any. Those in
-/// blocks that may not apply leave what is round them to count too.
-fn every(levels: &[Level], keys: &[Key]) -> Vec<Candidate> {
+/// Most certificates of its own that `mod_ssl` puts in the place of one round it, one more than
+/// its `CERTKEYS_IDX_MAX`.
+const MAX_REPLACED: usize = 3;
+
+/// What a block's own uses of a setting leave of those round it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Outer {
+    /// None of them.
+    Replaced,
+    /// All but the first ones, each of its own up to [`MAX_REPLACED`] taking the place of one.
+    /// `mod_ssl` does so with certificates (`modssl_ctx_cfg_merge_certkeys_array`).
+    ByPlace,
+}
+
+/// Whether the last use of one of `keys` gives it an empty value.
+fn is_blank(keys: &Keys, levels: &[Level]) -> bool {
+    let given = levels.iter().flat_map(|level| level.iter());
+    let given = given.filter_map(|given| keys.0.iter().find_map(|key| key.value(given)));
+    let mut given = given.rev();
+    given
+        .next()
+        .is_some_and(|words| words.iter().all(String::is_empty))
+}
+
+/// Every value of a setting whose uses all count, the innermost level's first. Those in blocks that
+/// may not apply leave what is round them to count too.
+fn every(levels: &[Level], keys: &[Key], outer: Outer) -> Vec<Candidate> {
     let mut out = Vec::new();
+    let mut taken = 0;
     for level in levels.iter().rev() {
-        let mut is_sure = false;
-        for given in level.iter() {
-            if let Some(words) = keys.iter().find_map(|key| key.value(given)) {
+        let given = (level.iter())
+            .filter_map(|given| Some((keys.iter().find_map(|key| key.value(given))?, given)));
+        let mut sure = 0;
+        for (place, (words, given)) in given.enumerate() {
+            if place >= taken {
                 out.push(Candidate::Words(words.to_vec()));
-                is_sure |= given.standing == Standing::Holds;
             }
+            sure += usize::from(given.standing == Standing::Holds);
         }
-        if is_sure {
+        taken = taken.max(match outer {
+            Outer::Replaced => sure,
+            Outer::ByPlace => sure.min(MAX_REPLACED),
+        });
+        if taken > 0 && outer == Outer::Replaced {
             break;
         }
     }
@@ -1678,7 +1763,7 @@ fn between(low: &Piece, high: &Piece) -> Piece {
         );
         return out;
     };
-    let place = |name: &String| VERSIONS.iter().position(|known| norm(known) == norm(name));
+    let place = |name: &String| (VERSIONS.iter()).position(|one| one.eq_ignore_ascii_case(name));
     out.values = match (place(from), place(to)) {
         (Some(from), Some(to)) => (VERSIONS.get(from..=to).unwrap_or_default().iter())
             .map(|name| (*name).to_owned())
@@ -1733,6 +1818,23 @@ fn place(word: &str) -> Option<(Option<IpAddr>, Option<u16>)> {
     Some((ip(bare.unwrap_or(host))?, port))
 }
 
+/// `word` once for each port it names, or as it is with no range of them.
+fn each_port(word: &str) -> Vec<String> {
+    let (host, ports) = word.rsplit_once(':').unwrap_or(("", word));
+    let ends = ports.split_once('-');
+    let ends = ends.and_then(|(first, last)| Some((first.parse().ok()?, last.parse().ok()?)));
+    let Some((first, last)): Option<(u16, u16)> = ends else {
+        return vec![word.to_owned()];
+    };
+    let ports = (first..=last).take(MAX_ADDRESSES);
+    ports
+        .map(|port| match host {
+            "" => port.to_string(),
+            host => format!("{host}:{port}"),
+        })
+        .collect()
+}
+
 /// Whether `name` is one a client could ask for, with no pattern or variable in it.
 fn is_host_name(name: &str) -> bool {
     name.len() < 254
@@ -1772,21 +1874,32 @@ fn addresses(word: &str) -> Option<Vec<String>> {
         .then(|| ports.map(|port| format!("{host} {port}")).collect())
 }
 
-/// `pem` from the first block that has one of `labels`.
-fn pem_label<'a>(pem: &'a [u8], labels: &[&str]) -> Option<&'a [u8]> {
+/// `pem` from the first block that has one of `labels`, where that block ends as it started.
+fn pem_block<'a>(pem: &'a [u8], labels: &[&str]) -> Option<&'a [u8]> {
     let starts = std::iter::once(0).chain((1..).zip(pem).filter_map(|(next, b)| {
         // The byte after a line's end starts the next.
         (*b == b'\n').then_some(next)
     }));
     let mut blocks = starts.filter_map(|start| pem.get(start..));
-    blocks.find(|text| {
-        let label = text.strip_prefix(b"-----BEGIN ");
-        labels.iter().any(|one| {
-            let rest = label.and_then(|label| label.strip_prefix(one.as_bytes()));
+    let (block, end) = blocks.find_map(|text| {
+        let label = text.strip_prefix(b"-----BEGIN ")?;
+        let is_it = |one: &&&str| {
+            let rest = label.strip_prefix(one.as_bytes());
             rest.is_some_and(|rest| rest.starts_with(b"-----"))
-        })
-    })
+        };
+        let label = labels.iter().find(is_it)?;
+        Some((text, format!("-----END {label}-----")))
+    })?;
+    let at = block
+        .windows(PEM_END.len())
+        .position(|part| part == PEM_END)?;
+    block
+        .get(at..)?
+        .starts_with(end.as_bytes())
+        .then_some(block)
 }
+
+const PEM_END: &[u8] = b"-----END ";
 
 /// The labels OpenSSL reads a certificate from.
 const CERTIFICATE_LABELS: [&str; 3] = ["CERTIFICATE", "X509 CERTIFICATE", "TRUSTED CERTIFICATE"];
@@ -1797,7 +1910,7 @@ fn certificate_key(pem: &[u8]) -> Option<String> {
     use x509_parser::pem::Pem;
     use x509_parser::public_key::PublicKey;
 
-    let from = pem_label(pem, &CERTIFICATE_LABELS)?;
+    let from = pem_block(pem, &CERTIFICATE_LABELS)?;
     let first = Pem::iter_from_buffer(from).next()?.ok()?;
     let certificate = first.parse_x509().ok()?;
     let key = certificate.public_key();

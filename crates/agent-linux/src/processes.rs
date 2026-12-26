@@ -52,7 +52,9 @@ fn runs_in(proc: &Path, names: &[String], owners: &[&str]) -> bool {
 /// number of a process is used again.
 fn is_own(status: &str, names: &[String], owners: &[&str]) -> bool {
     let field = |name| (status.lines()).find_map(|line| line.strip_prefix(name).map(str::trim));
-    let is_named = field("Name:").is_some_and(|name| names.iter().any(|one| one == name));
+    // A name can start with a space.
+    let name = (status.lines()).find_map(|line| line.strip_prefix("Name:\t"));
+    let is_named = name.is_some_and(|name| names.iter().any(|one| one == name));
     let is_dead = field("State:").is_some_and(|state| state.starts_with(['Z', 'X']));
     let user = field("Uid:").and_then(|ids| ids.split_whitespace().next());
     let numbers = field("NSpid:").map_or(1, |numbers| numbers.split_whitespace().count());
@@ -115,6 +117,7 @@ mod tests {
             "named",
             &("State:\tS (sleeping)\n".to_owned() + &uid(0)),
         );
+        add("60", " mariadbd", &uid(0));
         add("self", "apache2", &uid(0));
         for (name, runs) in [
             ("postgres", true),
@@ -123,6 +126,7 @@ mod tests {
             ("haproxy", true),
             ("mysqld", false),
             ("named", true),
+            ("mariadbd", false),
             ("apache2", false),
         ] {
             let given = runs_in(proc.path(), &[name.to_owned()], &owners);

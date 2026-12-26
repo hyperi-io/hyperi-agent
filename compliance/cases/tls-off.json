@@ -249,14 +249,14 @@
       "postgresql/tls.versions": {
         "status_id": 99,
         "status_code": "tls_off",
-        "seen": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "seen": "8f914aacae4a1ec53b19c6d8e501344860bf8c1721b72fcc1a70a2ba0e6f18aa",
         "name": "PostgreSQL",
         "kind": "service"
       },
       "postgresql/tls.ciphers": {
         "status_id": 99,
         "status_code": "tls_off",
-        "seen": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "seen": "8f914aacae4a1ec53b19c6d8e501344860bf8c1721b72fcc1a70a2ba0e6f18aa",
         "name": "PostgreSQL",
         "kind": "service"
       }

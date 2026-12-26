@@ -24,6 +24,7 @@ pub mod facts;
 pub mod judge;
 pub(crate) mod live;
 mod names;
+pub mod openssl;
 mod profile;
 pub mod service;
 pub mod site;
@@ -47,6 +48,7 @@ pub use version::Version;
 use defaults::Defaults;
 use facts::{Fact, Found, Unreadable};
 use names::{Index, NameRows, clean};
+use openssl::OpenSsl;
 use profile::Profile;
 
 use crate::secret::Distrust;
@@ -95,6 +97,15 @@ pub struct Shared {
 }
 
 impl Shared {
+    /// How an OpenSSL of `version` reads its lists.
+    #[must_use]
+    pub const fn openssl<'a>(&'a self, version: Option<&'a Version>) -> OpenSsl<'a> {
+        OpenSsl {
+            names: &self.names,
+            version,
+        }
+    }
+
     /// Drops the groups and signatures only TLS 1.3 uses from each library in `facts` that has it
     /// off, as one left in could meet a rule that asks for it.
     pub fn drop_unused(&self, facts: &mut [Fact]) {

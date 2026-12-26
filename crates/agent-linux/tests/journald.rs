@@ -415,7 +415,7 @@ struct Scripted {
 const NOTHING: &str = ":";
 const WAITS: &str = "exec sleep 600";
 
-const SCRIPTS: [Scripted; 9] = [
+const SCRIPTS: [Scripted; 10] = [
     Scripted {
         case: "start: now begins at the newest entry and leaves it out",
         stored: None,
@@ -451,6 +451,15 @@ const SCRIPTS: [Scripted; 9] = [
         follow: WAITS,
         sent: &[],
         fails: Some("insufficient permissions"),
+    },
+    Scripted {
+        case: "a check of the stored entry that never ends stops with the source",
+        stored: Some("s=a;i=1"),
+        check: WAITS,
+        held: "entry 2",
+        follow: WAITS,
+        sent: &[],
+        fails: None,
     },
     Scripted {
         case: "journalctl fails after an entry",
@@ -874,7 +883,10 @@ async fn the_journal_stands_in_from_a_files_last_line_until_what_the_file_missed
     let behind = ("/behind".to_owned(), cursor("s=a;i=6"));
     assert_eq!(position(&mut running).await, behind);
     let (stream, read) = position(&mut running).await;
-    assert!(stream.is_empty() && read.is_forget(), "{stream} {read:?}");
+    assert!(
+        stream.is_empty() && read.0 == b"resting"[..],
+        "{stream} {read:?}"
+    );
     rig.logged(7, back + 2 * minute);
     running.quiet().await;
     running.stop().await;
@@ -901,7 +913,7 @@ async fn a_restart_goes_on_with_what_the_journal_was_being_read_for() {
         assert_eq!(running.entry().await, "5", "{file_is}");
         if file_is == "written" {
             assert_eq!(position(&mut running).await.0, "/behind");
-            assert!(position(&mut running).await.1.is_forget());
+            assert_eq!(position(&mut running).await.1.0, b"resting"[..]);
         } else {
             running.quiet().await;
             rig.logged(6, later(2));
@@ -931,11 +943,12 @@ async fn a_restart_goes_on_with_what_the_journal_was_being_read_for() {
     assert!((rig.asked() + Duration::from_mins(1)).abs_diff(last_line) < Duration::from_millis(1));
     running.stop().await;
 
-    // The stored position does when the journal can't say where the last line is.
+    // The stored position does when the journal can't say where the last line is. A stream at rest
+    // starts from it too.
     let rig = QuietRig::new();
     rig.written(Duration::from_hours(2));
     std::fs::write(rig.dir.path().join("journalctl.fails"), "").unwrap();
-    let mut running = rig.start(&[("/behind", "s=a;i=3")]);
+    let mut running = rig.start(&[("", "resting"), ("/behind", "s=a;i=3")]);
     assert_eq!(running.entry().await, "4");
     running.stop().await;
 

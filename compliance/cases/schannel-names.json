@@ -191,7 +191,7 @@
       "os-schannel/tls.signatures": {
         "status_id": 3,
         "status_code": "not_allowed",
-        "seen": "3ae8ffc98023fe8ee921bff15ceac32ad15655f3533465bb3638eb11f74bcd95",
+        "seen": "292f2d25e86af7b0ee0c54240a70aa7ced460fe0ab27d5262bb87d48bb9e68a0",
         "name": "Windows default",
         "kind": "os"
       }

@@ -60,6 +60,9 @@
     - <a id="-defs/BodySection/oneOf/2"></a>*string*: One record per line. Must be: `"ndjson"`.
 - <a id="-defs/BudgetSection"></a>**`BudgetSection`** *(object)*: The load budget of the default selection. Cannot contain additional properties.
   - <a id="-defs/BudgetSection/properties/eps"></a>**`eps`** *(integer or null, format: uint64)*: Events per second the default selection may send, over 5 minutes. Over it for 10 minutes, an `auto` level steps down one level, never below `low`. It steps back up after an hour under half of it, never above `medium`. A pinned level never steps, and the heartbeat reports the volume. At least 1. Left out, nothing steps. Minimum: `1`. Default: `null`.
+- <a id="-defs/BuiltInException"></a>**`BuiltInException`**: The exceptions scalo has by name.
+  - **One of**
+    - <a id="-defs/BuiltInException/oneOf/0"></a>*string*: X25519 key exchange and the certificates public CAs issue. Must be: `"public-rest"`.
 - <a id="-defs/CheckedSection"></a>**`CheckedSection`** *(object)*: The network a `checked` proof matches. Cannot contain additional properties.
   - <a id="-defs/CheckedSection/properties/gateway_mac"></a>**`gateway_mac`** *(array, required)*: The default gateway's MAC address is one of these, as `00:11:22:33:44:55`.
     - <a id="-defs/CheckedSection/properties/gateway_mac/items"></a>**Items** *(string)*
@@ -529,13 +532,17 @@ service: `sshd` is `sshd.service`. Default: `[]`.
   - <a id="-defs/TlsChecksSection/properties/profile"></a>**`profile`**: What the settings are compared with: `cnsa2`, `cnsa2-strict` or a whole profile, as in `compliance/schema/profile.schema.json`. It never changes what the agent's own connections accept. A mistake in it stops the TLS checks and is reported, and the config still loads. Refer to *[#/$defs/ReportingProfileSchema](#-defs/ReportingProfileSchema)*. Default: `"cnsa2"`.
 - <a id="-defs/TlsExceptionForms"></a>**`TlsExceptionForms`**: The name of a built-in exception, `public-rest`, or an exception of the site's.
   - **Any of**
-    - <a id="-defs/TlsExceptionForms/anyOf/0"></a>*string*
+    - <a id="-defs/TlsExceptionForms/anyOf/0"></a>: Refer to *[#/$defs/BuiltInException](#-defs/BuiltInException)*.
     - <a id="-defs/TlsExceptionForms/anyOf/1"></a>: Refer to *[#/$defs/TlsExceptionSchema](#-defs/TlsExceptionSchema)*.
 - <a id="-defs/TlsExceptionSchema"></a>**`TlsExceptionSchema`** *(object)*: A named widening of the TLS profile for one sink. Each axis adds names after the profile's own. Cannot contain additional properties.
   - <a id="-defs/TlsExceptionSchema/properties/ciphers"></a>**`ciphers`**: Cipher suites, by IANA name.
     - **Any of**
       - <a id="-defs/TlsExceptionSchema/properties/ciphers/anyOf/0"></a>: Refer to *[#/$defs/Names](#-defs/Names)*.
       - <a id="-defs/TlsExceptionSchema/properties/ciphers/anyOf/1"></a>*null*
+  - <a id="-defs/TlsExceptionSchema/properties/extends"></a>**`extends`**: Published lists to add: `mozilla-modern`, `mozilla-intermediate` or `iana-recommended`.
+    - **Any of**
+      - <a id="-defs/TlsExceptionSchema/properties/extends/anyOf/0"></a>: Refer to *[#/$defs/Names](#-defs/Names)*.
+      - <a id="-defs/TlsExceptionSchema/properties/extends/anyOf/1"></a>*null*
   - <a id="-defs/TlsExceptionSchema/properties/groups"></a>**`groups`**: Key exchange groups, such as `x25519` or `secp256r1`.
     - **Any of**
       - <a id="-defs/TlsExceptionSchema/properties/groups/anyOf/0"></a>: Refer to *[#/$defs/Names](#-defs/Names)*.

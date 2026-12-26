@@ -184,7 +184,7 @@
       "postgresql/tls.versions": {
         "status_id": 3,
         "status_code": "live_differs",
-        "seen": "9ba51fafa79696331b1d48485cd6041070682b0ee815ff3065668603df4ec6df",
+        "seen": "57ee70dedca94fc7afdf95bdff271d588bfa8aa8dff457e16535cb48e28a21d0",
         "name": "PostgreSQL",
         "kind": "service"
       }

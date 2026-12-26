@@ -184,9 +184,7 @@ impl Platform for LinuxPlatform {
 
     fn check_facts(&self, request: &FactRequest<'_>) -> Vec<Fact> {
         match *request {
-            FactRequest::Tls { shared, .. } => {
-                tls::os_facts(&shared.os_targets, &shared.defaults, tls::Versions::read())
-            }
+            FactRequest::Tls { shared, .. } => tls::os_facts(shared, tls::Versions::read()),
             #[cfg(unix)]
             FactRequest::Site(checks) => site::site_facts(checks),
             #[cfg(not(unix))]

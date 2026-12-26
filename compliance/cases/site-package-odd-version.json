@@ -554,35 +554,35 @@
       "bad/site.bad": {
         "status_id": 0,
         "status_code": "unrecognized",
-        "seen": "a24e869f7fa3cb6630955224eb6888578b80fda0b10233431593456e771cf6f9",
+        "seen": "5f59e59464af2eee69814a26ab53255cd157b95d2f8166ca3bc8eb334f2c5ac8",
         "name": "App",
         "kind": "site"
       },
       "there/site.there": {
         "status_id": 1,
         "status_code": "met",
-        "seen": "a24e869f7fa3cb6630955224eb6888578b80fda0b10233431593456e771cf6f9",
+        "seen": "4ade085ce6d2f46d958ba42e324a2cf7db6a77c64a4158284333c0bf6fb82228",
         "name": "App",
         "kind": "site"
       },
       "one/site.one": {
         "status_id": 0,
         "status_code": "unrecognized",
-        "seen": "a24e869f7fa3cb6630955224eb6888578b80fda0b10233431593456e771cf6f9",
+        "seen": "5f59e59464af2eee69814a26ab53255cd157b95d2f8166ca3bc8eb334f2c5ac8",
         "name": "App",
         "kind": "site"
       },
       "gone/site.gone": {
         "status_id": 3,
         "status_code": "not_allowed",
-        "seen": "a24e869f7fa3cb6630955224eb6888578b80fda0b10233431593456e771cf6f9",
+        "seen": "cb5a862def80f66c00acb9e0b02859c73173c6a0828b6e50d8bdc519d66e4195",
         "name": "App",
         "kind": "site"
       },
       "none/site.none": {
         "status_id": 0,
         "status_code": "unrecognized",
-        "seen": "b23a6a8439c0dde5515893e7c90c1e3233b8616e634470f20dc4928bcf3609bc",
+        "seen": "d1bca7c60ea5d8142df3f0ca5e2b807a371ec449cbbdffdec2e62ead35361b0d",
         "name": "App",
         "kind": "site"
       }

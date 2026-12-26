@@ -17,8 +17,7 @@ Windows opens both to SYSTEM and Administrators alone. -Grant adds a read entry 
 the config folder, applicationHost.config, each log folder that config names and the site folders
 in it, and records each path in the registry. A path where the account has an entry already is left
 as it is. A site added later in one of those folders takes the entry from it. -Revoke removes the
-account's entry from every path recorded, and -Undo from those the last -Grant added, for an
-install that failed.
+account's entry from every path recorded.
 
 A host without IIS is left alone. A log folder that is a drive's top folder, a network path or
 reached through a link gets no entry, and is named in the output.
@@ -30,16 +29,12 @@ The service account's SID.
 param(
     [Parameter(Mandatory)] [string] $Sid,
     [switch] $Grant,
-    [switch] $Revoke,
-    [switch] $Undo
+    [switch] $Revoke
 )
 
 $ErrorActionPreference = 'Stop'
 $Saved = 'SOFTWARE\HyperI\Agent\IisAccess'
 $Icacls = Join-Path $env:SystemRoot 'System32\icacls.exe'
-# What is recorded for a path the last -Grant added, and for one an earlier -Grant did.
-$Added = 2
-$Kept = 1
 
 # The folders an applicationHost.config names for its logs, each once.
 function Get-LogFolders([xml] $Config) {
@@ -98,7 +93,7 @@ function Add-Entry($Key, [string] $Path, [string] $Right) {
     try {
         if (Test-Entry $Path) { return }
         # Recorded first, so a grant that is cut short is still taken back.
-        $Key.SetValue($Path, $Added, 'DWord')
+        $Key.SetValue($Path, 1, 'DWord')
         Invoke-Icacls @($Path, '/grant', "*${Sid}:$Right")
         Write-Host "granted read on $Path"
     } catch {
@@ -106,11 +101,9 @@ function Add-Entry($Key, [string] $Path, [string] $Right) {
     }
 }
 
-# Takes back each entry `$Key` records, or with `$LastOnly` those the last -Grant added. The record
-# of a path that fails stays for the next try.
-function Remove-Entries($Key, [bool] $LastOnly) {
+# Takes back each entry `$Key` records. The record of a path that fails stays for the next try.
+function Remove-Entries($Key) {
     foreach ($path in $Key.GetValueNames()) {
-        if ($LastOnly -and $Key.GetValue($path) -ne $Added) { continue }
         $failed = $false
         # A site added since the grant copied the entry into its own folder.
         foreach ($each in @(@($path) + (Get-SiteFolders $path))) {
@@ -127,7 +120,7 @@ function Remove-Entries($Key, [bool] $LastOnly) {
     }
 }
 
-if (@($Grant, $Revoke, $Undo | Where-Object { $_ }).Count -ne 1) { throw 'give one of -Grant, -Revoke or -Undo' }
+if ($Grant -eq $Revoke) { throw 'give one of -Grant or -Revoke' }
 
 $machine = [Microsoft.Win32.Registry]::LocalMachine
 if ($Grant) {
@@ -138,7 +131,6 @@ if ($Grant) {
         exit 0
     }
     $key = $machine.CreateSubKey($Saved)
-    foreach ($path in $key.GetValueNames()) { $key.SetValue($path, $Kept, 'DWord') }
     Add-Entry $key $folder '(RX)'
     Add-Entry $key $file '(R)'
     foreach ($log in Get-LogFolders ([IO.File]::ReadAllText($file))) {
@@ -156,7 +148,7 @@ if ($Grant) {
 
 $key = $machine.OpenSubKey($Saved, $true)
 if (-not $key) { exit 0 }
-Remove-Entries $key $Undo.IsPresent
+Remove-Entries $key
 $left = $key.ValueCount
 $key.Dispose()
 if (-not $left) { $machine.DeleteSubKey($Saved, $false) }

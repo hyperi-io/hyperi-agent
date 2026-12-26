@@ -67,32 +67,40 @@ impl Limits {
 
     /// What the axis says of `name` on the day `today`.
     pub(super) fn rule(&self, name: &str, today: Date) -> Ruling {
-        if matching(name, self.allow.iter()).is_some() {
-            return Ruling::Allowed;
-        }
-        let Some(entry) = matching(name, self.until.iter().map(|(n, _)| n)) else {
+        let Some(entry) = self.entry(name) else {
             return Ruling::Refused;
         };
-        // The last of a name's dates counts.
-        match self.until.iter().rfind(|(n, _)| n == entry) {
+        match self.until.iter().find(|(n, _)| n == entry) {
+            None => Ruling::Allowed,
             Some((_, day)) if today <= *day => Ruling::Until(*day),
-            _ => Ruling::Expired,
+            Some(_) => Ruling::Expired,
         }
+    }
+
+    /// The entry that says what `name` gets, for an RSA key the one nearest its size.
+    fn entry(&self, name: &str) -> Option<&str> {
+        let dated = self.until.iter().map(|(dated, _)| dated);
+        matching(name, self.allow.iter().chain(dated))
     }
 
     /// This axis with each name it requires accepted too.
     fn whole(mut self) -> Self {
         for (name, _) in &self.require {
-            let dated = self.until.iter().map(|(name, _)| name);
-            if matching(name, self.allow.iter().chain(dated)).is_none() {
+            // The date of a smaller RSA key is no date for the size it requires.
+            let is_held = self.entry(name).is_some_and(|entry| {
+                entry == name || self.allow.iter().any(|allowed| allowed == entry)
+            });
+            if !is_held {
                 self.allow.push(name.clone());
             }
         }
         self
     }
 
-    /// This axis with `more` added, a name now allowed losing its end date.
+    /// This axis with `more` added, whose word on a name wins.
     fn with(mut self, more: Self) -> Self {
+        let is_dated = |name: &String| more.until.iter().any(|(dated, _)| dated == name);
+        self.allow.retain(|name| !is_dated(name));
         for name in more.allow {
             if !self.allow.contains(&name) {
                 self.allow.push(name);
@@ -147,14 +155,13 @@ pub(super) struct Profile {
 impl Profile {
     /// The profile `doc` describes, or its first mistake.
     pub(super) fn load(doc: &Value, shared: &Shared) -> Result<Self, String> {
-        let read = Doc::read(doc)?;
-        if shared
-            .profiles
-            .get(&read.name)
-            .is_some_and(|built_in| built_in != doc)
-        {
-            return Err(format!("name: {} is a built-in profile's", read.name));
-        }
+        let is_taken = |name: &str| {
+            shared
+                .profiles
+                .get(name)
+                .is_some_and(|built_in| built_in != doc)
+        };
+        let read = Doc::read(doc, is_taken)?;
         let own = Index::of(&read.names);
         let names = Names {
             shared: &shared.names,
@@ -166,7 +173,7 @@ impl Profile {
                 .profiles
                 .get(base)
                 .ok_or_else(|| format!("extends: {base} is not a built-in profile"))?;
-            for (axis, limits) in Doc::read(base)?.axes {
+            for (axis, limits) in Doc::read(base, |_| false)?.axes {
                 axes[axis as usize] = Some(limits.look_up(axis, names)?);
             }
         }
@@ -256,8 +263,8 @@ struct Written {
 
 impl Doc {
     /// Reads `doc`, naming the first mistake: a key that isn't one, one that is missing, then a
-    /// wrong value in the schema's order.
-    fn read(doc: &Value) -> Result<Self, String> {
+    /// wrong value in the schema's order. `is_taken` says whether another profile has a name.
+    fn read(doc: &Value, is_taken: impl Fn(&str) -> bool) -> Result<Self, String> {
         let invalid = || "the profile is not valid".to_owned();
         let doc = doc.as_object().ok_or_else(invalid)?;
         let known = |key: &str| KEYS.contains(&key) || Axis::ALL.iter().any(|a| a.as_str() == key);
@@ -280,6 +287,9 @@ impl Doc {
             let id = |b: u8| b.is_ascii_lowercase() || b.is_ascii_digit();
             fits(&name, 63, id, |b| id(b) || b == b'-').then_some(name)
         })?;
+        if let Some(name) = name.as_ref().filter(|name| is_taken(name)) {
+            return Err(format!("name: {name} is a built-in profile's"));
+        }
         let version = part(doc, "version", |version: String| {
             let allowed = |b: u8| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'-');
             fits(&version, 32, allowed, allowed).then_some(version)
@@ -296,7 +306,9 @@ impl Doc {
             matches!(base.as_str(), "cnsa2" | "cnsa2-strict").then_some(base)
         })?;
         let names = part(doc, "names", |Object(names): Object<NameRows>| {
-            names.values().all(own_names_hold).then_some(names)
+            let mut axes = names.iter();
+            axes.all(|(axis, rows)| own_names_hold(*axis, rows))
+                .then_some(names)
         })?;
         let mut axes = Vec::new();
         for axis in Axis::ALL {
@@ -329,8 +341,15 @@ fn part<T: DeserializeOwned, U>(
 }
 
 /// Whether a profile's own names for one axis keep to the schema, and each spelling is of one
-/// name.
-fn own_names_hold(rows: &BTreeMap<String, Object<Spellings>>) -> bool {
+/// name. A word such as `AES128` or `ECDHE+AESGCM` is a class of cipher suites in OpenSSL, and each
+/// suite's name has a dash or an underscore. `TLSv1.2` is one too, however it's spelled.
+fn own_names_hold(axis: Axis, rows: &BTreeMap<String, Object<Spellings>>) -> bool {
+    let is_suite = |name: &String| {
+        name.contains(['-', '_']) && !name.contains('+') && !norm(name).starts_with("tlsv")
+    };
+    // An RSA key's size is no other algorithm's name, as any larger one passes for it.
+    let is_one =
+        |name: &String| rsa_bits(name).is_none() && (axis != Axis::Ciphers || is_suite(name));
     let hex = |b: u8| b.is_ascii_digit() || matches!(b, b'A'..=b'F');
     let mut taken = HashSet::new();
     let mut is_free = |name: &String, row: &Spellings| {
@@ -342,6 +361,7 @@ fn own_names_hold(rows: &BTreeMap<String, Object<Spellings>>) -> bool {
         && rows.iter().all(|(name, Object(row))| {
             is_name(name)
                 && is_free(name, row)
+                && std::iter::once(name).chain(&row.also).all(is_one)
                 && row.tls12.is_none()
                 && row.also.len() <= MAX_FEW
                 && row.also.iter().all(|other| is_name(other))
@@ -480,17 +500,25 @@ impl Written {
             .into_iter()
             .map(|(n, day)| Ok((known(n)?, day)));
         // The order the names are looked up in is the order a mistake is named in.
-        let until = until.collect::<Result<_, String>>()?;
-        let require = require.collect::<Result<_, String>>()?;
-        let allow = self
-            .allow
-            .into_iter()
-            .map(known)
-            .collect::<Result<_, _>>()?;
+        let until: Vec<(String, Date)> = until.collect::<Result<_, String>>()?;
+        let require: Vec<(String, _)> = require.collect::<Result<_, String>>()?;
+        let allow = self.allow.into_iter().map(known);
+        let allow: Vec<String> = allow.collect::<Result<_, _>>()?;
+        once(axis, until.iter().map(|(name, _)| name).chain(&allow))?;
+        once(axis, require.iter().map(|(name, _)| name))?;
         Ok(Limits {
             allow,
             until,
             require,
         })
     }
+}
+
+/// Whether each of `names`, one list of `axis`, is there once, or the first that is there twice.
+fn once<'a>(axis: Axis, mut names: impl Iterator<Item = &'a String>) -> Result<(), String> {
+    let mut seen = HashSet::new();
+    let twice = names.find(|name| !seen.insert(*name));
+    twice.map_or(Ok(()), |name| {
+        Err(format!("{}: {name} is there twice", axis.as_str()))
+    })
 }

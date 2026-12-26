@@ -10,7 +10,7 @@
 
 use std::collections::{BTreeMap, HashSet};
 use std::path::Path;
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI64, AtomicUsize, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::Duration;
 
@@ -21,7 +21,7 @@ use agent_core::checks::state::stamp;
 use agent_core::config::ConfigError;
 use agent_core::config::{ChecksSection, CollectionSection, SourceSection, TlsChecksSection};
 use agent_core::cursor::{CursorStore, Cursors};
-use agent_core::discover::Service;
+use agent_core::discover::{Service, escape_glob};
 use agent_core::platform::{BuildError, DefaultPaths, Detected, HostFacts, Platform};
 use agent_core::record::{AgentInfo, Host, Record};
 use agent_core::rules::NoiseFilter;
@@ -211,10 +211,12 @@ impl Rig {
             ..Settings::default()
         };
         let (world, fake) = (Arc::clone(&self.world), Arc::clone(&self.host));
+        let looks = AtomicI64::new(0);
+        // Each look is a little later, as each scan has an id by its own time.
         let clock = move || {
             let (now, facts) = world.lock().unwrap().clone();
             *fake.facts.lock().unwrap() = facts;
-            now
+            now + Span::nanoseconds(looks.fetch_add(1, Ordering::SeqCst))
         };
         ChecksSource::new(settings, Arc::clone(&self.host) as _, host(), agent())
             .every(Duration::ZERO)
@@ -464,7 +466,7 @@ async fn a_scan_that_cannot_run_sends_one_summary_and_leaves_the_state() {
     std::fs::write(dir.path().join("web.yaml"), definition).unwrap();
     let mut rig = Rig::new(vec![good("nginx")]);
     rig.config = dir.path().join("agent.yaml");
-    let named = dir.path().join("web.yaml").display().to_string();
+    let named = escape_glob(&dir.path().join("web.yaml").display().to_string());
     rig.catalogue = Catalogue::load(&rig.config, &[named]).unwrap();
     let running = rig.start("boot-1", tls_on("cnsa2"));
     assert_eq!(rig.scan().await.len(), 2);

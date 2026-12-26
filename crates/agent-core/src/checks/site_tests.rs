@@ -51,13 +51,14 @@ impl SiteHost for TestHost {
         Err(Unreadable::Error)
     }
 
-    fn package_versions(
-        &self,
-        names: &[&str],
-    ) -> Result<BTreeMap<String, Vec<String>>, Unreadable> {
+    fn package_versions(&self, names: &[&str]) -> Result<BTreeMap<String, Installed>, Unreadable> {
         assert_eq!(names, ["agent", "telnetd"]);
-        let versions = vec!["0.3.12".to_owned()];
-        Ok(BTreeMap::from([("agent".to_owned(), versions)]))
+        // Another copy that wasn't read doesn't matter to a check that asks for one alone.
+        let copies = Installed {
+            versions: vec!["0.3.12".to_owned()],
+            unread: Some(Unreadable::Error),
+        };
+        Ok(BTreeMap::from([("agent".to_owned(), copies)]))
     }
 }
 
@@ -131,8 +132,8 @@ fn every_value_a_line_format_gives_a_key_is_found() {
             &["yes|no"],
         ),
         ("words", None, "mode C:\\dir one\n", &["C:\\dir one"]),
-        ("words", None, "Banner x\\\nmode yes\n", &["yes", "!error"]),
-        ("words", None, "mode = \\\nmd5\n", &["\\", "!error"]),
+        ("words", None, "Banner x\\\nmode yes\n", &["!error", "yes"]),
+        ("words", None, "mode = \\\nmd5\n", &["!error", "\\"]),
         ("words", None, "mode no\t# ours\n", &["no"]),
         ("words", None, "mode 'a # b'\n", &["a # b"]),
         ("words", None, "mode\n", &[""]),
@@ -144,10 +145,23 @@ fn every_value_a_line_format_gives_a_key_is_found() {
         ),
         ("key-value", None, "[mode]\n;mode=x\n", &["unset"]),
         ("key-value", None, "mode yes\n", &["!error"]),
-        ("key-value", None, "mode = a # b\n", &["a", "!error"]),
-        ("key-value", None, "mode = a ; b\n", &["a ; b"]),
+        ("key-value", None, "mode = a # b\n", &["!error", "a"]),
+        ("key-value", None, "mode = a ; b\n", &["!error", "a ; b"]),
+        ("key-value", None, "mode = a;b\n", &["!error", "a;b"]),
+        ("key-value", None, "mode=a\t; b\n", &["!error", "a\t; b"]),
+        ("key-value", None, "mode=\"a ; b\"\n", &["a ; b"]),
+        ("key-value", None, "other=1; mode=a\n", &["!error"]),
+        ("ini", None, "mode = a;b\n", &["a;b"]),
+        ("ini", None, "[a]\nmode=1\n  mode=2\n", &["!error", "1|2"]),
+        ("ini", None, "mode=1\n  more\n", &["!error", "1"]),
+        (
+            "ini",
+            Some("a"),
+            "[a]\nmode=1\n  [b]\nmode=2\n",
+            &["!error", "1"],
+        ),
         ("ini", None, "mode: a=b\n", &["!error"]),
-        ("ini", None, "mode = 'a ; b' ; c\n", &["a ; b", "!error"]),
+        ("ini", None, "mode = 'a ; b' ; c\n", &["!error", "a ; b"]),
         ("ini", Some("a"), "[b]\nmode yes\n", &["unset"]),
         ("ini", None, "[includeIf \"x\"]\npath = y\n", &["!error"]),
         (
@@ -185,7 +199,7 @@ fn a_default_stands_in_only_where_each_include_was_read() {
         (
             "words",
             "Include private.conf\nmode yes\n",
-            &["yes", "!permission_denied"],
+            &["!permission_denied", "yes"],
         ),
         ("words", "Include private.conf\n", &["!permission_denied"]),
         ("words", "Include share.d/*/x*.conf\n", &["!untrusted"]),
@@ -201,7 +215,7 @@ fn a_default_stands_in_only_where_each_include_was_read() {
         ("words", "confdir app.d\n", &["!error"]),
         ("words", "includes app.d\n", &["!error"]),
         ("key-value", "!includedir app.d\n", &["!error"]),
-        ("ini", "include_dir = 'app.d'\nmode=1\n", &["1", "!error"]),
+        ("ini", "include_dir = 'app.d'\nmode=1\n", &["!error", "1"]),
     ] {
         assert_eq!(read(format, None, text), expected, "{format} {text}");
     }

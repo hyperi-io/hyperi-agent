@@ -15,13 +15,13 @@ use std::ffi::{CStr, CString, c_char, c_void};
 use std::path::Path;
 use std::ptr;
 
-use agent_core::catalogue::read_for_check;
+use agent_core::catalogue::{read_for_check, read_public};
 use agent_core::checks::facts::{Fact, Unreadable};
-use agent_core::checks::site::{self, SiteHost, config_file, file_property};
+use agent_core::checks::site::{self, Installed, SiteHost, config_file, file_property, is_listed};
 use agent_core::checks::{Check, FileProperty, ServiceAspect, ServiceProperty};
 use agent_core::secret::{Distrust, Untrusted};
 
-use crate::acl::check_entries;
+use crate::acl::{check_entries, is_hidden};
 
 /// The folders launchd starts daemons from.
 const DAEMONS: [&str; 2] = ["/Library/LaunchDaemons", "/System/Library/LaunchDaemons"];
@@ -49,6 +49,10 @@ impl SiteHost for MacHost {
     fn config(&self, path: &Path) -> Result<Vec<u8>, Unreadable> {
         let bytes = config_file(path)?;
         unshared(path)?;
+        let is_ours = path.canonicalize().is_ok_and(|real| is_listed(&real));
+        if !is_ours && is_hidden(path).map_err(|_| Unreadable::Error)? {
+            return Err(Unreadable::PermissionDenied);
+        }
         Ok(bytes)
     }
 
@@ -62,25 +66,24 @@ impl SiteHost for MacHost {
             return Err(Unreadable::Error);
         }
         let daemons = self.daemons.get_or_init(Daemons::read);
-        let is_off = daemons
-            .as_ref()
-            .map_err(|why| *why)?
-            .is_off(&service.name)?;
+        let daemons = daemons.as_ref().map_err(|why| *why)?;
         let switched = match list(Path::new(SWITCHED)) {
             Err(Unreadable::NotFound) => None,
             switched => switched?.flag(&service.name)?,
         };
-        Ok(!switched.unwrap_or(is_off))
+        let is_off = daemons.is_off_with(&service.name, switched)?;
+        Ok(!is_off)
     }
 
-    fn package_versions(
-        &self,
-        names: &[&str],
-    ) -> Result<BTreeMap<String, Vec<String>>, Unreadable> {
+    fn package_versions(&self, names: &[&str]) -> Result<BTreeMap<String, Installed>, Unreadable> {
         let mut found = BTreeMap::new();
         for name in names {
             if let Some(version) = version_of(Path::new(RECEIPTS), name)? {
-                found.insert((*name).to_owned(), vec![version]);
+                let installed = Installed {
+                    versions: vec![version],
+                    unread: None,
+                };
+                found.insert((*name).to_owned(), installed);
             }
         }
         Ok(found)
@@ -115,7 +118,7 @@ impl Daemons {
                 let path = entry.map_err(|_| Unreadable::Error)?.path();
                 if path.extension().is_some_and(|kind| kind == "plist") {
                     let name = path.file_stem().unwrap_or_default().to_string_lossy();
-                    daemons.add(&name, list(&path));
+                    daemons.add(&name, list(&path), || label_of(&path));
                 }
             }
         }
@@ -123,8 +126,15 @@ impl Daemons {
     }
 
     /// Adds what is in the file `name`, which is often the label and not always, as in
-    /// `ssh.plist`. The first to have a label keeps it.
-    fn add(&mut self, name: &str, list: Result<List, Unreadable>) {
+    /// `ssh.plist`. The first to have a label keeps it, unless that one can't be told and this one
+    /// is on, as launchd starts it whatever the other says. `label_of` gives the label of a file
+    /// that isn't trusted.
+    fn add(
+        &mut self,
+        name: &str,
+        list: Result<List, Unreadable>,
+        label_of: impl Fn() -> Option<String>,
+    ) {
         let (label, is_off) = match list {
             Ok(list) => {
                 let Some(label) = list.text("Label") else {
@@ -134,17 +144,36 @@ impl Daemons {
                 (label, is_off.map(|is_off| is_off.unwrap_or(false)))
             }
             Err(why) => {
-                self.unread = Some(why);
-                (name.to_owned(), Err(why))
+                let label = label_of().unwrap_or_else(|| {
+                    self.unread = Some(why);
+                    name.to_owned()
+                });
+                (label, Err(why))
             }
         };
-        self.found.entry(label).or_insert(is_off);
+        let held = self.found.entry(label).or_insert(is_off);
+        if held.is_err() && is_off == Ok(false) {
+            *held = is_off;
+        }
+    }
+
+    /// Whether the daemon `label` is off, given what the list of those turned on or off since
+    /// says of it.
+    fn is_off_with(&self, label: &str, switched: Option<bool>) -> Result<bool, Unreadable> {
+        match switched {
+            Some(is_off) if self.found.contains_key(label) => Ok(is_off),
+            _ => self.is_off(label),
+        }
     }
 
     /// Whether the list of the daemon `label` turns it off.
     fn is_off(&self, label: &str) -> Result<bool, Unreadable> {
-        let missing = Err(self.unread.unwrap_or(Unreadable::NotFound));
-        self.found.get(label).copied().unwrap_or(missing)
+        match (self.found.get(label), self.unread) {
+            (None, why) => Err(why.unwrap_or(Unreadable::NotFound)),
+            // The list that wasn't read may turn on a daemon of the same label.
+            (Some(Ok(true)), Some(why)) => Err(why),
+            (Some(told), _) => *told,
+        }
     }
 }
 
@@ -152,6 +181,11 @@ fn list(path: &Path) -> Result<List, Unreadable> {
     let bytes = read_for_check(path, &[])?;
     unshared(path)?;
     List::parse(&bytes).ok_or(Unreadable::Error)
+}
+
+/// The label in the daemon's list at `path`, whoever can change it.
+fn label_of(path: &Path) -> Option<String> {
+    List::parse(&read_public(path).ok()?)?.text("Label")
 }
 
 /// Whether no ACL lets another account change the file at `path`.
@@ -185,6 +219,7 @@ unsafe extern "C" {
     fn CFStringCreateWithCString(allocator: Object, text: *const c_char, encoding: u32) -> Object;
     fn CFDictionaryGetValue(dictionary: Object, key: Object) -> Object;
     fn CFBooleanGetValue(flag: Object) -> u8;
+    fn CFStringGetLength(text: Object) -> isize;
     fn CFStringGetCString(text: Object, buffer: *mut c_char, size: isize, encoding: u32) -> u8;
     fn CFRelease(object: Object);
 }
@@ -273,9 +308,14 @@ impl List {
         #[allow(unsafe_code)]
         // SAFETY: the value is a string the list keeps alive, and the buffer is written to its
         // own length at most.
-        let copied = unsafe { CFStringGetCString(text, buffer.as_mut_ptr().cast(), 512, UTF8) };
+        let (copied, length) = unsafe {
+            let copied = CFStringGetCString(text, buffer.as_mut_ptr().cast(), 512, UTF8);
+            (copied, CFStringGetLength(text))
+        };
         let text = CStr::from_bytes_until_nul(&buffer).ok()?.to_str().ok()?;
-        (copied != 0).then(|| text.to_owned())
+        // A text with a NUL in it would be cut there.
+        let is_whole = isize::try_from(text.encode_utf16().count()) == Ok(length);
+        (copied != 0 && is_whole).then(|| text.to_owned())
     }
 }
 
@@ -339,7 +379,7 @@ mod tests {
             // The same label again, as in the second folder.
             ("a.sshd", labelled("a.sshd", "")),
         ] {
-            daemons.add(name, list);
+            daemons.add(name, list, || None);
         }
         for (label, expected) in [
             ("a.sshd", Ok(true)),
@@ -349,15 +389,36 @@ mod tests {
         ] {
             assert_eq!(daemons.is_off(label), expected, "{label}");
         }
-        // A list that wasn't read has the label its file is named by, and could have any other.
-        daemons.add("a.shut", Err(Unreadable::Untrusted));
-        daemons.add("a.shut", labelled("a.shut", ""));
+        // One that isn't trusted costs its own label alone.
+        daemons.add("loose", Err(Unreadable::Untrusted), || {
+            Some("a.loose".to_owned())
+        });
         for (label, expected) in [
-            ("a.shut", Err(Unreadable::Untrusted)),
+            ("a.loose", Err(Unreadable::Untrusted)),
+            ("a.sshd", Ok(true)),
+            ("a.none", Err(Unreadable::NotFound)),
+        ] {
+            assert_eq!(daemons.is_off(label), expected, "{label}");
+        }
+        // A list that wasn't read has the label its file is named by, and could have any other.
+        daemons.add("a.shut", Err(Unreadable::Untrusted), || None);
+        daemons.add("a.shut", labelled("a.shut", ""), || None);
+        for (label, expected) in [
+            ("a.shut", Ok(false)),
             ("a.none", Err(Unreadable::Untrusted)),
+            ("a.sshd", Err(Unreadable::Untrusted)),
             ("a.on", Ok(false)),
         ] {
             assert_eq!(daemons.is_off(label), expected, "{label}");
+        }
+        // One turned on or off since is that, whatever other lists weren't read.
+        for (label, switched, expected) in [
+            ("a.sshd", Some(false), Ok(false)),
+            ("a.on", Some(true), Ok(true)),
+            ("a.on", None, Ok(false)),
+            ("a.none", Some(false), Err(Unreadable::Untrusted)),
+        ] {
+            assert_eq!(daemons.is_off_with(label, switched), expected, "{label}");
         }
     }
 

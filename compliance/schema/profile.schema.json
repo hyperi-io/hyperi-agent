@@ -18,7 +18,7 @@
       "additionalProperties": false,
       "properties": {
         "versions": { "$ref": "#/$defs/names" },
-        "ciphers": { "$ref": "#/$defs/names" },
+        "ciphers": { "description": "Each has a dash or an underscore and no `+`, as a word without is a class of suites in OpenSSL.", "$ref": "#/$defs/names" },
         "groups": { "$ref": "#/$defs/names" },
         "signatures": { "$ref": "#/$defs/names" },
         "certificates": { "$ref": "#/$defs/names" }

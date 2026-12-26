@@ -32,7 +32,9 @@ fn check(root: &Value, schema: &Value, doc: &Value, at: &str, found: &mut Vec<St
     let rules = schema.as_object().expect("a schema is an object");
     for (keyword, rule) in rules {
         let held = match keyword.as_str() {
-            "$schema" | "$defs" | "title" | "description" | "default" | "minimum" => true,
+            "$schema" | "$defs" | "title" | "description" | "default" | "minimum" | "maximum" => {
+                true
+            }
             "$ref" => {
                 let path = rule.as_str().and_then(|r| r.strip_prefix('#')).unwrap();
                 check(root, root.pointer(path).unwrap(), doc, at, found);
@@ -66,6 +68,11 @@ fn check(root: &Value, schema: &Value, doc: &Value, at: &str, found: &mut Vec<St
         && number < least.as_f64().unwrap()
     {
         found.push(format!("{at} is under the minimum: {doc}"));
+    }
+    if let (Some(most), Some(number)) = (rules.get("maximum"), doc.as_f64())
+        && number > most.as_f64().unwrap()
+    {
+        found.push(format!("{at} is over the maximum: {doc}"));
     }
 }
 

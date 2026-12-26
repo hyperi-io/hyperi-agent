@@ -26,7 +26,7 @@ The host's own libraries are read from:
 - OpenSSL on Linux: `system_default` in `/etc/pki/tls/openssl.cnf` or `/etc/ssl/openssl.cnf`, and what that file includes.
 - GnuTLS on Linux: the crypto policy's `gnutls.config`, or `/etc/gnutls/config`. One that isn't as the distribution ships it is `error`, because its lines add to lists that are inside the library. So is a setting in Ubuntu's `/var/lib/crypto-config/profiles/current/gnutls.conf`.
 - Windows: Schannel's registry keys, a group policy's suites and curves first. A version set nowhere follows Microsoft's table for the build, and a handshake test of Windows 11 build 26300. TLS 1.0 and 1.1 are `not_set` on a later build. Suites turned off under Schannel's `Ciphers`, `Hashes` or `KeyExchangeAlgorithms` keys still count as on.
-- macOS: the values measured on that exact version. LibreSSL goes by its own version. From macOS 26 the versions are those of a program built with that release's SDK. Apple's notes don't raise the minimum from TLS 1.0 for one built with an older SDK.
+- macOS: the values measured on that exact version. LibreSSL goes by its own version. From macOS 26 the versions are those of a program built with that release's SDK. One built with the macOS 15 SDK or an older one still offers TLS 1.0 and 1.1, and no check sees that.
 
 The services are nginx, Apache and PostgreSQL on Linux, each with the config [discovery](services.md) finds or the one in `discover.overrides`. One that root or its own account runs outside a container, and that discovery can't find, is `not_found` until an override names its config. Where `/proc` is mounted with `hidepid`, the agent can't see such a service and says nothing of it. Options on a service's command line, such as PostgreSQL's `-c`, aren't read and neither is a second copy started by hand beside the package's. Turn on the live test to see what the options change.
 
@@ -43,7 +43,7 @@ The agent doesn't read the rpm database of EL 8, so most of what nginx and Apach
 `live: true` also asks each running nginx, Apache and PostgreSQL what it accepts, to show that it does what its config says. It's off by default.
 
 - It sends the first message of a TLS connection, reads the answer and closes. No handshake is finished and no key is used.
-- It asks for TLS 1.0 to 1.3, the cipher suites of 1.2 and 1.3 and the key exchange groups of 1.3. Signature algorithms and certificates aren't tested. Nor is a list with a word such as `HIGH` in it, a service whose server blocks have different lists or a mail server's STARTTLS.
+- It asks for TLS 1.0 to 1.3, the cipher suites of 1.2 and 1.3 and the key exchange groups of 1.3. Signature algorithms and certificates aren't tested. Nor is a list with a word such as `HIGH` in it or a mail server's STARTTLS. Where server blocks have different lists, a version that none of them has still counts.
 - It connects to loopback, or to an address of the host's own that the config names. It never connects to another host.
 - `check.live` says whether the service `agrees` with its config or `differs`. A test that can't run says `failed` and changes no result.
 - A service that does what its config says gets up to 7 connections an address at each scan: one for each TLS version, and up to 3 more for its lists. Any other gets up to 16. The first 4 addresses are tested.
@@ -68,12 +68,12 @@ checks:
           - { name: secp256r1, date: "2027-06-30" }
 ```
 
-- `allow` passes. `until` passes with a warning up to and including its date in UTC, then fails. A name in neither fails, and one that isn't in `names.yaml` is `unrecognized`.
+- `allow` passes. `until` passes with a warning up to and including its date in UTC, then fails. A name in neither fails, and one that `names.yaml` and the profile's own `names` don't have is `unrecognized`. An RSA key of any size has a name.
 - `require` has to be there, and passes with no need to be in `allow`. With `{ name: MLKEM1024, from: "2032-01-01" }` its absence is a warning before that date.
-- With `extends`, `versions`, `ciphers`, `groups`, `signatures` and `certificates` add to the built-in's lists. `replace: true` in one takes the built-in's place.
+- With `extends`, `versions`, `ciphers`, `groups`, `signatures` and `certificates` add to the built-in's lists, and what they say of a name wins. `replace: true` in one takes the built-in's place.
 - Quote `version` and each date, so YAML reads them as text.
 - `RSA-3072` under `certificates` takes an RSA key of 3,072 bits or more.
-- An algorithm said twice in one list, by any of its spellings, is a mistake.
+- An algorithm said twice in one list, or in both `allow` and `until`, by any of its spellings, is a mistake.
 
 The names are in [`names.yaml`](../compliance/names.yaml), with the other spellings each has. Every key is in [the profile schema](../compliance/schema/profile.schema.json).
 

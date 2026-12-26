@@ -12,9 +12,9 @@
 # OPENSSL_CONF.
 #
 # os-apple is the most the OS offers by default to a program built with that release's SDK. Apple's
-# release notes for macOS 26 raise the lowest version from TLS 1.0 to 1.2 for those alone, and one
-# built with an older SDK hasn't been measured. App Transport Security cuts it for an app to TLS 1.2
-# and 1.3 with forward secrecy when the server has a public name.
+# release notes for macOS 26 raise the lowest version from TLS 1.0 to 1.2 for those alone. On 27.2.1
+# one built with the 13.0 or 15.0 SDK still offers TLS 1.0. App Transport Security cuts it for an
+# app to TLS 1.2 and 1.3 with forward secrecy when the server has a public name.
 
 schema: 1
 targets:

@@ -25,6 +25,7 @@ name: MSI (pull request)
       - "Cargo.lock"
       - ".github/workflows/msi.yml"
       - ".github/workflows/msi-pr.yml"
+      - ".github/workflows/msi-test.yml"
 
 permissions:
   contents: read

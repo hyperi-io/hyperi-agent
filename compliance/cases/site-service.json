@@ -285,14 +285,14 @@
       "pg-log-connections/site.pg-log-connections": {
         "status_id": 3,
         "status_code": "not_allowed",
-        "seen": "b4dc66dde806261bdda8607d8707aa727d308cd80272381a5583f63899918467",
+        "seen": "7557ba813623c30664b55926680f9415fb90f095107f0780c686a34695648e77",
         "name": "PostgreSQL",
         "kind": "site"
       },
       "pg-password-hash/site.pg-password-hash": {
         "status_id": 3,
         "status_code": "not_allowed",
-        "seen": "f52fbd32b2b3b86ff88ef6c490628285f482af15ddcb29541f94bcf526a3f6c7",
+        "seen": "f6296aad36e05288e240fc0eb40e0ee05f5830791d28a3258713d35f768503e8",
         "name": "PostgreSQL",
         "kind": "site"
       }

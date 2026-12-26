@@ -105,6 +105,12 @@ put_licences() {
 	done
 }
 
+# Removes the licence files in folder $1, and the folder. One that stays is told and the removal goes on.
+remove_licences() {
+	rm -f "$1/LICENSE" "$1/THIRD-PARTY-NOTICES" || echo "install.sh: couldn't remove the licence files in $1" >&2
+	rmdir "$1" 2>/dev/null || true
+}
+
 licences=/usr/share/doc/hyperi-agent
 
 tarball() {
@@ -143,8 +149,8 @@ tarball_uninstall() {
 	elif command -v systemctl >/dev/null; then
 		systemctl disable hyperi-agent.service || true
 	fi
-	rm -f /usr/bin/hyperi-agent /usr/lib/systemd/system/hyperi-agent.service /etc/init.d/hyperi-agent "${licences}/LICENSE" "${licences}/THIRD-PARTY-NOTICES"
-	rmdir "${licences}" 2>/dev/null || true
+	rm -f /usr/bin/hyperi-agent /usr/lib/systemd/system/hyperi-agent.service /etc/init.d/hyperi-agent
+	remove_licences "${licences}"
 	if [ -d /run/systemd/system ]; then systemctl daemon-reload; fi
 	echo "hyperi-agent is removed. /etc/hyperi-agent keeps its config and /var/lib/hyperi-agent its state."
 }
@@ -260,10 +266,11 @@ macos_stop() {
 macos() {
 	if [ "${action}" = uninstall ]; then
 		macos_stop
-		rm -f "${plist}" "${program}" "${command_link}" "${support}/doc/LICENSE" "${support}/doc/THIRD-PARTY-NOTICES"
+		rm -f "${plist}" "${program}" "${command_link}"
 		# Through a link, it would delete what the link leads to.
 		[ -L "${logs}" ] || rm -f "${logs}"/agent.log* "${logs}/agent-launchd.log"
-		rmdir "${program%/*}" "${support}/doc" "${logs}" 2>/dev/null || true
+		remove_licences "${support}/doc"
+		rmdir "${program%/*}" "${logs}" 2>/dev/null || true
 		echo "hyperi-agent is removed. ${support} keeps its config and state."
 		return
 	fi
@@ -274,8 +281,7 @@ macos() {
 	${local_pkgs} || verify_macos
 	unpack
 	kind=install
-	# v0.3.11 and before put the program itself where the link goes.
-	if [ -e "${program}" ] || [ -e "${command_link}" ]; then kind=upgrade; fi
+	if [ -e "${program}" ]; then kind=upgrade; fi
 	sh "${work}/preinstall.sh" "${kind}"
 	mkdir -p /usr/local/bin
 	[ ! -L "${logs}" ] || die "${logs} is a link, and an uninstall would delete what it leads to"
@@ -284,8 +290,7 @@ macos() {
 	put_licences "${support}/doc"
 	macos_stop
 	ln -sfn "${program}" "${command_link}" || echo "install.sh: no link at ${command_link}, so run ${program}" >&2
-	sed "s|<string>${command_link}</string>|<string>${program}</string>|" "${work}/${label}.plist" >"${work}/daemon.plist"
-	install -o root -g wheel -m 0644 "${work}/daemon.plist" "${plist}"
+	install -o root -g wheel -m 0644 "${work}/${label}.plist" "${plist}"
 	launchctl bootstrap system "${plist}"
 	finish "$("${program}" --version)" "${support}/agent.yaml" "${logs}/agent.log"
 }

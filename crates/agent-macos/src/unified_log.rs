@@ -590,14 +590,31 @@ impl Run {
         mut catch_up: Position,
         handle: &Handle,
     ) -> Result<(Position, HashSet<String>), Halt> {
+        if let Position::After(after, Some(_)) = catch_up
+            && let up = (self.boot.uptime)()
+            && up < self.boot.settled
+            && after >= micros(OffsetDateTime::now_utc() - up)
+        {
+            // Restarted since the boot, so a record stored late can sort before the last one sent.
+            // What is read again goes out twice.
+            catch_up = Position::After(after.saturating_sub(BEHIND_MICROS), None);
+        }
         // What came before it went out before a restart.
-        let floor = match &catch_up {
+        let mut floor = match &catch_up {
             Position::Oldest => i64::MIN,
             Position::After(after, None) => *after,
             Position::After(after, Some(_)) => after.saturating_sub(REORDER_MICROS),
         };
         let mut seen = HashSet::new();
+        let mut before = i64::MIN;
         while (self.boot.uptime)() < self.boot.settled {
+            let now = micros(OffsetDateTime::now_utc());
+            if now < before {
+                // The clock stepped back, and what is logged from here sorts before the floor.
+                floor = floor.min(now.saturating_sub(BEHIND_MICROS));
+                catch_up = Position::After(floor, None);
+            }
+            before = now;
             let mut overlap = Overlap::new(&catch_up, seen, BEHIND_MICROS);
             if self.show(&catch_up, &mut overlap, handle)? == Tried::Refused {
                 seen = overlap.seen;
@@ -1771,6 +1788,16 @@ mod tests {
         fn after_boot(
             dir: &std::path::Path,
             now: OffsetDateTime,
+            rooms: (usize, usize),
+            boot: Boot,
+        ) -> Self {
+            let cursor = Position::After(micros(now) - 5_000_000, None).encode();
+            Self::from(dir, cursor, rooms, boot)
+        }
+
+        fn from(
+            dir: &std::path::Path,
+            cursor: Cursor,
             (room, live_room): (usize, usize),
             boot: Boot,
         ) -> Self {
@@ -1779,16 +1806,11 @@ mod tests {
             let mut source = UnifiedLogSource::try_new(config).unwrap();
             source.live_room = live_room;
             source.boot = boot;
-            Self::from(
-                &source,
-                &Position::After(micros(now) - 5_000_000, None),
-                room,
-            )
+            Self::over(&source, cursor, room)
         }
 
-        /// `source`, reading on from `position`.
-        fn from(source: &UnifiedLogSource, position: &Position, room: usize) -> Self {
-            let cursor = position.encode();
+        /// `source`, reading on from `cursor`.
+        fn over(source: &UnifiedLogSource, cursor: Cursor, room: usize) -> Self {
             let (out, rx) = mpsc::channel(room);
             let shutdown = CancellationToken::new();
             let registry = Arc::default();
@@ -2050,6 +2072,50 @@ mod tests {
 
     #[cfg(unix)]
     #[tokio::test(flavor = "multi_thread")]
+    async fn a_restart_just_after_a_boot_reads_what_was_stored_late() {
+        type Uptime = fn() -> Duration;
+        let now = OffsetDateTime::now_utc();
+        let ago = |secs: i64| stamp(now - time::Duration::seconds(secs));
+        let (late, sent, new) = (at(&ago(20), 1), at(&ago(10), 2), at(&ago(1), 3));
+        let started = |lines: &[&String], cursor: Cursor, uptime: Uptime| {
+            let dir = tempfile::tempdir().unwrap();
+            let text: String = lines.iter().flat_map(|l| [l.as_str(), "\n"]).collect();
+            std::fs::write(dir.path().join("show.1"), text).unwrap();
+            let boot = Boot {
+                settled: Duration::MAX,
+                every: Duration::from_millis(10),
+                uptime,
+            };
+            let source = Started::from(dir.path(), cursor, (64, LIVE_ROOM), boot);
+            (source, dir)
+        };
+        let old = Position::After(micros(now) - 60_000_000, None).encode();
+        let (mut source, _dir) = started(&[&sent], old, || Duration::from_mins(1));
+        let cursor = source.take(1).await.remove(0).cursor;
+        source.stop().await;
+
+        // (the time since the boot, the seconds ago of each record sent)
+        let cases: [(Uptime, &[i64]); 2] = [
+            (|| Duration::from_mins(1), &[20, 10, 1]),
+            // The last record was sent before the boot, so none is stored late.
+            (|| Duration::from_secs(5), &[1]),
+        ];
+        for (uptime, want) in cases {
+            let (mut source, _dir) = started(&[&late, &sent, &new], cursor.clone(), uptime);
+            let times: Vec<Value> = source
+                .take(want.len())
+                .await
+                .into_iter()
+                .map(|e| e.record.unwrap().event["time"].clone())
+                .collect();
+            source.stop().await;
+            let want: Vec<String> = want.iter().map(|secs| rfc3339(&ago(*secs))).collect();
+            assert_eq!(times, want);
+        }
+    }
+
+    #[cfg(unix)]
+    #[tokio::test(flavor = "multi_thread")]
     async fn once_the_mac_settles_the_stream_takes_over_with_nothing_sent_twice() {
         // Each look at the time since the boot is a second after the one before.
         static LOOKS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
@@ -2157,8 +2223,11 @@ mod tests {
             }
             let mut source = UnifiedLogSource::try_new(config).unwrap();
             source.boot = SETTLED;
-            let mut started =
-                Started::from(&source, &Position::After(micros(now) - 5_000_000, None), 16);
+            let mut started = Started::over(
+                &source,
+                Position::After(micros(now) - 5_000_000, None).encode(),
+                16,
+            );
             if let Some(want) = want {
                 let got = started.take(want.len()).await;
                 let times = got
@@ -2206,12 +2275,12 @@ mod tests {
             let mut source = UnifiedLogSource::try_new(config).unwrap();
             source.boot.uptime = uptime;
             let start = Position::After(micros(now) - 6_000_000, None);
-            let mut before = Started::from(&source, &start, 16);
+            let mut before = Started::over(&source, start.encode(), 16);
             let cursor = before.take(1).await.remove(0).cursor;
             before.stop().await;
             let _ = std::fs::remove_file(dir.path().join("calls"));
             let position = Position::decode(&cursor).unwrap();
-            let mut again = Started::from(&source, &position, 16);
+            let mut again = Started::over(&source, position.encode(), 16);
             if !is_sent && uptime() < source.boot.settled {
                 // The live stream stays closed, so there is nothing to wait for but time.
                 let early = tokio::time::timeout(Duration::from_secs(2), again.take(1)).await;

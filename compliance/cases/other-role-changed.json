@@ -27,7 +27,7 @@
       "os-schannel/tls.versions": {
         "status_id": 3,
         "status_code": "not_allowed",
-        "seen": "a741daafb4cbbe3f1be657ce0064e134b8cdd37ad28e5a368f576088615b6434",
+        "seen": "92005ae214f77d31baaf18ed46f881d0573570335760efc75c3eebb75b127a5b",
         "name": "Windows default",
         "kind": "os"
       }
@@ -202,7 +202,7 @@
       "os-schannel/tls.versions": {
         "status_id": 3,
         "status_code": "not_allowed",
-        "seen": "be8461b919613044bf54ec96cb0f30d8453839be8d3fa02a2a5c557a4b7d8f1d",
+        "seen": "86ea3a28d89ff5093f909d9e1e8f955c59e6c525080eca01d882bf791faa5b1c",
         "name": "Windows default",
         "kind": "os"
       }

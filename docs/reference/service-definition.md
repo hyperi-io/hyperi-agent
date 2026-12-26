@@ -275,6 +275,10 @@ and a `section` name without regard to case. Cannot contain additional propertie
     - **Any of**
       - <a id="-defs/Lookup/properties/default/anyOf/0"></a>: Refer to *[#/$defs/Scalar](#-defs/Scalar)*.
       - <a id="-defs/Lookup/properties/default/anyOf/1"></a>*null*
+  - <a id="-defs/Lookup/properties/default_unless_in"></a>**`default_unless_in`** *(array or null)*: With `directive` and `default`: the blocks, outermost first, straight inside which the
+config must set it. Where it doesn't, the service writes to `default` too, beside what
+its other blocks set.
+    - <a id="-defs/Lookup/properties/default_unless_in/items"></a>**Items** *(string)*
   - <a id="-defs/Lookup/properties/directive"></a>**`directive`** *(string or null)*: A brace format statement: its first word after the name.
   - <a id="-defs/Lookup/properties/documented"></a>**`documented`** *(boolean)*: With `directive` or `setting`: used when the config sets none, the default the config
 documents in its comments. A `TAG: <name>` heading, then `Default:`, then a line of the

@@ -313,6 +313,12 @@ echo 'no_such_key: 1' >/etc/hyperi-agent/agent.yaml
 if [ -d /var/lib/hyperi-agent ]; then mv /var/lib/hyperi-agent "${work}/state"; fi
 HYPERI_AGENT_URL="file://${signed}" sh "${work}/install.sh" >"${work}/install.out" 2>&1 || fail "the install failed on a config the agent rejects"
 grep -q "but the service isn't running" "${work}/install.out" || fail "install.sh does not say the agent stopped: $(cat "${work}/install.out")"
-sh "${work}/install.sh" --uninstall || fail "the second removal failed"
+# A licence file that can't be removed, here a folder, doesn't end the removal early.
+rm /usr/share/doc/hyperi-agent/LICENSE
+mkdir /usr/share/doc/hyperi-agent/LICENSE
+sh "${work}/install.sh" --uninstall >"${work}/remove.out" 2>&1 || fail "the second removal failed"
+grep -q "couldn't remove the licence files" "${work}/remove.out" || fail "the removal doesn't name the licence files it left"
+grep -q "hyperi-agent is removed" "${work}/remove.out" || fail "a licence file that stays ended the removal early"
+rm -r /usr/share/doc/hyperi-agent
 mv "${work}/agent.yaml" /etc/hyperi-agent/agent.yaml
 echo "ok: install.sh says when the agent doesn't stay running"

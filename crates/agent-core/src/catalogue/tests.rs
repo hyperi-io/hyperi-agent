@@ -912,6 +912,20 @@ fn a_definition_that_breaks_a_check_is_refused_naming_its_key() {
             "values.a: `documented` reads",
         ),
         (
+            format!("{ok}values: {{ a: {{ const: x, default_unless_in: [] }} }}\n{LOG}"),
+            "values.a: `default_unless_in` goes with",
+        ),
+        (
+            format!("{ok}logs: [{{ part: p, file: /a }}, {{ part: p, journal: true }}]"),
+            "logs[1].part: part `p` has a file log and a journal log",
+        ),
+        (
+            format!(
+                "{ok}logs: [{{ part: p, each: {{ const: x }}, rules: [{{ journal: true }}] }}, {{ part: journal, file: /a }}]"
+            ),
+            "logs[1].part: part `journal` has a journal log and a file log",
+        ),
+        (
             format!("{ok}values: {{ a: {{ const: x, expand_settings: true }} }}\n{LOG}"),
             "values.a: `expand_settings` reads",
         ),

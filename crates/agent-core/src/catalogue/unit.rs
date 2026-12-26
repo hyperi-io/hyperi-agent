@@ -10,12 +10,14 @@
 //!
 //! The unit's `ExecStart` names the config the daemon is started with, and its `Environment`
 //! settings fill in the `$VAR` references in it. Drop-ins under `/etc/systemd/system/<unit>.d`
-//! are read after the unit. An `EnvironmentFile` is not read.
+//! are read after the unit, then each `EnvironmentFile`.
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
-use super::conf::{Unset, has_extension, logical_lines, refusal, substitute, words};
+use super::conf::{
+    Unset, has_extension, has_wildcard, logical_lines, name_value, refusal, substitute, words,
+};
 use super::found::dollar_variable;
 use super::probe::{Probe, Unread};
 
@@ -55,8 +57,12 @@ pub struct Unit {
     pub exec_start: Vec<String>,
     /// Every `Environment` setting, later ones replacing earlier.
     pub env: BTreeMap<String, String>,
-    /// Each unit file or drop-in not read, and why.
+    /// Each unit file, drop-in or untrusted environment file not read, and why.
     pub refused: Vec<String>,
+    /// Each environment file the unit needs that can't be read, and why.
+    pub env_unread: Vec<String>,
+    /// Each `EnvironmentFile` as written. Their settings replace those of `Environment`.
+    env_files: Vec<String>,
 }
 
 impl Unit {
@@ -67,9 +73,33 @@ impl Unit {
         let mut unit = Self::default();
         unit.apply_file(host, &main);
         let drop_in = Path::new(DROP_IN_ROOT).join(format!("{name}.d"));
-        for file in host.list_dir(&drop_in).unwrap_or_default() {
+        let files = host.list_dir(&drop_in).unwrap_or_else(|why| {
+            if host.exists(&drop_in) {
+                unit.refused.push(format!("{}: {why}", drop_in.display()));
+            }
+            Vec::new()
+        });
+        for file in files {
             if has_extension(&file, "conf") {
                 unit.apply_file(host, &drop_in.join(file));
+            }
+        }
+        for file in std::mem::take(&mut unit.env_files) {
+            let path = Path::new(file.trim_start_matches('-'));
+            // With a `-` the unit starts without the file.
+            if file.starts_with('-') && !has_wildcard(&file) && !host.exists(path) {
+                continue;
+            }
+            match host.read_text(path) {
+                Ok(text) => {
+                    let set = logical_lines(&text, "#;");
+                    unit.env
+                        .extend(set.iter().filter_map(|line| name_value(line)));
+                }
+                Err(Unread::Untrusted(why)) => unit.refused.push(refusal(path, &why)),
+                Err(Unread::Failed(why)) => {
+                    unit.env_unread.push(format!("{}: {why}", path.display()));
+                }
             }
         }
         Some(unit)
@@ -103,6 +133,8 @@ impl Unit {
                     let command = value.trim_start_matches(['-', '@', '+', '!', ':']);
                     self.exec_start = words(command);
                 }
+                "EnvironmentFile" if value.is_empty() => self.env_files.clear(),
+                "EnvironmentFile" => self.env_files.push(value.to_owned()),
                 "Environment" if value.is_empty() => self.env.clear(),
                 "Environment" => {
                     for pair in words(value) {

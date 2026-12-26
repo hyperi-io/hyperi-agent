@@ -18,8 +18,9 @@ use agent_core::checks::defaults::{
     Defaults, OS_CHECKS, Row, default_of, os_facts as facts_for, os_target,
 };
 use agent_core::checks::facts::{Fact, Found, Method, Target, Unreadable};
+use agent_core::checks::openssl::{Given, OpenSsl};
 use agent_core::checks::service::Packages;
-use agent_core::checks::{Axis, Version};
+use agent_core::checks::{Axis, Shared, Version};
 use agent_core::platform::{os_id, os_version};
 
 use crate::reason;
@@ -134,16 +135,13 @@ impl Rows<'_> {
 }
 
 /// The facts on each of the two libraries that is installed or has a config.
-pub fn os_facts(
-    os_targets: &BTreeMap<String, String>,
-    defaults: &Defaults,
-    versions: Versions,
-) -> Vec<Fact> {
-    // Naming an owner leaves out a file that root and the agent alone can read, such as a key an
-    // include names. No other account's program could use a config like that.
+pub fn os_facts(shared: &Shared, versions: Versions) -> Vec<Fact> {
+    let os_targets = &shared.os_targets;
+    // Naming an owner leaves out a file that not every account can read. The programs of the
+    // others run without that config, so it isn't the host's.
     let read = |path: &Path| read_for_check(path, &["root".to_owned()]);
     let rows = Rows {
-        defaults,
+        defaults: &shared.defaults,
         os: os_id(),
         version: os_version().unwrap_or_default(),
     };
@@ -153,12 +151,12 @@ pub fn os_facts(
         let (newer, older) = (installed("libssl.so.3"), installed("libssl.so.1.1"));
         if newer || (config.is_some() && !older) {
             target.version = versions.openssl;
-            facts.extend(openssl(&target, config, &rows, &read));
+            facts.extend(openssl(&target, config, &rows, shared, &read));
         }
         if older {
             target.version = versions.openssl_1_1;
             let config = if newer { first(&OPENSSL_1_1) } else { config };
-            facts.extend(openssl(&target, config, &rows, &read));
+            facts.extend(openssl(&target, config, &rows, shared, &read));
         }
     }
     if let Some(mut target) = os_target("os-gnutls", os_targets)
@@ -239,7 +237,13 @@ fn priorities(text: &str) -> Vec<String> {
 
 /// The facts on one OpenSSL, whose config is at `path`. A row measured with the same commands
 /// says what they come to. With none, what the config leaves unset is not set.
-fn openssl(target: &Target, path: Option<&str>, rows: &Rows<'_>, read: Reader<'_>) -> Vec<Fact> {
+fn openssl(
+    target: &Target,
+    path: Option<&str>,
+    rows: &Rows<'_>,
+    shared: &Shared,
+    read: Reader<'_>,
+) -> Vec<Fact> {
     let mut target = target.clone();
     path.unwrap_or_default().clone_into(&mut target.path);
     let settings = path.map_or_else(
@@ -251,6 +255,7 @@ fn openssl(target: &Target, path: Option<&str>, rows: &Rows<'_>, read: Reader<'_
         Err(why) => return facts_for(&target, Method::Config, |_| Found::Unreadable(why)),
     };
     let version = Version::new(&target.version);
+    let library = shared.openssl(version.as_ref());
     let mut facts = Vec::new();
     for (axis, check) in OS_CHECKS {
         let mut add = |method, found| facts.push(Fact::new(target.clone(), check, method, found));
@@ -266,11 +271,14 @@ fn openssl(target: &Target, path: Option<&str>, rows: &Rows<'_>, read: Reader<'_
             add(method, default_of(row, axis));
             continue;
         }
-        match settings.get(axis, version.as_ref()) {
+        match settings.get(axis, library) {
             Ok(given) => {
                 let is_whole = given.is_whole && !given.values.is_empty();
                 if !given.values.is_empty() {
                     add(Method::Config, Found::Values(given.values));
+                }
+                if given.is_unsure {
+                    add(Method::Config, Found::Unreadable(Unreadable::Error));
                 }
                 if !is_whole {
                     add(Method::Default, Found::Unreadable(Unreadable::NotSet));
@@ -280,14 +288,6 @@ fn openssl(target: &Target, path: Option<&str>, rows: &Rows<'_>, read: Reader<'_
         }
     }
     facts
-}
-
-/// What a config gives for one axis.
-#[derive(Debug, Default, PartialEq, Eq)]
-struct Given {
-    values: Vec<String>,
-    /// The library adds nothing of its own.
-    is_whole: bool,
 }
 
 /// The commands of OpenSSL's `system_default`, by name in lower case. Every program that uses
@@ -341,16 +341,16 @@ impl Settings {
         self.0.get(name).map(|value| plain(value)).transpose()
     }
 
-    /// What an OpenSSL of `version` has on `axis`.
-    fn get(&self, axis: Axis, version: Option<&Version>) -> Result<Given, Unreadable> {
+    /// What `library` has on `axis`.
+    fn get(&self, axis: Axis, library: OpenSsl<'_>) -> Result<Given, Unreadable> {
         let list = match axis {
             Axis::Versions => return self.versions(),
-            Axis::Ciphers => return self.ciphers(),
+            Axis::Ciphers => return self.ciphers(library),
             Axis::Groups => self.command("groups")?,
             Axis::Signatures => self.command("signaturealgorithms")?,
             Axis::Certificates => None,
         };
-        let given = list.map(|list| offered(list, axis == Axis::Groups, version));
+        let given = list.map(|list| library.offered(axis, list));
         Ok(given.transpose()?.unwrap_or_default())
     }
 
@@ -375,7 +375,7 @@ impl Settings {
                     .iter()
                     .map(|version| (**version).to_owned())
                     .collect(),
-                is_whole: false,
+                ..Given::default()
             });
         };
         if newest > oldest {
@@ -385,116 +385,64 @@ impl Settings {
         Ok(Given {
             values: between.iter().map(|v| (*v).to_owned()).collect(),
             is_whole: true,
+            is_unsure: false,
         })
     }
 
     /// The suites of TLS 1.3, then those of the versions before it, each where one is on.
-    fn ciphers(&self) -> Result<Given, Unreadable> {
+    fn ciphers(&self, library: OpenSsl<'_>) -> Result<Given, Unreadable> {
         let versions = self.versions().unwrap_or_default().values;
         let is_1_3 = |version: &String| version == VERSIONS[0];
-        let is_known = !versions.is_empty();
-        let mut all = Given {
-            values: Vec::new(),
-            is_whole: true,
-        };
-        for (command, is_off) in [
-            ("ciphersuites", is_known && !versions.iter().any(is_1_3)),
-            ("cipherstring", is_known && versions.iter().all(is_1_3)),
-        ] {
-            if !is_off {
-                let given = self.command(command)?.map_or_default(names);
-                all.values.extend(given.values);
-                all.is_whole &= given.is_whole;
+        let mut all = if versions.is_empty() || versions.iter().any(is_1_3) {
+            let list = self.command("ciphersuites")?;
+            list.map_or_default(|list| library.cipher_suites(list))
+        } else {
+            Given {
+                is_whole: true,
+                ..Given::default()
             }
-        }
-        if let Some(signatures) = self.command("signaturealgorithms")? {
-            let signatures = signatures.to_ascii_lowercase();
-            let has_any = |kinds: &[&str]| kinds.iter().any(|kind| signatures.contains(kind));
-            let (ecdsa, rsa) = (
-                has_any(&["ecdsa", "ed25519", "ed448"]),
-                has_any(&["rsa", "pss"]),
-            );
-            all.values.retain(|suite| {
-                let suite = suite.replace('_', "-");
-                (ecdsa || !suite.contains("ECDSA")) && (rsa || !suite.contains("DHE-RSA"))
-            });
+        };
+        if versions.is_empty() || !versions.iter().all(is_1_3) {
+            let list = self.command("cipherstring")?;
+            let mut given = list.map_or_default(|list| library.cipher_string(list));
+            if let Some(kinds) = self.signers(library)? {
+                given.values.retain(|suite| {
+                    let suite = suite.replace('_', "-");
+                    (kinds.ecdsa || !suite.contains("ECDSA"))
+                        && (kinds.rsa || !suite.contains("DHE-RSA"))
+                });
+            }
+            all.values.append(&mut given.values);
+            all.is_whole &= given.is_whole;
+            all.is_unsure |= given.is_unsure;
         }
         Ok(all)
     }
+
+    /// Which keys can sign, where the library takes the whole of the signature list. One it drops
+    /// leaves its own, which has both.
+    fn signers(&self, library: OpenSsl<'_>) -> Result<Option<Signers>, Unreadable> {
+        let Some(list) = self.command("signaturealgorithms")? else {
+            return Ok(None);
+        };
+        let given = library.offered(Axis::Signatures, list).ok();
+        let given = given.filter(|given| given.is_whole && !given.is_unsure);
+        Ok(given.and_then(|given| {
+            let names = given.values.iter().map(|name| library.signature(name));
+            let names = names.collect::<Option<Vec<String>>>()?;
+            let has = |kind: &str| names.iter().any(|name| name.starts_with(kind));
+            Some(Signers {
+                ecdsa: has("ecdsa") || has("ed"),
+                rsa: has("rsa"),
+            })
+        }))
+    }
 }
 
-/// The names in an OpenSSL cipher list, with `DEFAULT` for the library's own.
-fn names(list: &str) -> Given {
-    let mut given = Given {
-        values: Vec::new(),
-        is_whole: true,
-    };
-    let mut banned = Vec::new();
-    for item in list.split([':', ',', ';', ' ']) {
-        // `@SECLEVEL=2` is no name.
-        let item = item.split('@').next().unwrap_or_default();
-        // `+` reorders. `-` takes a suite out, and one after `!` can't come back.
-        if let Some(name) = item.strip_prefix(['!', '-']) {
-            given.values.retain(|held| held != name);
-            banned.extend(item.starts_with('!').then_some(name));
-        } else if item == "DEFAULT" {
-            given.is_whole = false;
-        } else if !item.is_empty() && !item.starts_with('+') && !banned.contains(&item) {
-            given.values.push(item.to_owned());
-        }
-    }
-    given
-}
-
-/// The groups or signature algorithms an OpenSSL of `version` takes from `list`, as its
-/// `ssl/t1_lib.c` does. A name it lacks makes it drop the whole list for its own, which is `error`
-/// here, unless a `?` says to pass over that name.
-fn offered(list: &str, is_groups: bool, version: Option<&Version>) -> Result<Given, Unreadable> {
-    let is_from = |first| version.map(|version| Some(version) >= Version::new(first).as_ref());
-    // `?` came with 3.3, though Red Hat's 3.2 has it. The others came with ML-KEM and ML-DSA.
-    let (takes_optional, is_new_enough) = (is_from("3.3"), is_from("3.5"));
-    let (separators, marks): (&[char], &[char]) = if is_groups && is_new_enough != Some(false) {
-        (&[':', '/'], &['?', '*', '-'])
-    } else {
-        (&[':'], &['?'])
-    };
-    let is_name = |b: u8| b.is_ascii_alphanumeric() || b"+-_.".contains(&b);
-    let mut given = Given {
-        values: Vec::new(),
-        is_whole: is_new_enough == Some(true) || !list.contains(['*', '/']),
-    };
-    for item in list.split(separators).map(str::trim) {
-        let name = item.trim_start_matches(marks);
-        let marks = item.strip_suffix(name).unwrap_or_default();
-        if !name.starts_with(|c: char| c.is_ascii_alphanumeric()) || !name.bytes().all(is_name) {
-            return Err(Unreadable::Error);
-        }
-        if marks.contains('-') {
-            // The one it takes out can be in the list under another of its names.
-            given.values.retain(|held| !held.eq_ignore_ascii_case(name));
-            given.is_whole = false;
-            continue;
-        }
-        if name.eq_ignore_ascii_case("DEFAULT") {
-            given.is_whole = false;
-            continue;
-        }
-        let plain = name.to_ascii_lowercase().replace(['-', '_', '.'], "");
-        let is_new = plain.contains("mlkem") || plain.contains("mldsa");
-        let is_optional = marks.contains('?');
-        if is_new && is_new_enough == Some(false) {
-            if !is_optional {
-                return Err(Unreadable::Error);
-            }
-            given.is_whole &= takes_optional == Some(true);
-            continue;
-        }
-        // A provider can lack a new one, as one for FIPS does, and a `?` passes over it.
-        given.is_whole &= !is_optional || (takes_optional == Some(true) && !is_new);
-        given.is_whole &= !is_new || is_new_enough == Some(true);
-        given.values.push(name.to_owned());
-    }
-    Ok(given)
+/// The kinds of key a list of signatures leaves.
+struct Signers {
+    ecdsa: bool,
+    rsa: bool,
 }
 
 /// `value`, where OpenSSL takes it as written.
@@ -517,6 +465,10 @@ struct Conf {
     at: usize,
     /// Where the values of the folder being read start, then those of its file being read.
     folder: Option<[usize; 2]>,
+    /// Whether the file of a folder being read has named a section yet.
+    is_headed: bool,
+    /// Whether a value of the folder is in whichever section the file before it ended.
+    is_carried: bool,
     /// What earlier files of the folder gave each value the file being read sets too.
     earlier: BTreeMap<(usize, String), String>,
     files: usize,
@@ -576,6 +528,7 @@ impl Conf {
         if let Some(rest) = line.strip_prefix('[') {
             let (name, _) = rest.split_once(']').ok_or(Unreadable::Error)?;
             self.section = Some(self.number(name.trim()));
+            self.is_headed = true;
             return Ok(());
         }
         if let Some(rest) = line.strip_prefix(".include")
@@ -585,9 +538,11 @@ impl Conf {
             return self.include(rest.strip_prefix('=').unwrap_or(rest).trim(), read);
         }
         let (name, value) = line.split_once('=').ok_or(Unreadable::Error)?;
-        let (section, name) = match name.split_once("::") {
-            Some((section, name)) => (self.number(section.trim()), name),
-            None => (self.section.ok_or(Unreadable::Error)?, name),
+        let (section, name) = if let Some((section, name)) = name.split_once("::") {
+            (self.number(section.trim()), name)
+        } else {
+            self.is_carried |= self.folder.is_some() && !self.is_headed;
+            (self.section.ok_or(Unreadable::Error)?, name)
         };
         if !name.is_ascii() {
             return Err(Unreadable::Error);
@@ -634,8 +589,10 @@ impl Conf {
     fn add_folder(&mut self, files: &[PathBuf], read: Reader<'_>) -> Result<(), Unreadable> {
         let (start, folder) = (self.section, self.at);
         let mut is_moved = false;
+        self.is_carried = false;
         for file in files {
             self.section = start;
+            self.is_headed = false;
             self.folder = Some([folder, self.at]);
             self.add_included(file, read)?;
             is_moved |= self.section != start;
@@ -649,9 +606,7 @@ impl Conf {
         }
         self.folder = None;
         if files.len() > 1 && is_moved {
-            // A value ahead of its file's first section goes to where the file before it ended.
-            let mut lines = self.lines.iter();
-            if lines.any(|((section, _), (at, _))| Some(*section) == start && *at >= folder) {
+            if self.is_carried {
                 return Err(Unreadable::Error);
             }
             self.section = None;

@@ -446,28 +446,28 @@
       "nginx/tls.groups": {
         "status_id": 1,
         "status_code": "met",
-        "seen": "ec4805f210a780d0a730b5d1c3bf898fca5564cb1d9607581bca6c2b6a568cf5",
+        "seen": "82ef278e8cb13dc8d53e39aad154dbd4605152028e7f813d7244a4c0ce329aa2",
         "name": "nginx",
         "kind": "service"
       },
       "nginx/tls.ciphers": {
         "status_id": 1,
         "status_code": "met",
-        "seen": "1f8bcab64b7678a9827c06ee36611b5ba6827410bebe9498d50f11cdbb0df5b5",
+        "seen": "d2764eb9a3e7fa94d6dbeaf18c9eb8818405355e44566f1813a0b5ecefff3126",
         "name": "nginx",
         "kind": "service"
       },
       "postgresql/tls.groups": {
         "status_id": 3,
         "status_code": "missing",
-        "seen": "926c9ab7a9329aeff0af2c88a903af5f788f268d04b3ea7b269e89ea4ad91432",
+        "seen": "22622e5b6a153376db3f9d11aeffa859008094a39255c2bb69bb4739519acfec",
         "name": "PostgreSQL",
         "kind": "service"
       },
       "etcd/tls.groups": {
         "status_id": 1,
         "status_code": "met",
-        "seen": "ec4805f210a780d0a730b5d1c3bf898fca5564cb1d9607581bca6c2b6a568cf5",
+        "seen": "82ef278e8cb13dc8d53e39aad154dbd4605152028e7f813d7244a4c0ce329aa2",
         "name": "etcd",
         "kind": "service"
       }

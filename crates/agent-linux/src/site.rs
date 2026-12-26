@@ -10,13 +10,14 @@
 //! its cgroups, so nothing is started or asked.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::ffi::{OsStr, OsString};
 use std::io::{self, ErrorKind};
 use std::path::{Path, PathBuf};
 
 use agent_core::checks::facts::{Fact, Unreadable};
 #[cfg(target_os = "linux")]
 use agent_core::checks::service::Package;
-use agent_core::checks::site::{self, SiteHost, config_file, file_property};
+use agent_core::checks::site::{self, Installed, SiteHost, config_file, file_property};
 use agent_core::checks::{Check, FileProperty, ServiceAspect, ServiceProperty};
 
 use crate::reason;
@@ -58,20 +59,18 @@ impl SiteHost for LinuxHost {
     }
 
     #[cfg(target_os = "linux")]
-    fn package_versions(
-        &self,
-        names: &[&str],
-    ) -> Result<BTreeMap<String, Vec<String>>, Unreadable> {
+    fn package_versions(&self, names: &[&str]) -> Result<BTreeMap<String, Installed>, Unreadable> {
         let packages = crate::packages::installed(names)?.into_iter();
-        let versions = packages.map(|(name, copies)| (name, distinct(copies)));
-        Ok(versions.collect())
+        let installed = |copies| Installed {
+            versions: distinct(copies),
+            unread: None,
+        };
+        let packages = packages.map(|(name, copies)| (name, installed(copies)));
+        Ok(packages.collect())
     }
 
     #[cfg(not(target_os = "linux"))]
-    fn package_versions(
-        &self,
-        _names: &[&str],
-    ) -> Result<BTreeMap<String, Vec<String>>, Unreadable> {
+    fn package_versions(&self, _names: &[&str]) -> Result<BTreeMap<String, Installed>, Unreadable> {
         Err(Unreadable::Error)
     }
 }
@@ -136,7 +135,8 @@ impl Systemd<'_> {
             return Ok(false);
         }
         let real = there(file.canonicalize())?.unwrap_or(file);
-        let names = BTreeSet::from([unit.as_ref(), real.file_name().unwrap_or_default()]);
+        let own = own_name(unit, &real);
+        let names = BTreeSet::from([unit.as_ref(), own.as_os_str()]);
         let mut seen = BTreeSet::new();
         for dir in self.units {
             for folder in inside(dir)? {
@@ -149,20 +149,29 @@ impl Systemd<'_> {
                     // The first link of a name hides those in the folders after it.
                     let place = [folder.file_name().unwrap_or_default(), name];
                     let is_first = seen.insert(place.map(ToOwned::to_owned));
-                    // Each instance of a template leads to the one file.
-                    let is_alias =
-                        || !unit.contains('@') && link.canonicalize().is_ok_and(|to| to == real);
-                    if is_first
-                        && link.is_symlink()
-                        && (names.contains(name) || is_alias())
-                        && !is_masked(&link)?
-                    {
+                    if !is_first || !link.is_symlink() {
+                        continue;
+                    }
+                    let is_named = names.contains(name) || self.is_alias(name, unit, &real)?;
+                    if is_named && !is_masked(&link)? {
                         return Ok(true);
                     }
                 }
             }
         }
         Ok(false)
+    }
+
+    /// Whether `name`, which another unit wants, is an alias of `unit`, whose file is `real`.
+    fn is_alias(&self, name: &OsStr, unit: &str, real: &Path) -> Result<bool, Unreadable> {
+        let Some(name) = name
+            .to_str()
+            .filter(|name| instance(name) == instance(unit))
+        else {
+            return Ok(false);
+        };
+        let file = self.file(name)?;
+        Ok(file.is_some_and(|file| file.canonicalize().is_ok_and(|to| to == real)))
     }
 
     /// Whether a process of the service `unit` is alive, from its cgroup.
@@ -180,13 +189,10 @@ impl Systemd<'_> {
         let file = self.file(unit)?;
         let real = file.as_ref().map(|file| there(file.canonicalize()));
         let real = real.transpose()?.flatten();
-        let alias = real
-            .as_deref()
-            .and_then(Path::file_name)
-            .unwrap_or_default();
+        let own = real.map_or_default(|real| own_name(unit, &real));
         let mut slices = vec![root];
         while let Some(slice) = slices.pop() {
-            for name in [unit.as_ref(), alias] {
+            for name in [unit.as_ref(), own.as_os_str()] {
                 if !name.is_empty() && has_process(&slice.join(name))? {
                     return Ok(true);
                 }
@@ -196,6 +202,26 @@ impl Systemd<'_> {
         }
         file.map(|_| false).ok_or(Unreadable::NotFound)
     }
+}
+
+/// The instance of a unit made from a template, such as `tty1` in `getty@tty1.service`.
+fn instance(unit: &str) -> Option<&str> {
+    let (instance, _) = unit.split_once('@')?.1.rsplit_once('.')?;
+    Some(instance)
+}
+
+/// The name systemd has for `unit`, whose file is `real`: the file's own, with the instance of
+/// `unit` where that is a template.
+fn own_name(unit: &str, real: &Path) -> OsString {
+    let file = real.file_name().unwrap_or_default();
+    let filled = file
+        .to_str()
+        .zip(instance(unit))
+        .and_then(|(file, instance)| {
+            let (template, kind) = file.split_once("@.")?;
+            Some(format!("{template}@{instance}.{kind}").into())
+        });
+    filled.unwrap_or_else(|| file.to_owned())
 }
 
 /// What `read` gave, or None where nothing is at its path. A cgroup that ends while it is read
@@ -281,6 +307,7 @@ mod tests {
             "etc/other.target.requires",
             "lib/other.target.requires",
             "lib/other.target.upholds",
+            "cg2/system.slice/system-worker.slice/worker@blue.service",
             "cg3/system.slice/ssh.service/cgroup.events",
             "cg4/system.slice",
         ] {
@@ -293,6 +320,12 @@ mod tests {
             ("lib/a.socket", "[Unit]\n"),
             ("lib/hidden.service", "[Unit]\n"),
             ("lib/held.service", "[Unit]\n"),
+            ("lib/odd.service", "[Unit]\n"),
+            ("lib/worker@.service", "[Unit]\n"),
+            (
+                "cg2/system.slice/system-worker.slice/worker@blue.service/cgroup.events",
+                "populated 1\n",
+            ),
             ("lib/empty.service", ""),
             ("lib/other.target.upholds/idle.service", "[Unit]\n"),
             ("cg4/broken.slice", ""),
@@ -329,7 +362,22 @@ mod tests {
                 "lib/hidden.service",
                 "lib/other.target.requires/hidden.service",
             ),
-            ("lib/held.service", "lib/other.target.upholds/alias.service"),
+            ("lib/held.service", "lib/alias.service"),
+            (
+                "lib/alias.service",
+                "lib/other.target.upholds/alias.service",
+            ),
+            // The name of the link is the one that is wanted, and no unit has it.
+            ("lib/odd.service", "lib/other.target.upholds/none.service"),
+            ("lib/worker@.service", "lib/job@.service"),
+            (
+                "lib/worker@.service",
+                "lib/other.target.upholds/worker@blue.service",
+            ),
+            (
+                "lib/job@.service",
+                "lib/other.target.upholds/job@red.service",
+            ),
             (
                 "lib/getty@.service",
                 "lib/other.target.upholds/getty@tty3.service",
@@ -366,6 +414,10 @@ mod tests {
             ("bare", "ssh", unknown, Ok(true)),
             ("cg2", "hidden", Ok(false), Ok(false)),
             ("cg2", "held", Ok(false), Ok(true)),
+            ("cg2", "odd", Ok(false), Ok(false)),
+            ("cg2", "job@blue", Ok(true), Ok(true)),
+            ("cg2", "worker@red", Ok(false), Ok(true)),
+            ("cg2", "job@green", Ok(false), Ok(false)),
             ("cg2", "empty", Ok(false), Ok(false)),
             // Its events, then a slice, can't be read.
             ("cg3", "ssh", unknown, Ok(true)),

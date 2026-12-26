@@ -409,7 +409,8 @@ impl Default for ChecksSection {
 
 impl ChecksSection {
     /// Whether `site` has anything in it, a mistake included.
-    pub(crate) fn has_site_checks(&self) -> bool {
+    #[must_use]
+    pub fn has_site_checks(&self) -> bool {
         self.site.as_array().is_none_or(|checks| !checks.is_empty())
     }
 
@@ -2119,6 +2120,8 @@ struct TlsExceptionSchema {
     name: String,
     /// Why the receiver can't meet the profile, logged at start.
     reason: String,
+    /// Published lists to add: `mozilla-modern`, `mozilla-intermediate` or `iana-recommended`.
+    extends: Option<Names>,
     /// TLS versions, or `tls12`, which adds TLS 1.2 and its ECDHE AES-256-GCM suites.
     versions: Option<Names>,
     /// Cipher suites, by IANA name.
@@ -2134,8 +2137,17 @@ struct TlsExceptionSchema {
 #[serde(untagged)]
 #[expect(dead_code, reason = "read only by schemars")]
 enum TlsExceptionForms {
-    BuiltIn(String),
-    Own(TlsExceptionSchema),
+    BuiltIn(BuiltInException),
+    Own(Box<TlsExceptionSchema>),
+}
+
+/// The exceptions scalo has by name.
+#[derive(JsonSchema)]
+#[serde(rename_all = "kebab-case")]
+#[expect(dead_code, reason = "read only by schemars")]
+enum BuiltInException {
+    /// X25519 key exchange and the certificates public CAs issue.
+    PublicRest,
 }
 
 /// One name, a comma-separated list, or a list.
@@ -2319,6 +2331,19 @@ impl Checker<'_> {
                 "`{}` is relative: nothing resolves a path against the working directory",
                 path.display()
             ),
+        ))
+    }
+
+    /// Refuses a named proxy at `key` for an `http://` address, which is always this host.
+    fn direct(&self, key: &str, proxy: &str, address: &str) -> Result<(), ConfigError> {
+        let is_named = !matches!(proxy.trim(), "" | "none" | "system");
+        if !is_named || is_https(address) {
+            return Ok(());
+        }
+        // The value can hold a password, so it is not shown.
+        Err(self.invalid(
+            format!("{key}.proxy"),
+            "the proxy would get what goes to an http:// address in clear, credentials too: give `system`, which reaches this host directly, or `none`",
         ))
     }
 
@@ -2827,8 +2852,8 @@ impl AgentConfig {
         Self::validate_sink(&check, "sink", &self.sink)
     }
 
-    /// The settings that load but can't do what they say. Refusing one would stop an agent that
-    /// an earlier release started.
+    /// The settings that load but can't do what they say. Refusing one would stop the agent over a
+    /// setting it can run without.
     fn find_warnings(&self) -> Vec<String> {
         let mut found = Vec::new();
         let listed = self.sources.iter().flatten().enumerate();
@@ -2870,11 +2895,7 @@ impl AgentConfig {
             )
         }));
         if let Some(otlp) = &self.metrics.otlp {
-            found.extend(proxy_warning(
-                "metrics.otlp",
-                &otlp.proxy,
-                !is_https(&otlp.endpoint),
-            ));
+            found.extend(proxy_warning("metrics.otlp", &otlp.proxy));
             found.extend(profile_warning(
                 "metrics.otlp",
                 &otlp.tls,
@@ -2937,14 +2958,13 @@ impl AgentConfig {
     fn sink_warnings(&self, key: &str, sink: &SinkSection, found: &mut Vec<String>) {
         match sink {
             SinkSection::Http(http) => {
-                let has_plain = http.endpoints.iter().any(|one| !is_https(&one.url));
-                found.extend(proxy_warning(key, &http.proxy, has_plain));
+                found.extend(proxy_warning(key, &http.proxy));
                 let has_tls = http.endpoints.iter().any(|one| is_https(&one.url));
                 found.extend(profile_warning(key, &http.tls, has_tls));
             }
             SinkSection::Otlp(otlp) => {
                 let has_tls = is_https(&otlp.endpoint);
-                found.extend(proxy_warning(key, &otlp.proxy, !has_tls));
+                found.extend(proxy_warning(key, &otlp.proxy));
                 found.extend(profile_warning(key, &otlp.tls, has_tls));
             }
             SinkSection::Grpc(grpc) => {
@@ -3372,6 +3392,7 @@ impl AgentConfig {
                 // What doesn't parse can't be split from its credentials, so it isn't shown.
                 _ => return Err(check.invalid(key, "not an http(s) URL")),
             }
+            check.direct(sink, &h.proxy, &e.url)?;
             let url_credentials = Url::parse(&e.url)
                 .is_ok_and(|url| !url.username().is_empty() || url.password().is_some());
             if url_credentials && !matches!(e.auth, AuthSection::None) {
@@ -3473,6 +3494,7 @@ impl AgentConfig {
                 return Err(check.invalid(format!("{sink}.endpoint"), "not an http or https URL"));
             }
         }
+        check.direct(sink, &o.proxy, &o.endpoint)?;
         if o.timeout_ms < 100 {
             return Err(check.invalid(format!("{sink}.timeout_ms"), "at least 100"));
         }
@@ -4000,19 +4022,13 @@ fn port_warning(key: &str, endpoints: &[EndpointSection]) -> Option<String> {
     ))
 }
 
-/// Why `proxy` at `key` may not be what was meant. `plain` is whether an endpoint is `http://`,
-/// which is always this host. The value can hold a password, so it is not shown.
-fn proxy_warning(key: &str, proxy: &str, plain: bool) -> Option<String> {
+/// Why `proxy` at `key` may not be what was meant. The value can hold a password, so it is not
+/// shown.
+fn proxy_warning(key: &str, proxy: &str) -> Option<String> {
     let why = match proxy {
         "none" | "system" => return None,
+        url if url.contains("://") => return None,
         blank if blank.trim().is_empty() => "is blank, so requests go direct",
-        url if url.contains("://") => {
-            return plain.then(|| {
-                format!(
-                    "{key}.proxy: the proxy is sent what goes to an http:// endpoint in clear, credentials too, and looks for it on its own host: give `system`, which reaches this host directly, or `none`"
-                )
-            });
-        }
         _ => "has no `http://`, so it is taken as the name of a proxy host",
     };
     Some(format!(
@@ -5170,6 +5186,57 @@ sink:
     }
 
     #[test]
+    fn a_named_proxy_never_gets_what_goes_to_this_host_in_clear() {
+        let sources = GOOD.split("sink:\n").next().unwrap();
+        let http = |port: &str| format!("type: http, endpoints: [{{ url: '{port}/x' }}]");
+        let otlp = |port: &str| format!("type: otlp, endpoint: '{port}'");
+        for (to, plain) in [
+            ("http://127.0.0.1:1", true),
+            ("http://localhost:1", true),
+            ("https://hub.example", false),
+        ] {
+            for (proxy, named) in [
+                ("http://u:S3cret@p.example:1", true),
+                ("u:S3cret@p.example", true),
+                ("system", false),
+                ("none", false),
+            ] {
+                for (key, text) in [
+                    (
+                        "sink",
+                        format!("{sources}sink: {{ {}, proxy: '{proxy}' }}\n", http(to)),
+                    ),
+                    (
+                        "sink",
+                        format!("{sources}sink: {{ {}, proxy: '{proxy}' }}\n", otlp(to)),
+                    ),
+                    (
+                        "metrics.otlp",
+                        format!(
+                            "{GOOD}metrics: {{ otlp: {{ endpoint: '{to}', proxy: '{proxy}' }} }}\n"
+                        ),
+                    ),
+                ] {
+                    let loaded = load(&text);
+                    assert_eq!(
+                        loaded.is_err(),
+                        plain && named,
+                        "{key} {to} {proxy}: {loaded:?}"
+                    );
+                    if let Err(why) = loaded {
+                        let why = why.to_string();
+                        assert!(
+                            why.contains(&format!("{key}.proxy: the proxy would get")),
+                            "{why}"
+                        );
+                        assert!(!why.contains("S3cret"), "{why}");
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
     fn a_refused_value_is_never_in_the_error() {
         let sinks = |sink: &str| {
             let head = GOOD.split("sink:\n").next().unwrap();
@@ -5329,7 +5396,7 @@ sink:
             ),
         )
         .unwrap();
-        let cases: [(String, &[&str]); 39] = [
+        let cases: [(String, &[&str]); 36] = [
             (
                 GOOD.replace(
                     "state_dir:",
@@ -5410,10 +5477,6 @@ sink:
             (proxy("''"), &["sink.proxy: the value is blank"]),
             (proxy("'http://u:S3cret@proxy.example:3128'"), &[]),
             (
-                sink("type: otlp, endpoint: 'http://127.0.0.1:4317', proxy: 'http://u:S3cret@p.example:1'"),
-                &["sink.proxy: the proxy is sent what goes to", idle[0]],
-            ),
-            (
                 sink("type: http, endpoints: [{ url: 'http://127.0.0.1:1/x' }], proxy: system"),
                 idle,
             ),
@@ -5439,17 +5502,6 @@ sink:
             (
                 proven("pin: ['CA_FILE']\n      beacon: 8443", "", &["https://hub.example/x"]),
                 &[],
-            ),
-            (
-                sink("type: http, endpoints: [{ url: 'http://127.0.0.1:1/x' }], proxy: 'http://u:S3cret@p.example:1'"),
-                &["sink.proxy: the proxy is sent what goes to", idle[0]],
-            ),
-            (
-                GOOD.replace(
-                    "state_dir:",
-                    "metrics: { otlp: { endpoint: 'http://127.0.0.1:4317', proxy: 'http://u:S3cret@p.example:1' } }\nstate_dir:",
-                ),
-                &["metrics.otlp.proxy: the proxy is sent what goes to"],
             ),
             (
                 proven(
@@ -5990,6 +6042,8 @@ sink:
         let hub = settings(
             "  tls: { exception: { name: esh-intake, reason: TLS 1.2 only, versions: tls12 } }\n",
         );
+        let public = settings("  tls: { exception: public-rest }\n").exception;
+        assert_eq!(public.unwrap().name(), "public-rest");
         let exception = hub.exception.unwrap();
         assert_eq!(exception.name(), "esh-intake");
         assert_eq!(exception.reason(), "TLS 1.2 only");

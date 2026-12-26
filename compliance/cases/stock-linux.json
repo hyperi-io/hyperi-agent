@@ -421,28 +421,28 @@
       "os-openssl/tls.versions": {
         "status_id": 3,
         "status_code": "not_allowed",
-        "seen": "339c4303e18d75a3e14beee5d6d62227ee357b32d6853402409f32477a1797de",
+        "seen": "113839bc5b89cc57e5a37615e25db93997cd57d3b2ff4331ffc1701036e2cea7",
         "name": "OpenSSL default",
         "kind": "os"
       },
       "os-openssl/tls.ciphers": {
         "status_id": 3,
         "status_code": "not_allowed",
-        "seen": "98e65aab2d4e11f59da502091206bd51d73623ee458da70ee9825a2e92ec45ef",
+        "seen": "00176ce4e5d18ba91b6876787f1da31932eeb879f5a18996976ad432301815e0",
         "name": "OpenSSL default",
         "kind": "os"
       },
       "os-openssl/tls.groups": {
         "status_id": 3,
         "status_code": "not_allowed",
-        "seen": "03ec53961ce85a649186060b48decdd5fb81ec82c97b25ea568b054547c62800",
+        "seen": "d5dc1e8f99ec567075fcc169473297559ee46364ffdcfb90f7268a1602f6da58",
         "name": "OpenSSL default",
         "kind": "os"
       },
       "os-openssl/tls.signatures": {
         "status_id": 0,
         "status_code": "not_set",
-        "seen": "14262596ceb7fadde272e15b6d5e15dc38566795f003d57fdb3880ed992b2dd6",
+        "seen": "e53eaed4c068a26c8e0ac04dc5027db97a53f0ffced0e0002f3d2c83eb652780",
         "name": "OpenSSL default",
         "kind": "os"
       }

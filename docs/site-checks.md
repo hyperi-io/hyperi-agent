@@ -35,7 +35,7 @@ What a config file has to be:
 - One that root (on Windows an administrator) alone can change, and that every local user can read. `/etc/ssh/sshd_config` and its `.d` folder are read whatever their mode.
 - `format` is `ini`, `key-value`, `words` (`key value`), `json` or `yaml`. Every value the key has is compared, not only the last, and the first three ignore the case of a key.
 - `section` is the `[section]` of an `ini` file, or the path to the key in JSON and YAML, such as `authentication.anonymous`. The other two formats have none. Without one the key counts wherever it is.
-- A line that can't be read whole is `error` beside the value it gives: a comment after an `ini` or `key-value` value, or a line that ends in a backslash. So is a key said twice in one JSON object.
+- A line that can't be read whole is `error` beside the value it gives: a comment after an `ini` or `key-value` value, a `;` outside quotes in `key-value`, a line set in further than the key above it, or one that ends in a backslash. So is a key said twice in one JSON object.
 - A file named by an `include` line is read too. `default` is used only when all of them were read. A folder include (`includedir`) is reported as `error`, as each program picks its own files from the folder.
 
 A `setting` can name a service the agent finds in place of a file. The check gets every value that key has in the service's config and what it includes:
@@ -61,6 +61,6 @@ A value is a text in every case, spelled as each OS has it:
 
 Where a path is a link, `file` tells of the file it leads to. On Windows that takes a link administrators alone can change, and any other is `untrusted`. A service that isn't installed is `not_found`. A package that isn't has no value, so `present: false` passes.
 
-A version that isn't numbers and dots is `unrecognized`, and `present` still tells whether the package is there. On Windows `package` covers programs installed for every user. One a user installed for themselves, or a Store app, isn't seen.
+A version that isn't numbers and dots is `unrecognized`, unless `none_of` lists it. `present` still tells whether the package is there. On Windows `package` covers programs installed for every user. One a user installed for themselves, or a Store app, isn't seen.
 
 There is no reader that runs a command. A site with a script runs it from its own scheduler and logs the result for the agent to collect. The rest is in [the checks schema](../compliance/schema/checks.schema.json).

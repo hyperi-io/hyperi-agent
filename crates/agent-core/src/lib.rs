@@ -45,6 +45,7 @@ pub mod metrics;
 pub mod otlp_sink;
 pub mod own_events;
 pub mod parse_guard;
+mod pass;
 pub mod pipeline;
 pub mod platform;
 pub mod product;

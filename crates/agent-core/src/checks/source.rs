@@ -22,7 +22,7 @@ use tokio::task::JoinHandle;
 use tokio::time::Instant;
 
 use super::facts::{Fact, FactRequest, Found, Method, Unreadable};
-use super::judge::{Device, Scan};
+use super::judge::{Device, FULL_EVERY, Scan};
 use super::service::OnHost;
 use super::state::{STREAMS, State, head_stream, no_state, rows_prefix};
 use super::{Check, HostFiles, Loose, Plan, Read, Refusal, Set, Shared, site};
@@ -134,6 +134,25 @@ impl ChecksSource {
         self
     }
 
+    /// Whether more than an administrator may have controlled a file in use as it was loaded, so
+    /// no scan judges anything until the config is loaded again.
+    #[must_use]
+    pub const fn is_untrusted(&self) -> bool {
+        self.loaded_loose.is_some()
+    }
+
+    /// How long until the results of a set are due again in full, none where that came while the
+    /// scan begun at `begun` ran.
+    fn until_full(&self, cursors: &Cursors, begun: OffsetDateTime) -> Option<Duration> {
+        let now = (self.clock)();
+        let sets = [Set::Tls, Set::Site].into_iter();
+        let states = sets.filter_map(|set| State::from_cursors(set, cursors, now));
+        let due = states.map(|state| state.full + FULL_EVERY);
+        // One that was due before it is of a set that couldn't be judged.
+        let due = due.filter(|due| *due > begun).min()?;
+        Some(Duration::try_from(due - now).unwrap_or_default())
+    }
+
     fn is_on(&self, set: Set) -> bool {
         let section = &self.settings.section;
         match set {
@@ -210,10 +229,11 @@ impl Source for ChecksSource {
                     Arc::new(made.map_err(failed)?)
                 };
                 runner = Some(Arc::clone(&ready));
+                let begun = (me.clock)();
                 let scan = in_time(me.limit, &ready, registry.checking(), cursors.clone());
                 let scanned = tokio::select! {
                     () = shutdown.cancelled() => return Ok(()),
-                    scanned = scan => scanned.map_err(failed)?,
+                    scanned = scan => scanned,
                 };
                 let sent = match scanned {
                     Ok((after, sent)) => {
@@ -225,6 +245,9 @@ impl Source for ChecksSource {
                         ready.unfinished(&mut cursors, &why)
                     }
                 };
+                if let Some(left) = me.until_full(&cursors, begun) {
+                    next = next.min(Instant::now() + left.max(GAP));
+                }
                 for (stream, record, cursor) in sent {
                     let envelope = Envelope {
                         stream,
@@ -248,21 +271,17 @@ impl Source for ChecksSource {
 
 /// What a scan sent and the cursors after it, or why it did not end within `limit`. It holds
 /// `slot` until its thread ends.
-///
-/// # Errors
-///
-/// Why no scan can run.
 async fn in_time(
     limit: Duration,
     runner: &Arc<Runner>,
     slot: Arc<tokio::sync::Mutex<()>>,
     mut held: Cursors,
-) -> Result<Result<(Cursors, Vec<Sent>), String>, String> {
+) -> Result<(Cursors, Vec<Sent>), String> {
     let late = tokio::time::sleep(limit);
     tokio::pin!(late);
     let slot = tokio::select! {
         slot = slot.lock_owned() => slot,
-        () = &mut late => return Ok(Err("an earlier scan has not ended".into())),
+        () = &mut late => return Err("an earlier scan has not ended".into()),
     };
     let runner = Arc::clone(runner);
     let scan = tokio::task::spawn_blocking(move || {
@@ -271,10 +290,10 @@ async fn in_time(
         sent.map(|sent| (held, sent))
     });
     tokio::select! {
-        scanned = scan => scanned.map_err(|e| abnormal(&e)),
+        scanned = scan => scanned.unwrap_or_else(|e| Err(abnormal(&e))),
         () = &mut late => {
             let seconds = limit.as_secs();
-            Ok(Err(format!("reading the host's settings took over {seconds} seconds")))
+            Err(format!("reading the host's settings took over {seconds} seconds"))
         }
     }
 }
@@ -310,8 +329,15 @@ impl Runner {
         // With the TLS checks off, a profile only names the results that go.
         let unused = ChecksSection::default().tls.profile;
         let is_on = source.is_on(Set::Tls);
+        let tls = Plan::tls(&shared, &section.tls.profile);
         let plans = [
-            Plan::tls(&shared, if is_on { &section.tls.profile } else { &unused }),
+            tls.or_else(|refusal| {
+                if is_on {
+                    Err(refusal)
+                } else {
+                    Plan::tls(&shared, &unused)
+                }
+            }),
             Plan::site(&shared, &section.site, hashes::value_hash(&section.site)),
         ];
         let Host { name, os, .. } = &source.stamp.host;

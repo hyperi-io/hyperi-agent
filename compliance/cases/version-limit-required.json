@@ -284,14 +284,14 @@
       "no-required/tls.groups": {
         "status_id": 3,
         "status_code": "version_limit",
-        "seen": "da2508c14e0597af040af12819967a87223c5d16c77edc782dc77ae3f483aad4",
+        "seen": "e28bbbf4427593a66539103cb7bda1a4c60938045d63890399ad70211a18e620",
         "name": "no-required",
         "kind": "service"
       },
       "has-required/tls.groups": {
         "status_id": 3,
         "status_code": "missing",
-        "seen": "da2508c14e0597af040af12819967a87223c5d16c77edc782dc77ae3f483aad4",
+        "seen": "b4d1b6f104471581109da33edd9d589f07c24fb893634b31f7c44497c87ac794",
         "name": "has-required",
         "kind": "service"
       }

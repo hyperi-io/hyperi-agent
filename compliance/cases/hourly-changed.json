@@ -27,21 +27,21 @@
       "nginx/tls.versions": {
         "status_id": 1,
         "status_code": "met",
-        "seen": "b47d03f5a6200657d6c8b90c430b58ae53da1635017e6595850f6bac9ae0a922",
+        "seen": "39b3e05eb4c97ad61858a0f2d2dba9d20076651f86b70be58321d42795fda094",
         "name": "nginx",
         "kind": "service"
       },
       "nginx/tls.groups": {
         "status_id": 1,
         "status_code": "met",
-        "seen": "926c9ab7a9329aeff0af2c88a903af5f788f268d04b3ea7b269e89ea4ad91432",
+        "seen": "ffd973795ea289a077b3fea37b57b9ccaaf118906fd40fb37da73df465a5f68d",
         "name": "nginx",
         "kind": "service"
       },
       "postgresql/tls.versions": {
         "status_id": 3,
         "status_code": "not_allowed",
-        "seen": "339c4303e18d75a3e14beee5d6d62227ee357b32d6853402409f32477a1797de",
+        "seen": "113839bc5b89cc57e5a37615e25db93997cd57d3b2ff4331ffc1701036e2cea7",
         "name": "PostgreSQL",
         "kind": "service"
       }
@@ -364,21 +364,21 @@
       "nginx/tls.versions": {
         "status_id": 1,
         "status_code": "met",
-        "seen": "b47d03f5a6200657d6c8b90c430b58ae53da1635017e6595850f6bac9ae0a922",
+        "seen": "39b3e05eb4c97ad61858a0f2d2dba9d20076651f86b70be58321d42795fda094",
         "name": "nginx",
         "kind": "service"
       },
       "nginx/tls.groups": {
         "status_id": 3,
         "status_code": "not_allowed",
-        "seen": "5602511ff1ed1672d237fa0044c33d052def1b95997160be972c06aa77855cc5",
+        "seen": "1f4d5b0bf1609174c5891f25abf520f70159bc0588775a52550dae1f329dfbd6",
         "name": "nginx",
         "kind": "service"
       },
       "etcd/tls.versions": {
         "status_id": 1,
         "status_code": "met",
-        "seen": "b47d03f5a6200657d6c8b90c430b58ae53da1635017e6595850f6bac9ae0a922",
+        "seen": "39b3e05eb4c97ad61858a0f2d2dba9d20076651f86b70be58321d42795fda094",
         "name": "etcd",
         "kind": "service"
       }

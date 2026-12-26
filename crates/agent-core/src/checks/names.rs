@@ -89,6 +89,8 @@ pub(super) struct Index {
     names: [BTreeMap<String, String>; Axis::ALL.len()],
     /// What `tls12` says of each group and signature that has it.
     tls12: BTreeMap<String, String>,
+    /// OpenSSL's own names for the cipher suites, letter for letter.
+    openssl: HashSet<String>,
 }
 
 impl Index {
@@ -96,6 +98,9 @@ impl Index {
         let mut index = Self::default();
         for (axis, names) in rows {
             for (name, Object(row)) in names {
+                if *axis == Axis::Ciphers {
+                    index.openssl.extend(row.also.iter().cloned());
+                }
                 if let Some(since) = &row.tls12 {
                     index.tls12.insert(name.clone(), since.clone());
                 }
@@ -129,6 +134,11 @@ impl Index {
         since != NEVER && version.is_none_or(|v| Version::new(since).is_none_or(|from| *v >= from))
     }
 
+    /// Whether `name` is a cipher suite's OpenSSL name, letter for letter.
+    pub(super) fn is_openssl(&self, name: &str) -> bool {
+        self.openssl.contains(name)
+    }
+
     fn get(&self, axis: Axis, key: &str) -> Option<&String> {
         self.names[axis as usize].get(key)
     }
@@ -159,20 +169,25 @@ impl Names<'_> {
             .cloned()
     }
 
-    /// `values` by IANA name, each once, in the order found.
+    /// `values` by IANA name, or as written where nothing knows one, each once in the order found.
     pub(super) fn canonical(self, axis: Axis, values: &[String]) -> Vec<String> {
-        let shown = |name: &str| {
-            let shown = clean(name, MAX_NAME);
-            // No name has a `?`, so one that is cut never becomes one that is known.
-            if shown.chars().count() < name.chars().count() {
-                clean(name, MAX_NAME - 1) + "?"
-            } else {
-                shown
-            }
-        };
-        let name = |v: &String| self.find(axis, v).unwrap_or_else(|| shown(v));
+        let name = |v: &String| self.find(axis, v).unwrap_or_else(|| v.clone());
         distinct(values.iter().map(name))
     }
+}
+
+/// Names as a record shows them, each once. Nothing known has a `?`, so one that is cut never
+/// becomes one that is known.
+pub(super) fn named<'a>(names: impl IntoIterator<Item = &'a String>) -> Vec<String> {
+    let shown = |name: &String| {
+        let shown = clean(name, MAX_NAME);
+        if shown.chars().count() < name.chars().count() {
+            clean(name, MAX_NAME - 1) + "?"
+        } else {
+            shown
+        }
+    };
+    distinct(names.into_iter().map(shown))
 }
 
 /// Each text once, in the order found.

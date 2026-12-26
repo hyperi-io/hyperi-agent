@@ -338,21 +338,21 @@
       "nginx/tls.groups": {
         "status_id": 3,
         "status_code": "expired",
-        "seen": "1242d1df7c21e54c62f522b52ec3810781c9325c2614265154c92a5645b0746b",
+        "seen": "4c3034c83640b861d01871f8d63c12d11d232def7346f0b0dbd0552405dabd97",
         "name": "nginx",
         "kind": "service"
       },
       "nginx/tls.signatures": {
         "status_id": 3,
         "status_code": "expired",
-        "seen": "95b6af072299fbc5d179b9f758de282111a8a092faab5ee7bf2ddca4b219e0c2",
+        "seen": "1b3951ecab7b22a311b88d7651e7358edea253c8f7b98afcc3993080da0ad3b9",
         "name": "nginx",
         "kind": "service"
       },
       "nginx/tls.certificate": {
         "status_id": 3,
         "status_code": "expired",
-        "seen": "62561a5599e0c5a3d30c72688673dbbd51d16873b8204af7019acb519f4abc5c",
+        "seen": "4df6992643e75a7d6188479fa9e06c7f7eb4954bb8d04b0fbd0974401ac6766c",
         "name": "nginx",
         "kind": "service"
       }

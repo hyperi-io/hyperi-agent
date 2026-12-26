@@ -21,7 +21,7 @@ use std::os::windows::io::AsRawHandle;
 use std::path::{Component, Path, PathBuf, Prefix};
 use std::ptr;
 
-use agent_core::secret::{Distrust, Readers, Untrusted};
+use agent_core::secret::{Distrust, Readers, Untrusted, follow};
 use windows_sys::Win32::Foundation::{CloseHandle, HANDLE, LocalFree};
 use windows_sys::Win32::Security::Authorization::{
     ConvertSidToStringSidW, GetNamedSecurityInfoW, GetSecurityInfo, SE_FILE_OBJECT,
@@ -122,16 +122,28 @@ pub fn check_admin_only(path: &Path) -> Result<(), Untrusted> {
 }
 
 /// Whether an administrator alone can repoint each folder link above `path`, which is on no
-/// share. Nothing is asked of `path` itself.
+/// share, and each link those lead to. Nothing is asked of `path` itself.
 ///
 /// # Errors
 ///
 /// As [`check`].
 pub(crate) fn check_way_to(path: &Path) -> Result<(), Untrusted> {
-    if is_on_share(path, drive_type) {
-        return Err(writable(format!("{}: is on a share", path.display())));
-    }
-    check_links(&folders_above(path), &|sid| is_trusted(sid, SYSTEM, None)).map(|_| ())
+    path.parent().map_or(Ok(()), check_way_through)
+}
+
+/// [`check_way_to`] with `path` itself followed too, where it is a link.
+///
+/// # Errors
+///
+/// As [`check`].
+pub(crate) fn check_way_through(path: &Path) -> Result<(), Untrusted> {
+    let trusted = |sid: &str| is_trusted(sid, SYSTEM, None);
+    let local = |path: &Path| {
+        let is_shared = is_on_share(path, drive_type);
+        let shared = || writable(format!("{}: is on a share", path.display()));
+        (!is_shared).then_some(()).ok_or_else(shared)
+    };
+    check_links(path, &trusted, local).map(|_| ())
 }
 
 /// Whether `path` is on a share, by its name or by a letter whose drive type `drive_type` gives.
@@ -209,7 +221,8 @@ fn check_trusting(
     let path = &std::path::absolute(path)
         .map_err(|e| format!("{}: has no full path: {e}", path.display()))?;
     let mut folders = folders_above(path);
-    let linked = check_links(&folders, trusted)?;
+    let folder = path.parent();
+    let linked = folder.map_or(Ok(false), |folder| check_links(folder, trusted, |_| Ok(())))?;
     let named = std::fs::symlink_metadata(path)
         .map_err(|e| format!("{}: cannot be examined: {e}", path.display()))?;
     if named.file_type().is_symlink() {
@@ -244,24 +257,62 @@ const fn writable(detail: String) -> Untrusted {
     }
 }
 
-/// Whether any of `folders`, the nearest to a file first, is a link, each of which `trusted`
-/// accounts alone can repoint. It goes from the root down to the first that isn't there, because
-/// looking through a link to a share signs in to that share.
-fn check_links(folders: &[PathBuf], trusted: &dyn Fn(&str) -> bool) -> Result<bool, Untrusted> {
-    let mut linked = false;
-    for folder in folders.iter().rev() {
-        let about = match std::fs::symlink_metadata(folder) {
-            Err(e) if e.kind() == ErrorKind::NotFound => break,
-            about => about.map_err(|e| format!("{}: cannot be examined: {e}", folder.display()))?,
-        };
-        if about.file_type().is_symlink() {
-            linked = true;
-            Descriptor::of_link(folder)?
-                .refuse(CHANGES_LINK, trusted, "repoint")
-                .map_err(|e| writable(format!("{}: a link, and {e}", folder.display())))?;
+/// Why the way along a path's links ended early.
+enum Ended {
+    /// The next part isn't there.
+    Missing,
+    Refused(Untrusted),
+}
+
+impl From<std::io::Error> for Ended {
+    fn from(error: std::io::Error) -> Self {
+        match error.kind() {
+            ErrorKind::NotFound => Self::Missing,
+            _ => Self::Refused(error.into()),
         }
     }
-    Ok(linked)
+}
+
+/// Whether there is a link on the way to `path`, each of which `trusted` accounts alone can
+/// repoint, up to the first part that isn't there. `place` is asked of each path on the way.
+///
+/// A link is checked before anything looks through it, because looking through one to a share
+/// signs in to that share.
+fn check_links(
+    path: &Path,
+    trusted: &dyn Fn(&str) -> bool,
+    place: impl Fn(&Path) -> Result<(), Untrusted>,
+) -> Result<bool, Untrusted> {
+    let mut linked = false;
+    let check = |at: &Path| {
+        place(at)
+            .and_then(|()| check_link(at, trusted))
+            .map(|found| linked |= found)
+            .map_err(Ended::Refused)
+    };
+    match follow(path, check) {
+        Err(Ended::Refused(why)) => Err(why),
+        Ok(_) | Err(Ended::Missing) => Ok(linked),
+    }
+}
+
+/// Whether `path` or a folder above it is a link, the one nearest the root checked.
+fn check_link(path: &Path, trusted: &dyn Fn(&str) -> bool) -> Result<bool, Untrusted> {
+    let mut parts = folders_above(path);
+    parts.insert(0, path.to_path_buf());
+    for part in parts.iter().rev() {
+        let about = match std::fs::symlink_metadata(part) {
+            Err(e) if e.kind() == ErrorKind::NotFound => break,
+            about => about.map_err(|e| format!("{}: cannot be examined: {e}", part.display()))?,
+        };
+        if about.file_type().is_symlink() {
+            Descriptor::of_link(part)?
+                .refuse(CHANGES_LINK, trusted, "repoint")
+                .map_err(|e| writable(format!("{}: a link, and {e}", part.display())))?;
+            return Ok(true);
+        }
+    }
+    Ok(false)
 }
 
 fn folders_above(path: &Path) -> Vec<PathBuf> {
@@ -441,20 +492,21 @@ impl Descriptor {
         read
     }
 
-    /// Whether one entry gives all users the whole right to read with no condition, and none
-    /// takes a part of it from anyone.
+    /// Whether the entries for the groups every user is in give the whole right to read with no
+    /// condition, and none takes a part of it from anyone.
     fn every_user_reads(&self) -> bool {
         /// Everyone, Authenticated Users and Users.
         const ALL: [&str; 3] = ["S-1-1-0", "S-1-5-11", "S-1-5-32-545"];
-        let gives = |entry: &Entry| {
-            entry.kind == ACCESS_ALLOWED_ACE_TYPE
-                && entry.mask & FILE_GENERIC_READ == FILE_GENERIC_READ
-                && ALL.contains(&entry.sid.as_str())
+        let is_for_all = |entry: &&Entry| {
+            entry.kind == ACCESS_ALLOWED_ACE_TYPE && ALL.contains(&entry.sid.as_str())
         };
         let takes =
             |entry: &Entry| !entry.allows() && entry.mask & (FILE_GENERIC_READ | READS) != 0;
-        (self.entries.as_ref())
-            .is_none_or(|entries| entries.iter().any(gives) && !entries.iter().any(takes))
+        self.entries.as_ref().is_none_or(|entries| {
+            let given = entries.iter().filter(is_for_all);
+            let given = given.fold(0, |all, entry| all | entry.mask);
+            given & FILE_GENERIC_READ == FILE_GENERIC_READ && !entries.iter().any(takes)
+        })
     }
 
     fn refuse(

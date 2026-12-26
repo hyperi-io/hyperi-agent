@@ -1045,6 +1045,16 @@
             }
           ]
         },
+        "default_unless_in": {
+          "description": "With `directive` and `default`: the blocks, outermost first, straight inside which the\nconfig must set it. Where it doesn't, the service writes to `default` too, beside what\nits other blocks set.",
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": "string"
+          }
+        },
         "directive": {
           "description": "A brace format statement: its first word after the name.",
           "type": [

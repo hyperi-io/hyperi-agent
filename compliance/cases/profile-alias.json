@@ -185,7 +185,7 @@
       "nginx/tls.groups": {
         "status_id": 1,
         "status_code": "met",
-        "seen": "ec4805f210a780d0a730b5d1c3bf898fca5564cb1d9607581bca6c2b6a568cf5",
+        "seen": "82ef278e8cb13dc8d53e39aad154dbd4605152028e7f813d7244a4c0ce329aa2",
         "name": "nginx",
         "kind": "service"
       }

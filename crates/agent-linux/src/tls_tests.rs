@@ -63,7 +63,9 @@ fn facts_by(table: &Defaults, main: &str, others: &[(&str, &str)]) -> Vec<(Strin
         fs::read(path).map_err(|_| Unreadable::NotFound)
     };
     let main = dir.path().join("openssl.cnf");
-    openssl(&target("os-openssl"), main.to_str(), &rows(table), &read)
+    let shared = Shared::built_in().unwrap();
+    let target = target("os-openssl");
+    openssl(&target, main.to_str(), &rows(table), &shared, &read)
         .into_iter()
         .map(|fact| (fact.check, fact.found))
         .collect()
@@ -92,7 +94,7 @@ fn on_ubuntu(shared: &Shared, lines: &str) -> Vec<(String, Found)> {
     };
     let main = format!("{CHAIN}[sys]\n{lines}\n");
     let read = |_: &Path| Ok(main.clone().into_bytes());
-    let mut facts = openssl(&target("os-openssl"), Some("/x"), &rows, &read);
+    let mut facts = openssl(&target("os-openssl"), Some("/x"), &rows, shared, &read);
     shared.drop_unused(&mut facts);
     let facts = facts.into_iter();
     facts.map(|fact| (fact.check, fact.found)).collect()
@@ -189,12 +191,9 @@ fn a_setting_is_the_last_one_openssl_would_take() {
             &["P-256 P-384"],
         ),
         ("Groups = DEFAULT:-X25519:P-384", groups, &["P-384", "-"]),
-        // What it takes out can be in the list under another name.
-        (
-            "Groups = MLKEM1024:P-384:-MLKEM1024",
-            groups,
-            &["P-384", "-"],
-        ),
+        ("Groups = MLKEM1024:P-384:-MLKEM1024", groups, &["P-384"]),
+        // Nobody knows which of the others that name is.
+        ("Groups = P-521:P-384:-odd", groups, &["P-521 P-384", "-"]),
         ("Groups = ?P-384 / *P-521", groups, &["P-384 P-521"]),
         ("Groups = P-384:", groups, UNKNOWN),
         ("Groups = P-384 P-521", groups, UNKNOWN),
@@ -217,6 +216,13 @@ fn a_setting_is_the_last_one_openssl_would_take() {
              SignatureAlgorithms = ECDSA+SHA384",
             ciphers,
             &["ECDHE-ECDSA-AES256-SHA"],
+        ),
+        // A list the library may drop for its own takes out none.
+        (
+            "MaxProtocol = TLSv1.2\nCipherString = ECDHE-ECDSA-AES256-SHA:DHE-RSA-AES256-SHA\n\
+             SignatureAlgorithms = ECDSA+SHA384:odd",
+            ciphers,
+            &["ECDHE-ECDSA-AES256-SHA DHE-RSA-AES256-SHA"],
         ),
         ("Options = ServerPreference", groups, &["-"]),
         // A value that could mean something else is told as unknown.
@@ -243,6 +249,7 @@ fn a_setting_is_the_last_one_openssl_would_take() {
 #[test]
 fn a_list_has_what_the_hosts_own_openssl_takes_from_it() {
     const UNKNOWN: &str = "Unreadable(Error)";
+    let shared = Shared::built_in().unwrap();
     // (command, its list, then what an OpenSSL 3.0, a 3.3, a 3.5 and one not known give).
     for (command, list, expected) in [
         (
@@ -252,13 +259,8 @@ fn a_list_has_what_the_hosts_own_openssl_takes_from_it() {
         ),
         (
             "Groups",
-            "?ML-KEM-1024:P-384",
-            [
-                "P-384,-",
-                "P-384",
-                "ML-KEM-1024 P-384,-",
-                "ML-KEM-1024 P-384,-",
-            ],
+            "?MLKEM1024:P-384",
+            ["P-384,-", "P-384", "MLKEM1024 P-384,-", "MLKEM1024 P-384,-"],
         ),
         (
             "Groups",
@@ -270,6 +272,69 @@ fn a_list_has_what_the_hosts_own_openssl_takes_from_it() {
                 "X25519 P-384,-",
             ],
         ),
+        ("Groups", "p-384", [UNKNOWN, UNKNOWN, "p-384", UNKNOWN]),
+        (
+            "Groups",
+            "?p-384:P-521",
+            ["P-521,-", "P-521", "p-384 P-521", "P-521,-"],
+        ),
+        ("Groups", "**P-384:P-521", [UNKNOWN; 4]),
+        ("Groups", "P-384:P-521:-CurveP384", [UNKNOWN; 4]),
+        (
+            "Groups",
+            "P-384:P-521:?-CurveP384",
+            [UNKNOWN, UNKNOWN, "P-384 P-521", "P-384 P-521,-"],
+        ),
+        (
+            "SignatureAlgorithms",
+            "ECDSA+SHA384:ecdsa_secp384r1_sha384",
+            [
+                UNKNOWN,
+                "ECDSA+SHA384 ecdsa_secp384r1_sha384",
+                "ECDSA+SHA384 ecdsa_secp384r1_sha384",
+                UNKNOWN,
+            ],
+        ),
+        (
+            "Groups",
+            "secp384r1:P-384",
+            [UNKNOWN, "secp384r1 P-384", "secp384r1 P-384", UNKNOWN],
+        ),
+        (
+            "Ciphersuites",
+            "TLS_AES_256_GCM_SHA384:TLS_AES_128_GCM_SHA256",
+            ["TLS_AES_256_GCM_SHA384 TLS_AES_128_GCM_SHA256,-"; 4],
+        ),
+        (
+            "Ciphersuites",
+            "TLS_AES_256_GCM_SHA384:tls_aes_128_gcm_sha256",
+            ["TLS_AES_256_GCM_SHA384,Unreadable(Error),-"; 4],
+        ),
+        (
+            "Ciphersuites",
+            "TLS_AES_256_GCM_SHA384:!TLS_AES_256_GCM_SHA384",
+            ["TLS_AES_256_GCM_SHA384,Unreadable(Error),-"; 4],
+        ),
+        (
+            "CipherString",
+            "TLS_RSA_WITH_AES_256_CBC_SHA:AES128-SHA",
+            [
+                "AES128-SHA,-",
+                "TLS_RSA_WITH_AES_256_CBC_SHA AES128-SHA,-",
+                "TLS_RSA_WITH_AES_256_CBC_SHA AES128-SHA,-",
+                "TLS_RSA_WITH_AES_256_CBC_SHA AES128-SHA,Unreadable(Error),-",
+            ],
+        ),
+        (
+            "CipherString",
+            "AES128-SHA:DES-CBC3-SHA:!MEDIUM",
+            [
+                "AES128-SHA,-",
+                "AES128-SHA,-",
+                "AES128-SHA,-",
+                "AES128-SHA DES-CBC3-SHA,Unreadable(Error),-",
+            ],
+        ),
         (
             "Groups",
             "*P-384/P-521",
@@ -277,8 +342,8 @@ fn a_list_has_what_the_hosts_own_openssl_takes_from_it() {
         ),
         (
             "SignatureAlgorithms",
-            "ML-DSA-87",
-            [UNKNOWN, UNKNOWN, "ML-DSA-87", "ML-DSA-87,-"],
+            "mldsa87",
+            [UNKNOWN, UNKNOWN, "mldsa87", "mldsa87,-"],
         ),
         (
             "SignatureAlgorithms",
@@ -296,11 +361,12 @@ fn a_list_has_what_the_hosts_own_openssl_takes_from_it() {
         let given = ["3.0.13", "3.3.2", "3.5.0", ""].map(|version| {
             let mut target = target("os-openssl");
             version.clone_into(&mut target.version);
-            let facts = openssl(&target, Some("/x"), &rows(&Defaults::default()), &read);
-            let check = if command == "Groups" {
-                "tls.groups"
-            } else {
-                "tls.signatures"
+            let table = Defaults::default();
+            let facts = openssl(&target, Some("/x"), &rows(&table), &shared, &read);
+            let check = match command {
+                "Groups" => "tls.groups",
+                "SignatureAlgorithms" => "tls.signatures",
+                _ => "tls.ciphers",
             };
             let of_check = facts.iter().filter(|fact| fact.check == check);
             of_check
@@ -363,6 +429,11 @@ fn a_folder_counts_where_the_order_of_its_files_does_not() {
         // One that differs on another key costs that key alone.
         (
             &[("d/a.cnf", "[z]\nx = 1\n"), ("d/b.cnf", "[z]\nx = 2\n")],
+            "TLSv1.3",
+        ),
+        // Each file names its own section, so the one carried in counts for none.
+        (
+            &[("d/a.cnf", "[y]\nx = 1\n"), ("d/b.cnf", "[w]\nx = 2\n")],
             "TLSv1.3",
         ),
         // The second value is in `z` where that file is read after the first.
@@ -549,7 +620,7 @@ fn a_gnutls_config_is_known_whole_or_not_at_all() {
 #[test]
 fn this_host_answers_every_check_it_has_a_library_for() {
     let shared = Shared::built_in().unwrap();
-    let facts = os_facts(&shared.os_targets, &shared.defaults, Versions::default());
+    let facts = os_facts(&shared, Versions::default());
     for id in ["os-openssl", "os-gnutls"] {
         let of_target = facts.iter().filter(|fact| fact.target.id.as_str() == id);
         let checks: std::collections::BTreeSet<&str> =

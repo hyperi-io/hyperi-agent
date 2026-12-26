@@ -45,7 +45,9 @@ config:
   - { path: /etc/postgresql*/postgresql.conf, folder: /var/lib/postgresql/*/data, version: PG_VERSION }
 format: key-value
 when:
-  - { key: ssl, is: ["on", t, tr, tru, "true", "y", ye, "yes", "1"] }
+  - key: ssl
+    is: ["on", t, tr, tru, "true", "y", ye, "yes", "1"]
+    is_off: [of, "off", f, fa, fal, fals, "false", "n", "no", "0"]
 live: { address: listen_addresses, ports: port, port: 5432, postgresql: true }
 checks:
   tls.versions:
@@ -57,6 +59,7 @@ checks:
           - { from: "12", values: [TLSv1] }
       max:
         key: ssl_max_protocol_version
+        blank: true
         default:
           - { from: "12", values: [TLSv1.3] }
   tls.ciphers:
@@ -69,6 +72,7 @@ checks:
       default:
         - { values: [HIGH, MEDIUM] }
     - key: ssl_tls13_ciphers
+      blank: true
       split: ":"
       suites: tls13
       default:

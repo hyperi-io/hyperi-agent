@@ -23,9 +23,10 @@ use tokio::time::Instant;
 
 use crate::cert_health::{CertWatch, ClockWatch, monotonic_with_sleep};
 use crate::cursor::{Cursor, StreamId};
+use crate::filter::RecordFilter;
 use crate::hashes::Hashes;
 use crate::pipeline::PipelineStats;
-use crate::record::{AgentInfo, Host, Interned, Record, SourceInfo, Stamp, derive_id};
+use crate::record::{AgentInfo, Host, Interned, Labels, Record, SourceInfo, Stamp, derive_id};
 use crate::sink::{Delivery, Sink};
 use crate::source::{Envelope, Source, SourceCtx, SourceError};
 
@@ -54,6 +55,8 @@ pub struct HeartbeatSource {
     cert: Option<Arc<CertWatch>>,
     clock_steps: Arc<AtomicU64>,
     sink: Option<Arc<dyn Sink>>,
+    labels: Interned<Labels>,
+    sink_filter: Option<Arc<RecordFilter>>,
     update_status_file: Option<PathBuf>,
     hashes: Hashes,
 }
@@ -91,6 +94,8 @@ impl HeartbeatSource {
             cert: None,
             clock_steps: Arc::new(AtomicU64::new(0)),
             sink: None,
+            labels: Interned::default(),
+            sink_filter: None,
             update_status_file: None,
             hashes: Hashes::default(),
         }
@@ -195,14 +200,37 @@ impl HeartbeatSource {
         self
     }
 
-    /// Sends `record` past a hold the sink keeps on bulk records. True once it is delivered.
+    /// Labels and filters a beat sent past a hold as the pipeline does every other record.
+    #[must_use]
+    pub fn with_sink_rules(
+        mut self,
+        labels: Interned<Labels>,
+        filter: Option<Arc<RecordFilter>>,
+    ) -> Self {
+        self.labels = labels;
+        self.sink_filter = filter;
+        self
+    }
+
+    /// Sends `record` past a hold the sink keeps on bulk records. True once it is delivered, or
+    /// dropped by the sink's rules.
     async fn sent_past_hold(&self, record: &Record) -> bool {
         let deadline = Instant::now() + PAST_HOLD_LIMIT;
-        let Some(sending) = self
-            .sink
-            .as_ref()
-            .and_then(|s| s.deliver_past_hold(std::slice::from_ref(record), deadline))
-        else {
+        let Some(sink) = &self.sink else {
+            return false;
+        };
+        // Asked first, as a beat that takes the pipeline meets the rules there.
+        if sink.deliver_past_hold(&[], deadline).is_none() {
+            return false;
+        }
+        let mut record = record.clone();
+        record.labels = self.labels;
+        if let Some(filter) = &self.sink_filter
+            && !filter.apply(&mut record)
+        {
+            return true;
+        }
+        let Some(sending) = sink.deliver_past_hold(std::slice::from_ref(&record), deadline) else {
             return false;
         };
         matches!(
@@ -371,7 +399,11 @@ impl Source for HeartbeatSource {
                 sequence += 1;
                 let update = me.update_status().await;
                 let record = me.record(sequence, update);
-                if me.sent_past_hold(&record).await {
+                let past_hold = tokio::select! {
+                    () = ctx.shutdown.cancelled() => return Ok(()),
+                    sent = me.sent_past_hold(&record) => sent,
+                };
+                if past_hold {
                     continue;
                 }
                 let envelope = Envelope {
@@ -658,10 +690,93 @@ mod tests {
             _: Instant,
         ) -> Option<crate::sink::DeliveryFuture<'a>> {
             self.holding.load(Ordering::SeqCst).then(|| {
-                self.past.fetch_add(1, Ordering::SeqCst);
-                Box::pin(async { Delivery::Delivered }) as crate::sink::DeliveryFuture<'a>
+                Box::pin(async {
+                    self.past.fetch_add(1, Ordering::SeqCst);
+                    Delivery::Delivered
+                }) as crate::sink::DeliveryFuture<'a>
             })
         }
+    }
+
+    /// A sink on a metered network that keeps what goes past the hold, or never answers.
+    #[derive(Default)]
+    struct Metered {
+        sent: std::sync::Mutex<Vec<Record>>,
+        answers: bool,
+        asked: tokio::sync::Notify,
+    }
+
+    impl Sink for Metered {
+        fn deliver<'a>(&'a self, _: &'a [Record], _: Instant) -> crate::sink::DeliveryFuture<'a> {
+            Box::pin(async { Delivery::Delivered })
+        }
+
+        fn deliver_past_hold<'a>(
+            &'a self,
+            batch: &'a [Record],
+            _: Instant,
+        ) -> Option<crate::sink::DeliveryFuture<'a>> {
+            Some(Box::pin(async move {
+                self.asked.notify_one();
+                if !self.answers {
+                    std::future::pending::<()>().await;
+                }
+                self.sent.lock().unwrap().extend_from_slice(batch);
+                Delivery::Delivered
+            }))
+        }
+    }
+
+    #[tokio::test]
+    async fn a_beat_past_a_hold_has_the_labels_and_meets_the_sinks_rules() {
+        let rules = |rule: serde_json::Value| -> Option<Arc<RecordFilter>> {
+            let rule = serde_json::from_value(rule).unwrap();
+            RecordFilter::new(&[rule], false, Arc::new(|| {})).unwrap()
+        };
+        let every = r#"source.name == "heartbeat""#;
+        let mask = serde_json::json!({"expression": every, "action": "mask",
+            "field": "event.version", "pattern": "9", "replace": "x"});
+        let drop = serde_json::json!({ "expression": every });
+        let labels = Interned::new(Labels {
+            tags: vec!["site-a".into()],
+            ..Labels::default()
+        });
+        for (rule, want) in [(mask, Some("x.x.x")), (drop, None)] {
+            let sink = Arc::new(Metered {
+                answers: true,
+                ..Metered::default()
+            });
+            let beat = source(Arc::default())
+                .reporting(Arc::clone(&sink) as Arc<dyn Sink>)
+                .with_sink_rules(labels, rules(rule));
+            assert!(beat.sent_past_hold(&beat.record(1, None)).await);
+            let sent = sink.sent.lock().unwrap();
+            assert_eq!(sent.len(), usize::from(want.is_some()));
+            for record in sent.iter() {
+                assert_eq!(record.event["version"].as_str(), want);
+                assert_eq!(record.labels.tags, ["site-a"]);
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn a_stop_does_not_wait_for_a_beat_the_sink_never_answers() {
+        let sink = Arc::new(Metered::default());
+        let beat = source(Arc::default()).reporting(Arc::clone(&sink) as Arc<dyn Sink>);
+        let (out, _rx) = tokio::sync::mpsc::channel(1);
+        let shutdown = tokio_util::sync::CancellationToken::new();
+        let task = beat.spawn(SourceCtx {
+            cursors: crate::cursor::Cursors::new(),
+            stored: crate::cursor::StoredCursors::default(),
+            out,
+            shutdown: shutdown.clone(),
+            start_no: 1,
+            registry: Arc::default(),
+        });
+        sink.asked.notified().await;
+        shutdown.cancel();
+        let ended = tokio::time::timeout(PAST_HOLD_LIMIT / 2, task).await;
+        assert!(ended.is_ok(), "the stop waits for the beat");
     }
 
     #[tokio::test]

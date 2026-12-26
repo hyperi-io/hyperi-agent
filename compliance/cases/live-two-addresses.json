@@ -215,7 +215,7 @@
       "nginx/tls.versions": {
         "status_id": 3,
         "status_code": "live_differs",
-        "seen": "bfc9921980cc95763b69785b3c9f8673761878678cdeca33e6f0e67249906f97",
+        "seen": "b363f2458afaea34d1b8b560b214c613bd7f5fe9ce81fbf560c101554ce41832",
         "name": "nginx",
         "kind": "service"
       }

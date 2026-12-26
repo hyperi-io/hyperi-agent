@@ -282,14 +282,14 @@
       "pin/site.pin": {
         "status_id": 3,
         "status_code": "not_allowed",
-        "seen": "4a8eec4925826f4b60526d7ac3c0a9b61ef54ac19233bafce2f4a13eb49395d2",
+        "seen": "21a7bd80e3075d19631353aa8f61850012bd6513913ae40504cbf2ecf2bc6224",
         "name": "App",
         "kind": "site"
       },
       "zero/site.zero": {
         "status_id": 3,
         "status_code": "not_allowed",
-        "seen": "8aed642bf5118b9d3c859bd4be35ecac75b6e873cce34e7b6f554b06f75550d7",
+        "seen": "2b4b9211dfefc45f96020a85f0a8a0e4108de9c30da8c9801fdfb89772ce262c",
         "name": "App",
         "kind": "site"
       }

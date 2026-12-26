@@ -116,7 +116,8 @@ fn plain(version: &str) -> &str {
 }
 
 /// The version of a library, whose patches can have a letter.
-pub(super) fn library_version(text: &str) -> Option<Version> {
+#[must_use]
+pub fn library_version(text: &str) -> Option<Version> {
     Version::new(plain(text))
 }
 
