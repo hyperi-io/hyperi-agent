@@ -1082,7 +1082,7 @@ async fn run(
 ) -> Result<()> {
     let counts = Arc::new(PipelineStats::default());
     let mut export = Export::default();
-    let stopped = run_pipelines(
+    let stopped = Box::pin(run_pipelines(
         platform,
         path,
         shutdown,
@@ -1090,7 +1090,7 @@ async fn run(
         reload,
         &counts,
         &mut export,
-    )
+    ))
     .await;
     export.finish(&counts).await;
     stopped
