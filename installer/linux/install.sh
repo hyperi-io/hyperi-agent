@@ -9,7 +9,8 @@
 # POSIX sh, as Alpine has no bash. Usage: curl -fsSLO <base>/install.sh && sudo sh install.sh
 # `sudo sh install.sh --uninstall` removes the agent on macOS, or a tarball install on Linux, and keeps its config and state.
 # HYPERI_AGENT_URL replaces the tarball base. A local folder there installs the packages in it
-# without a signature check, as the package tests do. HYPERI_AGENT_REPO replaces the package repo base.
+# without a signature check, as the package tests do. HYPERI_AGENT_REPO replaces the package repo base,
+# and HYPERI_AGENT_KEYS where its keys come from, which must be the keys this script carries.
 set -eu
 
 os=linux
@@ -17,7 +18,7 @@ os=linux
 base="${HYPERI_AGENT_URL:-@DOWNLOADS@/${os}/latest}"
 repo="${HYPERI_AGENT_REPO:-https://downloads.hyperi.io/hyperi-agent}"
 channel="@CHANNEL@"
-keys=https://downloads.hyperi.io/keys
+keys="${HYPERI_AGENT_KEYS:-https://downloads.hyperi.io/keys}"
 suite="${channel}"
 [ "${channel}" = release ] && suite=stable
 
@@ -88,6 +89,16 @@ put_program() {
 	mv -f "$2.new" "$2"
 }
 
+# Copies the licence files in the tarball to folder $1.
+put_licences() {
+	install -d -m 0755 "$1"
+	for file in LICENSE THIRD-PARTY-NOTICES; do
+		if [ -f "${work}/${file}" ]; then install -m 0644 "${work}/${file}" "$1/${file}"; fi
+	done
+}
+
+licences=/usr/share/doc/hyperi-agent
+
 tarball() {
 	fetch "hyperi-agent-linux-${arch}.tar.gz" "${work}/hyperi-agent.tar.gz"
 	${local_pkgs} || verify_tarball
@@ -96,6 +107,7 @@ tarball() {
 	[ -e /usr/bin/hyperi-agent ] && kind=upgrade
 	sh "${work}/preinstall.sh" "${kind}"
 	put_program "${work}/hyperi-agent" /usr/bin/hyperi-agent
+	put_licences "${licences}"
 	mkdir -p /etc/hyperi-agent
 	if [ ! -d /run/systemd/system ] && command -v openrc-run >/dev/null; then
 		install -m 0755 "${work}/hyperi-agent.openrc" /etc/init.d/hyperi-agent
@@ -123,7 +135,8 @@ tarball_uninstall() {
 	elif command -v systemctl >/dev/null; then
 		systemctl disable hyperi-agent.service || true
 	fi
-	rm -f /usr/bin/hyperi-agent /usr/lib/systemd/system/hyperi-agent.service /etc/init.d/hyperi-agent
+	rm -f /usr/bin/hyperi-agent /usr/lib/systemd/system/hyperi-agent.service /etc/init.d/hyperi-agent "${licences}/LICENSE" "${licences}/THIRD-PARTY-NOTICES"
+	rmdir "${licences}" 2>/dev/null || true
 	if [ -d /run/systemd/system ]; then systemctl daemon-reload; fi
 	echo "hyperi-agent is removed. /etc/hyperi-agent keeps its config and /var/lib/hyperi-agent its state."
 }
@@ -171,6 +184,7 @@ support="/Library/Application Support/HyperI/Agent"
 # replace what launchd runs as root, so that folder has only a link for the command line.
 program="${support}/bin/hyperi-agent"
 command_link=/usr/local/bin/hyperi-agent
+managed="/Library/Managed Preferences/${label}.plist"
 logs=/Library/Logs/HyperI
 
 # True while the service is running.
@@ -180,17 +194,23 @@ service_running() {
 	elif [ -d /run/systemd/system ]; then
 		systemctl is-active --quiet hyperi-agent
 	elif command -v rc-service >/dev/null; then
-		rc-service hyperi-agent status >/dev/null 2>&1
+		# The supervisor counts as started while the agent it starts again and again is down.
+		rc-service hyperi-agent status >/dev/null 2>&1 && pidof hyperi-agent >/dev/null 2>&1
 	else
 		pidof hyperi-agent >/dev/null 2>&1
 	fi
 }
 
-# Ends the install with what's left to do: the config, when there is none. With one, the package
-# or launchd has started the service, so it says whether that worked. $1 is the version line, $2
-# the config path and $3 where to look when the service isn't running.
+# True when the service runs now and 3 s later, which one that stops as it starts does not.
+service_stays() {
+	service_running && sleep 3 && service_running
+}
+
+# Ends the install with what's left to do: the config, when there is none. With one, or a macOS
+# profile, the package or launchd has started the service, so it says whether that worked. $1 is
+# the version line, $2 the config path and $3 where to look when the service isn't running.
 finish() {
-	if [ ! -f "$2" ]; then
+	if [ ! -f "$2" ] && { [ "${os}" = linux ] || [ ! -f "${managed}" ]; }; then
 		if [ "${os}" = macos ]; then
 			echo "$1 is installed. Put the config at $2, and launchd starts the agent once it's there."
 		else
@@ -203,7 +223,7 @@ finish() {
 		n=$((n + 1))
 		sleep 1
 	done
-	if service_running; then
+	if service_stays; then
 		echo "$1 is installed and running."
 	else
 		echo "$1 is installed, but the service isn't running. Look in $3."
@@ -225,8 +245,8 @@ macos_stop() {
 macos() {
 	if [ "${action}" = uninstall ]; then
 		macos_stop
-		rm -f "${plist}" "${program}" "${command_link}" "${logs}"/agent.log* "${logs}/agent-launchd.log"
-		rmdir "${program%/*}" "${logs}" 2>/dev/null || true
+		rm -f "${plist}" "${program}" "${command_link}" "${logs}"/agent.log* "${logs}/agent-launchd.log" "${support}/doc/LICENSE" "${support}/doc/THIRD-PARTY-NOTICES"
+		rmdir "${program%/*}" "${support}/doc" "${logs}" 2>/dev/null || true
 		echo "hyperi-agent is removed. ${support} keeps its config and state."
 		return
 	fi
@@ -243,6 +263,7 @@ macos() {
 	mkdir -p /usr/local/bin "${logs}"
 	install -d -o root -g wheel -m 0755 "${support%/*}" "${support}" "${program%/*}"
 	put_program "${work}/hyperi-agent" "${program}"
+	put_licences "${support}/doc"
 	macos_stop
 	ln -sfn "${program}" "${command_link}" || echo "install.sh: no link at ${command_link}, so run ${program}" >&2
 	sed "s|<string>${command_link}</string>|<string>${program}</string>|" "${work}/${label}.plist" >"${work}/daemon.plist"

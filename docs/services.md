@@ -84,7 +84,17 @@ A `registry` value can name its own `registry_key`, under `HKLM` or, when it sta
 
 ## IIS
 
-Windows opens IIS's config and site logs to SYSTEM and Administrators alone, and the agent runs as neither. A default install reads the HTTP.sys error log and warns about the rest. To read the site logs, give the agent's account read access once, from an administrator's PowerShell:
+Windows opens IIS's config and site logs to SYSTEM and Administrators alone, and the agent runs as neither. A default install reads the HTTP.sys error log and warns about the rest. To read the site logs, set `IISACCESS=1` on an install or upgrade of the MSI once IIS is there. It gives the agent's account read access to IIS's config and the log folders that config names, upgrades keep it and an uninstall takes it back.
+
+On a host where the agent is installed already, the script beside it does the same from an administrator's PowerShell:
+
+```powershell
+$agent = "$env:ProgramFiles\HyperI\Agent"
+$sid = 'S-1-5-80-3245711374-147322624-2467462954-752962561-3779156915'
+powershell -ExecutionPolicy Bypass -File "$agent\Set-IisAccess.ps1" -Grant -Sid $sid
+```
+
+Or grant it by hand:
 
 ```powershell
 $agent = 'NT SERVICE\HyperIAgent'
@@ -94,7 +104,8 @@ icacls "$config\applicationHost.config" /grant "${agent}:(R)"
 icacls "$env:SystemDrive\inetpub\logs\LogFiles" /grant "${agent}:(OI)(CI)(RX)" /T
 ```
 
-- Where the sites log somewhere else, run the last command on that folder.
+- By hand, run the last command on each folder the sites log to. The script takes them from IIS's config.
+- A log folder on a network share, or at the top of a drive, gets no access from the script.
 - A site added later needs no new grant, because its folder takes the rights of the one above.
 - The agent finds the logs at its next look, within 5 minutes by default (`discover.rescan_secs`).
 

@@ -91,7 +91,10 @@ else
 	echo "skip: apk runs pre-install after it unpacks, so the space check is not tested on Alpine"
 fi
 
+# The group can be there with no user.
+if command -v groupadd >/dev/null; then groupadd --system hyperi-agent; else addgroup -S hyperi-agent; fi
 HYPERI_AGENT_URL="${pkgs}" sh "${pkgs}/install.sh" || fail "the install failed"
+[ "$(id -gn hyperi-agent)" = hyperi-agent ] || fail "the agent's user is not in the group that was there"
 # systemd holds a Type=notify unit at activating until the agent sends READY=1.
 # shellcheck disable=SC2016 # wait_for evaluates it.
 wait_for '[ "$(agent_pid)" -gt 0 ] && { [ ! -d /run/systemd/system ] || systemctl is-active --quiet hyperi-agent; }' \
@@ -281,6 +284,9 @@ refuses "unpacked as uid 0 0" "${work}/other"
 
 HYPERI_AGENT_URL="file://${signed}" sh "${work}/install.sh" || fail "the signed tarball did not install"
 wait_for "${running}" "the service runs after a signed tarball install"
+for file in LICENSE THIRD-PARTY-NOTICES; do
+	[ -s "/usr/share/doc/hyperi-agent/${file}" ] || fail "the tarball install left out ${file}"
+done
 pid=$(agent_pid)
 chmod 0750 /etc/hyperi-agent
 chgrp hyperi-agent /etc/hyperi-agent
@@ -291,9 +297,19 @@ wait_for "${running}" "the service runs after a tarball upgrade"
 [ ! -e /usr/bin/hyperi-agent.new ] || fail "the tarball's upgrade left its copy"
 echo "ok: a tarball upgrade restarts the service and leaves the config folder's mode"
 sh "${work}/install.sh" --uninstall || fail "the tarball's removal failed"
-for file in /usr/bin/hyperi-agent /usr/lib/systemd/system/hyperi-agent.service /etc/init.d/hyperi-agent; do
+for file in /usr/bin/hyperi-agent /usr/lib/systemd/system/hyperi-agent.service /etc/init.d/hyperi-agent /usr/share/doc/hyperi-agent; do
 	[ ! -e "${file}" ] || fail "the tarball's removal left ${file}"
 done
 pidof hyperi-agent >/dev/null && fail "the tarball's removal left the agent running"
 [ -f /etc/hyperi-agent/agent.yaml ] || fail "the tarball's removal took the site config"
 echo "ok: --uninstall removes a tarball install and keeps the config"
+
+# An agent that stops as it starts isn't running, though the service manager shows it so for a moment.
+mv /etc/hyperi-agent/agent.yaml "${work}/agent.yaml"
+echo 'no_such_key: 1' >/etc/hyperi-agent/agent.yaml
+if [ -d /var/lib/hyperi-agent ]; then mv /var/lib/hyperi-agent "${work}/state"; fi
+HYPERI_AGENT_URL="file://${signed}" sh "${work}/install.sh" >"${work}/install.out" 2>&1 || fail "the install failed on a config the agent rejects"
+grep -q "but the service isn't running" "${work}/install.out" || fail "install.sh does not say the agent stopped: $(cat "${work}/install.out")"
+sh "${work}/install.sh" --uninstall || fail "the second removal failed"
+mv "${work}/agent.yaml" /etc/hyperi-agent/agent.yaml
+echo "ok: install.sh says when the agent doesn't stay running"

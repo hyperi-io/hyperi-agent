@@ -12,6 +12,9 @@
 # intake is a listener on loopback, which the agent accepts over plain http.
 $Config = Join-Path $Data 'agent.yaml'
 Remove-Item -LiteralPath $Config
+# What a user could leave there before the first install, and the agent refuses.
+[IO.File]::WriteAllText($Config, 'sink: {}')
+& icacls.exe $Config /setowner '*S-1-5-32-545' | Out-Null
 $modulus = [Convert]::ToBase64String((New-Object Security.Cryptography.RSACryptoServiceProvider(3072)).ExportParameters($false).Modulus)
 $tokenDir = Join-Path $env:SystemDrive 'hyperi-agent-token'
 $tokenFile = Join-Path $tokenDir 'token.txt'
@@ -31,6 +34,8 @@ $listener.Start()
 
 Msiexec 'i' $First 'install-endpoint.log' @("ENDPOINT=$intake", "TOKENFILE=`"$tokenFile`"")
 Check (Test-Path $Config) 'ENDPOINT wrote a config'
+$aside = @(Get-ChildItem $Data -Filter 'agent.yaml.*.untrusted')
+Check ($aside.Count -eq 1) "the config a user owned was set aside (found $($aside.Count))"
 $written = Get-Content -Raw $Config
 Check ($written.Contains("url: '$intake'") -and $written.Contains("token_file: '$tokenFile'")) "the config names the intake and the token file: $written"
 Check (-not $written.Contains($token)) 'the config does not hold the token'

@@ -72,6 +72,11 @@ function Set-EventTime([string] $folder, [int] $id, [double] $hoursAgo) {
 }
 "#;
 
+/// Defines the functions of the script `name` without running it.
+fn functions_of(name: &str) -> String {
+    UPDATE_FUNCTIONS.replace("Update-HyperIAgent.ps1", name)
+}
+
 /// A whole run of the update task, from 1.0.0 to a feed offering 1.0.1, with Windows Installer,
 /// the service, the feed and the event log replaced by `$world`. `$world.after` has the listed
 /// version, the version on disk and whether the service runs after each call of msiexec.
@@ -123,6 +128,7 @@ function Write-AgentEvent([int] $Id, [string] $Type, [string] $Message) { $world
 # Runs the task once and returns what it threw, or ''.
 function Invoke-Run {
     $StatusFile = Join-Path $world.folder 'update-status.json'
+    $WatchFile = Join-Path $world.folder 'update-watch.json'
     $staging = $null; $locks = New-Object Collections.ArrayList
     try { & $run | Out-Null } catch { return $_.Exception.Message }
     return ''
@@ -167,11 +173,14 @@ $cases = @(
     @{ down = 1; want = 'is not running' },
     @{ down = 1; before = 'Failing'; want = 'is not running' },
     @{ down = 1; before = 'ConfigRefused'; want = 'is not running' },
-    @{ down = 1; before = 'Stopped'; want = '' }
+    @{ down = 1; before = 'Stopped'; want = '' },
+    @{ down = 1; crash = 1; before = 'Failing'; back = 1; want = '' },
+    @{ down = 1; crash = 1; before = 'Failing'; want = 'is not running' }
 )
+function Wait-ServiceRunning { [bool]$case.back }
 $number = 0
 foreach ($row in $cases) {
-    $case = @{ crash = 0; event = 0; down = 0; before = '' }
+    $case = @{ crash = 0; event = 0; down = 0; back = 0; before = '' }
     foreach ($key in $row.Keys) { $case[$key] = $row[$key] }
     $state = Join-Path $dir (++$number)
     New-Item -ItemType Directory (Join-Path $state 'events') | Out-Null
@@ -342,8 +351,12 @@ $cases = @(
     @{ events = @(, @(10, 1)); failing = $false; sink = $true },
     @{ events = @(@(10, 1), @(11, 2)); failing = $false; sink = $true },
     @{ events = @(@(10, 12), @(11, 11)); failing = $false; sink = $false },
-    @{ events = @(, @(10, 30)); failing = $false; sink = $false }
+    @{ events = @(, @(10, 30)); failing = $false; sink = $false },
+    @{ events = @(, @(10, 5)); started = 3; failing = $false; sink = $false },
+    @{ events = @(, @(10, 2)); started = 3; failing = $false; sink = $true },
+    @{ events = @(, @(10, 1)); started = 0.5; failing = $false; sink = $true }
 )
+function Get-ServiceStart { if ($case['started']) { (Get-Date).AddHours(-$case.started) } }
 $number = 0
 foreach ($case in $cases) {
     $state = Join-Path $dir (++$number)
@@ -408,4 +421,172 @@ foreach ($row in $cases) {
 }
 "#;
     powershell(&format!("{UPDATE_FUNCTIONS}{UPDATE_RUN}{script}"));
+}
+
+#[test]
+fn a_failed_install_puts_back_the_settings_its_registration_replaced() {
+    let script = r#"
+$SettingsFile = Join-Path $dir 'update-settings.json'
+$ReplacedFile = "$SettingsFile.replaced"
+$StatusFile = Join-Path $dir 'update-status.json'
+$WatchFile = Join-Path $dir 'update-watch.json'
+$OldVersionFile = Join-Path $dir 'latest-version'
+$TaskPath = '\'; $TaskName = 'none'
+$tasks = @{ removed = 0 }
+function Unregister-ScheduledTask { $tasks.removed++ }
+# What the settings hold before the registration, or $null for none, and whether it was reached.
+$cases = @(
+    @{ before = '{"feed":"old"}'; reached = $true; want = '{"feed":"old"}'; removed = 0 },
+    @{ before = $null; reached = $true; want = $null; removed = 1 },
+    @{ before = '{"feed":"old"}'; reached = $false; want = '{"feed":"old"}'; removed = 0 }
+)
+foreach ($case in $cases) {
+    foreach ($file in $SettingsFile, $ReplacedFile) { [IO.File]::Delete($file) }
+    $tasks.removed = 0
+    if ($case.before) { [IO.File]::WriteAllText($SettingsFile, $case.before) }
+    if ($case.reached) {
+        Save-ReplacedSettings
+        [IO.File]::WriteAllText($SettingsFile, '{"feed":"new"}')
+    }
+    Undo-Registration
+    $what = "before '$($case.before)', reached $($case.reached)"
+    $now = if (Test-Path $SettingsFile) { [IO.File]::ReadAllText($SettingsFile) }
+    Check ($now -eq $case.want) "${what}: the settings are '$now'"
+    Check ($tasks.removed -eq $case.removed) "${what}: the task was removed $($tasks.removed) times"
+    Check (-not (Test-Path $ReplacedFile)) "${what}: the copy was left behind"
+}
+"#;
+    powershell(&format!("{UPDATE_FUNCTIONS}{script}"));
+}
+
+#[test]
+fn a_release_is_found_beside_its_feed_or_below_a_feed_at_the_top() {
+    let script = r#"
+foreach ($case in @(
+        @{ feed = 'https://a.example/hyperi-agent/windows/latest'; want = 'https://a.example/hyperi-agent/windows/v1.0.0' },
+        @{ feed = 'https://a.example/latest/'; want = 'https://a.example/v1.0.0' },
+        @{ feed = 'https://a.example'; want = 'https://a.example/v1.0.0' },
+        @{ feed = 'https://a.example/'; want = 'https://a.example/v1.0.0' },
+        @{ feed = 'C:\feeds\latest\'; want = 'C:\feeds\v1.0.0' },
+        @{ feed = '\\files\feeds\latest'; want = '\\files\feeds\v1.0.0' },
+        @{ feed = '\\files\feeds'; want = '\\files\feeds\v1.0.0' },
+        @{ feed = 'C:\'; want = 'C:\v1.0.0' })) {
+    $found = Get-ReleaseBase $case.feed '1.0.0'
+    Check ($found -eq $case.want) "$($case.feed) gives $found"
+}
+"#;
+    powershell(&format!("{UPDATE_FUNCTIONS}{script}"));
+}
+
+#[test]
+fn a_run_windows_ended_is_told_once_and_its_staging_folder_removed() {
+    let script = r#"
+foreach ($case in @(@{ text = 'whole'; want = '40: *watched 0.9.0*' }, @{ text = ''; want = '40: *watched a release*' })) {
+    $world = New-World @{ after = @(, @('1.0.1', '1.0.1', $true)) }
+    $left = Join-Path $world.folder 'left'
+    New-Item -ItemType Directory $left | Out-Null
+    $watch = Join-Path $world.folder 'update-watch.json'
+    $text = if ($case.text) { @{ version = '0.9.0'; staging = $left } | ConvertTo-Json } else { '' }
+    [IO.File]::WriteAllText($watch, $text)
+    $threw = Invoke-Run
+    $said = $world.events -join ' | '
+    Check (-not $threw) "it threw '$threw'"
+    Check ($said -like "$($case.want)41: Installed 1.0.1*") "it said $said"
+    Check (-not (Test-Path $watch)) 'the watch file was left behind'
+    if ($case.text) { Check (-not (Test-Path $left)) 'the staging folder was left behind' }
+}
+"#;
+    powershell(&format!("{UPDATE_FUNCTIONS}{UPDATE_RUN}{script}"));
+}
+
+#[test]
+fn a_state_file_reached_through_a_link_is_neither_copied_nor_written() {
+    let script = r#"
+$state = Join-Path $dir 'state'
+$elsewhere = Join-Path $dir 'elsewhere'
+New-Item -ItemType Directory $state, $elsewhere | Out-Null
+[IO.File]::WriteAllText((Join-Path $elsewhere 'cursors.json'), 'not ours')
+New-Item -ItemType Junction -Path (Join-Path $state 'cursors') -Value $elsewhere | Out-Null
+$file = Join-Path $state 'cursors\cursors.json'
+$copy = Join-Path $dir 'copy'
+# The look at the path is passed, as when the link is put there after it.
+function Assert-NoLink { }
+$refused = ''
+try { Copy-StateFile $file $copy $state } catch { $refused = $_.Exception.Message }
+Check ($refused -like '*through a link*') "the copy said '$refused'"
+Check (-not (Test-Path $copy)) 'a copy was made'
+[IO.File]::WriteAllText($copy, 'saved')
+$refused = ''
+try { Restore-StateFile $copy $file $state } catch { $refused = $_.Exception.Message }
+Check ($refused -like '*through a link*') "the restore said '$refused'"
+Check ([IO.File]::ReadAllText((Join-Path $elsewhere 'cursors.json')) -eq 'not ours') 'the restore wrote through the link'
+"#;
+    powershell(&format!("{UPDATE_FUNCTIONS}{script}"));
+}
+
+#[test]
+fn a_config_an_untrusted_account_owns_is_set_aside_and_a_new_one_written() {
+    powershell(
+        r#"
+$script = Join-Path $installer 'Write-AgentConfig.ps1'
+foreach ($case in @(@{ owner = '*S-1-5-32-544'; kept = $true }, @{ owner = '*S-1-5-32-545'; kept = $false })) {
+    $folder = Join-Path $dir ([guid]::NewGuid().ToString('N'))
+    New-Item -ItemType Directory $folder | Out-Null
+    $config = Join-Path $folder 'agent.yaml'
+    [IO.File]::WriteAllText($config, 'theirs')
+    & icacls.exe $config /setowner $case.owner | Out-Null
+    if ($LASTEXITCODE) { throw "icacls exited $LASTEXITCODE" }
+    & powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File $script -Path $config -Endpoint 'https://intake.example/ingest'
+    if ($LASTEXITCODE) { throw "the script exited $LASTEXITCODE for $($case.owner)" }
+    $aside = @(Get-ChildItem $folder -Filter 'agent.yaml.*.untrusted')
+    $kept = [IO.File]::ReadAllText($config) -eq 'theirs'
+    if ($kept -ne $case.kept -or $aside.Count -ne [int](-not $case.kept)) { throw "$($case.owner): kept $kept, set aside $($aside.Count)" }
+}
+"#,
+    );
+}
+
+#[test]
+fn a_channel_that_fails_leaves_the_rest_their_turn() {
+    let script = r#"
+$done = @{}
+ForEachChannel @('one', 'two', 'three') {
+    param($name)
+    if ($name -eq 'two') { throw 'access denied' }
+    $done[$name] = $true
+}
+Check ($done.Count -eq 2 -and $done['three']) "changed $($done.Keys -join ' ')"
+"#;
+    powershell(&format!(
+        "{}{script}",
+        functions_of("Set-ChannelAccess.ps1")
+    ));
+}
+
+#[test]
+fn iis_log_folders_come_from_its_config_and_a_drive_or_share_gets_no_access() {
+    let script = r#"
+$logs = Join-Path $dir 'logs'
+New-Item -ItemType Directory $logs | Out-Null
+$config = @"
+<configuration><system.applicationHost>
+  <log centralLogFileMode="Site"><centralBinaryLogFile directory="C:\binary" /><centralW3CLogFile directory="$logs\" /></log>
+  <sites>
+    <site name="one" id="1"><logFile directory="$($logs.ToUpper())" /></site>
+    <site name="two" id="2"><logFile directory="D:\" /></site>
+    <site name="three" id="3"><logFile directory="\\server\share\logs" /></site>
+    <site name="four" id="4"><logFile enabled="false" /></site>
+    <siteDefaults><logFile logFormat="W3C" directory="%SystemDrive%\hyperi-no-such-folder" /></siteDefaults>
+  </sites>
+</system.applicationHost></configuration>
+"@
+$found = @(Get-LogFolders $config)
+Check ($found.Count -eq 4) "found $($found -join ' | ')"
+$granted = @($found | Where-Object { -not (Get-Refusal $_) })
+Check ($granted.Count -eq 1 -and $granted[0] -eq $logs) "granted $($granted -join ' | ')"
+foreach ($case in @(@{ at = 'D:'; why = '*top of a drive' }, @{ at = '\\server\share\logs'; why = '*local drive' }, @{ at = 'C:\hyperi-no-such-folder'; why = '*not exist yet' })) {
+    Check ((Get-Refusal $case.at) -like $case.why) "$($case.at): $(Get-Refusal $case.at)"
+}
+"#;
+    powershell(&format!("{}{script}", functions_of("Set-IisAccess.ps1")));
 }

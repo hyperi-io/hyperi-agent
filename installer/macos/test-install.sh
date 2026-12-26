@@ -133,6 +133,7 @@ if ! env HYPERI_AGENT_URL="file://${signed}" sh "${work}/install.sh" >"${work}/i
 fi
 cat "${work}/install.out"
 grep -q 'is installed and running\.$' "${work}/install.out" || fail "install.sh does not say the agent is running"
+[ -s "${support}/doc/LICENSE" ] && [ -s "${support}/doc/THIRD-PARTY-NOTICES" ] || fail "the install left out the licence files"
 echo "ok: install.sh says the agent is running when the config was already there"
 # shellcheck disable=SC2016 # wait_for evaluates it.
 wait_for '[ -n "$(agent_pid)" ]' "the daemon runs after a signed install"
@@ -234,6 +235,7 @@ env PATH="${slow}:${PATH}" sh "${installer}" --uninstall
 launchctl print "system/${label}" >/dev/null 2>&1 && fail "the removal left the daemon loaded"
 no_agent || fail "the removal left the binary"
 [ ! -e "${plist}" ] || fail "the removal left the plist"
+[ ! -e "${support}/doc" ] || fail "the removal left the licence files"
 [ -z "$(ls /Library/Logs/HyperI 2>/dev/null)" ] || fail "the removal left the logs"
 pgrep -x hyperi-agent >/dev/null && fail "the removal left the agent running"
 [ -f "${config}" ] || fail "the removal took the site config"

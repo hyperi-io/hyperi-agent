@@ -38,7 +38,8 @@ log. A refused feed leaves the status as it was, so its `checked` time falls beh
 
 -Register writes the settings and adds the daily scheduled task that runs this script as
 SYSTEM. -Unregister removes both. Every install and upgrade runs -Register, so the settings
-follow the installed package.
+follow the installed package. -Undo puts back what the last -Register replaced, for an install that
+failed after it.
 
 .PARAMETER Feed
 Register: an https:// URL, or a folder, holding feed.json and the MSI it names. Empty keeps the
@@ -70,6 +71,7 @@ files of a config that sets its own state_dir stay as the newer release left the
 param(
     [switch] $Register,
     [switch] $Unregister,
+    [switch] $Undo,
     [AllowEmptyString()] [string] $Feed = '',
     [AllowEmptyString()] [AllowEmptyCollection()] [string[]] $UpdateKey = @(),
     [AllowEmptyString()] [string] $DefaultFeed = '',
@@ -89,8 +91,15 @@ $ProductName = 'HyperI Agent'
 $ServiceName = 'HyperIAgent'
 $AgentExe = Join-Path $PSScriptRoot 'hyperi-agent.exe'
 $SettingsFile = Join-Path $PSScriptRoot 'update-settings.json'
+# The settings the last registration replaced, empty when there were none. The MSI deletes it once
+# an install is done.
+$ReplacedFile = "$SettingsFile.replaced"
 # What the task last found, for the agent's heartbeat.
 $StatusFile = Join-Path $PSScriptRoot 'update-status.json'
+# The release a run is installing or watching, which a run that Windows ends leaves behind.
+$WatchFile = Join-Path $PSScriptRoot 'update-watch.json'
+# What releases before update-status.json wrote.
+$OldVersionFile = Join-Path $PSScriptRoot 'latest-version'
 $DefaultHealthWindowSeconds = 900
 # How many crashes or error stops fail a release on an agent that had one in the day before.
 $LoopFailures = 3
@@ -181,7 +190,29 @@ function Enable-TaskOnBattery($Task) {
     }
 }
 
+function Remove-Registration {
+    Unregister-ScheduledTask -TaskPath $TaskPath -TaskName $TaskName -Confirm:$false -ErrorAction SilentlyContinue
+    Remove-Item -LiteralPath $SettingsFile, $ReplacedFile, $StatusFile, $WatchFile, $OldVersionFile -Force -ErrorAction SilentlyContinue
+}
+
+function Save-ReplacedSettings {
+    [IO.File]::Delete($ReplacedFile)
+    $replaced = if (Test-Path -LiteralPath $SettingsFile) { [IO.File]::ReadAllText($SettingsFile) } else { '' }
+    [IO.File]::WriteAllText($ReplacedFile, $replaced)
+}
+
+# Does nothing when the failed install never reached its registration.
+function Undo-Registration {
+    if (-not (Test-Path -LiteralPath $ReplacedFile)) { return }
+    if ((Get-Item -LiteralPath $ReplacedFile).Length) {
+        Move-Item -LiteralPath $ReplacedFile -Destination $SettingsFile -Force
+    } else {
+        Remove-Registration
+    }
+}
+
 function Register-UpdateTask {
+    Save-ReplacedSettings
     Save-UpdateSettings
     # The task carries nothing a site or a release sets, so a running one, which is an update
     # installing this package, is left as it is.
@@ -214,13 +245,18 @@ function New-StagingDirectory {
     return $path
 }
 
-# The folder a release was published to, beside the feed's own: latest/ and v<version>/ share a parent.
+# The folder a release was published to, beside the feed's own: latest/ and v<version>/ share a
+# parent. A feed at the top of a site or drive has its releases below it.
 function Get-ReleaseBase([string] $Base, [version] $Version) {
+    if ($Base -match '^https://[^/]+/*$') { return $Base.TrimEnd('/') + "/v$Version" }
     if ($Base -match '^https://') {
         $trimmed = $Base.TrimEnd('/')
         return $trimmed.Substring(0, $trimmed.LastIndexOf('/')) + "/v$Version"
     }
-    return Join-Path (Split-Path $Base.TrimEnd('\', '/')) "v$Version"
+    # Split-Path throws on a bare `C:`.
+    $parent = [IO.Path]::GetDirectoryName($Base.TrimEnd('\', '/'))
+    if (-not $parent) { $parent = $Base }
+    return Join-Path $parent "v$Version"
 }
 
 function Get-FeedFile([string] $Base, [string] $Name, [string] $Target) {
@@ -489,11 +525,14 @@ function Get-Trouble([string] $StateFolder) {
     }
     # The service says it runs some seconds before it writes event 30.
     if ($started -and $started -gt (Get-Date).AddSeconds(-15)) { Start-Sleep -Seconds 15 }
+    # A running agent writes event 10 again while its sink fails, so one from before a start an hour
+    # ago is over, though no event 11 followed it.
+    $sinkSince = if ($started -and $started -lt (Get-Date).AddHours(-1) -and $started -gt $yesterday) { $started } else { $yesterday }
     return @{
         Stopped = -not $started
         Failing = [bool](Get-ServiceFailure $yesterday $StateFolder)
         ConfigRefused = [bool]($started -and (Test-AgentEventSince $StateFolder 30 $started))
-        SinkFailing = Test-SinkFailing $StateFolder $yesterday
+        SinkFailing = Test-SinkFailing $StateFolder $sinkSince
     }
 }
 
@@ -535,7 +574,9 @@ function Test-ReleaseHealth([datetime] $Since, [int] $Seconds, [hashtable] $Befo
         }
         Start-Sleep -Seconds 10
     } while ((Get-Date) -lt $until)
-    if (-not (Test-ServiceRunning)) {
+    # A failure `$Before` excuses can come so late that Windows has yet to start the service again.
+    $restarting = $Before.Failing -and (Get-ServiceFailure (Get-Date).AddMinutes(-2) $StateFolder)
+    if (-not (Test-ServiceRunning) -and -not ($restarting -and (Wait-ServiceRunning 90))) {
         return "the service is not running $Seconds s after the install"
     }
     if (-not $Before.SinkFailing -and (Test-SinkFailing $StateFolder $Since)) {
@@ -602,6 +643,44 @@ function Assert-NoLink([string] $StateFolder, [string] $File) {
     throw "$File is not inside the state folder $StateFolder."
 }
 
+# Throws unless the open `$Stream` is `$File` inside the state folder and has no second name. It asks
+# the handle, as the agent's account could put a link in the path and take it away again.
+function Assert-OpenFile([IO.FileStream] $Stream, [string] $File, [string] $StateFolder) {
+    if (-not ('HyperI.OpenFile' -as [type])) {
+        Add-Type -Namespace HyperI -Name OpenFile -MemberDefinition @'
+[DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+public static extern uint GetFinalPathNameByHandleW(SafeHandle file, System.Text.StringBuilder path, uint size, uint flags);
+[DllImport("kernel32.dll", SetLastError = true)]
+public static extern bool GetFileInformationByHandle(SafeHandle file, [Out] uint[] information);
+'@
+    }
+    $path = New-Object Text.StringBuilder 32768
+    $length = [HyperI.OpenFile]::GetFinalPathNameByHandleW($Stream.SafeFileHandle, $path, $path.Capacity, 0)
+    # BY_HANDLE_FILE_INFORMATION is 13 of these, and the eleventh is the number of names.
+    $information = New-Object 'uint32[]' 13
+    if (-not $length -or $length -ge $path.Capacity -or -not [HyperI.OpenFile]::GetFileInformationByHandle($Stream.SafeFileHandle, $information)) {
+        throw "Windows did not say which file $File is, so the task does not use it."
+    }
+    $above = ([string](Split-Path -Parent ([IO.Path]::GetFullPath($StateFolder).TrimEnd('\')))).TrimEnd('\')
+    $inside = [IO.Path]::GetFullPath($File).Substring($above.Length)
+    if (-not $path.ToString().EndsWith($inside, [StringComparison]::OrdinalIgnoreCase)) {
+        throw "$File led to $path through a link, so the task does not use it."
+    }
+    if ($information[10] -ne 1) { throw "$File is a hard link, so the task does not use it." }
+}
+
+function Copy-StateFile([string] $File, [string] $Copy, [string] $StateFolder) {
+    Assert-NoLink $StateFolder $File
+    $from = [IO.File]::Open($File, [IO.FileMode]::Open, [IO.FileAccess]::Read, [IO.FileShare]'ReadWrite, Delete')
+    try {
+        Assert-OpenFile $from $File $StateFolder
+        $to = [IO.File]::Open($Copy, [IO.FileMode]::CreateNew, [IO.FileAccess]::Write)
+        try { $from.CopyTo($to) } finally { $to.Dispose() }
+    } finally {
+        $from.Dispose()
+    }
+}
+
 # Puts `$Copy` back as `$File`, as a new file that takes its access from the folder, so a link the
 # agent's account left under either name is removed and never written through.
 function Restore-StateFile([string] $Copy, [string] $File, [string] $StateFolder) {
@@ -611,6 +690,7 @@ function Restore-StateFile([string] $Copy, [string] $File, [string] $StateFolder
     $bytes = [IO.File]::ReadAllBytes($Copy)
     $stream = [IO.File]::Open($pending, [IO.FileMode]::CreateNew, [IO.FileAccess]::Write)
     try {
+        Assert-OpenFile $stream $pending $StateFolder
         $stream.Write($bytes, 0, $bytes.Length)
     } finally {
         $stream.Dispose()
@@ -629,10 +709,28 @@ function Wait-ServiceRunning([int] $Seconds) {
     return $true
 }
 
+# The release an earlier run was installing or watching when Windows ended it, or $null. Its staging
+# folder is removed.
+function Resolve-CutWatch {
+    if (-not (Test-Path -LiteralPath $WatchFile)) { return $null }
+    $text = [IO.File]::ReadAllText($WatchFile)
+    [IO.File]::Delete($WatchFile)
+    try {
+        $watch = $text | ConvertFrom-Json
+        Remove-Item -LiteralPath $watch.staging -Recurse -Force -ErrorAction SilentlyContinue
+        return $watch.version
+    } catch {
+        # A power cut can leave the file empty.
+        return 'a release'
+    }
+}
+
 if ($Unregister) {
-    Unregister-ScheduledTask -TaskPath $TaskPath -TaskName $TaskName -Confirm:$false -ErrorAction SilentlyContinue
-    # latest-version is what releases before update-status.json wrote.
-    Remove-Item -LiteralPath $SettingsFile, $StatusFile, (Join-Path $PSScriptRoot 'latest-version') -Force -ErrorAction SilentlyContinue
+    Remove-Registration
+    exit 0
+}
+if ($Undo) {
+    Undo-Registration
     exit 0
 }
 if ($Register) {
@@ -644,6 +742,10 @@ $staging = $null
 $locks = New-Object Collections.ArrayList
 try {
     $settings = Get-UpdateSettings
+    $cut = Resolve-CutWatch
+    if ($cut) {
+        Write-AgentEvent 40 'Error' "An earlier run of the update task ended before it had watched $cut for $($settings.HealthWindowSeconds) s, as a restart of Windows does, so nothing rolls $cut back."
+    }
     $staging = New-StagingDirectory
     $release = Read-SignedFeed $settings.Feed (Join-Path $staging 'latest') $settings $locks
     $expires = ConvertFrom-UtcTime (Get-FeedField $release 'expires') 'expires at'
@@ -717,13 +819,12 @@ try {
     $saved = @{}
     foreach ($file in Get-StateFiles $settings) {
         $copy = Join-Path $snapshot (Split-Path $file -Leaf)
-        Assert-NoLink $settings.StateFolder $file
-        Copy-Item -LiteralPath $file -Destination $copy
-        Assert-NoLink $settings.StateFolder $file
+        Copy-StateFile $file $copy $settings.StateFolder
         $saved[$file] = $copy
     }
     $before = Get-Trouble $settings.StateFolder
 
+    Write-JsonFile $WatchFile @{ version = [string]$wanted; staging = $staging }
     $since = Get-Date
     $atRestart = Invoke-Msiexec $msi (Join-Path $staging 'msiexec.log')
     $unhealthy = Test-ReleaseHealth $since $settings.HealthWindowSeconds $before $settings.StateFolder
@@ -740,8 +841,8 @@ try {
         throw "$wanted is unhealthy: $unhealthy.$previousNote"
     }
     try {
-        # The service is stopped, so nothing running as its account can swap a folder for a link
-        # after the check.
+        # A restart Windows still owes a crash would start the agent part way through the restore.
+        if (Get-ServiceFailure (Get-Date).AddMinutes(-2) $settings.StateFolder) { [void](Wait-ServiceRunning 90) }
         Stop-Service $ServiceName -Force -ErrorAction SilentlyContinue
         foreach ($file in $saved.Keys) { Restore-StateFile $saved[$file] $file $settings.StateFolder }
         Assert-MsiHash $previous.Msi $previous.Release
@@ -774,6 +875,7 @@ try {
 } finally {
     foreach ($lock in $locks) { $lock.Dispose() }
     if ($staging) { Remove-Item -LiteralPath $staging -Recurse -Force -ErrorAction SilentlyContinue }
+    [IO.File]::Delete($WatchFile)
     # Registration leaves a running task alone, so one an older release registered is changed here,
     # last, where being ended by the change loses nothing.
     try {

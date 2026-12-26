@@ -13,9 +13,11 @@
 Writes an agent.yaml that ships the default Event Log selection to one HTTPS intake.
 
 .DESCRIPTION
-An existing file is left as it is, so an upgrade or repair keeps the site's config. The
-endpoint must be https, or http to a loopback address, as the agent accepts. The token is named
-by file and never written into the config, as an MSI property lands in the install log.
+An existing file is left as it is, so an upgrade or repair keeps the site's config. The agent
+refuses a file that another account owns, which any user can leave there before the first install,
+so that one is renamed and a new one written. The endpoint must be https, or http to a loopback
+address, as the agent accepts. The token is named by file and never written into the config, as an
+MSI property lands in the install log.
 
 .PARAMETER Path
 The agent.yaml to write.
@@ -38,9 +40,21 @@ $ErrorActionPreference = 'Stop'
 # A single-quoted YAML scalar, in which only the quote itself is escaped.
 function Quoted([string] $value) { "'" + $value.Replace("'", "''") + "'" }
 
-if (Test-Path -LiteralPath $Path) {
-    Write-Host "$Path exists, so it is kept."
-    exit 0
+# SYSTEM, Administrators, TrustedInstaller and the service's own account.
+$Trusted = @(
+    'S-1-5-18', 'S-1-5-32-544',
+    'S-1-5-80-956008885-3418522649-1831038044-1853292631-2271478464',
+    'S-1-5-80-3245711374-147322624-2467462954-752962561-3779156915'
+)
+$untrusted = $null
+$found = Get-Item -LiteralPath $Path -Force -ErrorAction SilentlyContinue
+if ($found) {
+    $owner = (Get-Acl -LiteralPath $Path).GetOwner([Security.Principal.SecurityIdentifier]).Value
+    if ($owner -in $Trusted) {
+        Write-Host "$Path exists, so it is kept."
+        exit 0
+    }
+    $untrusted = $owner
 }
 
 $uri = $null
@@ -65,6 +79,12 @@ if ($TokenFile) {
         '        type: bearer',
         "        token_file: $(Quoted $TokenFile)"
     )
+}
+
+if ($untrusted) {
+    $aside = $found.Name + '.' + (Get-Random) + '.untrusted'
+    Rename-Item -LiteralPath $Path -NewName $aside
+    Write-Host "$Path belonged to $untrusted, whose files the agent refuses, so it is now $aside."
 }
 
 # CreateNew fails rather than replace a file made since the check above.
