@@ -25,7 +25,7 @@ On Unix the config, CA bundles, client key, `password_file`, `token_file` and `s
 - `pipeline.sink_failing_secs`: how long the sink may keep failing before the agent warns, in the Windows Application log and as a record once the sink is back. Defaults to 300, 0 turns it off. The event ids are in [events.md](events.md).
 - `metrics.enabled` and `metrics.otlp`: metrics are off until `enabled: true` or a `metrics.otlp` collector turns them on. `enabled: false` always turns them off, and an OTLP sink alone sends none.
 - `metrics.interval_secs` and `metrics.host`: how often the agent measures the host's CPU, memory, filesystems and network, and its record counts, and which filesystems and interfaces count. Every 60 seconds by default, 10 at least. Pseudo filesystems, removable media, the loopback and container interfaces are left out, as [metrics.md](metrics.md) lists with the series.
-- `checks.tls.enabled` and `checks.site`: compare the host's settings with a list and send the result, at start and every `checks.interval_secs`. Off by default. More in [checks](checks.md).
+- `checks.tls.enabled` and `checks.site`: compare the host's settings with a list and send the result, at start and every `checks.interval_secs`. Off by default. More in [checks](checks.md) and [your own checks](site-checks.md).
 - `tap.enabled`: whether `hyperi-agent tap` can watch the running agent. On by default, as only an administrator can open it. A change takes effect at the next restart.
 
 ## Resources and reloads

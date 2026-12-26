@@ -276,14 +276,13 @@ fn a_tree_gives_a_key_by_its_path_or_wherever_it_is() {
     }
 }
 
-/// The YAML example at `n` under "Adding a check of your own" in docs/checks.md.
+/// The YAML example at `n` in docs/site-checks.md.
 fn printed(n: usize) -> Value {
-    let docs = include_str!("../../../../docs/checks.md");
-    let (_, after) = docs.split_once("## Adding a check of your own").unwrap();
-    let yaml = after.split("```yaml").nth(n + 1).unwrap();
+    let docs = include_str!("../../../../docs/site-checks.md");
+    let yaml = docs.split("```yaml").nth(n + 1).unwrap();
     let yaml = yaml.split("```").next().unwrap();
     let profile = scalo::yaml::Profile::Config;
-    let printed = scalo::yaml::from_str_reporting::<Value>(yaml, "docs/checks.md", profile);
+    let printed = scalo::yaml::from_str_reporting::<Value>(yaml, "docs/site-checks.md", profile);
     printed.unwrap().value
 }
 

@@ -1,6 +1,6 @@
 # Checks of the host's settings
 
-The agent can compare a host's settings with a list and send the result as records. TLS is the first set. A site adds its own checks for any other setting. Both are off by default.
+The agent can compare a host's settings with a list and send the result as records. TLS is the first set. A site adds [its own checks](site-checks.md) for any other setting. Both are off by default.
 
 ## Turning the TLS checks on
 
@@ -32,7 +32,9 @@ The services are nginx, Apache and PostgreSQL on Linux, each with the config [di
 
 What a service leaves to OpenSSL has the host's value. With two versions of OpenSSL installed it is `not_set`, as nothing says which one the service loads. `PROFILE=SYSTEM` is `not_set` outside Red Hat's distributions and those built from them, as openSUSE's OpenSSL reads the name as `DEFAULT`.
 
-A value set nowhere on Linux is what a stock install of that release uses, from [the measured releases](../compliance/defaults/linux.yaml). A value set nowhere on a version nobody has measured is `not_set`. So is one where the config of Red Hat's distributions, Amazon Linux or openSUSE Leap 15.6 names no crypto policy, as the list is then the policy's. The agent doesn't read the rpm database of EL 8, so most of what nginx and Apache leave to their defaults is `not_set` there. OpenSSL's security level isn't applied to the lists. TLS 1.0 and 1.1 count where a config or a default has them, though OpenSSL 3 rejects both at the level the distributions set. A word for many suites such as `HIGH` stays that word. A program that sets its own TLS isn't covered by the host's settings.
+A value set nowhere on Linux is what a stock install of that release uses, from [the measured releases](../compliance/defaults/linux.yaml). A value set nowhere on a version nobody has measured is `not_set`. So is one where the config of Red Hat's distributions, Amazon Linux or openSUSE Leap 15.6 names no crypto policy, as the list is then the policy's.
+
+The agent doesn't read the rpm database of EL 8, so most of what nginx and Apache leave to their defaults is `not_set` there. OpenSSL's security level isn't applied to the lists. TLS 1.0 and 1.1 count where a config or a default has them, though OpenSSL 3 rejects both at the level the distributions set. A word for many suites such as `HIGH` stays that word. A program that sets its own TLS isn't covered by the host's settings.
 
 ## Asking the running services
 
@@ -64,7 +66,7 @@ checks:
           - { name: secp256r1, date: "2027-06-30" }
 ```
 
-- `allow` passes. `until` passes with a warning up to and including its date in UTC, then fails. A name in neither fails.
+- `allow` passes. `until` passes with a warning up to and including its date in UTC, then fails. A name in neither fails, and one that isn't in `names.yaml` is `unrecognized`.
 - `require` has to be there, and passes with no need to be in `allow`. With `{ name: MLKEM1024, from: "2032-01-01" }` its absence is a warning before that date.
 - With `extends`, `versions`, `ciphers`, `groups`, `signatures` and `certificates` add to the built-in's lists. `replace: true` in one takes the built-in's place.
 - Quote `version` and each date, so YAML reads them as text.
@@ -72,62 +74,6 @@ checks:
 - An algorithm said twice in one list, by any of its spellings, is a mistake.
 
 The names are in [`names.yaml`](../compliance/names.yaml), with the other spellings each has. Every key is in [the profile schema](../compliance/schema/profile.schema.json).
-
-## Adding a check of your own
-
-```yaml
-checks:
-  site:
-    - id: site.ssh-root-login
-      title: SSH root login
-      target: SSH server
-      severity: high
-      read:
-        setting: { file: /etc/ssh/sshd_config, format: words, key: PermitRootLogin }
-      want: { one_of: ["no", prohibit-password] }
-```
-
-`read` is one of five:
-
-| `read` | Gives |
-|---|---|
-| `setting` | One key of a config file |
-| `registry` | One value under `HKLM\SOFTWARE` or `HKLM\SYSTEM` |
-| `package` | The installed version of a package |
-| `file` | A file's owner, group or mode, never its content |
-| `service` | Whether a service is running or enabled |
-
-`want` is `one_of`, `none_of`, `at_least` with a dotted version, or `present`. An id starts with `site.` and is never used twice. Quote `"no"` and `"yes"`, which YAML otherwise reads as booleans. A boolean is compared, and shown, as `true` or `false`.
-
-What a config file has to be:
-
-- One that root (on Windows an administrator) alone can change, and that every local user can read. `/etc/ssh/sshd_config` and its `.d` folder are read whatever their mode.
-- `format` is `ini`, `key-value`, `words` (`key value`), `json` or `yaml`. Every value the key has is compared, not only the last, and the first three ignore the case of a key.
-- `section` is the `[section]` of an `ini` file, or the path to the key in JSON and YAML, such as `authentication.anonymous`. The other two formats have none. Without one the key counts wherever it is.
-- A line that can't be read whole is `error` beside the value it gives: a comment after an `ini` or `key-value` value, or a line that ends in a backslash. So is a key said twice in one JSON object.
-- A file named by an `include` line is read too. `default` is used only when all of them were read. A folder include (`includedir`) is reported as `error`, as each program picks its own files from the folder.
-
-A `setting` can name a service the agent finds in place of a file. The check gets every value that key has in the service's config and what it includes:
-
-```yaml
-read:
-  setting: { service: nginx, section: server, key: ssl_protocols }
-```
-
-What the others give:
-
-| `read` | Linux | Windows | macOS |
-|---|---|---|---|
-| `file` `owner`, `group` | Name, or number | SID of the owner | Name, or number |
-| `file` `mode` | `0640` | `error` | `0640` |
-| `service` name | systemd unit | Service name | launchd label |
-| `service` `running` | A `.service` unit's cgroup, `error` for any other unit | Service manager | `error` |
-| `service` `enabled` | Another unit wants it | Not manual or disabled | Not disabled |
-| `package` name | Package | Name in Installed apps | Installer identifier |
-
-Where a path is a link, `file` tells of the file it leads to. A service that isn't installed is `not_found`. A package that isn't has no value, so `present: false` passes.
-
-There is no reader that runs a command. A site with a script runs it from its own scheduler and logs the result for the agent to collect. The rest is in [the checks schema](../compliance/schema/checks.schema.json).
 
 ## What arrives
 
@@ -145,7 +91,7 @@ Records have `source.type: agent` and `source.name: checks`. `event` is a Compli
 }
 ```
 
-- Each check sends its record at start, once a day and when its result changes. A summary goes after every scan, so an unchanged host sends one record an hour. `interval_secs` sets the wait, from 300 to 86400.
+- Each check sends its record at start, once a day and when its result changes. A summary goes after every scan, so an unchanged host sends one record an hour for each set that is on. `interval_secs` sets the wait, from 300 to 86400.
 - `status` is `Pass`, `Warning`, `Fail`, `Unknown` or `Other`. `Unknown` is a setting that couldn't be told, with the reason in `status_code`, and never counts as a pass. `Other` is one with nothing to check, such as a service with TLS off.
 - A check whose target has gone sends one last record, `removed`, over a restart too.
 
