@@ -44,17 +44,29 @@ pub fn path(name: &str) -> PathBuf {
     corpus_root().join(name)
 }
 
-/// The lines of a fixture file, selected for the row's fingerprint.
+/// The lines of a fixture file an arm reads, selected for the row's fingerprint.
 pub fn lines(name: &str) -> Vec<Vec<u8>> {
+    let lines = expected(name);
+    select_all(&lines);
+    lines
+}
+
+/// The lines of a fixture file that holds what an arm has to give.
+pub fn expected(name: &str) -> Vec<Vec<u8>> {
     let text = bench_harness::fixture(name);
-    let lines: Vec<Vec<u8>> = text
-        .strip_suffix(b"\n")
+    text.strip_suffix(b"\n")
         .unwrap_or(&text)
         .split(|&b| b == b'\n')
         .map(<[u8]>::to_vec)
-        .collect();
-    select_all(&lines);
-    lines
+        .collect()
+}
+
+/// Fails unless the records' messages are the lines of the file `want`.
+pub fn check(records: &[Record], want: &str) {
+    let text = |line: &[u8]| String::from_utf8_lossy(line).into_owned();
+    let got: Vec<String> = records.iter().map(|record| text(message(record))).collect();
+    let want: Vec<String> = expected(want).iter().map(|line| text(line)).collect();
+    assert_eq!(got, want);
 }
 
 /// The fixture's records.

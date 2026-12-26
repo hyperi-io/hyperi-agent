@@ -12,9 +12,8 @@
 
 use agent_core::bench::OneFile;
 use agent_core::record::{AgentInfo, Host};
-use bench_harness::Arm;
 
-use crate::arms::arm;
+use crate::arms::Row;
 use crate::digests::LINES;
 use crate::records::{B, Digest, lines, message, outcome, path};
 
@@ -35,9 +34,9 @@ fn one_file() -> OneFile {
 }
 
 /// W1's arms.
-pub fn arms() -> Vec<Arm> {
+pub fn rows() -> Vec<Row> {
     vec![
-        arm("W1", "copy_b64", LINES, || {
+        Row::new("W1", "copy_b64", LINES, || {
             let mut at = 0;
             let mut spans = Vec::new();
             for line in lines(FIXTURE) {
@@ -54,7 +53,7 @@ pub fn arms() -> Vec<Arm> {
                 (digest.0, spans.len() as u64)
             })
         }),
-        arm("W1", "split_b64", LINES, || {
+        Row::new("W1", "split_b64", LINES, || {
             lines(FIXTURE);
             let chunk = bench_harness::fixture(FIXTURE);
             let mut file = one_file();
@@ -67,7 +66,7 @@ pub fn arms() -> Vec<Arm> {
                 (digest.0, count)
             })
         }),
-        arm("W1", "read_b64", LINES, || {
+        Row::new("W1", "read_b64", LINES, || {
             let want = lines(FIXTURE);
             let mut file = one_file();
             let mut read = Vec::new();

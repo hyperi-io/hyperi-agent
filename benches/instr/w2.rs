@@ -15,11 +15,11 @@ use std::sync::Arc;
 use agent_core::config::{ScrubModeSection, ScrubSection};
 use agent_core::filter::{RecordFilter, Scrubbing};
 use agent_core::scrub::Scrubbers;
-use bench_harness::{Arm, BatchIteration};
+use bench_harness::BatchIteration;
 
-use crate::arms::arm;
+use crate::arms::Row;
 use crate::digests::{MESSAGES, SCRUBBED, SECRETS};
-use crate::records::{copy, digest, lines, message, records};
+use crate::records::{check, copy, digest, records};
 
 /// The scrub `section` sets, whose output is the file `want` line for line.
 fn scrub(section: &ScrubSection, want: &str) -> BatchIteration {
@@ -39,12 +39,7 @@ fn scrub(section: &ScrubSection, want: &str) -> BatchIteration {
         }
         copy
     };
-    for (got, want) in run().iter().zip(lines(want)) {
-        assert_eq!(
-            String::from_utf8_lossy(message(got)),
-            String::from_utf8_lossy(&want)
-        );
-    }
+    check(&run(), want);
     Box::new(move |_| {
         let scrubbed = run();
         (digest(&scrubbed), scrubbed.len() as u64)
@@ -52,15 +47,15 @@ fn scrub(section: &ScrubSection, want: &str) -> BatchIteration {
 }
 
 /// W2's arms.
-pub fn arms() -> Vec<Arm> {
+pub fn rows() -> Vec<Row> {
     vec![
-        arm("W2", "copy_b64", MESSAGES, copy),
-        arm("W2", "secrets_b64", SECRETS, || {
+        Row::new("W2", "copy_b64", MESSAGES, copy),
+        Row::new("W2", "secrets_b64", SECRETS, || {
             let mut section = ScrubSection::default();
             section.pii = false;
             scrub(&section, "secrets.txt")
         }),
-        arm("W2", "default_b64", SCRUBBED, || {
+        Row::new("W2", "default_b64", SCRUBBED, || {
             scrub(&ScrubSection::default(), "scrubbed.txt")
         }),
     ]
