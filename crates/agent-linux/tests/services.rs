@@ -1548,6 +1548,8 @@ fn an_override_replaces_the_logs_of_every_copy_with_one_source() {
     let host = Fs::default()
         .file("/etc/postgresql/16/main/postgresql.conf", "")
         .file("/etc/postgresql/16/other/postgresql.conf", "")
+        .file("/srv/pg.conf", "")
+        .unit("postgresql@.service", "")
         .host();
     let mut section = DiscoverSection {
         services: ServiceSelection::Keyword(SelectionKeyword::All),
@@ -1570,6 +1572,27 @@ fn an_override_replaces_the_logs_of_every_copy_with_one_source() {
     assert_eq!(pg.len(), 1);
     assert_eq!(pg[0].section.name(), "postgresql-files");
     assert!(pg[0].reason.contains("discover.overrides.postgresql"));
+
+    // One config in place of each cluster's still leaves each its own journal and file.
+    section.overrides.insert(
+        "postgresql".into(),
+        ServiceOverride {
+            config: Some("/srv/pg.conf".into()),
+            ..ServiceOverride::default()
+        },
+    );
+    let report = discover(&built_in(), &all(&host), &section);
+    let mut names: Vec<&str> = report.found.iter().map(|d| d.section.name()).collect();
+    names.retain(|name| name.starts_with("postgresql"));
+    assert_eq!(
+        names,
+        [
+            "postgresql-16-main-journal",
+            "postgresql-16-main-stderr",
+            "postgresql-16-other-journal",
+            "postgresql-16-other-stderr"
+        ]
+    );
 }
 
 #[test]

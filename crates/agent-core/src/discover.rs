@@ -204,7 +204,11 @@ fn find(service: &dyn Service, overrides: Option<&ServiceOverride>, report: &mut
         });
         return;
     }
+    // Copies that share the override's config may name the same logs.
+    let shared = overrides.is_some_and(|o| o.config.is_some());
+    let first = report.found.len();
     for copy in copies {
+        let earlier = if shared { first } else { report.found.len() }..report.found.len();
         let base = copy
             .instance
             .as_ref()
@@ -241,6 +245,12 @@ fn find(service: &dyn Service, overrides: Option<&ServiceOverride>, report: &mut
                     } else {
                         format!("{} log", log.part)
                     };
+                    if let Some(by) = read_before(&mut section, &report.found[earlier.clone()]) {
+                        report.skipped.push(format!(
+                            "{base}: its {what} is not read twice: {by} reads it"
+                        ));
+                        continue;
+                    }
                     report.found.push(Detected {
                         section,
                         reason: format!("{}; {} names its {what}", copy.detail, config.display()),
@@ -261,6 +271,36 @@ fn find(service: &dyn Service, overrides: Option<&ServiceOverride>, report: &mut
             )),
         }
     }
+}
+
+/// The source among `earlier` that reads all of what `section` does, so it is not read twice.
+/// Files of `section` one of them reads are taken out of it.
+fn read_before(section: &mut SourceSection, earlier: &[Detected]) -> Option<String> {
+    let mut by = None;
+    for other in earlier.iter().map(|found| &found.section) {
+        let all = if let (SourceSection::File(file), SourceSection::File(read)) =
+            (&mut *section, other)
+        {
+            let held = file.paths.len();
+            file.paths.retain(|path| !read.paths.contains(path));
+            if file.paths.len() < held {
+                by = Some(other.name().to_owned());
+            }
+            file.paths.is_empty()
+        } else {
+            let mut same = section.clone();
+            same.set_name(other.name().to_owned());
+            let all = serde_json::to_value(&same).ok() == serde_json::to_value(other).ok();
+            if all {
+                by = Some(other.name().to_owned());
+            }
+            all
+        };
+        if all {
+            return by;
+        }
+    }
+    None
 }
 
 /// Builds a source for a discovered section: the core's own types, or the platform's.

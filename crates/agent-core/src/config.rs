@@ -42,7 +42,7 @@ use crate::otlp_sink::{OtlpProtocol, OtlpSinkConfig};
 use crate::pipeline::PipelineConfig;
 use crate::platform::Role;
 use crate::record::{AgentInfo, Host, Interned, Labels};
-use crate::route::{self, RoutesSection};
+use crate::route::{self, ProofLevel, RoutesSection};
 use crate::secret::{Readers, SecretFileError, file_text, read_secret_file, read_trusted_file};
 use crate::spool::{SEGMENT_BYTES, SpoolConfig};
 use crate::syslog_sink::SyslogSinkConfig;
@@ -861,6 +861,7 @@ pub enum SelectionKeyword {
 #[serde(default, deny_unknown_fields)]
 pub struct ServiceOverride {
     /// The service's config file, in place of the one its registration names. An absolute path.
+    /// Every installed copy is read from it, and a log two copies share is read once.
     pub config: Option<PathBuf>,
     /// Log globs, in place of the ones its config names.
     pub paths: Vec<String>,
@@ -2679,8 +2680,25 @@ impl AgentConfig {
                 }
             }
         }
+        for (id, fixed) in &self.discover.overrides {
+            if !fixed.paths.is_empty() && fixed.profile.is_some() {
+                found.push(format!(
+                    "discover.overrides.{id}.profile: it does nothing beside `paths`: give `filters` in its place"
+                ));
+            }
+        }
+        found.extend(self.state_dir.as_deref().and_then(no_folder).map(|file| {
+            format!(
+                "state_dir: no folder can be made there, as {} is not one, so a start or a reload rejects this config",
+                file.display()
+            )
+        }));
         if let Some(otlp) = &self.metrics.otlp {
-            found.extend(proxy_warning("metrics.otlp", &otlp.proxy));
+            found.extend(proxy_warning(
+                "metrics.otlp",
+                &otlp.proxy,
+                !is_https(&otlp.endpoint),
+            ));
             found.extend(profile_warning(
                 "metrics.otlp",
                 &otlp.tls,
@@ -2702,13 +2720,15 @@ impl AgentConfig {
     fn sink_warnings(&self, key: &str, sink: &SinkSection, found: &mut Vec<String>) {
         match sink {
             SinkSection::Http(http) => {
-                found.extend(proxy_warning(key, &http.proxy));
+                let has_plain = http.endpoints.iter().any(|one| !is_https(&one.url));
+                found.extend(proxy_warning(key, &http.proxy, has_plain));
                 let has_tls = http.endpoints.iter().any(|one| is_https(&one.url));
                 found.extend(profile_warning(key, &http.tls, has_tls));
             }
             SinkSection::Otlp(otlp) => {
-                found.extend(proxy_warning(key, &otlp.proxy));
-                found.extend(profile_warning(key, &otlp.tls, is_https(&otlp.endpoint)));
+                let has_tls = is_https(&otlp.endpoint);
+                found.extend(proxy_warning(key, &otlp.proxy, !has_tls));
+                found.extend(profile_warning(key, &otlp.tls, has_tls));
             }
             SinkSection::Grpc(grpc) => {
                 found.extend(profile_warning(key, &grpc.tls, is_https(&grpc.url)));
@@ -2719,7 +2739,21 @@ impl AgentConfig {
             }
             SinkSection::Routes(routes) => {
                 for (i, route) in routes.routes.iter().enumerate() {
+                    // A beacon's certificate is not the sink's, so its CA may not be either.
+                    if !route.pin.is_empty()
+                        && route.beacon.is_none()
+                        && trusts_the_host(&route.sink)
+                    {
+                        found.push(format!(
+                            "{key}.routes[{i}].pin: only the proof is held to it, and the sink takes a certificate from any CA this host trusts: set `tls.exclusive` on the sink, with the same files in `tls.extra_ca`"
+                        ));
+                    }
                     let key = format!("{key}.routes[{i}].sink");
+                    if route.proof != ProofLevel::Static
+                        && let SinkSection::Http(http) = &route.sink
+                    {
+                        found.extend(port_warning(&key, &http.endpoints));
+                    }
                     let (_, refused) = crate::filter::RecordFilter::usable(
                         route.sink.filters(),
                         self.pipeline.allow_complex_filters,
@@ -3699,13 +3733,55 @@ fn profile_warning(key: &str, tls: &TlsSection, has_tls: bool) -> Option<String>
     })
 }
 
-/// Why `proxy` at `key` may not be what was meant. The value can hold a password, so it is not
-/// shown.
-fn proxy_warning(key: &str, proxy: &str) -> Option<String> {
+/// The file in the way of a folder at `path`, when there is one.
+fn no_folder(path: &Path) -> Option<&Path> {
+    let (at, found) = path
+        .ancestors()
+        .find_map(|at| Some((at, at.metadata().ok()?)))?;
+    (!found.is_dir()).then_some(at)
+}
+
+/// Whether `sink` has TLS and takes a certificate from any CA the host trusts.
+fn trusts_the_host(sink: &SinkSection) -> bool {
+    match sink {
+        SinkSection::Http(http) => {
+            !http.tls.exclusive && http.endpoints.iter().any(|one| is_https(&one.url))
+        }
+        SinkSection::Grpc(grpc) => !grpc.tls.exclusive && is_https(&grpc.url),
+        SinkSection::Syslog(syslog) => {
+            !syslog.tls.exclusive && syslog.transport != SyslogTransport::Tcp
+        }
+        _ => false,
+    }
+}
+
+/// Why an endpoint with no port of its own is not reached on its scheme's: a proven route
+/// connects it to the port proved, which is the first endpoint's.
+fn port_warning(key: &str, endpoints: &[EndpointSection]) -> Option<String> {
+    let port = |one: &EndpointSection| Url::parse(&one.url).ok()?.port_or_known_default();
+    let first = port(endpoints.first()?)?;
+    let (n, _) = endpoints.iter().enumerate().find(|(_, one)| {
+        let named = Url::parse(&one.url).is_ok_and(|url| url.port().is_some());
+        !named && port(one).is_some_and(|port| port != first)
+    })?;
+    Some(format!(
+        "{key}.endpoints[{n}].url: it is reached on the first endpoint's port, {first}, and not on its own: give every endpoint the same port"
+    ))
+}
+
+/// Why `proxy` at `key` may not be what was meant. `plain` is whether an endpoint is `http://`,
+/// which is always this host. The value can hold a password, so it is not shown.
+fn proxy_warning(key: &str, proxy: &str, plain: bool) -> Option<String> {
     let why = match proxy {
         "none" | "system" => return None,
         blank if blank.trim().is_empty() => "is blank, so requests go direct",
-        url if url.contains("://") => return None,
+        url if url.contains("://") => {
+            return plain.then(|| {
+                format!(
+                    "{key}.proxy: the proxy is sent what goes to an http:// endpoint in clear, credentials too, and looks for it on its own host: give `system`, which reaches this host directly, or `none`"
+                )
+            });
+        }
         _ => "has no `http://`, so it is taken as the name of a proxy host",
     };
     Some(format!(
@@ -4920,9 +4996,23 @@ sink:
             let head = GOOD.split("sink:\n").next().unwrap();
             format!("{head}sink: {{ {sink}, tls: {{ profile: public-web }} }}\n")
         };
+        let dir = tempfile::tempdir().unwrap();
+        let ca = dir.path().join("ca.pem");
+        let issued = rcgen::generate_simple_self_signed(vec!["hub.example".to_owned()]).unwrap();
+        std::fs::write(&ca, issued.cert.pem()).unwrap();
+        let proven = |pin: &str, tls: &str, urls: &[&str]| {
+            let head = GOOD.split("sink:\n").next().unwrap();
+            let urls: Vec<String> = urls.iter().map(|u| format!("{{ url: '{u}' }}")).collect();
+            format!(
+                "{head}sink:\n  type: routes\n  routes:\n    - name: lan\n      proof: verified\n      {pin}\n      \
+                 sink: {{ type: http, {tls}endpoints: [{}] }}\n",
+                urls.join(", ")
+            )
+            .replace("CA_FILE", &ca.display().to_string())
+        };
         let idle: &[&str] = &["sink.tls.profile: it does nothing"];
         // (config, what each warning starts with)
-        let cases: [(String, &[&str]); 21] = [
+        let cases: [(String, &[&str]); 31] = [
             (sink("type: http, endpoints: [{ url: 'http://127.0.0.1:1/x' }]"), idle),
             (sink("type: http, endpoints: [{ url: 'https://hub.example/x' }]"), &[]),
             (sink("type: grpc, url: 'http://127.0.0.1:6000'"), idle),
@@ -4968,6 +5058,64 @@ sink:
             (proxy("'None'"), &["sink.proxy: the value has no `http://`"]),
             (proxy("''"), &["sink.proxy: the value is blank"]),
             (proxy("'http://u:S3cret@proxy.example:3128'"), &[]),
+            (
+                sink("type: otlp, endpoint: 'http://127.0.0.1:4317', proxy: 'http://u:S3cret@p.example:1'"),
+                &["sink.proxy: the proxy is sent what goes to", idle[0]],
+            ),
+            (
+                sink("type: http, endpoints: [{ url: 'http://127.0.0.1:1/x' }], proxy: system"),
+                idle,
+            ),
+            (
+                GOOD.replace(
+                    "state_dir:",
+                    "discover: { overrides: { dns: { paths: ['/a.log'], profile: full } } }\nstate_dir:",
+                ),
+                &["discover.overrides.dns.profile: it does nothing"],
+            ),
+            (
+                proven("pin: ['CA_FILE']", "", &["https://hub.example/x"]),
+                &["sink.routes[0].pin: only the proof is held to it"],
+            ),
+            (
+                proven(
+                    "pin: ['CA_FILE']",
+                    "tls: { exclusive: true, extra_ca: ['CA_FILE'] }, ",
+                    &["https://hub.example:8443/x", "https://hub.example/x"],
+                ),
+                &["sink.routes[0].sink.endpoints[1].url: it is reached on the first endpoint's"],
+            ),
+            (
+                proven("pin: ['CA_FILE']\n      beacon: 8443", "", &["https://hub.example/x"]),
+                &[],
+            ),
+            (
+                sink("type: http, endpoints: [{ url: 'http://127.0.0.1:1/x' }], proxy: 'http://u:S3cret@p.example:1'"),
+                &["sink.proxy: the proxy is sent what goes to", idle[0]],
+            ),
+            (
+                GOOD.replace(
+                    "state_dir:",
+                    "metrics: { otlp: { endpoint: 'http://127.0.0.1:4317', proxy: 'http://u:S3cret@p.example:1' } }\nstate_dir:",
+                ),
+                &["metrics.otlp.proxy: the proxy is sent what goes to"],
+            ),
+            (
+                proven(
+                    "",
+                    "tls: { exclusive: true, extra_ca: ['CA_FILE'] }, ",
+                    &["https://hub.example/x", "https://hub.example:8443/x"],
+                ),
+                &[],
+            ),
+            (
+                GOOD.replace("state_dir:", "state_dir: '/dev/null/state' #"),
+                if cfg!(unix) {
+                    &["state_dir: no folder can be made there, as /dev/null is not one"]
+                } else {
+                    &[]
+                },
+            ),
             (
                 GOOD.replace(
                     "state_dir:",

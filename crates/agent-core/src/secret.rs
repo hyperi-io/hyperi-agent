@@ -55,6 +55,12 @@ pub fn read_secret_file(path: &Path) -> Result<String, SecretFileError> {
             path.display()
         ))
     })?;
+    if text.contains('\0') {
+        tracing::warn!(
+            file = %path.display(),
+            "the credential holds a NUL, as a UTF-16 file with no byte order mark does: save it as UTF-8"
+        );
+    }
     Ok(text.trim_end_matches(['\r', '\n']).to_owned())
 }
 
@@ -270,6 +276,7 @@ mod tests {
             (b"\xFF\xFEa", None),
             (b"\xFF\xFE\x00\xD8", None),
             (b"t\xF6k", None),
+            (b"t\0o\0k\0", Some("t\0o\0k\0")),
         ];
         for (bytes, wanted) in cases {
             assert_eq!(file_text(bytes.to_vec()).as_deref(), *wanted, "{bytes:?}");

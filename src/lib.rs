@@ -914,6 +914,8 @@ struct Shared<'a> {
     tap: Option<Arc<agent_core::tap::Tap>>,
     /// `tap.enabled` at boot, the value in force until the next restart.
     tap_enabled: bool,
+    /// The state folder at boot, which holds the tap's socket until the next restart.
+    tap_dir: PathBuf,
 }
 
 /// A pipeline, and the level control its default selection runs under.
@@ -1051,6 +1053,14 @@ fn reload_config(
             "tap.enabled changed; it takes effect at the next restart"
         );
     }
+    // On Windows the tap is a pipe of one name.
+    if cfg!(unix) && shared.tap_enabled && built.setup.state_dir != shared.tap_dir {
+        tracing::warn!(
+            running = %shared.tap_dir.display(),
+            configured = %built.setup.state_dir.display(),
+            "state_dir changed; `hyperi-agent tap` can't reach this agent until the next restart"
+        );
+    }
     let next = Current::of_built(&built);
     let origin = built.setup.config.origin.clone();
     if running.only_the_log_differs(&next) {
@@ -1145,6 +1155,7 @@ async fn run_pipelines(
         limits: limits.as_deref(),
         tap,
         tap_enabled,
+        tap_dir: built.setup.state_dir.clone(),
     };
     let mut running = Current::of_built(&built);
     logging::apply(running.log);
@@ -2018,6 +2029,7 @@ mod tests {
             limits: None,
             tap: None,
             tap_enabled: true,
+            tap_dir: state_dir.clone(),
         };
         let cases = [
             (
@@ -2411,6 +2423,7 @@ mod tests {
             limits: None,
             tap: Some(Arc::clone(&tap)),
             tap_enabled: true,
+            tap_dir: state_dir.clone(),
         };
         // (tap section written, warned)
         for (extra, warned) in [
@@ -2490,6 +2503,7 @@ mod tests {
             limits: None,
             tap: None,
             tap_enabled: true,
+            tap_dir: state_dir.clone(),
         };
         let (pipeline, _) = assemble(built, &shared, Start::Boot, None).unwrap();
         let stop = tokio_util::sync::CancellationToken::new();
