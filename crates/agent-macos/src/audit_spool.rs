@@ -1510,7 +1510,7 @@ mod tests {
         run.sync_cursor_file();
         assert_eq!(h.cursor_file(), Some(format!("{}\n", seg(MINUTE, 0))));
 
-        // Deleted, by hand or by a forwarder before v0.2.1: it is written again.
+        // Deleted, it is written again.
         fs::remove_file(h.dir.path().join("cursor/hyperi-agent.audit")).unwrap();
         run.sync_cursor_file();
         assert_eq!(h.cursor_file(), Some(format!("{}\n", seg(MINUTE, 0))));

@@ -90,7 +90,7 @@ Releases ship no macOS pkg. An MDM deploys the agent by running `install.sh` as 
 
 A LaunchDaemon runs it as root, as macOS has no capability that reads every log without it. launchd restarts it whenever it stops, and it logs to `/Library/Logs/HyperI/agent.log`, 10 MB plus 2 rotated files.
 
-On a Mac with the macOS endpoint integration at v0.2.1 or later, the agent reads the integration's spool. Set the integration's `outputs` to `hyperi-agent`, in its config file, its `io.hyperi.audit` managed preferences or Ansible's `hyperi_audit_outputs: [hyperi-agent]`, and restart its forwarder. It then sends nothing and deletes no segment the agent hasn't stored, bar what its spool cap drops ([default collection](collection.md#macos)). <!-- prose-disable-line DOC-AGE-1 -->
+On a Mac with the macOS endpoint integration, the agent reads the integration's spool. Set the integration's `outputs` to `hyperi-agent`, in its config file, its `io.hyperi.audit` managed preferences or Ansible's `hyperi_audit_outputs: [hyperi-agent]`, and restart its forwarder. It then sends nothing and deletes no segment the agent hasn't stored, bar what its spool cap drops ([default collection](collection.md#macos)).
 
 ## Fleet installs
 
