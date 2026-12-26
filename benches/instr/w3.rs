@@ -10,33 +10,67 @@
 //! - `drop_b64`: then one drop rule on the level.
 //! - `mask_b64`: one mask rule on the message instead, an A/B against `drop_b64`.
 //! - `label_b64`: the built-in ATT&CK rules instead, which find nothing in these lines.
+//! - `label_sudo_b64`: the same rules on lines rewritten as sudo's, every one labelled.
 
 use std::sync::Arc;
 
 use agent_core::attack::Labeller;
 use agent_core::config::{FilterActionSection, FilterSection};
 use agent_core::filter::RecordFilter;
+use agent_core::record::Record;
 use bench_harness::{Arm, BatchIteration};
 
 use crate::arms::arm;
-use crate::digests::{KEPT, MASKED, MESSAGES};
-use crate::records::{copy, digest, records};
+use crate::digests::{KEPT, LABELLED, MASKED, MESSAGES};
+use crate::records::{Digest, copy, digest, message, outcome, records};
 
 fn filter(rule: &FilterSection) -> BatchIteration {
     let rules = std::slice::from_ref(rule);
-    judge(RecordFilter::new(rules, false, Arc::new(|| {})).expect("the rule compiles"))
+    let filter = RecordFilter::new(rules, false, Arc::new(|| {})).expect("the rule compiles");
+    judge(filter, records(), digest)
 }
 
-fn label() -> BatchIteration {
+fn label(batch: Vec<Record>) -> BatchIteration {
     let labeller = Arc::new(Labeller::new(&[], false).expect("the built-in rules load"));
     let filter = RecordFilter::with_labels(&[], false, Arc::new(|| {}), None, Some(labeller));
-    judge(filter.expect("the filter builds"))
+    judge(filter.expect("the filter builds"), batch, labelled)
 }
 
-/// `filter` over the batch. Every record is judged, so every one counts, kept or dropped.
-fn judge(filter: Option<Arc<RecordFilter>>) -> BatchIteration {
+/// The fixture's records, each one's line rewritten as a command sudo ran.
+fn sudo_records() -> Vec<Record> {
+    let mut batch = records();
+    for record in &mut batch {
+        let line = record.event["message"].as_str().expect("a message");
+        let line = line
+            .replace(" app[", " sudo[")
+            .replace("request_id=", "COMMAND=");
+        record.event["message"] = line.into();
+    }
+    batch
+}
+
+/// The digest of the records' messages, each followed by the ids it is labelled with.
+fn labelled(records: &[Record]) -> u64 {
+    let mut digest = Digest::new();
+    for record in records {
+        digest.add(outcome(message(record)));
+        if let Some(threat) = &record.threat {
+            let technique = &threat.technique;
+            for id in technique.id.iter().chain(&technique.subtechnique.id) {
+                digest.add(outcome(id.as_bytes()));
+            }
+        }
+    }
+    digest.0
+}
+
+/// `filter` over `batch`. Every record is judged, so every one counts, kept or dropped.
+fn judge(
+    filter: Option<Arc<RecordFilter>>,
+    batch: Vec<Record>,
+    digest: fn(&[Record]) -> u64,
+) -> BatchIteration {
     let filter = filter.expect("the filter has something to do");
-    let batch = records();
     Box::new(move |_| {
         let mut copy = batch.clone();
         let judged = copy.len() as u64;
@@ -61,6 +95,7 @@ pub fn arms() -> Vec<Arm> {
                 ..FilterSection::drop(r#"source.name == "logs""#)
             })
         }),
-        arm("W3", "label_b64", MESSAGES, label),
+        arm("W3", "label_b64", MESSAGES, || label(records())),
+        arm("W3", "label_sudo_b64", LABELLED, || label(sudo_records())),
     ]
 }

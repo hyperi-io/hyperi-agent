@@ -124,10 +124,12 @@ pub struct AgentConfig {
     #[serde(default)]
     pub scrub: ScrubSection,
     /// Labels each record with the MITRE ATT&CK techniques it is relevant to, under `threat`. A label is not a detection. Off by default.
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[schemars(extend("default" = false))]
     pub attack_labels: bool,
     /// With `attack_labels`: a site's own rules, beside the built-in ones for auditd, Linux logins and accounts, Sysmon, the Windows event log and the macOS endpoint integration.
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[schemars(extend("default" = []))]
     pub attack_rules: Vec<AttackRuleSection>,
     /// The live local view, `hyperi-agent tap`.
     #[serde(default)]
@@ -1230,6 +1232,7 @@ pub struct AttackRuleSection {
     pub expression: String,
     /// Technique ids, such as `T1548` or `T1053.003`. One that MITRE replaced is sent as its
     /// replacement.
+    #[schemars(length(min = 1, max = 16))]
     pub techniques: Vec<String>,
 }
 

@@ -21,7 +21,7 @@ attack_labels: true
 }
 ```
 
-The fields are ECS's. An id is in its list once, its name is at the same place in the list beside it, and an event has at most 16 techniques. The OTLP sink sends each list as one attribute, joined by commas.
+The fields are ECS's. An id is in its list once, its name is at the same place in the list beside it, and an event has at most 16 techniques with the parents of the sub-techniques among them. The OTLP sink sends each list as one attribute, joined by commas.
 
 ## What is labelled
 
@@ -49,5 +49,5 @@ attack_rules:
 ```
 
 - An id that isn't in ATT&CK stops the config loading. One that MITRE retired with no replacement loads with a warning and labels nothing.
-- Every rule reads every record, so each one costs about what a filter rule does.
-- Labels are added at the source, before its filters. A `keep` rule can't take away what they read, and a `drop` rule or the sink's `filters` can test `threat`.
+- Every rule reads every record a source reads, so each one costs about what a filter rule does. The agent's own records, such as heartbeats, get no label.
+- Labels are added at the source, before its filters. A `keep` rule can't take away what they read, and a `drop` rule or the sink's `filters` can test `threat`, as in `has(threat.technique) && "T1548" in threat.technique.id`.

@@ -26,6 +26,9 @@ pub const KEPT: u64 = 0xba1d_2595_2f78_7abe;
 /// The messages with each request id masked.
 pub const MASKED: u64 = 0xbbd8_79b6_ae93_2606;
 
+/// Each message as a line of sudo's, then the ids it is labelled with.
+pub const LABELLED: u64 = 0xe8e4_0835_4727_acbf;
+
 /// Every record as JSON.
 pub const PAYLOADS: u64 = 0x9486_a2de_f265_bbdd;
 

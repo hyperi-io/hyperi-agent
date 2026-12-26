@@ -40,7 +40,7 @@
   - <a id="-defs/AttackRuleSection/properties/expression"></a>**`expression`** *(string, required)*: The CEL expression, read against the record as its source emits it, such as
 `event.SYSLOG_IDENTIFIER == "doas"`.
   - <a id="-defs/AttackRuleSection/properties/techniques"></a>**`techniques`** *(array, required)*: Technique ids, such as `T1548` or `T1053.003`. One that MITRE replaced is sent as its
-replacement.
+replacement. Length must be between 1 and 16 (inclusive).
     - <a id="-defs/AttackRuleSection/properties/techniques/items"></a>**Items** *(string)*
 - <a id="-defs/AuthSection"></a>**`AuthSection`**: Credentials.
   - **One of**

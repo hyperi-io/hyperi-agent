@@ -15,7 +15,7 @@
 //! A label is not a detection, and anything that can write to a log can earn its record one.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
-use std::sync::{Arc, LazyLock, Mutex, PoisonError};
+use std::sync::{Arc, LazyLock};
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -34,8 +34,8 @@ const FRAMEWORK: &str = "MITRE ATT&CK";
 /// The most techniques one event is labelled with, as a log line can name any number.
 const MAX_IDS: usize = 16;
 
-/// The most labels kept for the next event with the same techniques.
-const MAX_KEPT: usize = 1024;
+/// The most labels a filter keeps for the next event with the same techniques.
+const MAX_KEPT: usize = 256;
 
 /// The longest auditd key read, twice the kernel's 256 bytes as hex.
 const MAX_KEY_BYTES: usize = 512;
@@ -201,8 +201,14 @@ pub struct Labeller {
     windows: HashMap<u64, Vec<WindowsEvent>>,
     programs: HashMap<&'static str, Vec<LinuxEvent>>,
     rules: Vec<SiteRule>,
+}
+
+/// What a filter reuses from one record to the next for its labels.
+#[derive(Default)]
+pub(crate) struct Labels {
+    found: Found,
     /// Labels by their technique ids, so events with the same ones share an allocation.
-    kept: Mutex<HashMap<Vec<&'static str>, Arc<Threat>>>,
+    kept: HashMap<Vec<&'static str>, Arc<Threat>>,
 }
 
 impl std::fmt::Debug for Labeller {
@@ -266,21 +272,38 @@ impl Labeller {
             windows,
             programs,
             rules,
-            kept: Mutex::default(),
         })
     }
 
-    /// The label for `record`, or `None` when it is relevant to no technique. `json` holds the
-    /// record for a site's rules to read, and is left as it was when there are none.
-    pub(crate) fn label(&self, record: &Record, json: &mut Vec<u8>) -> Option<Arc<Threat>> {
-        let mut found = Found::default();
+    /// The label for `record`, or `None` when it is relevant to no technique. With rules of the
+    /// site's own, `json` holds the record as they read it.
+    pub(crate) fn label(
+        &self,
+        record: &Record,
+        labels: &mut Labels,
+        json: &mut Vec<u8>,
+    ) -> Option<Arc<Threat>> {
+        let Labels { found, kept } = labels;
+        found.0.clear();
+        // A site's rules come first, as a log line can fill the limit.
+        if !self.rules.is_empty() {
+            if crate::filter::write_json(record, json) {
+                for rule in &self.rules {
+                    if rule.when.matches(json) {
+                        found.all(&rule.ids);
+                    }
+                }
+            } else {
+                json.clear();
+            }
+        }
         let event = &record.event;
         match record.stamp.source.kind.as_str() {
-            "windows_event_log" => self.windows_event(event, &mut found),
-            "journald" => self.journal_entry(event, &mut found),
+            "windows_event_log" => self.windows_event(event, found),
+            "journald" => self.journal_entry(event, found),
             "file" => {
                 if let Some(line) = text(event, "message") {
-                    self.line(line, &mut found);
+                    self.line(line, found);
                 }
             }
             "hyperi_audit" => {
@@ -290,32 +313,7 @@ impl Labeller {
             }
             _ => {}
         }
-        if !self.rules.is_empty() && crate::filter::write_json(record, json) {
-            for rule in &self.rules {
-                if rule.when.matches(json) {
-                    found.all(&rule.ids);
-                }
-            }
-        }
-        self.threat(found.0)
-    }
-
-    fn threat(&self, mut ids: Vec<&'static str>) -> Option<Arc<Threat>> {
-        if ids.is_empty() {
-            return None;
-        }
-        ids.sort_unstable();
-        let mut kept = self.kept.lock().unwrap_or_else(PoisonError::into_inner);
-        if let Some(threat) = kept.get(&ids) {
-            return Some(Arc::clone(threat));
-        }
-        if kept.len() >= MAX_KEPT {
-            kept.clear();
-        }
-        let threat = Arc::new(DATA.threat(&ids));
-        kept.insert(ids, Arc::clone(&threat));
-        drop(kept);
-        Some(threat)
+        found.threat(kept)
     }
 
     fn windows_event(&self, event: &Value, found: &mut Found) {
@@ -344,7 +342,7 @@ impl Labeller {
 
     fn journal_entry(&self, event: &Value, found: &mut Found) {
         if text(event, "_AUDIT_TYPE_NAME") == Some("SYSCALL")
-            && let Some(key) = text(event, "AUDIT_FIELD_KEY")
+            && let Some(key) = text(event, "_AUDIT_FIELD_KEY")
         {
             found.audit_key(key);
         }
@@ -355,11 +353,13 @@ impl Labeller {
         }
     }
 
-    /// A line of the audit log or a syslog file.
+    /// A line of the audit log or a syslog file. Both are tried, as a program's message can hold
+    /// text that reads as an audit record.
     fn line(&self, line: &str, found: &mut Found) {
         if let Some(key) = audit_key(line) {
             found.audit_key(key);
-        } else if let Some((program, message)) = syslog_program(line) {
+        }
+        if let Some((program, message)) = syslog_program(line) {
             self.program(program, message, found);
         }
     }
@@ -377,6 +377,9 @@ impl Labeller {
 fn site_rule(rule: &AttackRuleSection, allow_complex: bool) -> Result<SiteRule, String> {
     if rule.techniques.is_empty() {
         return Err("`techniques` needs at least one id".to_owned());
+    }
+    if rule.techniques.len() > MAX_IDS {
+        return Err(format!("`techniques` takes {MAX_IDS} ids at most"));
     }
     let mut ids = Vec::new();
     for id in &rule.techniques {
@@ -412,6 +415,26 @@ pub(crate) fn withdrawn(rules: &[AttackRuleSection]) -> Vec<(usize, &str)> {
 struct Found(Vec<&'static str>);
 
 impl Found {
+    /// The label for these techniques, from `kept` when it has been made before.
+    fn threat(
+        &mut self,
+        kept: &mut HashMap<Vec<&'static str>, Arc<Threat>>,
+    ) -> Option<Arc<Threat>> {
+        if self.0.is_empty() {
+            return None;
+        }
+        self.0.sort_unstable();
+        if let Some(threat) = kept.get(self.0.as_slice()) {
+            return Some(Arc::clone(threat));
+        }
+        if kept.len() >= MAX_KEPT {
+            kept.clear();
+        }
+        let threat = Arc::new(DATA.threat(&self.0));
+        kept.insert(self.0.clone(), Arc::clone(&threat));
+        Some(threat)
+    }
+
     fn all(&mut self, ids: &[&'static str]) {
         for id in ids {
             if self.0.len() < MAX_IDS && !self.0.contains(id) {
@@ -506,12 +529,12 @@ fn unhex(text: &str) -> Option<Vec<u8>> {
 /// Another type can carry a key without the event having happened: `CONFIG_CHANGE` has it each
 /// time a rule loads.
 fn audit_key(line: &str) -> Option<&str> {
-    let at = memchr::memmem::find(line.as_bytes(), b"msg=audit(")?;
-    if !line.get(..at)?.ends_with("type=SYSCALL ") {
-        return None;
-    }
     // auditd adds its own reading of the fields after this byte.
     let raw = line.split('\x1d').next()?;
+    let at = memchr::memmem::find(raw.as_bytes(), b"msg=audit(")?;
+    if !raw.get(..at)?.ends_with("type=SYSCALL ") {
+        return None;
+    }
     let (_, value) = raw.rsplit_once(" key=")?;
     value.split(' ').next()
 }
@@ -556,7 +579,7 @@ mod tests {
     /// The techniques and sub-techniques `labeller` finds.
     fn ids(labeller: &Labeller, record: &Record) -> Vec<String> {
         labeller
-            .label(record, &mut Vec::new())
+            .label(record, &mut Labels::default(), &mut Vec::new())
             .map_or_else(Vec::new, |threat| {
                 [&threat.technique.id, &threat.technique.subtechnique.id]
                     .into_iter()
@@ -609,10 +632,15 @@ mod tests {
     #[test]
     fn a_label_has_ecs_fields_with_the_parent_and_every_tactic() {
         let labeller = labeller(&[]).unwrap();
+        let label = |record: &Record| {
+            labeller
+                .label(record, &mut Labels::default(), &mut Vec::new())
+                .unwrap()
+        };
         let cron = from("hyperi_audit", json!({ "key": "T1053.003_cron" }));
-        let label = labeller.label(&cron, &mut Vec::new()).unwrap();
+        let with_child = label(&cron);
         assert_eq!(
-            serde_json::to_value(&*label).unwrap(),
+            serde_json::to_value(&*with_child).unwrap(),
             json!({
                 "framework": "MITRE ATT&CK",
                 "technique": {
@@ -627,7 +655,7 @@ mod tests {
             })
         );
         let parent = from("hyperi_audit", json!({ "key": "T1053_job" }));
-        let label = labeller.label(&parent, &mut Vec::new()).unwrap();
+        let label = label(&parent);
         let written = serde_json::to_value(&*label).unwrap();
         assert!(
             written["technique"].get("subtechnique").is_none(),
@@ -671,9 +699,12 @@ mod tests {
             assert_eq!(ids(&labeller, &record), want, "{line}");
         }
         for (kind, want) in [("SYSCALL", &["T1078"][..]), ("CONFIG_CHANGE", none)] {
-            let entry = json!({ "_AUDIT_TYPE_NAME": kind, "AUDIT_FIELD_KEY": "\"T1078_mount\"" });
+            let entry = json!({ "_AUDIT_TYPE_NAME": kind, "_AUDIT_FIELD_KEY": "\"T1078_mount\"" });
             assert_eq!(ids(&labeller, &from("journald", entry)), want, "{kind}");
         }
+        // A program's own record, which any account can write, has the field with no underscore.
+        let claimed = json!({ "_AUDIT_TYPE_NAME": "SYSCALL", "AUDIT_FIELD_KEY": "\"T1078\"" });
+        assert_eq!(ids(&labeller, &from("journald", claimed)), none);
     }
 
     #[test]
@@ -694,6 +725,21 @@ mod tests {
                 &["T1136", "T1136.001"],
             ),
             ("sshd", "Connection closed by 192.0.2.1", none),
+            (
+                "sshd",
+                "error: Failed to allocate internet-domain X11 display socket.",
+                none,
+            ),
+            (
+                "useradd",
+                "add 'x' to group 'wheel'",
+                &["T1098", "T1098.007"],
+            ),
+            (
+                "sudo",
+                "alice : COMMAND=/bin/ls type=SYSCALL msg=audit( key=x",
+                sudo,
+            ),
             ("app", "alice : COMMAND=/bin/ls", none),
         ] {
             let entry = json!({ "SYSLOG_IDENTIFIER": program, "MESSAGE": message });
@@ -802,10 +848,14 @@ mod tests {
         );
         assert_eq!(found.0.len(), MAX_IDS);
 
-        for some in all.windows(2).chain(all.windows(3)) {
-            labeller.threat(some.to_vec());
+        let mut kept = HashMap::new();
+        let first = Found(vec!["T1053"]).threat(&mut kept).unwrap();
+        let again = Found(vec!["T1053"]).threat(&mut kept).unwrap();
+        assert!(Arc::ptr_eq(&first, &again), "one allocation for both");
+        for some in all.windows(2) {
+            Found(some.to_vec()).threat(&mut kept);
         }
-        assert!(labeller.kept.lock().unwrap().len() <= MAX_KEPT);
+        assert!((1..=MAX_KEPT).contains(&kept.len()), "{}", kept.len());
 
         for text in ["54".repeat(MAX_KEY_BYTES).as_str(), "5G", "543", ""] {
             assert_eq!(unhex(text), None);

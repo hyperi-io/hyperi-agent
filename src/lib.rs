@@ -460,8 +460,6 @@ impl Setup {
         })
     }
 
-    /// The scrubbers the config describes, counting into `stats`, with an install's own hash
-    /// key kept in `key_dir`.
     /// What labels each source's records, or `None` with `attack_labels` off.
     fn labeller(&self) -> Result<Option<Arc<Labeller>>> {
         if !self.config.attack_labels {
@@ -473,6 +471,8 @@ impl Setup {
             .map_err(|(i, why)| anyhow::anyhow!("attack_rules[{i}]: {why}"))
     }
 
+    /// The scrubbers the config describes, counting into `stats`, with an install's own hash
+    /// key kept in `key_dir`.
     fn scrubbers(&self, stats: &PipelineStats, key_dir: Option<&Path>) -> Result<Arc<Scrubbers>> {
         Scrubbers::new(&self.config.scrub, key_dir, Arc::clone(&stats.scrub))
             .map(Arc::new)

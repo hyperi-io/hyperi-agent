@@ -695,8 +695,6 @@ fn run_ships_a_tailed_line_to_the_sink() {
 /// [`upgrade_line`] makes. It has no `format` or `seq` field.
 const PREVIOUS_CURSORS: &str = include_str!("fixtures/cursors-v0.2.0.json");
 
-/// Line `i` of the log behind the fixture. The fingerprint stream id hashes its first 1024 bytes,
-/// so the fixture holds only while these bytes stay as they are.
 /// The labels a record gets survive the disk queue and the sink's own format, and the start record
 /// says which ATT&CK release they come from.
 #[test]
@@ -707,7 +705,7 @@ fn a_run_with_labels_on_ships_them_and_with_them_off_ships_none() {
         let rule = "[{ expression: 'event.message.contains(\"tunnel up\")', techniques: [T1133] }]";
         let text = fs::read_to_string(&config).unwrap();
         let labels = if on {
-            format!("attack_labels: true\nattack_rules: {rule}\n")
+            format!("attack_labels: true\nattack_rules: {rule}\nspool: {{ enabled: true }}\n")
         } else {
             String::new()
         };
@@ -748,6 +746,8 @@ fn a_run_with_labels_on_ships_them_and_with_them_off_ships_none() {
     }
 }
 
+/// Line `i` of the log behind the fixture. The fingerprint stream id hashes its first 1024 bytes,
+/// so the fixture holds only while these bytes stay as they are.
 fn upgrade_line(i: usize) -> String {
     format!(
         "{i:03} fixture line for the upgrade test, long enough that the first ten fill the 1024 bytes a fingerprint hashes"

@@ -120,6 +120,11 @@ def digest(outcomes: Iterable[int]) -> int:
     return total
 
 
+def sudo_text(text: str) -> str:
+    """Return `text` as a line of sudo's, as w3.rs `sudo_records` rewrites it."""
+    return text.replace(" app[", " sudo[").replace("request_id=", "COMMAND=")
+
+
 def attribute_bytes(record: Mapping[str, Any]) -> int:
     """Return the length of the names and values of a record's OTLP attributes."""
     event = record["event"]
@@ -147,6 +152,11 @@ def digests_rs(
         outcome(record["event"]["message"]) ^ attribute_bytes(record) << 32
         for record in records
     )
+    labelled = digest(
+        outcome(text)
+        for line in lines
+        for text in (sudo_text(line.text), "T1548", "T1548.003")
+    )
     values = (
         ("LINES", "Every line of the file.", messages),
         ("MESSAGES", "Every record's message.", messages),
@@ -165,6 +175,11 @@ def digests_rs(
             "MASKED",
             "The messages with each request id masked.",
             digest(outcome(line.masked) for line in lines),
+        ),
+        (
+            "LABELLED",
+            "Each message as a line of sudo's, then the ids it is labelled with.",
+            labelled,
         ),
         ("PAYLOADS", "Every record as JSON.", digest(map(outcome, payloads))),
         ("ENTRIES", "Every message and the size of its OTLP attributes.", entries),

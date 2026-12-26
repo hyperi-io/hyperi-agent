@@ -30,7 +30,7 @@ use tokio::sync::mpsc;
 use tokio::task::JoinHandle;
 use tokio::time::Instant;
 
-use crate::attack::Labeller;
+use crate::attack::{Labeller, Labels};
 use crate::config::{FilterActionSection, FilterSection, ScrubModeSection};
 use crate::cursor::StreamId;
 use crate::record::Record;
@@ -56,8 +56,9 @@ pub struct RecordFilter {
 /// What a filter reuses from one record to the next.
 #[derive(Default)]
 struct Buffers {
-    /// The record as the rules read it.
+    /// The record as the rules read it, or empty until it is written.
     json: Vec<u8>,
+    labels: Labels,
     work: Work,
 }
 
@@ -650,21 +651,23 @@ impl RecordFilter {
 
     fn run(&self, record: &mut Record) -> bool {
         let mut buffers = self.buffers.lock().unwrap_or_else(PoisonError::into_inner);
-        let Buffers { json, work } = &mut *buffers;
+        let Buffers { json, labels, work } = &mut *buffers;
         if let Some(labeller) = &self.labeller {
-            record.threat = labeller.label(record, json);
-        }
-        let decided = if self.has_rules() {
-            let verdict = self.judge(record, json);
-            match verdict {
-                Verdict::Dropped => return false,
-                Verdict::Sent(mode) => mode,
+            record.threat = labeller.label(record, labels, json);
+            if record.threat.is_some() {
+                json.clear();
             }
+        }
+        let verdict = if self.has_rules() {
+            self.judge(record, json)
         } else {
-            None
+            Verdict::Sent(None)
         };
         json.clear();
         json.shrink_to(KEPT_JSON_BYTES);
+        let Verdict::Sent(decided) = verdict else {
+            return false;
+        };
         if let Some(scrubbing) = &self.scrubbing
             && let Some(mode) = decided.or(scrubbing.fallback)
         {
@@ -682,7 +685,7 @@ impl RecordFilter {
     }
 
     fn judge(&self, record: &mut Record, json: &mut Vec<u8>) -> Verdict {
-        if !write_json(record, json) {
+        if json.is_empty() && !write_json(record, json) {
             return Verdict::Sent(None);
         }
         for mask in &self.masks {
@@ -2002,6 +2005,34 @@ mod tests {
             let mut record = record(line);
             assert_eq!(filter.apply(&mut record), sent, "{line} {rules:?}");
             assert_eq!(record.threat.is_some(), labelled, "{line} {rules:?}");
+        }
+    }
+
+    #[test]
+    fn the_buffer_of_a_large_record_is_not_kept_whether_it_was_sent_or_dropped() {
+        let site = crate::config::AttackRuleSection {
+            expression: r#"source.name == "none""#.into(),
+            techniques: vec!["T1053".into()],
+        };
+        let labeller = Arc::new(Labeller::new(&[site], false).unwrap());
+        for (rules, sent) in [
+            (vec![], true),
+            (vec![rule("event.x == 1")], true),
+            (vec![rule(r#"event.message.startsWith("x")"#)], false),
+        ] {
+            let filter = RecordFilter::with_labels(
+                &rules,
+                false,
+                Arc::new(|| {}),
+                None,
+                Some(Arc::clone(&labeller)),
+            )
+            .unwrap()
+            .unwrap();
+            let mut record = crate::record::tests_support::record(&"x".repeat(1 << 20));
+            assert_eq!(filter.apply(&mut record), sent, "{rules:?}");
+            let kept = filter.buffers.lock().unwrap().json.capacity();
+            assert!(kept <= KEPT_JSON_BYTES, "{kept} bytes, {rules:?}");
         }
     }
 
