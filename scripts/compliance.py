@@ -402,7 +402,10 @@ def why_unreadable(fact: Doc) -> str | None:
 
 def unreadable(code: str, wanted: str) -> Verdict:
     """Return the verdict on a fact nothing could read."""
-    return Verdict(UNKNOWN, code, UNREADABLE[code], wanted=wanted)
+    verdict = Verdict(UNKNOWN, code, UNREADABLE[code], wanted=wanted)
+    # The next scan's is compared with it, as a value is.
+    verdict.values = (code,)
+    return verdict
 
 
 @dataclass(slots=True)
@@ -483,7 +486,8 @@ def judge_axis(
         shown = [f"{name} (refused)" if name in refused else name for name in values]
         shown += [f"{name} (live)" for name in extra]
         verdict = Verdict(PASS, "met", found=joined(shown), wanted=axis.wanted())
-    verdict.live, verdict.values = state, (*values, *extra)
+    seen_why = (why,) if why else ()
+    verdict.live, verdict.values = state, (*values, *extra, *seen_why)
     from_config = grade(values, key, axis, names, today)
     both = grade([*values, *extra], key, axis, names, today)
     missing = [(n, day) for n, day in axis.require if readable and n not in values]
@@ -920,8 +924,9 @@ def check_examples() -> list[str]:
 
 
 def check_names(shared: Doc) -> list[str]:
-    """Return each group whose first OpenSSL for TLS 1.2 is no version."""
-    since = {n: r.get("tls12", "never") for n, r in shared["names"]["groups"].items()}
+    """Return each group and signature whose first OpenSSL for TLS 1.2 is no version."""
+    rows = shared["names"]["groups"] | shared["names"]["signatures"]
+    since = {name: row.get("tls12", "never") for name, row in rows.items()}
     return [
         f"names.yaml: {name} has tls12 {value}"
         for name, value in since.items()

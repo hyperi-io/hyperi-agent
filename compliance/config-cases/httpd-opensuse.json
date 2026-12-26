@@ -1,11 +1,11 @@
 {
-  "about": "openSUSE's layout. The names Apache starts with settle its IfDefine blocks, and a file its start script adds is read last.",
+  "about": "openSUSE's layout. The names Apache starts with settle its IfDefine blocks, and a file its start script adds is read last. Its OpenSSL takes PROFILE=SYSTEM for DEFAULT, so nobody knows the list.",
   "service": "httpd",
   "version": "2.4.72",
   "package": "apache2",
   "config": "/etc/apache2/httpd.conf",
   "files": {
-    "/etc/apache2/httpd.conf": "Include /etc/apache2/ssl-global.conf\n<IfDefine !SSL>\nSSLProtocol +SSLv3\n</IfDefine>\nIncludeOptional /etc/apache2/vhosts.d/*.conf\n",
+    "/etc/apache2/httpd.conf": "SSLOpenSSLConfCmd Groups P-256\nInclude /etc/apache2/ssl-global.conf\n<IfDefine !SSL>\nSSLProtocol +SSLv3\n</IfDefine>\nIncludeOptional /etc/apache2/vhosts.d/*.conf\n",
     "/etc/apache2/ssl-global.conf": "<IfDefine SSL>\n<IfDefine !NOSSL>\n<IfModule mod_ssl.c>\n\tAddType application/x-x509-ca-cert .crt\n\tAddType application/x-pkcs7-crl    .crl\n\t<IfDefine SYSTEMD>\n\tSSLPassPhraseDialog exec:/usr/sbin/apache2-systemd-ask-pass\n\t</IfDefine>\n\t<IfDefine !SYSTEMD>\n\tSSLPassPhraseDialog  builtin\n\t</IfDefine>\n\t<IfModule mod_socache_shmcb.c>\n\tSSLSessionCache         shmcb:/var/lib/apache2/ssl_scache(512000)\n\t</IfModule>\n\tSSLSessionCacheTimeout  300\n\t<IfModule mod_socache_shmcb.c>\n\tSSLStaplingCache        shmcb:/var/lib/apache2/ssl_stapling(64000)\n\t</IfModule>\n\tSSLStaplingStandardCacheTimeout         86400\n\tSSLStaplingErrorCacheTimeout            300\n\tSSLStaplingReturnResponderErrors        Off\n\tSSLProtocol all -SSLv3 -TLSv1 -TLSv1.1\n\t<IfDefine SYSTEMD>\n\tSSLCipherSuite PROFILE=SYSTEM\n\t</IfDefine>\n\tSSLProxyCipherSuite PROFILE=SYSTEM\n\tSSLHonorCipherOrder on\n</IfModule>\n</IfDefine>\n</IfDefine>\n",
     "/etc/apache2/vhosts.d/a.conf": "<IfDefine SSL>\n<IfDefine !NOSSL>\n<VirtualHost *:443>\nSSLEngine on\nSSLCertificateFile /etc/ssl/web1.pem\n</VirtualHost>\n</IfDefine>\n</IfDefine>\n",
     "/etc/sysconfig/apache2": "APACHE_MODULES=\"ssl\"\nAPACHE_SERVER_FLAGS=\"-DSSL EXTENDED_STATUS\"\n",
@@ -14,7 +14,8 @@
       "denied": true
     },
     "/etc/apache2/sysconfig.d/include.conf": "Include /etc/apache2/extra.conf\n",
-    "/etc/apache2/extra.conf": "<VirtualHost *:8443>\nSSLEngine on\nSSLProtocol TLSv1.2\nSSLCertificateFile /etc/ssl/web1.pem\n</VirtualHost>\n"
+    "/etc/apache2/extra.conf": "SSLOpenSSLConfCmd Groups X25519\n<VirtualHost *:8443>\nSSLEngine on\nSSLProtocol TLSv1.2\nSSLCertificateFile /etc/ssl/web1.pem\n</VirtualHost>\n",
+    "/etc/os-release": "NAME=\"openSUSE Leap\"\nID=\"opensuse-leap\"\nID_LIKE=\"suse opensuse\"\nVERSION_ID=\"16.0\"\n"
   },
   "library": {
     "tls.versions": [
@@ -48,22 +49,31 @@
       ]
     },
     {
-      "check": "tls.ciphers",
+      "check": "tls.versions",
       "method": "config",
       "values": [
-        "ECDHE-RSA-AES256-GCM-SHA384",
+        "TLSv1.2"
+      ]
+    },
+    {
+      "check": "tls.ciphers",
+      "method": "default",
+      "values": [
         "TLS_AES_256_GCM_SHA384",
         "TLS_CHACHA20_POLY1305_SHA256",
         "TLS_AES_128_GCM_SHA256"
       ]
     },
     {
-      "check": "tls.groups",
+      "check": "tls.ciphers",
       "method": "default",
+      "unreadable": "not_set"
+    },
+    {
+      "check": "tls.groups",
+      "method": "config",
       "values": [
-        "X25519MLKEM768",
-        "X25519",
-        "P-256"
+        "X25519"
       ]
     },
     {
@@ -76,32 +86,18 @@
       ]
     },
     {
+      "check": "tls.signatures",
+      "method": "default",
+      "values": [
+        "ecdsa_secp384r1_sha384",
+        "rsa_pss_rsae_sha256"
+      ]
+    },
+    {
       "check": "tls.certificate",
       "method": "config",
       "values": [
         "EC-P384"
-      ]
-    },
-    {
-      "check": "tls.versions",
-      "method": "config",
-      "values": [
-        "TLSv1.2"
-      ]
-    },
-    {
-      "check": "tls.ciphers",
-      "method": "config",
-      "values": [
-        "ECDHE-RSA-AES256-GCM-SHA384"
-      ]
-    },
-    {
-      "check": "tls.groups",
-      "method": "default",
-      "values": [
-        "X25519",
-        "P-256"
       ]
     }
   ]

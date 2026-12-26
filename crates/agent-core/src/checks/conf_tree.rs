@@ -14,6 +14,7 @@
 use std::cell::Cell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Component, Path, PathBuf};
+use std::rc::Rc;
 
 use serde::Deserialize;
 
@@ -151,8 +152,8 @@ pub(super) struct Given {
     pub standing: Standing,
 }
 
-/// The settings of one block, in order.
-pub(super) type Level = Vec<Given>;
+/// The settings of one block, in order, which each block inside it shares.
+pub(super) type Level = Rc<Vec<Given>>;
 
 /// A config with everything it includes.
 pub(super) struct Tree {
@@ -178,13 +179,14 @@ impl Tree {
         config: &Path,
         last: Option<&Path>,
         flags: Option<BTreeSet<String>>,
-        data_folder: impl FnOnce() -> Option<PathBuf>,
+        data_folder: impl FnOnce() -> Result<Option<PathBuf>, Unreadable>,
     ) -> Self {
         let files = Counted::new(files);
         let mut reader = Reader {
             files: &files,
             owners,
             root: dir_of(config).to_path_buf(),
+            flags: flags.as_ref(),
             defines: BTreeMap::new(),
             undone: BTreeSet::new(),
             unsure: 0,
@@ -197,8 +199,11 @@ impl Tree {
         if syntax == Syntax::KeyValue {
             let named = nodes.iter().rfind(|node| node.name == "data_directory");
             let named = named.and_then(|node| node.args.first()).map(PathBuf::from);
-            if let Some(folder) = named.or_else(data_folder) {
-                reader.root = folder;
+            let folder = named.map_or_else(data_folder, |named| Ok(Some(named)));
+            match folder {
+                Ok(Some(folder)) => reader.root = folder,
+                Ok(None) => {}
+                Err(why) => reader.fault(why),
             }
             let auto = reader.root.join("postgresql.auto.conf");
             nodes.extend(reader.file(syntax, &auto, Missing::IsFine));
@@ -225,7 +230,7 @@ impl Tree {
 
     /// The settings outside every block named `each`.
     pub(super) fn top(&self, each: Option<&str>) -> Level {
-        self.level(&self.nodes, each).0
+        Rc::new(self.level(&self.nodes, each).0)
     }
 
     /// Each block named `each`, as the levels round it and its own, or the whole config as one
@@ -240,8 +245,8 @@ impl Tree {
     }
 
     /// Every setting in whatever block it is, or those inside each block named `section`.
-    pub(super) fn every(&self, section: Option<&str>) -> Level {
-        fn add(nodes: &[Node], section: Option<&str>, out: &mut Level) {
+    pub(super) fn every(&self, section: Option<&str>) -> Vec<Given> {
+        fn add(nodes: &[Node], section: Option<&str>, out: &mut Vec<Given>) {
             for node in nodes {
                 if node.block {
                     let round = section.filter(|name| !node.name.eq_ignore_ascii_case(name));
@@ -251,14 +256,14 @@ impl Tree {
                 }
             }
         }
-        let mut out = Level::new();
+        let mut out = Vec::new();
         add(&self.nodes, section, &mut out);
         out
     }
 
     fn walk(&self, nodes: &[Node], each: &str, round: &mut Vec<Level>, out: &mut Vec<Vec<Level>>) {
         let (level, inner) = self.level(nodes, Some(each));
-        round.push(level);
+        round.push(Rc::new(level));
         for node in inner {
             if node.name.eq_ignore_ascii_case(each) {
                 let mut levels = round.clone();
@@ -266,7 +271,7 @@ impl Tree {
                 if !node.args.is_empty() {
                     own.insert(0, held(node));
                 }
-                levels.push(own);
+                levels.push(Rc::new(own));
                 out.push(levels);
             } else {
                 self.walk(&node.children, each, round, out);
@@ -276,8 +281,8 @@ impl Tree {
     }
 
     /// The settings of `nodes`, and each block in them that is a level of its own.
-    fn level<'a>(&self, nodes: &'a [Node], each: Option<&str>) -> (Level, Vec<&'a Node>) {
-        let mut out = (Level::new(), Vec::new());
+    fn level<'a>(&self, nodes: &'a [Node], each: Option<&str>) -> (Vec<Given>, Vec<&'a Node>) {
+        let mut out = (Vec::new(), Vec::new());
         self.flatten(nodes, each, Standing::Holds, &mut out);
         out
     }
@@ -289,7 +294,7 @@ impl Tree {
         nodes: &'a [Node],
         each: Option<&str>,
         standing: Standing,
-        out: &mut (Level, Vec<&'a Node>),
+        out: &mut (Vec<Given>, Vec<&'a Node>),
     ) {
         for node in nodes {
             if !node.block {
@@ -345,13 +350,6 @@ const fn is_mod_ssl(test: &str) -> bool {
     test.eq_ignore_ascii_case("mod_ssl.c") || test.eq_ignore_ascii_case("ssl_module")
 }
 
-/// Whether what is in one of Apache's blocks may not count at all.
-fn is_conditional(node: &Node) -> bool {
-    let name = node.name.to_ascii_lowercase();
-    let has_mod_ssl = name == "ifmodule" && node.args.first().is_some_and(|test| is_mod_ssl(test));
-    name.starts_with("if") && !has_mod_ssl
-}
-
 fn held(node: &Node) -> Given {
     Given {
         name: node.name.to_ascii_lowercase(),
@@ -371,6 +369,8 @@ struct Reader<'a> {
     owners: &'a [String],
     /// Where a relative path starts, which is Apache's `ServerRoot` once that is set.
     root: PathBuf,
+    /// The names Apache starts with defined, where the host says so.
+    flags: Option<&'a BTreeSet<String>>,
     /// Apache's `Define` lines. One in a block that may not apply leaves the value not known.
     defines: BTreeMap<String, Option<String>>,
     /// The names Apache's `UnDefine` lines take away.
@@ -430,6 +430,19 @@ impl Reader<'_> {
         nodes
     }
 
+    /// Whether what is in one of Apache's blocks may not count at all.
+    fn is_conditional(&self, node: &Node) -> bool {
+        let test = node.args.first().map_or("", String::as_str);
+        match node.name.to_ascii_lowercase().as_str() {
+            "ifmodule" => !is_mod_ssl(test),
+            "ifdefine" => {
+                let has = |name| self.flags.is_some_and(|flags| flags.contains(name));
+                !has(test) || self.undone.contains(test)
+            }
+            name => name.starts_with("if"),
+        }
+    }
+
     /// The statements of each file `pattern` names.
     fn include(&mut self, syntax: Syntax, pattern: &Path, missing: Missing) -> Vec<Node> {
         match expand(self.files, pattern) {
@@ -448,8 +461,10 @@ impl Reader<'_> {
                 out.push(node);
             } else if node.name == "include" {
                 for pattern in &node.args {
-                    let pattern = resolve(&self.root, pattern);
-                    out.extend(self.include(Syntax::Nginx, &pattern, Missing::IsFault));
+                    out.extend(match joined(&self.root, pattern) {
+                        Ok(pattern) => self.include(Syntax::Nginx, &pattern, Missing::IsFault),
+                        Err(why) => self.nothing(why),
+                    });
                 }
             } else {
                 out.push(node);
@@ -468,6 +483,7 @@ impl Reader<'_> {
     fn apache_lines(&mut self, text: &str) -> Vec<Node> {
         // The blocks that are open, the innermost last.
         let mut open: Vec<Node> = Vec::new();
+        let mut unsure = Vec::new();
         let mut out = Vec::new();
         for line in logical_lines(text, "#") {
             let mut done = if let Some(tag) = line.strip_prefix("</") {
@@ -475,7 +491,7 @@ impl Reader<'_> {
                 let Some(block) = open.pop().filter(|b| b.name.eq_ignore_ascii_case(name)) else {
                     return self.nothing(Unreadable::Error);
                 };
-                self.unsure -= usize::from(is_conditional(&block));
+                self.unsure -= unsure.pop().unwrap_or_default();
                 vec![block]
             } else {
                 let tag = line.strip_prefix('<');
@@ -484,7 +500,8 @@ impl Reader<'_> {
                     tag.is_some(),
                 );
                 if node.block {
-                    self.unsure += usize::from(is_conditional(&node));
+                    unsure.push(usize::from(self.is_conditional(&node)));
+                    self.unsure += unsure.last().copied().unwrap_or_default();
                     open.push(node);
                     continue;
                 }
@@ -548,7 +565,10 @@ impl Reader<'_> {
         if what.contains("${") {
             return self.nothing(Unreadable::Error);
         }
-        let mut pattern = resolve(&self.root, what);
+        let mut pattern = match joined(&self.root, what) {
+            Ok(pattern) => pattern,
+            Err(why) => return self.nothing(why),
+        };
         match self.files.list(&pattern) {
             Ok(_) => pattern.push("*"),
             Err(Unreadable::TooLarge) => return self.nothing(Unreadable::TooLarge),
@@ -560,7 +580,17 @@ impl Reader<'_> {
     fn key_value(&mut self, text: &str, folder: &Path) -> Vec<Node> {
         let mut out = Vec::new();
         for (name, value) in text.lines().filter_map(setting) {
-            let path = resolve(folder, &value);
+            let is_include = matches!(
+                name.as_str(),
+                "include" | "include_if_exists" | "include_dir"
+            );
+            let path = match joined(folder, &value) {
+                Err(why) if is_include => {
+                    self.fault(why);
+                    continue;
+                }
+                path => path.unwrap_or_default(),
+            };
             match name.as_str() {
                 "include" => out.extend(self.file(Syntax::KeyValue, &path, Missing::IsFault)),
                 "include_if_exists" => {
@@ -591,6 +621,20 @@ impl Reader<'_> {
             .flat_map(|name| self.file(Syntax::KeyValue, &folder.join(name), Missing::IsFault))
             .collect()
     }
+}
+
+/// `path` from `base`. One with a `..` isn't followed, as what it names depends on the links
+/// before it.
+///
+/// # Errors
+///
+/// [`Unreadable::Error`] for such a path.
+pub(super) fn joined(base: &Path, path: &str) -> Result<PathBuf, Unreadable> {
+    let has_parent = |path: &Path| path.components().any(|part| part == Component::ParentDir);
+    if has_parent(&base.join(path)) {
+        return Err(Unreadable::Error);
+    }
+    Ok(resolve(base, path))
 }
 
 /// The name in lower case and the value of a line of PostgreSQL's config. The `=` may be left
@@ -725,7 +769,7 @@ mod tests {
                     Path::new("/etc/main"),
                     None,
                     flags,
-                    || None,
+                    || Ok(None),
                 );
                 let level = tree.top(None);
                 let given = level.iter().find(|given| given.name == "sslprotocol");
@@ -745,10 +789,12 @@ mod tests {
             };
             let flags = Some(BTreeSet::from(["SSL".to_owned()]));
             let config = Path::new("/etc/main");
-            let tree = Tree::read(&files, Syntax::Apache, &[], config, None, flags, || None);
-            let mut given = tree.top(None);
-            given.retain(|given| given.name == "sslprotocol");
-            let told: Vec<_> = (given.into_iter())
+            let tree = Tree::read(&files, Syntax::Apache, &[], config, None, flags, || {
+                Ok(None)
+            });
+            let level = tree.top(None);
+            let told: Vec<_> = (level.iter())
+                .filter(|given| given.name == "sslprotocol")
                 .map(|given| (given.words.join(" "), given.standing))
                 .collect();
             (told, tree.faults)
@@ -796,7 +842,7 @@ mod tests {
                     listed: Cell::new(0),
                 };
                 let config = Path::new("/etc/main");
-                let tree = Tree::read(&files, syntax, &[], config, None, None, || None);
+                let tree = Tree::read(&files, syntax, &[], config, None, None, || Ok(None));
                 let is_cut = tree.faults.contains(&Unreadable::TooLarge);
                 assert_eq!(is_cut, names > 0, "{syntax:?}, {names} names");
                 assert!(files.listed.get() <= most, "{syntax:?}: {:?}", files.listed);

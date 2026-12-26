@@ -1,11 +1,11 @@
 {
-  "about": "Two servers on one address. Both have TLS when one says ssl, and before 1.29.2 both have the versions of the default server.",
+  "about": "Two servers on one address. Both have TLS when one says ssl, and before 1.29.2 both have the versions of the default server, which either word marks.",
   "service": "nginx",
   "version": "1.24.0",
   "package": "nginx",
   "config": "/etc/nginx/nginx.conf",
   "files": {
-    "/etc/nginx/nginx.conf": "http {\n    server {\n        listen *:443 default_server;\n        ssl_protocols TLSv1.2;\n        ssl_certificate /etc/ssl/web1.pem;\n    }\n    server {\n        listen 443 ssl;\n        ssl_protocols TLSv1.3;\n        ssl_certificate /etc/ssl/web1.pem;\n    }\n}\n",
+    "/etc/nginx/nginx.conf": "http {\n    server {\n        listen 443 ssl;\n        ssl_protocols TLSv1.3;\n        ssl_certificate /etc/ssl/web1.pem;\n    }\n    server {\n        listen *:443 default_server;\n        ssl_protocols TLSv1.2;\n        ssl_certificate /etc/ssl/web1.pem;\n    }\n    server {\n        listen 8443 ssl;\n        ssl_protocols TLSv1.3;\n        ssl_certificate /etc/ssl/web1.pem;\n    }\n    server {\n        listen 8443 default;\n        ssl_protocols TLSv1.2;\n        ssl_certificate /etc/ssl/web1.pem;\n    }\n}\n",
     "/etc/ssl/web1.pem": "-----BEGIN CERTIFICATE-----\nMIIBwTCCAUigAwIBAgIUAJSb0UHqXTvZik6yjH7Ik5RdJQcwCgYIKoZIzj0EAwMw\nFzEVMBMGA1UEAwwMd2ViMS5leGFtcGxlMCAXDTI2MTIyNTAzMzQ0M1oYDzIwNTEw\nODE2MDMzNDQzWjAXMRUwEwYDVQQDDAx3ZWIxLmV4YW1wbGUwdjAQBgcqhkjOPQIB\nBgUrgQQAIgNiAAQ6Os4WeeqgLv3MvZaCk85hAF3pVcMvg1SORw4SKwuKnvGkosfr\n/GceSLHCNaQmea9hdHH4XpJfOIo3a2v5x8r0jeLRoPT1pbebjamSegrFuvfrCmuT\nGQDbhj5cZdV6E72jUzBRMB0GA1UdDgQWBBSc/Pbc/cqfYLE3S5Dai9yKQgudZjAf\nBgNVHSMEGDAWgBSc/Pbc/cqfYLE3S5Dai9yKQgudZjAPBgNVHRMBAf8EBTADAQH/\nMAoGCCqGSM49BAMDA2cAMGQCMH2BJNIG/MwbkoWij0bUK2R4RUrjwZct/ciXmZs+\n8CBeTsxQKfVqM2+WINoO3tIWwQIwAlnpNDUbqTgHozOrkvsDpnCyGQChV09UCaZi\nE2EkcFkpC9haBtfxKWeJINsd2Iz7\n-----END CERTIFICATE-----\n",
     "/etc/ssl/web1.key": {
       "denied": true
@@ -60,7 +60,6 @@
       "check": "tls.signatures",
       "method": "default",
       "values": [
-        "mldsa87",
         "ecdsa_secp384r1_sha384",
         "rsa_pss_rsae_sha256"
       ]

@@ -276,7 +276,7 @@ impl Settings {
         let commands = commands.map(|(name, value)| {
             let name = name.split_once('.').map_or(name, |(_, name)| name);
             let name = name.to_ascii_lowercase();
-            let is_old_name = name == "curves";
+            let is_old_name = matches!(name.as_str(), "curves" | "ecdhparameters");
             let name = if is_old_name { "groups".into() } else { name };
             (name, value.to_owned())
         });

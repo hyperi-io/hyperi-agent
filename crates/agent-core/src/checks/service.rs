@@ -19,12 +19,12 @@ use std::time::Instant;
 
 use serde::Deserialize;
 
-use super::conf_tree::{Files, Given, Level, Standing, Syntax, Tree, expand};
+use super::conf_tree::{Files, Given, Level, Standing, Syntax, Tree, expand, joined};
 use super::facts::{End, Fact, Found, Kind, Method, Target, TargetId, Unreadable};
 use super::live::{self, Door};
 use super::names::{Axis, Index, Names, norm};
 use super::{Shared, Version};
-use crate::catalogue::conf::{resolve, shell_setting};
+use crate::catalogue::conf::shell_setting;
 use crate::config::ServiceOverride;
 use crate::discover::Service as Discovered;
 
@@ -38,7 +38,8 @@ const MAX_ADDRESSES: usize = 64;
 
 /// The check whose values say which cipher suites count.
 const VERSIONS_CHECK: &str = "tls.versions";
-const GROUPS_CHECK: &str = "tls.groups";
+/// The checks whose values can be names that only TLS 1.3 uses.
+pub(super) const TLS13_NAMES: [&str; 2] = ["tls.groups", "tls.signatures"];
 /// The target of the library that services use.
 pub(super) const OPENSSL: &str = "os-openssl";
 /// The address of a server that names none.
@@ -143,7 +144,7 @@ struct When {
 #[serde(deny_unknown_fields)]
 struct Listener {
     key: Key,
-    default: String,
+    default: Vec<String>,
     before: Version,
     checks: BTreeSet<String>,
 }
@@ -235,6 +236,8 @@ struct Part {
     max: Option<Bound>,
     #[serde(default)]
     library: Vec<String>,
+    #[serde(default)]
+    library_on: Vec<String>,
     relative_to: Option<Key>,
     #[serde(default)]
     default: Vec<Row>,
@@ -397,7 +400,7 @@ impl OnHost<'_> {
     #[must_use]
     pub fn tls_facts(&self, shared: &Shared, mut os: Vec<Fact>) -> Vec<Fact> {
         let services = self.facts(shared, &os);
-        shared.drop_unused_groups(&mut os);
+        shared.drop_unused(&mut os);
         os.extend(services);
         os
     }
@@ -730,21 +733,35 @@ impl Service {
     }
 
     /// The data folder the entry gives a config that names none: the one of its own version, or
-    /// the highest where its path has none.
-    fn data_folder(&self, files: &dyn Files, config: &Path) -> Option<PathBuf> {
-        let config = config.to_str()?;
-        let (pattern, stars) = (self.config.iter())
-            .find_map(|place| Some((place.folder.as_deref()?, stars(&place.path, config)?)))?;
+    /// the highest where its path has none. One without its version file has no data in it.
+    ///
+    /// # Errors
+    ///
+    /// Why the folders can't be listed.
+    fn data_folder(&self, files: &dyn Files, config: &Path) -> Result<Option<PathBuf>, Unreadable> {
+        let place = |place: &Place| {
+            let stars = stars(&place.path, config.to_str()?)?;
+            let stars: Vec<String> = stars.into_iter().map(str::to_owned).collect();
+            Some((place.folder.clone()?, stars, place.version.clone()))
+        };
+        let Some((pattern, stars, version)) = self.config.iter().find_map(place) else {
+            return Ok(None);
+        };
         let own = stars.first().filter(|star| !star.is_empty());
-        let pattern = own.map_or_else(|| pattern.into(), |own| pattern.replacen('*', own, 1));
+        let pattern = own.map_or_else(|| pattern.clone(), |own| pattern.replacen('*', own, 1));
         let star = pattern.split('/').position(|part| part.contains('*'));
-        expand(files, Path::new(&pattern))
-            .ok()?
-            .into_iter()
-            .max_by_key(|path| {
-                let name = star.and_then(|at| path.components().nth(at));
-                name.and_then(|name| Version::new(&name.as_os_str().to_string_lossy()))
-            })
+        let has_data = |path: &PathBuf| match &version {
+            Some(VersionAt::File(name)) => {
+                let file = files.text(&path.join(name), &self.owners);
+                !matches!(file, Err(Unreadable::NotFound))
+            }
+            _ => true,
+        };
+        let folders = expand(files, Path::new(&pattern))?.into_iter();
+        Ok(folders.filter(has_data).max_by_key(|path| {
+            let name = star.and_then(|at| path.components().nth(at));
+            name.and_then(|name| Version::new(&name.as_os_str().to_string_lossy()))
+        }))
     }
 }
 
@@ -784,7 +801,9 @@ impl Facts {
                 is_set |= piece.is_set;
             }
             for why in &piece.faults {
-                self.add(check, method(piece.is_set), Found::Unreadable(*why));
+                // A default nobody knows is one, whether or not a setting asked for it.
+                let is_set = piece.is_set && *why != Unreadable::NotSet;
+                self.add(check, method(is_set), Found::Unreadable(*why));
             }
         }
         if !values.is_empty() {
@@ -810,7 +829,8 @@ impl Reader<'_> {
         let found = tree.blocks(service.each.as_deref());
         let listens = |levels: &Vec<Level>| {
             let key = service.listener.as_ref().map(|listener| &listener.key);
-            let given: Vec<Vec<String>> = (levels.last().into_iter().flatten())
+            let given: Vec<Vec<String>> = (levels.last().into_iter())
+                .flat_map(|level| level.iter())
                 .filter_map(|given| Some(key?.value(given)?.to_vec()))
                 .collect();
             if given.is_empty() && key.is_some() {
@@ -839,7 +859,8 @@ impl Reader<'_> {
                     let on_it = |levels: &&Vec<Level>, is_default: bool| {
                         listens(levels).iter().any(|words| {
                             words.first().is_some_and(|word| address(word) == *wanted)
-                                && (!is_default || words.contains(&listener.default))
+                                && (!is_default
+                                    || words.iter().any(|word| listener.default.contains(word)))
                         })
                     };
                     let default = (found.iter().find(|one| on_it(one, true)))
@@ -953,7 +974,7 @@ impl Reader<'_> {
     fn holds(&self, when: &When, levels: &[Level]) -> bool {
         let keys = std::slice::from_ref(&when.key);
         if !when.word.is_empty() {
-            let given = levels.iter().flatten();
+            let given = levels.iter().flat_map(|level| level.iter());
             return given
                 .filter_map(|given| when.key.value(given))
                 .any(|words| words.iter().any(|word| is_one_of(word, &when.word)));
@@ -966,7 +987,11 @@ impl Reader<'_> {
         }
         values.iter().any(|value| match value {
             Candidate::Unset => false,
-            Candidate::Words(words) => is_one_of(&words.join(" "), &when.is),
+            // A variable nobody knows may turn it on.
+            Candidate::Words(words) => {
+                let said = words.join(" ");
+                is_one_of(&said, &when.is) || said.contains("${")
+            }
         })
     }
 
@@ -984,7 +1009,7 @@ impl Reader<'_> {
             if keys.iter().any(replaces) {
                 held = vec![Candidate::Unset];
             }
-            for given in level {
+            for given in level.iter() {
                 let Some(words) = keys.iter().find_map(|key| key.value(given)) else {
                     continue;
                 };
@@ -1037,7 +1062,7 @@ impl Reader<'_> {
                     })
                     .map(|part| self.pieces(check, part, levels))
                     .collect();
-                if check == GROUPS_CHECK && !uses.tls13 {
+                if TLS13_NAMES.contains(&check.as_str()) && !uses.tls13 {
                     pieces
                         .iter_mut()
                         .flatten()
@@ -1055,7 +1080,7 @@ impl Reader<'_> {
         }
     }
 
-    /// Drops the groups TLS 1.3 alone uses, as one left in could meet a rule that asks for it.
+    /// Drops the names TLS 1.3 alone uses, as one left in could meet a rule that asks for it.
     /// With none left nobody knows what the service does.
     fn keep_tls12(&self, piece: &mut Piece) {
         let had_any = !piece.values.is_empty();
@@ -1144,23 +1169,64 @@ impl Reader<'_> {
                     return self.default(check, &part.default, part.suites);
                 };
                 let mut piece = Piece::set(Vec::new());
+                let (mut banned, mut is_cut) = (Vec::new(), false);
                 for name in words.join(" ").split(|c| split.contains(c)) {
-                    let is_skipped = name.starts_with(|c| part.skip.contains(&c));
-                    if name.is_empty() || is_skipped || is_one_of(name, &part.drop) {
+                    if let Some(sign) = name.chars().next().filter(|c| part.skip.contains(c)) {
+                        if matches!(sign, '!' | '-') {
+                            let out = self.suite(&name[1..]);
+                            let had = piece.values.len();
+                            piece.values.retain(|held| self.suite(held) != out);
+                            is_cut |= piece.values.len() < had;
+                            // What `!` takes out can't come back.
+                            banned.extend((sign == '!').then_some(out));
+                        }
                         continue;
                     }
-                    if !is_one_of(name, &part.library) {
-                        piece.values.push(name.to_owned());
+                    if name.is_empty() || is_one_of(name, &part.drop) {
                         continue;
                     }
-                    match self.library(check, part.suites) {
-                        Some(values) => piece.values.extend(values),
-                        None => piece.faults.push(Unreadable::NotSet),
+                    let mut names = vec![name.to_owned()];
+                    if is_one_of(name, &part.library) {
+                        let is_known = self.is_on_one_of(&part.library_on);
+                        let own = is_known.then(|| self.library(check, part.suites));
+                        names = own.flatten().unwrap_or_default();
+                        if names.is_empty() {
+                            piece.faults.push(Unreadable::NotSet);
+                        }
                     }
+                    let had = names.len();
+                    names.retain(|name| !banned.contains(&self.suite(name)));
+                    is_cut |= names.len() < had;
+                    piece.values.append(&mut names);
+                }
+                if is_cut && piece.values.is_empty() && piece.faults.is_empty() {
+                    piece.faults.push(Unreadable::Error);
                 }
                 piece
             })
             .collect()
+    }
+
+    /// Whether the host is one of `distributions` or built from one, or there are none to be.
+    fn is_on_one_of(&self, distributions: &[String]) -> bool {
+        if distributions.is_empty() {
+            return true;
+        }
+        let about = self.files.text(Path::new("/etc/os-release"), &[]);
+        let about = about.unwrap_or_default();
+        let names = ["ID", "ID_LIKE"].map(|key| shell_setting(&about, key).unwrap_or_default());
+        (names.iter().flat_map(|names| names.split_whitespace()))
+            .any(|name| is_one_of(name, distributions))
+    }
+
+    /// The one spelling of a cipher suite, to tell whether two names are the same.
+    fn suite(&self, name: &str) -> String {
+        let own = Index::default();
+        let names = Names {
+            shared: self.names,
+            own: &own,
+        };
+        (names.find(Axis::Ciphers, name)).unwrap_or_else(|| norm(name))
     }
 
     /// Names that are turned on and off, a bare one turning off all before it.
@@ -1275,7 +1341,7 @@ impl Reader<'_> {
         if path.contains('$') || has_scheme {
             return Err(Unreadable::Error);
         }
-        let pem = self.files.certificate(&resolve(base, path))?;
+        let pem = self.files.certificate(&joined(base, path)?)?;
         certificate_key(&pem).ok_or(Unreadable::Error)
     }
 
@@ -1350,16 +1416,26 @@ fn stars<'a>(pattern: &str, path: &'a str) -> Option<Vec<&'a str>> {
     Some(out)
 }
 
-/// Every value of a setting whose uses all count, from the nearest level that has any.
+/// Every value of a setting whose uses all count, from the nearest level that has any. Those in
+/// blocks that may not apply leave what is round them to count too.
 fn every(levels: &[Level], keys: &[Key]) -> Vec<Candidate> {
-    let nearest = levels.iter().rev().find_map(|level| {
-        let given: Vec<Candidate> = (level.iter())
-            .filter_map(|given| keys.iter().find_map(|key| key.value(given)))
-            .map(|words| Candidate::Words(words.to_vec()))
-            .collect();
-        (!given.is_empty()).then_some(given)
-    });
-    nearest.unwrap_or_else(|| vec![Candidate::Unset])
+    let mut out = Vec::new();
+    for level in levels.iter().rev() {
+        let mut is_sure = false;
+        for given in level.iter() {
+            if let Some(words) = keys.iter().find_map(|key| key.value(given)) {
+                out.push(Candidate::Words(words.to_vec()));
+                is_sure |= given.standing == Standing::Holds;
+            }
+        }
+        if is_sure {
+            break;
+        }
+    }
+    if out.is_empty() {
+        out.push(Candidate::Unset);
+    }
+    out
 }
 
 fn between(low: &Piece, high: &Piece) -> Piece {

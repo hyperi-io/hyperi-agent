@@ -48,6 +48,11 @@
       "values": [
         "on"
       ]
+    },
+    {
+      "section": "VirtualHost",
+      "key": "SSLProtocol",
+      "values": []
     }
   ],
   "facts": [

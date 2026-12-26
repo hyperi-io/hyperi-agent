@@ -81,5 +81,14 @@
       "method": "config",
       "unreadable": "error"
     }
+  ],
+  "settings": [
+    {
+      "key": "ssl_ecdh_curve",
+      "values": [
+        "X25519"
+      ],
+      "unreadable": "error"
+    }
   ]
 }

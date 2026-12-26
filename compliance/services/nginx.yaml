@@ -25,7 +25,7 @@ when:
   - { key: listen, word: [ssl, quic] }
   - { key: ssl, is: ["on"] }
   - { key: starttls, is: ["on", only] }
-listener: { key: listen, default: default_server, before: "1.29.2", checks: [tls.versions] }
+listener: { key: listen, default: [default_server, default], before: "1.29.2", checks: [tls.versions] }
 live: { address: listen, word: ssl, port: 80, name: server_name }
 checks:
   # Red Hat's builds for 8 and 9 up to 1.24 follow OpenSSL where ssl_protocols isn't set (their patch
@@ -48,6 +48,7 @@ checks:
       skip: ["!", "+", "-", "@"]
       suites: tls12
       library: [PROFILE=SYSTEM]
+      library_on: [fedora]
       default:
         - { from: "1.0.5", values: [HIGH] }
     - key: ssl_conf_command Ciphersuites
@@ -57,7 +58,7 @@ checks:
         - { library: true }
   tls.groups:
     - key: ssl_ecdh_curve
-      over: [ssl_conf_command Groups, ssl_conf_command Curves]
+      over: [ssl_conf_command Groups, ssl_conf_command Curves, ssl_conf_command ECDHParameters]
       split: ":"
       library: [auto]
       default:
@@ -70,5 +71,6 @@ checks:
         - { library: true }
   tls.certificate:
     - key: ssl_certificate
+      unread: [ssl_conf_command Certificate]
       kind: certificate
       repeat: true

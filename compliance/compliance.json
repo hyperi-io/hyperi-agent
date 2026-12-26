@@ -1957,7 +1957,8 @@
         ]
       },
       "rsa_pkcs1_sha256_legacy": {
-        "code": "0x0420"
+        "code": "0x0420",
+        "tls12": "never"
       },
       "rsa_pkcs1_sha384": {
         "code": "0x0501",
@@ -1980,7 +1981,8 @@
         ]
       },
       "rsa_pkcs1_sha384_legacy": {
-        "code": "0x0520"
+        "code": "0x0520",
+        "tls12": "never"
       },
       "rsa_pkcs1_sha512": {
         "code": "0x0601",
@@ -2003,7 +2005,8 @@
         ]
       },
       "rsa_pkcs1_sha512_legacy": {
-        "code": "0x0620"
+        "code": "0x0620",
+        "tls12": "never"
       },
       "eccsi_sha256": {
         "code": "0x0704"
@@ -2018,7 +2021,8 @@
         "code": "0x0707"
       },
       "sm2sig_sm3": {
-        "code": "0x0708"
+        "code": "0x0708",
+        "tls12": "never"
       },
       "gostr34102012_256a": {
         "code": "0x0709"
@@ -2087,58 +2091,76 @@
         "code": "0x080B"
       },
       "ecdsa_brainpoolP256r1tls13_sha256": {
-        "code": "0x081A"
+        "code": "0x081A",
+        "tls12": "never"
       },
       "ecdsa_brainpoolP384r1tls13_sha384": {
-        "code": "0x081B"
+        "code": "0x081B",
+        "tls12": "never"
       },
       "ecdsa_brainpoolP512r1tls13_sha512": {
-        "code": "0x081C"
+        "code": "0x081C",
+        "tls12": "never"
       },
       "mldsa44": {
-        "code": "0x0904"
+        "code": "0x0904",
+        "tls12": "never"
       },
       "mldsa65": {
-        "code": "0x0905"
+        "code": "0x0905",
+        "tls12": "never"
       },
       "mldsa87": {
-        "code": "0x0906"
+        "code": "0x0906",
+        "tls12": "never"
       },
       "slhdsa_sha2_128s": {
-        "code": "0x0911"
+        "code": "0x0911",
+        "tls12": "never"
       },
       "slhdsa_sha2_128f": {
-        "code": "0x0912"
+        "code": "0x0912",
+        "tls12": "never"
       },
       "slhdsa_sha2_192s": {
-        "code": "0x0913"
+        "code": "0x0913",
+        "tls12": "never"
       },
       "slhdsa_sha2_192f": {
-        "code": "0x0914"
+        "code": "0x0914",
+        "tls12": "never"
       },
       "slhdsa_sha2_256s": {
-        "code": "0x0915"
+        "code": "0x0915",
+        "tls12": "never"
       },
       "slhdsa_sha2_256f": {
-        "code": "0x0916"
+        "code": "0x0916",
+        "tls12": "never"
       },
       "slhdsa_shake_128s": {
-        "code": "0x0917"
+        "code": "0x0917",
+        "tls12": "never"
       },
       "slhdsa_shake_128f": {
-        "code": "0x0918"
+        "code": "0x0918",
+        "tls12": "never"
       },
       "slhdsa_shake_192s": {
-        "code": "0x0919"
+        "code": "0x0919",
+        "tls12": "never"
       },
       "slhdsa_shake_192f": {
-        "code": "0x091A"
+        "code": "0x091A",
+        "tls12": "never"
       },
       "slhdsa_shake_256s": {
-        "code": "0x091B"
+        "code": "0x091B",
+        "tls12": "never"
       },
       "slhdsa_shake_256f": {
-        "code": "0x091C"
+        "code": "0x091C",
+        "tls12": "never"
       }
     },
     "certificates": {
@@ -6504,6 +6526,9 @@
             "library": [
               "PROFILE=SYSTEM"
             ],
+            "library_on": [
+              "fedora"
+            ],
             "default": [
               {
                 "package": [
@@ -6537,7 +6562,8 @@
           {
             "key": [
               "SSLOpenSSLConfCmd Groups",
-              "SSLOpenSSLConfCmd Curves"
+              "SSLOpenSSLConfCmd Curves",
+              "SSLOpenSSLConfCmd ECDHParameters"
             ],
             "split": ":",
             "default": [
@@ -6561,6 +6587,9 @@
         "tls.certificate": [
           {
             "key": "SSLCertificateFile",
+            "unread": [
+              "SSLOpenSSLConfCmd Certificate"
+            ],
             "kind": "certificate",
             "repeat": true,
             "relative_to": "ServerRoot"
@@ -6619,7 +6648,10 @@
       ],
       "listener": {
         "key": "listen",
-        "default": "default_server",
+        "default": [
+          "default_server",
+          "default"
+        ],
         "before": "1.29.2",
         "checks": [
           "tls.versions"
@@ -6725,6 +6757,9 @@
             "library": [
               "PROFILE=SYSTEM"
             ],
+            "library_on": [
+              "fedora"
+            ],
             "default": [
               {
                 "from": "1.0.5",
@@ -6750,7 +6785,8 @@
             "key": "ssl_ecdh_curve",
             "over": [
               "ssl_conf_command Groups",
-              "ssl_conf_command Curves"
+              "ssl_conf_command Curves",
+              "ssl_conf_command ECDHParameters"
             ],
             "split": ":",
             "library": [
@@ -6783,6 +6819,9 @@
         "tls.certificate": [
           {
             "key": "ssl_certificate",
+            "unread": [
+              "ssl_conf_command Certificate"
+            ],
             "kind": "certificate",
             "repeat": true
           }
@@ -6912,6 +6951,9 @@
             "suites": "tls12",
             "library": [
               "PROFILE=SYSTEM"
+            ],
+            "library_on": [
+              "fedora"
             ],
             "default": [
               {

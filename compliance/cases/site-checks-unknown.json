@@ -567,7 +567,7 @@
       "ssh-root-login/site.ssh-root-login": {
         "status_id": 0,
         "status_code": "not_set",
-        "seen": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "seen": "14262596ceb7fadde272e15b6d5e15dc38566795f003d57fdb3880ed992b2dd6",
         "name": "SSH server",
         "kind": "site"
       },
@@ -581,14 +581,14 @@
       "no-telnet/site.no-telnet": {
         "status_id": 0,
         "status_code": "not_found",
-        "seen": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "seen": "8bf1172df581a12c2c602a62dd15e76b3096035a2d65c910c29838f277eafa0d",
         "name": "telnetd",
         "kind": "site"
       },
       "shadow-mode/site.shadow-mode": {
         "status_id": 0,
         "status_code": "permission_denied",
-        "seen": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "seen": "2c46245a3a2dbc8e8afdd7c7471625e8daf0a9b12757db3444850ec03e8a27cd",
         "name": "shadow",
         "kind": "site"
       },

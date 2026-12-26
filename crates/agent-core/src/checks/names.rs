@@ -72,12 +72,12 @@ pub(super) struct Spellings {
     /// Its other names.
     #[serde(default)]
     pub also: Vec<String>,
-    /// The first OpenSSL that uses a group before TLS 1.3, or [`NEVER`].
+    /// The first OpenSSL that uses a group or a signature before TLS 1.3, or [`NEVER`].
     #[serde(default, deserialize_with = "given")]
     pub tls12: Option<String>,
 }
 
-/// The `tls12` of a group for TLS 1.3 alone.
+/// The `tls12` of a name for TLS 1.3 alone.
 const NEVER: &str = "never";
 
 /// Algorithms by axis and name.
@@ -87,7 +87,7 @@ pub(super) type NameRows = BTreeMap<Axis, BTreeMap<String, Object<Spellings>>>;
 #[derive(Debug, Clone, Default)]
 pub(super) struct Index {
     names: [BTreeMap<String, String>; Axis::ALL.len()],
-    /// What `tls12` says of each group that has it.
+    /// What `tls12` says of each group and signature that has it.
     tls12: BTreeMap<String, String>,
 }
 
@@ -118,11 +118,12 @@ impl Index {
         codes.collect()
     }
 
-    /// Whether an OpenSSL of `version` can use the group `name` before TLS 1.3. One whose version
-    /// isn't known may be the latest.
+    /// Whether an OpenSSL of `version` can use the group or signature `name` before TLS 1.3. One
+    /// whose version isn't known may be the latest.
     pub(super) fn is_in_tls12(&self, name: &str, version: Option<&Version>) -> bool {
-        let group = self.get(Axis::Groups, &norm(name));
-        let Some(since) = group.and_then(|group| self.tls12.get(group)) else {
+        let key = norm(name);
+        let known = (self.get(Axis::Groups, &key)).or_else(|| self.get(Axis::Signatures, &key));
+        let Some(since) = known.and_then(|name| self.tls12.get(name)) else {
             return true;
         };
         since != NEVER && version.is_none_or(|v| Version::new(since).is_none_or(|from| *v >= from))

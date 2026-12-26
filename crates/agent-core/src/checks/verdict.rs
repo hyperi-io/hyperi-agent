@@ -92,6 +92,7 @@ impl Verdict {
             code: why.code(),
             detail: why.says().to_owned(),
             wanted,
+            values: vec![why.code().to_owned()],
             ..Self::default()
         }
     }
@@ -247,6 +248,10 @@ pub(super) fn judge_axis(
     verdict.values.extend(extra);
     let both = sort(&verdict.values);
     verdict.outside = joined(&[&both.refused[..], &both.expired].concat(), MAX_TEXT);
+    // Why nothing was read is part of what the next scan's is compared with.
+    verdict
+        .values
+        .extend(read.err().map(|why| why.code().to_owned()));
 
     if !(both.refused.is_empty() && both.expired.is_empty() && absent.is_empty()) {
         let mut parts: Vec<String> = [

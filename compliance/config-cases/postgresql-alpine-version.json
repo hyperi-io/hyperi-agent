@@ -14,6 +14,14 @@
     "/var/lib/postgresql/18/data/postgresql.auto.conf": {
       "owner": "postgres",
       "text": "ssl_min_protocol_version = 'TLSv1.3'\n"
+    },
+    "/var/lib/postgresql/17/data/PG_VERSION": {
+      "owner": "postgres",
+      "text": "17\n"
+    },
+    "/var/lib/postgresql/18/data/PG_VERSION": {
+      "owner": "postgres",
+      "text": "18\n"
     }
   },
   "library": {

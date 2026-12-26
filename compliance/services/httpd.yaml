@@ -48,6 +48,7 @@ checks:
       drop: [SSL]
       suites: tls12
       library: [PROFILE=SYSTEM]
+      library_on: [fedora]
       default:
         # Red Hat's builds use OpenSSL's DEFAULT here, which isn't the crypto policy.
         - { package: [apache2, apache2-bin], library: true }
@@ -59,7 +60,7 @@ checks:
       default:
         - { library: true }
   tls.groups:
-    - key: [SSLOpenSSLConfCmd Groups, SSLOpenSSLConfCmd Curves]
+    - key: [SSLOpenSSLConfCmd Groups, SSLOpenSSLConfCmd Curves, SSLOpenSSLConfCmd ECDHParameters]
       split: ":"
       default:
         - { library: true }
@@ -70,6 +71,7 @@ checks:
         - { library: true }
   tls.certificate:
     - key: SSLCertificateFile
+      unread: [SSLOpenSSLConfCmd Certificate]
       kind: certificate
       repeat: true
       relative_to: ServerRoot

@@ -13,7 +13,7 @@
     "release": { "description": "The package's release, when a default goes by it.", "type": "string" },
     "config": { "description": "The config that is read first.", "type": "string" },
     "files": {
-      "description": "Every file there is, by path: its text, or what is wrong with it.",
+      "description": "Every file there is, by path: its text, or what is wrong with it. A folder that can't be listed is here too. No reader opens one whose name ends in .key.",
       "type": "object",
       "additionalProperties": {
         "oneOf": [

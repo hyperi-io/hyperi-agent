@@ -658,7 +658,7 @@
       "nginx/tls.versions": {
         "status_id": 0,
         "status_code": "permission_denied",
-        "seen": "a6c04f39cbf69ddfa8941731a27170f656584693812e4fdc178767e584c1d7b8",
+        "seen": "d4bc87b2236a78590d93dc62bb73b8831cb05d5da22e16aa63034cd84ac40da2",
         "name": "nginx",
         "kind": "service"
       },
@@ -686,7 +686,7 @@
       "nginx/tls.certificate": {
         "status_id": 0,
         "status_code": "error",
-        "seen": "3078f4f9fb5cf7d6cbaff005c9b07f5d1903ec60c24eb7883330099c5a9f4611",
+        "seen": "1284bc850fc01ceac859ff97bdb57b3d1e4abd6530955b04ab0601bc76c7a81a",
         "name": "nginx",
         "kind": "service"
       }

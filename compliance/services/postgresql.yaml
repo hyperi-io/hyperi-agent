@@ -62,6 +62,7 @@ checks:
       skip: ["!", "+", "-", "@"]
       suites: tls12
       library: [PROFILE=SYSTEM]
+      library_on: [fedora]
       default:
         - { values: [HIGH, MEDIUM] }
     - key: ssl_tls13_ciphers

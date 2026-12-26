@@ -8,7 +8,9 @@ A file in `services/` tells any reader how one service is set, for TLS or for a 
 - The last value of a key wins, unless `repeat` says each one counts. A setting in `over` wins over them all.
 - The parts of a check are one list. A part with `suites` counts when a version it is for is on, or when the versions aren't known. One version that `names.yaml` doesn't have makes them so.
 - A default is the first row that fits. A row with a `release` is for one builder's package, as Red Hat's nginx differs from nginx.org's. Two versions can be installed side by side, so a config's own `version` counts ahead of a package's. With no version, one that has a `from` anywhere is `not_set`, and so is a `library` row when the library's own isn't known. The parts that are known still count beside it.
-- With TLS 1.3 off, a group counts only where its `tls12` in `names.yaml` lets it: not with `never`, nor with a later OpenSSL than the host's. A list left with none is `error`. The same goes for an OS library, by version for OpenSSL alone.
+- With TLS 1.3 off, a group or a signature counts only where its `tls12` in `names.yaml` lets it: not with `never`, nor with a later OpenSSL than the host's. A list left with none is `error`. The same goes for an OS library, by version for OpenSSL alone.
+- A cipher suite named after `!` or `-` is taken out of the list, and one after `!` can't come back. A list left with none is `error`. The other words after those signs are left out.
+- A name in `library` stands for the library's own list. With `library_on` it does so on those distributions alone, as openSUSE's OpenSSL takes `PROFILE=SYSTEM` for `DEFAULT`, and it is `not_set` on the rest.
 - A value goes to the judge as it was written, so a keyword such as `HIGH` comes out as not recognised, and never as a pass.
 
 ## Files
@@ -16,6 +18,7 @@ A file in `services/` tells any reader how one service is set, for TLS or for a 
 - A config, each file it includes and each folder above them belong to root or to an account in `owners`, and nobody else can write to them. A certificate is read whoever owns it.
 - An include is followed where it stands, up to 2,000 files, 16 MiB and 16 deep. A file that is being read isn't read again from inside itself.
 - A service whose config isn't found gives each check `not_found` while root or one of its `owners` runs one of its `processes` outside a container. hyperi-agent looks for one on Linux alone.
+- An include or a certificate whose path has `..` in it is `error`, as what it names depends on the links before it.
 - A pattern that matches nothing is no fault, nor is a path that `IncludeOptional` or `include_if_exists` names. Any other path that isn't there is.
 - A part that wasn't read adds its reason to each check, beside the values that were set. No default stands in then, and nothing is `off`, as that part could say otherwise.
 
@@ -36,11 +39,11 @@ In Apache's a relative path starts at `ServerRoot`, or at the config's folder wi
 
 A value in any other `If` block, or in a block for a folder, a path or a file, counts beside the one it would replace. What stands outside every host is a host too where `SSLEngine` turns TLS on there. A `.htaccess` file isn't read.
 
-In PostgreSQL's a relative include starts at the folder of the file that names it. `postgresql.auto.conf` is read last, from the data folder. An empty value is the same as none.
+In PostgreSQL's a relative include starts at the folder of the file that names it. `postgresql.auto.conf` is read last, from the data folder. A `folder` that holds none of the file `version` names isn't one. An empty value is the same as none.
 
 ## OpenSSL's own config
 
-A row in `defaults/linux.yaml` gives a check its values when the host's config has the same commands for it, in any order and with the names in any case. `Curves` is `Groups`.
+A row in `defaults/linux.yaml` gives a check its values when the host's config has the same commands for it, in any order and with the names in any case. `Curves` and `ECDHParameters` are `Groups`.
 
 | Check | Commands that count |
 |---|---|

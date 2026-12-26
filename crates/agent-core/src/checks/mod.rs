@@ -95,9 +95,9 @@ pub struct Shared {
 }
 
 impl Shared {
-    /// Drops the groups only TLS 1.3 uses from each library in `facts` that has it off, as one left
-    /// in could meet a rule that asks for it.
-    pub fn drop_unused_groups(&self, facts: &mut [Fact]) {
+    /// Drops the groups and signatures only TLS 1.3 uses from each library in `facts` that has it
+    /// off, as one left in could meet a rule that asks for it.
+    pub fn drop_unused(&self, facts: &mut [Fact]) {
         let library = |fact: &Fact| (fact.target.id.clone(), fact.target.version.clone());
         let versions = || facts.iter().filter(|fact| fact.check == "tls.versions");
         // OpenSSL's newest version is known where any is. Windows' may be one that isn't told.
@@ -120,7 +120,8 @@ impl Shared {
                 Found::Unreadable(_) => true,
             };
         }
-        for fact in facts.iter_mut().filter(|fact| fact.check == "tls.groups") {
+        let is_cut = |fact: &&mut Fact| service::TLS13_NAMES.contains(&fact.check.as_str());
+        for fact in facts.iter_mut().filter(is_cut) {
             if may_use.get(&library(fact)) != Some(&false) {
                 continue;
             }

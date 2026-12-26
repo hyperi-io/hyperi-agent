@@ -28,8 +28,10 @@ struct Held(BTreeMap<String, Value>);
 impl Held {
     fn get(&self, path: &Path, owners: &[String]) -> Result<String, Unreadable> {
         // A name joined to a folder on Windows has a backslash between them.
-        let file = self.0.get(&path.to_str().unwrap().replace('\\', "/"));
-        let file = file.ok_or(Unreadable::NotFound)?;
+        let is_key = path.extension().is_some_and(|end| end == "key");
+        let path = path.to_str().unwrap().replace('\\', "/");
+        assert!(!is_key, "a private key was opened: {path}");
+        let file = self.0.get(&path).ok_or(Unreadable::NotFound)?;
         if let Some(text) = file.as_str() {
             return Ok(text.to_owned());
         }
@@ -42,10 +44,16 @@ impl Held {
                 Err(Unreadable::Untrusted)
             };
         }
+        if let Some(size) = file["fill"].as_u64() {
+            let is_small = size <= 4 * 1024 * 1024;
+            let size = usize::try_from(size).unwrap();
+            return is_small
+                .then(|| "#".repeat(size))
+                .ok_or(Unreadable::TooLarge);
+        }
         let why = [
             ("denied", Unreadable::PermissionDenied),
             ("writable", Unreadable::Untrusted),
-            ("fill", Unreadable::TooLarge),
         ];
         Err(why
             .into_iter()
@@ -65,6 +73,10 @@ impl Files for Held {
     }
 
     fn list(&self, dir: &Path) -> Result<Vec<String>, Unreadable> {
+        let name = dir.to_str().unwrap().replace('\\', "/");
+        if self.0.contains_key(&name) {
+            return Err(self.get(dir, &[]).err().unwrap_or(Unreadable::NotFound));
+        }
         let names: BTreeSet<String> = (self.0.keys())
             .filter_map(|path| Path::new(path).strip_prefix(dir).ok())
             .filter_map(|rest| rest.iter().next())
@@ -470,7 +482,7 @@ fn a_detected_service_has_its_config_version_and_library() {
 }
 
 #[test]
-fn a_library_with_tls_1_3_off_has_none_of_its_groups() {
+fn a_library_with_tls_1_3_off_has_none_of_its_groups_or_signatures() {
     let shared = Shared::built_in().unwrap();
     let of = |id: &str, version: &str, check: &str, found: Found| {
         let mut target = Target::new(TargetId::new(id).unwrap(), id.to_owned(), Kind::Os);
@@ -522,7 +534,7 @@ fn a_library_with_tls_1_3_off_has_none_of_its_groups() {
         facts.push(fact("3.5.5", "tls.groups", values(groups)));
         // A second copy of the library stands alone.
         facts.push(fact("1.1.1", "tls.groups", values(all)));
-        shared.drop_unused_groups(&mut facts);
+        shared.drop_unused(&mut facts);
         let told: Vec<&Found> = (facts.iter())
             .filter(|fact| fact.check == "tls.groups")
             .map(|fact| &fact.found)
@@ -541,9 +553,20 @@ fn a_library_with_tls_1_3_off_has_none_of_its_groups() {
             of(id, version, "tls.versions", values("TLSv1.2")),
             of(id, version, "tls.groups", values("x25519 ffdhe3072")),
         ];
-        shared.drop_unused_groups(&mut facts);
+        shared.drop_unused(&mut facts);
         assert_eq!(facts[1].found, values(left), "{id} {version}");
     }
+
+    let mut facts = [
+        fact("3.5.5", "tls.versions", values("TLSv1.2")),
+        fact(
+            "3.5.5",
+            "tls.signatures",
+            values("mldsa87 ecdsa_secp384r1_sha384"),
+        ),
+    ];
+    shared.drop_unused(&mut facts);
+    assert_eq!(facts[1].found, values("ecdsa_secp384r1_sha384"));
 }
 
 #[test]

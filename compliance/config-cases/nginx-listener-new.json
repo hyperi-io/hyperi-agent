@@ -85,6 +85,14 @@
       "check": "tls.signatures",
       "method": "default",
       "values": [
+        "ecdsa_secp384r1_sha384",
+        "rsa_pss_rsae_sha256"
+      ]
+    },
+    {
+      "check": "tls.signatures",
+      "method": "default",
+      "values": [
         "mldsa87",
         "ecdsa_secp384r1_sha384",
         "rsa_pss_rsae_sha256"
