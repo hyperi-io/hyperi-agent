@@ -1109,6 +1109,8 @@ mod spool {
             let mut config = fixture.spooled(4096);
             let dir = config.spool.as_ref().unwrap().dir.clone();
             leave_previous_spool(&dir);
+            // A sync slower than an attempt sends its batch again.
+            config.attempt_timeout = WAIT;
             if !on {
                 config.left_over_spool = config.spool.take().map(|s| s.dir);
             }
