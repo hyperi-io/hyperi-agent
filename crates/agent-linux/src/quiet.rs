@@ -10,16 +10,21 @@
 //!
 //! A syslog daemon can be removed, or stop writing, while the agent runs. The file it wrote then
 //! stays as it is, and its entries are in the journal alone. While the file is written this source
-//! sends nothing and keeps its stored position in the journal just behind the file's last line, so
-//! once the file goes quiet it reads on from there, after a restart or a level change too.
+//! sends nothing and keeps a position in the journal just behind the file's last line. Once the
+//! file goes quiet it reads on from there.
+//!
+//! What has been read is stored in a stream of its own, which exists only while the journal
+//! stands in. A restart or a level change then goes on with the reading, whatever the file does
+//! meanwhile.
 
 use std::io;
 use std::path::PathBuf;
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 use std::time::{Duration, SystemTime};
 
-use agent_core::cursor::StreamId;
+use agent_core::cursor::{Cursor, StreamId};
 use agent_core::source::{Envelope, Source, SourceCtx, SourceError};
+use tokio::sync::mpsc;
 use tokio::task::JoinHandle;
 use tokio::time::sleep;
 
@@ -79,17 +84,34 @@ async fn look(file: PathBuf) -> Option<(SystemTime, u64)> {
     found.await.ok()?.ok()
 }
 
+/// What the first look at the file found.
+#[derive(Debug, Clone, Copy)]
+struct FirstLook {
+    at: SystemTime,
+    was_quiet: bool,
+}
+
 /// Reads the journal while [`Quiet::file`] goes unwritten.
 pub struct QuietSource {
     journal: JournaldSource,
+    /// Holds the position behind the file. The journal's own stream holds what has been read.
+    behind: StreamId,
     quiet: Quiet,
+    /// Kept over restarts, so a journal that couldn't be read then is still read from there.
+    first: Arc<OnceLock<FirstLook>>,
 }
 
 impl QuietSource {
     /// `journal`, read in place of the file in `quiet`.
     #[must_use]
-    pub const fn new(journal: JournaldSource, quiet: Quiet) -> Self {
-        Self { journal, quiet }
+    pub fn new(journal: JournaldSource, quiet: Quiet) -> Self {
+        let behind = StreamId(format!("{}/behind", journal.stream().0));
+        Self {
+            journal,
+            behind,
+            quiet,
+            first: Arc::default(),
+        }
     }
 }
 
@@ -99,116 +121,192 @@ impl Source for QuietSource {
     }
 
     fn owns(&self, stream: &StreamId) -> bool {
-        self.journal.owns(stream)
+        *stream == self.behind || self.journal.owns(stream)
     }
 
     fn spawn(&self, ctx: SourceCtx) -> JoinHandle<Result<(), SourceError>> {
-        let stop = ctx.shutdown.clone();
-        let run = follow(self.journal.clone(), self.quiet.clone(), ctx);
-        tokio::spawn(async move {
-            tokio::select! {
-                ended = run => ended,
-                // The journal's reader stops by itself, and nothing else here has to finish.
-                () = stop.cancelled() => Ok(()),
-            }
-        })
+        let run = Run {
+            journal: self.journal.clone(),
+            behind: self.behind.clone(),
+            quiet: self.quiet.clone(),
+            first: Arc::clone(&self.first),
+            seen: Seen::default(),
+            followed: None,
+            ctx,
+        };
+        tokio::spawn(run.run())
     }
 }
 
-async fn follow(
+/// The pipeline has gone or the source is to stop.
+struct Stopped;
+
+struct Run {
     journal: JournaldSource,
+    behind: StreamId,
     quiet: Quiet,
-    mut ctx: SourceCtx,
-) -> Result<(), SourceError> {
-    let stream = journal.stream().clone();
-    let mut seen = Seen::default();
-    let mut followed: Option<SystemTime> = None;
-    loop {
-        let found = look(quiet.file.clone()).await;
-        let now = SystemTime::now();
-        let is_quiet = seen.look(found, now, quiet.after);
-        let placed = ctx.cursors.contains_key(&stream);
-        let line = seen
-            .line
-            .filter(|line| !is_quiet && followed.is_none_or(|was| *line > was + FOLLOW_EVERY));
-        let place = line
-            .and_then(|line| line.checked_sub(OVERLAP))
-            .or_else(|| (!placed).then_some(now));
-        if let Some(at) = place {
-            match journal.position_at(at).await {
-                Ok(cursor) => {
-                    followed = line.or(followed);
-                    ctx.cursors.insert(stream.clone(), cursor.clone());
-                    let marker = Envelope {
-                        stream: stream.clone(),
-                        record: None,
-                        cursor,
-                        start_no: ctx.start_no,
-                    };
-                    if ctx.out.send(marker).await.is_err() {
-                        return Ok(());
-                    }
+    first: Arc<OnceLock<FirstLook>>,
+    seen: Seen,
+    /// The file's last line when the position behind it was last moved.
+    followed: Option<SystemTime>,
+    ctx: SourceCtx,
+}
+
+impl Run {
+    async fn run(mut self) -> Result<(), SourceError> {
+        let stop = self.ctx.shutdown.clone();
+        loop {
+            let Some(is_quiet) = stop.run_until_cancelled(self.look()).await else {
+                return Ok(());
+            };
+            if self.ctx.cursors.contains_key(self.journal.stream()) {
+                if self.stand_in(is_quiet).await?.is_err() {
+                    return Ok(());
                 }
+                continue;
+            }
+            let Some(placed) = stop.run_until_cancelled(self.follow(is_quiet)).await else {
+                return Ok(());
+            };
+            match placed {
                 Err(e) if is_quiet => return Err(e),
                 // A host with no journalctl still has its log file.
                 Err(e) => {
-                    tracing::debug!(source = journal.name(), error = %e, "the journal can't be read; it is only needed once the log file goes quiet");
+                    tracing::debug!(source = self.journal.name(), error = %e, "the journal can't be read; it is only needed once the log file goes quiet");
+                }
+                Ok(Err(Stopped)) => return Ok(()),
+                Ok(Ok(())) if is_quiet => {
+                    // From here the journal stands in, and a restart knows it by this stream.
+                    let Some(from) = self.ctx.cursors.get(&self.behind).cloned() else {
+                        continue;
+                    };
+                    let reading = self.journal.stream().clone();
+                    if self.place(reading, from).await.is_err() {
+                        return Ok(());
+                    }
+                    continue;
+                }
+                Ok(Ok(())) => {}
+            }
+            let waited = stop.run_until_cancelled(sleep(self.quiet.check)).await;
+            if waited.is_none() {
+                return Ok(());
+            }
+        }
+    }
+
+    /// Looks at the file, and says whether nothing has written it for [`Quiet::after`].
+    async fn look(&mut self) -> bool {
+        let found = look(self.quiet.file.clone()).await;
+        let at = SystemTime::now();
+        let was_quiet = self.seen.look(found, at, self.quiet.after);
+        self.first.get_or_init(|| FirstLook { at, was_quiet });
+        was_quiet
+    }
+
+    /// Moves the position behind the file's last line, once that line is an hour newer or the
+    /// last there will be. A file already quiet at the first look can be years old, so with no
+    /// position stored the journal is read from that look.
+    async fn follow(&mut self, is_quiet: bool) -> Result<Result<(), Stopped>, SourceError> {
+        let placed = self.ctx.cursors.contains_key(&self.behind);
+        let first = self.first.get().filter(|_| !placed);
+        let line = self.seen.line.filter(|line| {
+            let moved = |was| *line > was + FOLLOW_EVERY || (is_quiet && *line != was);
+            self.followed.is_none_or(moved) && first.is_none_or(|first| !first.was_quiet)
+        });
+        let behind_line = line.and_then(|line| line.checked_sub(OVERLAP));
+        let Some(at) = behind_line.or_else(|| first.map(|first| first.at)) else {
+            return Ok(Ok(()));
+        };
+        let cursor = self.journal.position_at(at).await?;
+        self.followed = line.or(self.followed);
+        Ok(self.place(self.behind.clone(), cursor).await)
+    }
+
+    /// Stores `cursor` as the position of `stream`.
+    async fn place(&mut self, stream: StreamId, cursor: Cursor) -> Result<(), Stopped> {
+        if cursor.is_forget() {
+            self.ctx.cursors.remove(&stream);
+        } else {
+            self.ctx.cursors.insert(stream.clone(), cursor.clone());
+        }
+        let marker = Envelope {
+            stream,
+            record: None,
+            cursor,
+            start_no: self.ctx.start_no,
+        };
+        self.ctx.out.send(marker).await.map_err(|_| Stopped)
+    }
+
+    /// Reads the journal from the stored position until the file is written again and an entry as
+    /// new as that has been sent. Everything after it is in the file.
+    async fn stand_in(&mut self, is_quiet: bool) -> Result<Result<(), Stopped>, SourceError> {
+        let file = self.quiet.file.clone();
+        if is_quiet {
+            tracing::warn!(source = self.journal.name(), file = %file.display(), "nothing writes the log file any more; reading its entries from the journal");
+        }
+        let reading = self.journal.stream().clone();
+        let mut back = self.seen.written.filter(|_| !is_quiet);
+        let stop = self.ctx.shutdown.child_token();
+        // The reader stops with this future, whichever way it ends.
+        let _stop_on_drop = stop.clone().drop_guard();
+        // One of its own, as the reader has to be followed. It is emptied before it is dropped, so
+        // no record is left in the count of those queued.
+        let (out, mut entries) = mpsc::channel::<Envelope>(1);
+        let reader = self.journal.spawn(SourceCtx {
+            cursors: self.ctx.cursors.clone(),
+            stored: self.ctx.stored.clone(),
+            out,
+            shutdown: stop.clone(),
+            start_no: self.ctx.start_no,
+            registry: Arc::clone(&self.ctx.registry),
+        });
+        let next_look = |file: PathBuf, check| {
+            Box::pin(async move {
+                sleep(check).await;
+                look(file).await
+            })
+        };
+        let mut found = next_look(file.clone(), self.quiet.check);
+        loop {
+            tokio::select! {
+                entry = entries.recv() => {
+                    let Some(entry) = entry else { break };
+                    let at = entry.record.as_ref().and_then(|record| record.time);
+                    if back.zip(at).is_some_and(|(back, at)| SystemTime::from(at) >= back) {
+                        stop.cancel();
+                    }
+                    self.ctx.cursors.insert(entry.stream.clone(), entry.cursor.clone());
+                    if self.ctx.out.send(entry).await.is_err() {
+                        return Ok(Err(Stopped));
+                    }
+                }
+                look = &mut found => {
+                    let is_quiet = self.seen.look(look, SystemTime::now(), self.quiet.after);
+                    back = if is_quiet { None } else { back.or(self.seen.written) };
+                    found = next_look(file.clone(), self.quiet.check);
                 }
             }
         }
-        if is_quiet {
-            stand_in(&journal, &quiet, &ctx, &mut seen).await?;
-            followed = None;
-        } else {
-            sleep(quiet.check).await;
-        }
-    }
-}
-
-/// Reads the journal until the file has been written again for a whole [`Quiet::check`], in which
-/// it catches up with what the file missed.
-async fn stand_in(
-    journal: &JournaldSource,
-    quiet: &Quiet,
-    ctx: &SourceCtx,
-    seen: &mut Seen,
-) -> Result<(), SourceError> {
-    let file = quiet.file.display();
-    tracing::warn!(source = journal.name(), %file, "nothing writes the log file any more; reading its entries from the journal");
-    let stop = ctx.shutdown.child_token();
-    // The reader stops with this future, whichever way it ends.
-    let _stop_on_drop = stop.clone().drop_guard();
-    let mut reader = journal.spawn(SourceCtx {
-        cursors: ctx.cursors.clone(),
-        stored: ctx.stored.clone(),
-        out: ctx.out.clone(),
-        shutdown: stop.clone(),
-        start_no: ctx.start_no,
-        registry: Arc::clone(&ctx.registry),
-    });
-    let mut written = false;
-    loop {
-        let next = async {
-            sleep(quiet.check).await;
-            look(quiet.file.clone()).await
-        };
-        let found = tokio::select! {
-            ended = &mut reader => return ended.unwrap_or_else(|e| Err(SourceError {
-                source_name: journal.name().to_owned(),
+        reader.await.unwrap_or_else(|e| {
+            Err(SourceError {
+                source_name: self.journal.name().to_owned(),
                 message: format!("ended abnormally: {e}"),
-            })),
-            found = next => found,
-        };
-        let again = !seen.look(found, SystemTime::now(), quiet.after);
-        if again && written {
-            break;
+            })
+        })?;
+        if !stop.is_cancelled() || self.ctx.shutdown.is_cancelled() {
+            return Ok(Err(Stopped));
         }
-        written = again;
+        tracing::info!(source = self.journal.name(), file = %file.display(), "the log file is written again; the journal is left");
+        self.followed = self.seen.line;
+        if let Some(read) = self.ctx.cursors.get(&reading).cloned()
+            && self.place(self.behind.clone(), read).await.is_err()
+        {
+            return Ok(Err(Stopped));
+        }
+        Ok(self.place(reading, Cursor::forget()).await)
     }
-    tracing::info!(source = journal.name(), %file, "the log file is written again; the journal is left");
-    stop.cancel();
-    let _ = reader.await;
-    Ok(())
 }
 
 #[cfg(test)]

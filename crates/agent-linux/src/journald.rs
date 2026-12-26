@@ -24,10 +24,10 @@
 //! saying what was lost.
 
 use std::ffi::{OsStr, OsString};
-use std::io::{self, BufReader};
+use std::io::{self, BufReader, Read as _};
 use std::process::{ChildStdout, Command, Output, Stdio};
 use std::sync::Arc;
-use std::time::SystemTime;
+use std::time::{Duration, SystemTime};
 
 use agent_core::child::Running;
 use agent_core::config::{JournaldSection, StartSection};
@@ -41,6 +41,7 @@ use serde_json::Value;
 use time::OffsetDateTime;
 use tokio::runtime::Handle;
 use tokio::task::JoinHandle;
+use tokio_util::sync::CancellationToken;
 
 /// The longest journal entry, as one line of JSON, that is read.
 ///
@@ -177,10 +178,16 @@ impl JournaldSource {
     /// The position after the last entry written by `at`.
     pub(crate) async fn position_at(&self, at: SystemTime) -> Result<Cursor, SourceError> {
         let config = Arc::clone(&self.config);
-        let found = tokio::task::spawn_blocking(move || last_by(&config.program, at));
-        found
+        let stop = CancellationToken::new();
+        // A lookup left behind takes its journalctl with it.
+        let _stop_on_drop = stop.clone().drop_guard();
+        let handle = Handle::current();
+        let found =
+            tokio::task::spawn_blocking(move || last_by(&config.program, at, &stop, &handle));
+        tokio::time::timeout(LOOKUP_LIMIT, found)
             .await
-            .map_err(|e| e.to_string())
+            .map_err(|_| format!("no answer from journalctl within {LOOKUP_LIMIT:?}"))
+            .and_then(|found| found.map_err(|e| e.to_string()))
             .and_then(|found| found)
             .map(|position| position.encode())
             .map_err(|message| SourceError {
@@ -221,28 +228,40 @@ impl Source for JournaldSource {
     }
 }
 
+/// How long a lookup of a position may take.
+const LOOKUP_LIMIT: Duration = Duration::from_mins(1);
+
 /// The position after the last entry `program` shows written by `at`.
 ///
 /// `-r` makes every systemd look back from `at`. Without it an older one takes the journal's last
 /// entry and then leaves it out as too new.
-fn last_by(program: &OsStr, at: SystemTime) -> Result<Position, String> {
+fn last_by(
+    program: &OsStr,
+    at: SystemTime,
+    stop: &CancellationToken,
+    handle: &Handle,
+) -> Result<Position, String> {
     let at = at
         .duration_since(SystemTime::UNIX_EPOCH)
         .unwrap_or_default();
-    let output = Command::new(program)
+    let mut command = Command::new(program);
+    command
         .args(["-q", "--no-pager", "-r", "-n", "1", "-o", "json"])
         .arg(format!(
             "--until=@{}.{:06}",
             at.as_secs(),
             at.subsec_micros()
-        ))
-        .stdin(Stdio::null())
-        .output()
+        ));
+    let (running, mut stdout) = Running::spawn(&mut command, stop, handle)
         .map_err(|e| format!("cannot run `{}`: {e}", program.to_string_lossy()))?;
-    if !output.status.success() {
-        return Err(failure(&output));
+    let mut entry = Vec::new();
+    let read = stdout.read_to_end(&mut entry);
+    let ended = running.finish();
+    if !ended.success {
+        return Err(format!("journalctl ended with {}", ended.text));
     }
-    match output.stdout.split(|&b| b == b'\n').next() {
+    read.map_err(|e| format!("cannot read journalctl's output: {e}"))?;
+    match entry.split(|&b| b == b'\n').next() {
         None | Some([]) => Ok(Position::Oldest),
         Some(line) => Ok(Position::After(parse_entry(line)?.cursor)),
     }
