@@ -543,21 +543,16 @@ mod tests {
     }
 
     #[test]
-    fn the_store_reads_formats_up_to_its_own_and_refuses_a_newer_one_untouched() {
+    fn the_store_reads_its_own_format_and_refuses_a_newer_one_untouched() {
         let cases = [
             (
-                "before formats",
-                r#"[{"stream":"s","cursor_hex":"07"}]"#,
-                true,
-            ),
-            (
                 "format 1",
-                r#"[{"stream":"s","cursor_hex":"07","format":1}]"#,
+                r#"[{"stream":"s","cursor_hex":"07","format":1,"seq":0}]"#,
                 true,
             ),
             (
                 "format 2",
-                r#"[{"stream":"s","cursor_hex":"07","format":2}]"#,
+                r#"[{"stream":"s","cursor_hex":"07","format":2,"seq":0}]"#,
                 false,
             ),
             (

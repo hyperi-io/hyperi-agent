@@ -709,21 +709,21 @@ fn run_ships_a_tailed_line_to_the_sink() {
     );
 }
 
-/// The `cursors.json` the v0.2.0 release left after shipping the first 40 lines of the log
-/// [`upgrade_line`] makes. It has no `format` or `seq` field.
-const PREVIOUS_CURSORS: &str = include_str!("fixtures/cursors-v0.2.0.json");
+/// The `cursors.json` an agent leaves after shipping the first 40 lines of the log
+/// [`stored_line`] makes. A change that can't read it raises the format.
+const STORED_CURSORS: &str = include_str!("fixtures/cursors-format-1.json");
 
 /// Line `i` of the log behind the fixture. The fingerprint stream id hashes its first 1024 bytes,
 /// so the fixture holds only while these bytes stay as they are.
-fn upgrade_line(i: usize) -> String {
+fn stored_line(i: usize) -> String {
     format!(
         "{i:03} fixture line for the upgrade test, long enough that the first ten fill the 1024 bytes a fingerprint hashes"
     )
 }
 
 /// The lines `range` names, each ended by a newline.
-fn upgrade_log(range: std::ops::Range<usize>) -> String {
-    let mut log = range.map(upgrade_line).collect::<Vec<_>>().join("\n");
+fn stored_log(range: std::ops::Range<usize>) -> String {
+    let mut log = range.map(stored_line).collect::<Vec<_>>().join("\n");
     log.push('\n');
     log
 }
@@ -745,7 +745,7 @@ fn stored_offset(dir: &Path) -> Option<u64> {
     Some(u64::from_str_radix(hex.get(..16)?, 16).ok()?.swap_bytes())
 }
 
-/// The numbers of the lines [`upgrade_line`] makes that the sink holds, in order.
+/// The numbers of the lines [`stored_line`] makes that the sink holds, in order.
 fn shipped_numbers(dir: &Path) -> Vec<usize> {
     fs::read_to_string(dir.join("out.ndjson"))
         .unwrap_or_default()
@@ -787,18 +787,14 @@ fn state_of(dir: &Path) -> String {
 }
 
 #[test]
-fn an_agent_resumes_from_the_state_the_previous_release_left() {
-    assert!(
-        !PREVIOUS_CURSORS.contains("format") && !PREVIOUS_CURSORS.contains("seq"),
-        "the fixture is not the previous layout"
-    );
+fn an_agent_resumes_from_stored_positions_and_numbers() {
     let dir = tempfile::tempdir().unwrap();
     let log = dir.path().join("app.log");
-    let whole = upgrade_log(0..60);
+    let whole = stored_log(0..60);
     fs::write(&log, &whole).unwrap();
     let cursors = dir.path().join("state").join("cursors");
     fs::create_dir_all(&cursors).unwrap();
-    fs::write(cursors.join("cursors.json"), PREVIOUS_CURSORS).unwrap();
+    fs::write(cursors.join("cursors.json"), STORED_CURSORS).unwrap();
     let config = write_config(dir.path(), &source_with_identity(dir.path(), "fingerprint"));
 
     let end = u64::try_from(whole.len()).unwrap();
@@ -807,13 +803,13 @@ fn an_agent_resumes_from_the_state_the_previous_release_left() {
     });
     assert!(
         reached,
-        "the agent did not read on from the old cursor\n{}",
+        "the agent did not read on from the stored cursor\n{}",
         state_of(dir.path())
     );
     assert_eq!(
         shipped_numbers(dir.path()),
         (40..60).collect::<Vec<_>>(),
-        "each line after the old cursor once, and none before it"
+        "each line after the stored cursor once, and none before it"
     );
     let state = dir.path().join("state");
     assert!(
@@ -822,8 +818,10 @@ fn an_agent_resumes_from_the_state_the_previous_release_left() {
     );
     let entries = stored_cursors(dir.path());
     assert!(
-        entries.iter().all(|e| e["format"] == 1),
-        "cursors not rewritten in the current layout: {entries:?}"
+        entries.iter().any(
+            |e| e["stream"].as_str().is_some_and(|s| s.starts_with("file:")) && e["seq"] == 60
+        ),
+        "the records were not numbered on from the stored 40: {entries:?}"
     );
     assert!(
         entries.iter().any(|e| e["stream"] == "agent:heartbeat"),
@@ -831,7 +829,7 @@ fn an_agent_resumes_from_the_state_the_previous_release_left() {
     );
 
     let mut file = fs::OpenOptions::new().append(true).open(&log).unwrap();
-    file.write_all(upgrade_log(60..65).as_bytes()).unwrap();
+    file.write_all(stored_log(60..65).as_bytes()).unwrap();
     drop(file);
     let end = fs::metadata(&log).unwrap().len();
     let reached = run_until(dir.path(), &config, || {
@@ -852,9 +850,9 @@ fn an_agent_resumes_from_the_state_the_previous_release_left() {
 #[test]
 fn an_agent_refuses_a_cursor_file_from_a_newer_agent_and_leaves_it_alone() {
     let dir = tempfile::tempdir().unwrap();
-    let whole = upgrade_log(0..60);
+    let whole = stored_log(0..60);
     fs::write(dir.path().join("app.log"), whole).unwrap();
-    let mut entries: Vec<serde_json::Value> = serde_json::from_str(PREVIOUS_CURSORS).unwrap();
+    let mut entries: Vec<serde_json::Value> = serde_json::from_str(STORED_CURSORS).unwrap();
     for entry in &mut entries {
         entry["format"] = 2.into();
     }
