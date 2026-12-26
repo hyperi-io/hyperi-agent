@@ -312,19 +312,19 @@ async fn a_restart_resumes_after_the_stored_cursor_without_a_repeat() {
 /// and a run that asks for the last entry `--until` a time, which it writes down unless a file
 /// beside it says to fail.
 const STUB: &str = r#"#!/bin/sh
-at=0 skip=0 first=2 check=
+at=0 skip=0 first=2 check= named=
 for arg; do
     case $arg in
         --version) exit 0 ;;
         -f) first=4 ;;
         1) check=1 ;;
-        --cursor=*) at=${arg##*=} ;;
+        --cursor=*) at=${arg##*=} named=${arg#*=} ;;
         --after-cursor=*) at=${arg##*=} skip=2 ;;
         --until=*) [ -e "$0.fails" ] && exit 1; at=1; echo "${arg#*@}" >"$0.until" ;;
     esac
 done
 if [ -n "$check" ]; then
-    echo "{\"__CURSOR\":\"s=a;i=$at\"}"
+    echo "{\"__CURSOR\":\"${named:-s=a;i=$at}\"}"
     exit 0
 fi
 for n in 2 3 4; do
@@ -333,7 +333,9 @@ for n in 2 3 4; do
         skip=$((skip - 1))
         continue
     fi
-    echo "{\"__CURSOR\":\"s=a;i=$n\",\"MESSAGE\":\"$n\"}"
+    cursor="s=a;i=$n"
+    [ "$n" = "$at" ] && cursor=${named:-$cursor}
+    echo "{\"__CURSOR\":\"$cursor\",\"MESSAGE\":\"$n\"}"
 done
 [ "$first" = 2 ] && exit 0
 [ -e "$0.feed" ] && exec tail -n +1 -f "$0.feed"
@@ -784,16 +786,15 @@ impl QuietRig {
         let stored = stored
             .iter()
             .map(|(suffix, at)| at_position(&format!("journal{suffix}"), at));
-        start_source(&self.source(&[]), stored.collect())
+        start_source(&self.source(self.file.clone()), stored.collect())
     }
 
-    /// The source, going on from the sources in `takes_over`.
-    fn source(&self, takes_over: &[&str]) -> QuietSource {
+    /// The source that stands in for `file`.
+    fn source(&self, file: std::path::PathBuf) -> QuietSource {
         let mut config = config(&["A=1".to_owned()], StartSection::Now);
         config.program = self.dir.path().join("journalctl").into();
-        config.takes_over = streams(takes_over);
         let quiet = Quiet {
-            file: self.file.clone(),
+            file,
             after: Duration::from_hours(1),
             check: Duration::from_millis(50),
         };
@@ -945,10 +946,12 @@ async fn a_restart_goes_on_with_what_the_journal_was_being_read_for() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_source_goes_on_from_the_one_it_replaces_where_it_has_no_position_of_its_own() {
+    // The first is ahead of the second, each by where it reads and not by where it stands behind.
     let old = || {
         Cursors::from([
-            at_position("second", "s=a;i=1"),
-            at_position("first", "s=a;i=3"),
+            at_position("first", "s=a;t=a;i=4"),
+            at_position("second", "s=a;t=9;i=3"),
+            at_position("second/behind", "s=a;t=1;i=1"),
         ])
     };
     let replaced = ["none", "first", "second"];
@@ -960,27 +963,45 @@ async fn a_source_goes_on_from_the_one_it_replaces_where_it_has_no_position_of_i
 
     let mut running = start_beside(&journal, Cursors::new(), old());
     // Stored under its own name before anything is read, so a restart finds it.
-    let taken = (String::new(), Cursor(Bytes::from_static(b"s=a;i=3")));
+    let taken = (String::new(), Cursor(Bytes::from_static(b"s=a;t=9;i=3")));
     assert_eq!(position(&mut running).await, taken);
     assert_eq!(running.entry().await, "4");
     running.stop().await;
+
+    // One that only stood behind its file, and one that had read nothing yet.
+    for (at, first) in [("s=a;t=1;i=1", "2"), ("oldest", "2")] {
+        let old = [
+            at_position("first", "s=a;t=a;i=4"),
+            at_position("second/behind", at),
+        ];
+        let mut running = start_beside(&journal, Cursors::new(), Cursors::from(old));
+        let taken = (String::new(), Cursor(Bytes::from_static(at.as_bytes())));
+        assert_eq!(position(&mut running).await, taken);
+        assert_eq!(running.entry().await, first, "{at}");
+        running.stop().await;
+    }
 
     let own = Cursors::from([at_position("journal", "s=a;i=2")]);
     let mut running = start_beside(&journal, own, old());
     assert_eq!(running.entry().await, "3");
     running.stop().await;
+}
 
-    // One that stands in for a file already dead at the first look.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_dead_file_first_seen_after_failed_looks_is_history_too() {
+    let rig = QuietRig::new();
     rig.written(Duration::from_hours(5000));
-    let mut running = start_beside(&rig.source(&replaced), Cursors::new(), old());
-    assert_eq!(running.entry().await, "4");
-    running.stop().await;
-
-    // A file still written holds what the journal has, so the old position isn't read from.
-    rig.written(Duration::ZERO);
-    let mut running = start_beside(&rig.source(&replaced), Cursors::new(), old());
+    // A path through a file fails with "not a directory", which isn't "not found".
+    let link = rig.dir.path().join("link");
+    std::fs::write(&link, "").unwrap();
+    let before = SystemTime::now().duration_since(SystemTime::UNIX_EPOCH);
+    let mut running = start_source(&rig.source(link.join("auth.log")), Cursors::new());
     assert_eq!(position(&mut running).await.0, "/behind");
-    running.quiet().await;
+    std::fs::remove_file(&link).unwrap();
+    std::os::unix::fs::symlink(rig.dir.path(), &link).unwrap();
+    assert_eq!(position(&mut running).await.0, "");
+    assert_eq!(running.entry().await, "2");
+    assert!(rig.asked() + Duration::from_millis(1) > before.unwrap());
     running.stop().await;
 }
 

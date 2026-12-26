@@ -621,7 +621,7 @@ fn decode_position(cursor: &Cursor) -> Option<Position> {
     if !rest.is_empty() {
         position.names = Some(Names::decode(rest)?);
     }
-    Some(position)
+    (encode_position(&position) == *cursor).then_some(position)
 }
 
 /// A head as stored in a cursor, and what follows it.
@@ -4763,6 +4763,10 @@ mod tests {
         .to_vec();
         let odd_state = [&marked[..], b"x"].concat();
         let no_state = marked[..45].to_vec();
+        let mut state_unset = marked.clone();
+        state_unset[45..].fill(0);
+        let mut odd_skipping = marked.clone();
+        odd_skipping[49] = 2;
         marked.truncate(40);
         for bad in [
             &b""[..],
@@ -4773,6 +4777,8 @@ mod tests {
             &marked,
             &no_state,
             &odd_state,
+            &state_unset,
+            &odd_skipping,
         ] {
             assert_eq!(decode_position(&Cursor(Bytes::copy_from_slice(bad))), None);
         }

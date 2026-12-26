@@ -98,7 +98,8 @@ pub struct JournaldConfig {
     pub matches: Vec<String>,
     /// Where a stream with no stored cursor starts.
     pub start: StartSection,
-    /// The streams a stream with no stored cursor goes on from, the first that has one.
+    /// The streams of the sources this one replaces. A stream with no stored cursor goes on from
+    /// the earliest position of theirs.
     pub takes_over: Vec<StreamId>,
     /// The program that prints the journal.
     pub program: OsString,
@@ -119,7 +120,7 @@ impl JournaldConfig {
             takes_over: section
                 .takes_over
                 .iter()
-                .flat_map(|name| [stream_of(name), behind(&stream_of(name))])
+                .map(|name| stream_of(name))
                 .collect(),
             program: OsString::from("journalctl"),
             host: host.clone(),
@@ -127,8 +128,13 @@ impl JournaldConfig {
         }
     }
 
+    /// Each source replaced read entries of its own, so the earliest position misses none.
     fn taken_over(&self, stored: &StoredCursors) -> Option<Cursor> {
-        self.takes_over.iter().find_map(|old| stored.get(old))
+        let reached = |old| stored.get(old).or_else(|| stored.get(&behind(old)));
+        self.takes_over
+            .iter()
+            .filter_map(reached)
+            .min_by_key(logged_at)
     }
 }
 
@@ -197,11 +203,6 @@ impl JournaldSource {
     /// The stream every entry is in.
     pub(crate) const fn stream(&self) -> &StreamId {
         &self.stream
-    }
-
-    /// The stored position of the source this one replaces.
-    pub(crate) fn taken_over(&self, stored: &StoredCursors) -> Option<Cursor> {
-        self.config.taken_over(stored)
     }
 
     /// The position after the last entry written by `at`.
@@ -332,6 +333,15 @@ impl Position {
     }
 }
 
+/// When the entry `cursor` names was logged, in microseconds since the epoch. A cursor that
+/// doesn't say is taken as the oldest.
+fn logged_at(cursor: &Cursor) -> u64 {
+    let text = std::str::from_utf8(&cursor.0).unwrap_or_default();
+    let time = text.split(';').find_map(|field| field.strip_prefix("t="));
+    time.and_then(|time| u64::from_str_radix(time, 16).ok())
+        .unwrap_or_default()
+}
+
 /// Which entries one run of `journalctl` reads.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Reach {
@@ -413,19 +423,18 @@ impl Run {
             self.send(None, &position)?;
             return Ok(position);
         };
-        let lost = match Position::decode(stored) {
-            Ok(Position::After(cursor)) => {
-                if self.holds(&cursor)? {
-                    let position = Position::After(cursor);
-                    if taken.is_some() {
-                        self.send(None, &position)?;
-                    }
-                    return Ok(position);
+        let held = match Position::decode(stored) {
+            Ok(Position::After(cursor)) if !self.holds(&cursor)? => Err(cursor),
+            decoded => decoded,
+        };
+        let lost = match held {
+            Ok(position) => {
+                if taken.is_some() {
+                    self.send(None, &position)?;
                 }
-                cursor
+                return Ok(position);
             }
-            Ok(Position::Oldest) => return Ok(Position::Oldest),
-            Err(text) => text,
+            Err(lost) => lost,
         };
         let gap = self.emit.gap(
             "cursor_missing",

@@ -288,7 +288,7 @@ impl CursorStore {
         let path = self.dir.join(FILE);
         let bytes = match fs::read(&path) {
             Ok(bytes) => bytes,
-            Err(e) if e.kind() == io::ErrorKind::NotFound => {
+            Err(e) if e.kind() == io::ErrorKind::NotFound && self.dir.is_dir() => {
                 state.loaded = true;
                 return Ok(());
             }
@@ -599,6 +599,22 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn a_store_whose_folder_is_gone_is_an_error_and_one_with_no_file_is_empty() {
+        let dir = tempfile::tempdir().unwrap();
+        let folder = dir.path().join("cursors");
+        assert!(
+            CursorStore::open(&folder)
+                .unwrap()
+                .load()
+                .unwrap()
+                .is_empty()
+        );
+        let store = CursorStore::open(&folder).unwrap();
+        fs::remove_dir(&folder).unwrap();
+        assert!(store.load().is_err());
     }
 
     #[test]

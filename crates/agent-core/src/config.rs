@@ -1395,7 +1395,7 @@ pub struct JournaldSection {
     #[serde(skip)]
     pub in_place_of: Option<PathBuf>,
     /// The journald sources this one replaces, by name. With no position of its own it goes on
-    /// from the first that has one stored. Only the Linux default sets it.
+    /// from the earliest of theirs. Only the Linux default sets it.
     #[serde(skip)]
     pub takes_over: Vec<String>,
 }

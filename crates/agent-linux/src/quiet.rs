@@ -55,12 +55,18 @@ struct Seen {
     line: Option<SystemTime>,
     /// When it was last written or, with no line seen, when it was made or missed.
     written: Option<SystemTime>,
+    /// The first of the looks that have failed since one last worked.
+    failing: Option<SystemTime>,
 }
 
 impl Seen {
     /// Takes in a look, the file's modified time and size, and says whether nothing has written it
     /// for `after`. An empty file is a rotation's and a missing one was deleted: neither is a line.
+    /// Looks that fail for as long say so too, as the file's own reader can't read it either.
     fn look(&mut self, found: Look, now: SystemTime, after: Duration) -> bool {
+        if !matches!(found, Look::Failed) {
+            self.failing = None;
+        }
         match found {
             Look::File(at, 1..) => {
                 self.line = Some(at);
@@ -68,11 +74,13 @@ impl Seen {
             }
             Look::File(at, 0) => _ = self.written.get_or_insert(at),
             Look::Missing => _ = self.written.get_or_insert(now),
-            Look::Failed => {}
+            Look::Failed => _ = self.failing.get_or_insert(now),
         }
-        self.written
-            .and_then(|at| now.duration_since(at).ok())
-            .is_some_and(|age| age > after)
+        [self.failing, self.written]
+            .into_iter()
+            .flatten()
+            .filter_map(|at| now.duration_since(at).ok())
+            .any(|age| age > after)
     }
 }
 
@@ -101,12 +109,10 @@ async fn look(file: PathBuf) -> Look {
 }
 
 /// What the first look at the file found.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Copy)]
 struct FirstLook {
     at: SystemTime,
     was_quiet: bool,
-    /// The position of the source this one replaces, taken before that stream moves on.
-    taken: Option<Cursor>,
 }
 
 /// Reads the journal while [`Quiet::file`] goes unwritten.
@@ -150,6 +156,7 @@ impl Source for QuietSource {
             first: Arc::clone(&self.first),
             seen: Seen::default(),
             followed: None,
+            waited_from: None,
             ctx,
         };
         tokio::spawn(run.run())
@@ -167,6 +174,8 @@ struct Run {
     seen: Seen,
     /// The file's last line when the position behind it was last moved.
     followed: Option<SystemTime>,
+    /// The time that position was taken for while no look had found a line.
+    waited_from: Option<SystemTime>,
     ctx: SourceCtx,
 }
 
@@ -219,26 +228,18 @@ impl Run {
         let found = look(self.quiet.file.clone()).await;
         let at = SystemTime::now();
         let was_quiet = self.seen.look(found, at, self.quiet.after);
-        self.first.get_or_init(|| FirstLook {
-            at,
-            was_quiet,
-            taken: self.journal.taken_over(&self.ctx.stored),
-        });
+        self.first.get_or_init(|| FirstLook { at, was_quiet });
         was_quiet
     }
 
     /// Moves the position behind the file's last line, once that line is an hour newer or the
     /// last there will be. A file already quiet at the first look can be years old, so with no
-    /// position stored the journal is read from where the source this replaces got to, or else
-    /// from that look.
+    /// position stored the journal is read from that look.
     async fn follow(&mut self, is_quiet: bool) -> Result<Result<(), Stopped>, SourceError> {
         let placed = self.ctx.cursors.contains_key(&self.behind);
-        let first = self.first.get().cloned().filter(|_| !placed);
-        if let Some(first) = first.as_ref().filter(|first| first.was_quiet) {
-            let cursor = match first.taken.clone() {
-                Some(taken) => taken,
-                None => self.journal.position_at(first.at).await?,
-            };
+        let first = self.first.get().copied().filter(|_| !placed);
+        if let Some(first) = first.filter(|first| first.was_quiet) {
+            let cursor = self.journal.position_at(first.at).await?;
             // Stored alone, the position behind the file would move to the file's old line.
             let reading = self.journal.stream().clone();
             if self.place(reading, cursor.clone()).await.is_err() {
@@ -247,8 +248,11 @@ impl Run {
             return Ok(self.place(self.behind.clone(), cursor).await);
         }
         let line = self.seen.line.filter(|line| {
+            // A file first seen after looks that failed can be as old as one at the first look.
+            let age = self.waited_from.map(|from| from.duration_since(*line));
+            let history = age.is_some_and(|age| age.is_ok_and(|age| age > self.quiet.after));
             let moved = |was| *line > was + FOLLOW_EVERY || (is_quiet && *line != was);
-            self.followed.is_none_or(moved)
+            !history && self.followed.is_none_or(moved)
         });
         let behind_line = line.and_then(|line| line.checked_sub(OVERLAP));
         let Some(at) = behind_line.or_else(|| first.map(|first| first.at)) else {
@@ -256,6 +260,7 @@ impl Run {
         };
         let cursor = self.journal.position_at(at).await?;
         self.followed = line.or(self.followed);
+        self.waited_from = line.is_none().then_some(at);
         Ok(self.place(self.behind.clone(), cursor).await)
     }
 
@@ -378,11 +383,13 @@ mod tests {
             assert_eq!(seen.line, line.map(hour), "hour {at}");
         }
 
-        // A look that fails is no deletion: a live file's day doesn't run from it.
+        // One look that fails is no deletion. Looks that fail for a day are a file nobody reads.
         let mut seen = Seen::default();
         assert!(!seen.look(Look::Failed, hour(1), day));
-        assert!(!seen.look(Look::Failed, hour(30), day));
-        assert!(!seen.look(Look::File(hour(30), 9), hour(31), day));
+        assert!(!seen.look(Look::Failed, hour(24), day));
+        assert!(seen.look(Look::Failed, hour(26), day));
+        assert!(!seen.look(Look::File(hour(26), 9), hour(27), day));
+        assert!(!seen.look(Look::Failed, hour(28), day));
 
         // With no line seen, as after a restart, the day runs from the rotation or the first look.
         for first in [Look::File(hour(3), 0), Look::Missing] {

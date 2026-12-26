@@ -756,6 +756,17 @@ fn shipped_numbers(dir: &Path) -> Vec<usize> {
         .collect()
 }
 
+/// The numbers those records have in their stream, in order.
+fn shipped_sequences(dir: &Path) -> Vec<u64> {
+    fs::read_to_string(dir.join("out.ndjson"))
+        .unwrap_or_default()
+        .lines()
+        .filter_map(|l| serde_json::from_str::<serde_json::Value>(l).ok())
+        .filter(|r| r["source"]["type"] == "file")
+        .filter_map(|r| r["seq"].as_u64())
+        .collect()
+}
+
 /// Runs the agent until `done` holds, then kills it as a crash would, and says whether `done`
 /// held within [`WAIT`]. What the agent logged goes to `agent.stderr` in `dir`.
 fn run_until(dir: &Path, config: &str, mut done: impl FnMut() -> bool) -> bool {
@@ -817,12 +828,7 @@ fn an_agent_resumes_from_stored_positions_and_numbers() {
         "no install id was minted"
     );
     let entries = stored_cursors(dir.path());
-    assert!(
-        entries.iter().any(
-            |e| e["stream"].as_str().is_some_and(|s| s.starts_with("file:")) && e["seq"] == 60
-        ),
-        "the records were not numbered on from the stored 40: {entries:?}"
-    );
+    assert!(entries.iter().all(|e| e["format"] == 1), "{entries:?}");
     assert!(
         entries.iter().any(|e| e["stream"] == "agent:heartbeat"),
         "the heartbeat's cursor was dropped: {entries:?}"
@@ -844,6 +850,11 @@ fn an_agent_resumes_from_stored_positions_and_numbers() {
         shipped_numbers(dir.path()),
         (40..65).collect::<Vec<_>>(),
         "the restart repeated or skipped a line"
+    );
+    assert_eq!(
+        shipped_sequences(dir.path()),
+        (41..=65).collect::<Vec<_>>(),
+        "the records are numbered on from the stored 40"
     );
 }
 

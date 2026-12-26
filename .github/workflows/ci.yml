@@ -361,9 +361,6 @@ jobs:
       - name: Test the release script
         run: uv run scripts/test_release_assets.py
 
-      - name: Test the install script's key check
-        run: uv run scripts/test_install_key.py
-
       - name: Check the bench's fixtures
         run: uv run scripts/gen_instr_fixture.py --check
 

@@ -314,11 +314,9 @@ fn auth_journal(name: &str, facilities: &[&str], in_place_of: Option<PathBuf>) -
             r#"event.SYSLOG_IDENTIFIER == "CRON" && event.MESSAGE.startsWith("pam_unix(cron:session): session ") && (event.MESSAGE.endsWith("for user root") || event.MESSAGE.contains("for user root("))"#,
         )],
         in_place_of,
-        // Its log file can be deleted, or found dead by the first release that looks, while the
-        // agent is stopped.
+        // The log file they read beside can be deleted while the agent is stopped.
         takes_over: match name {
-            "auth" => vec!["auth-journal-secure".into(), "auth-journal".into()],
-            "auth-journal-secure" => vec!["auth-journal".into()],
+            "auth" => vec!["auth-journal".into(), "auth-journal-secure".into()],
             _ => Vec::new(),
         },
     })
