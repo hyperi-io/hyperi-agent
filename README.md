@@ -90,7 +90,7 @@ sink:
       auth: { type: bearer, token_file: /etc/hyperi-agent/token }
 ```
 
-The default TLS profile rejects RSA and P-256 certificates. A receiver on a public site takes `tls: { profile: public-web }` under `sink`. A private or self-signed one takes a `tls.exception` with `signatures: public_pki` ([delivery](docs/delivery.md#tls)).
+The default TLS profile rejects RSA and P-256 certificates. A receiver on a public site takes `tls: { profile: public-web }` under `sink`. One whose CA the host doesn't trust, a self-signed one included, needs that certificate in `tls.extra_ca`, and a `tls.exception` as well if it's RSA or P-256 ([delivery](docs/delivery.md#tls)).
 
 Make the folder with `sudo install -d -m 0755 /etc/hyperi-agent`. Put the config in it as `agent.yaml`, writable by root alone, and the token as `token`, owned by root with mode 0600. Then install. The script adds HyperI's signed apt, dnf, zypper or apk repo and installs from it, and the service starts. A distro with no repo of ours, or an rpm too old for it, gets the signed tarball, which the package manager won't upgrade.
 
@@ -114,7 +114,7 @@ One YAML file, as in the quick start. A key the agent doesn't know is an error n
 
 Leave `sources` out and the agent picks a default for the OS. On Linux that's the auth and audit logs, the system log and the package logs. On Windows it's the Event Log selection for the host's roles, and on macOS the unified log, or the macOS endpoint integration's spool where that is installed. Root or the agent's account alone may write a config or credential file, and nobody else may read a credential. Windows also trusts SYSTEM, Administrators and TrustedInstaller.
 
-A config change applies on a reload: `systemctl reload hyperi-agent` (`rc-service hyperi-agent reload` on Alpine), `kill -HUP` on macOS, `sc.exe control HyperIAgent paramchange` on Windows. `tap.enabled`, `pipeline.cpu_cap_percent` and the metrics connection wait for a restart. A config the agent refuses leaves it running on the one it has.
+A config change applies on a reload: `systemctl reload hyperi-agent` (`rc-service hyperi-agent reload` on Alpine), `kill -HUP` on macOS, `sc.exe control HyperIAgent paramchange` on Windows. `tap.enabled`, `pipeline.cpu_cap_percent` and the metrics connection wait for a restart. A config the agent rejects leaves it running on the one it has.
 
 The keys most sites touch are in [configuration](docs/configuration.md). Every key, with its type and default, is in the [config reference](docs/reference/agent-config.md), generated from [the schema](schema/agent-config.schema.json).
 

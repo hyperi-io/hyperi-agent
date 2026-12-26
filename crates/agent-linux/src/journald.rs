@@ -31,7 +31,7 @@ use std::time::{Duration, SystemTime};
 
 use agent_core::child::Running;
 use agent_core::config::{JournaldSection, StartSection};
-use agent_core::cursor::{Cursor, StreamId};
+use agent_core::cursor::{Cursor, StoredCursors, StreamId};
 use agent_core::lines::{Line, read_capped_line};
 use agent_core::platform::BuildError;
 use agent_core::record::{AgentInfo, Host, Record};
@@ -98,6 +98,9 @@ pub struct JournaldConfig {
     pub matches: Vec<String>,
     /// Where a stream with no stored cursor starts.
     pub start: StartSection,
+    /// The streams of the sources this one replaces. A stream with no stored cursor goes on from
+    /// the earliest position of theirs.
+    pub takes_over: Vec<StreamId>,
     /// The program that prints the journal.
     pub program: OsString,
     /// Stamped on every record.
@@ -114,11 +117,35 @@ impl JournaldConfig {
             name: section.name.clone(),
             matches: section.all_matches(),
             start: section.start,
+            takes_over: section
+                .takes_over
+                .iter()
+                .map(|name| stream_of(name))
+                .collect(),
             program: OsString::from("journalctl"),
             host: host.clone(),
             agent: agent.clone(),
         }
     }
+
+    /// Each source replaced read entries of its own, so the earliest position misses none.
+    fn taken_over(&self, stored: &StoredCursors) -> Option<Cursor> {
+        let reached = |old| stored.get(old).or_else(|| stored.get(&behind(old)));
+        self.takes_over
+            .iter()
+            .filter_map(reached)
+            .min_by_key(logged_at)
+    }
+}
+
+/// The stream of the source named `name`.
+fn stream_of(name: &str) -> StreamId {
+    StreamId(format!("journald:{name}"))
+}
+
+/// Where a source that stands in for a file keeps its position behind it, beside `stream`.
+pub(crate) fn behind(stream: &StreamId) -> StreamId {
+    StreamId(format!("{}/behind", stream.0))
 }
 
 /// Reads the systemd journal.
@@ -166,7 +193,7 @@ impl JournaldSource {
     /// A source for `config`, whether or not its program runs.
     #[must_use]
     pub fn unchecked(config: JournaldConfig) -> Self {
-        let stream = StreamId(format!("journald:{}", config.name));
+        let stream = stream_of(&config.name);
         Self {
             config: Arc::new(config),
             stream,
@@ -306,6 +333,15 @@ impl Position {
     }
 }
 
+/// When the entry `cursor` names was logged, in microseconds since the epoch. A cursor that
+/// doesn't say is taken as the oldest.
+fn logged_at(cursor: &Cursor) -> u64 {
+    let text = std::str::from_utf8(&cursor.0).unwrap_or_default();
+    let time = text.split(';').find_map(|field| field.strip_prefix("t="));
+    time.and_then(|time| u64::from_str_radix(time, 16).ok())
+        .unwrap_or_default()
+}
+
 /// Which entries one run of `journalctl` reads.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Reach {
@@ -372,7 +408,12 @@ impl Run {
     /// Where reading starts. Fixes the starting point of a stream with no cursor and sends it
     /// as a position marker, and sends a gap record for a cursor the journal no longer holds.
     fn starting_position(&self) -> Result<Position, Halt> {
-        let Some(stored) = self.ctx.cursors.get(&self.emit.stream) else {
+        let own = self.ctx.cursors.get(&self.emit.stream);
+        let taken = match own {
+            Some(_) => None,
+            None => self.config.taken_over(&self.ctx.stored),
+        };
+        let Some(stored) = own.or(taken.as_ref()) else {
             let position = match self.config.start {
                 StartSection::Now => self
                     .journal_tail()?
@@ -382,15 +423,18 @@ impl Run {
             self.send(None, &position)?;
             return Ok(position);
         };
-        let lost = match Position::decode(stored) {
-            Ok(Position::After(cursor)) => {
-                if self.holds(&cursor)? {
-                    return Ok(Position::After(cursor));
+        let held = match Position::decode(stored) {
+            Ok(Position::After(cursor)) if !self.holds(&cursor)? => Err(cursor),
+            decoded => decoded,
+        };
+        let lost = match held {
+            Ok(position) => {
+                if taken.is_some() {
+                    self.send(None, &position)?;
                 }
-                cursor
+                return Ok(position);
             }
-            Ok(Position::Oldest) => return Ok(Position::Oldest),
-            Err(text) => text,
+            Err(lost) => lost,
         };
         let gap = self.emit.gap(
             "cursor_missing",
@@ -1027,6 +1071,7 @@ mod tests {
             start: StartSection::Now,
             filters: Vec::new(),
             in_place_of: None,
+            takes_over: Vec::new(),
         };
         let (out, receiver) = tokio::sync::mpsc::channel(16);
         let ctx = SourceCtx {
@@ -1228,6 +1273,7 @@ mod tests {
             start: StartSection::Now,
             filters: Vec::new(),
             in_place_of: None,
+            takes_over: Vec::new(),
         };
         let mut config = JournaldConfig::from_section(&section, &host, &agent);
         config.program = OsString::from("journalctl-not-installed");

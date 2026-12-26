@@ -252,7 +252,7 @@ next line begins another. Minimum: `1`. Maximum: `100000`. Default: `500`.
   - <a id="-defs/OtlpSection/properties/endpoint"></a>**`endpoint`** *(string, required)*: The collector's base URL: `https://`, or `http://` to a loopback host. With `protocol:
 http`, `/v1/logs` and `/v1/metrics` are added to it, and a URL that ends in one of them
 is read as the base.
-  - <a id="-defs/OtlpSection/properties/filters"></a>**`filters`** *(array)*: Filter rules, each dropping, masking or keeping a matching record, run before it is sent, whichever source read it. Default: `[]`.
+  - <a id="-defs/OtlpSection/properties/filters"></a>**`filters`** *(array)*: Filter rules, each dropping, masking, scrubbing or keeping a matching record, run before it is sent, whichever source read it. Default: `[]`.
     - <a id="-defs/OtlpSection/properties/filters/items"></a>**Items**: Refer to *[#/$defs/FilterSection](#-defs/FilterSection)*.
   - <a id="-defs/OtlpSection/properties/gzip"></a>**`gzip`** *(boolean)*: Compress requests with gzip. Off by default, because a collector that doesn't take gzip
 refuses every request. Default: `false`.
@@ -334,7 +334,8 @@ matches the record and says otherwise. Cannot contain additional properties.
     - <a id="-defs/SelectionKeyword/oneOf/0"></a>*string*: No services. Must be: `"none"`.
     - <a id="-defs/SelectionKeyword/oneOf/1"></a>*string*: Every catalogue service on this host. Must be: `"all"`.
 - <a id="-defs/ServiceOverride"></a>**`ServiceOverride`** *(object)*: Fixed places for one service, used instead of what discovery reads. Cannot contain additional properties.
-  - <a id="-defs/ServiceOverride/properties/config"></a>**`config`** *(string or null)*: The service's config file, in place of the one its registration names. An absolute path. Every installed copy is read from it, and a log two copies share is read once. Default: `null`.
+  - <a id="-defs/ServiceOverride/properties/config"></a>**`config`** *(string or null)*: The service's config file, in place of the one its registration names. An absolute path.
+Every installed copy is read from it, unless `paths` is set, and a log two copies share is read once. Default: `null`.
   - <a id="-defs/ServiceOverride/properties/filters"></a>**`filters`** *(array or null)*: Filter rules for every source the service has, in place of its definition's. `[]`
 turns the definition's rules off. Default: `null`.
     - <a id="-defs/ServiceOverride/properties/filters/items"></a>**Items**: Refer to *[#/$defs/FilterSection](#-defs/FilterSection)*.
@@ -355,7 +356,7 @@ one. `filters` replaces it too, and wins. Default: `null`.
         - <a id="-defs/SinkSection/oneOf/0/properties/delivered_status/items"></a>**Items** *(integer, format: uint16)*: Minimum: `200`. Maximum: `599`.
       - <a id="-defs/SinkSection/oneOf/0/properties/endpoints"></a>**`endpoints`** *(array, required)*: Tried in order.
         - <a id="-defs/SinkSection/oneOf/0/properties/endpoints/items"></a>**Items**: Refer to *[#/$defs/EndpointSection](#-defs/EndpointSection)*.
-      - <a id="-defs/SinkSection/oneOf/0/properties/filters"></a>**`filters`** *(array)*: Filter rules, each dropping, masking or keeping a matching record, run before it is sent, whichever source read it. Default: `[]`.
+      - <a id="-defs/SinkSection/oneOf/0/properties/filters"></a>**`filters`** *(array)*: Filter rules, each dropping, masking, scrubbing or keeping a matching record, run before it is sent, whichever source read it. Default: `[]`.
         - <a id="-defs/SinkSection/oneOf/0/properties/filters/items"></a>**Items**: Refer to *[#/$defs/FilterSection](#-defs/FilterSection)*.
       - <a id="-defs/SinkSection/oneOf/0/properties/gzip"></a>**`gzip`** *(boolean)*: Compress request bodies. Default: `true`.
       - <a id="-defs/SinkSection/oneOf/0/properties/headers"></a>**`headers`** *(object)*: Sent on every request. Can contain additional properties. Default: `{}`.
@@ -367,7 +368,7 @@ one. `filters` replaces it too, and wins. Default: `null`.
       - <a id="-defs/SinkSection/oneOf/1/properties/address"></a>**`address`** *(string, required)*: `host:port`.
       - <a id="-defs/SinkSection/oneOf/1/properties/allow_insecure_transport"></a>**`allow_insecure_transport`** *(boolean)*: Send plain `tcp` to an address other than this machine's. Off by default. Default: `false`.
       - <a id="-defs/SinkSection/oneOf/1/properties/facility"></a>**`facility`** *(integer, format: uint8)*: Syslog facility, 0 to 23. Defaults to 16, local0. Minimum: `0`. Maximum: `23`. Default: `16`.
-      - <a id="-defs/SinkSection/oneOf/1/properties/filters"></a>**`filters`** *(array)*: Filter rules, each dropping, masking or keeping a matching record, run before it is sent, whichever source read it. Default: `[]`.
+      - <a id="-defs/SinkSection/oneOf/1/properties/filters"></a>**`filters`** *(array)*: Filter rules, each dropping, masking, scrubbing or keeping a matching record, run before it is sent, whichever source read it. Default: `[]`.
         - <a id="-defs/SinkSection/oneOf/1/properties/filters/items"></a>**Items**: Refer to *[#/$defs/FilterSection](#-defs/FilterSection)*.
       - <a id="-defs/SinkSection/oneOf/1/properties/max_message_bytes"></a>**`max_message_bytes`** *(integer, format: uint)*: A longer message is rejected rather than cut. At least 480. Minimum: `480`. Default: `65536`.
       - <a id="-defs/SinkSection/oneOf/1/properties/tls"></a>**`tls`**: Trust and identity, for `tls`. Refer to *[#/$defs/TlsSection](#-defs/TlsSection)*. Default: `{"client_identity": null, "exception": null, "exclusive": false, "extra_ca": [], "profile": "cnsa2"}`.
@@ -376,7 +377,7 @@ one. `filters` replaces it too, and wins. Default: `null`.
     - <a id="-defs/SinkSection/oneOf/2"></a>**`type: grpc`** *object*: gRPC, Vector's `PushEvents` protocol, over TLS to an `https://` address or plain to a
 loopback receiver. Cannot contain additional properties.
       - <a id="-defs/SinkSection/oneOf/2/properties/connect_timeout_ms"></a>**`connect_timeout_ms`** *(integer, format: uint64)*: How long a dial may take. At least 100. Minimum: `100`. Default: `10000`.
-      - <a id="-defs/SinkSection/oneOf/2/properties/filters"></a>**`filters`** *(array)*: Filter rules, each dropping, masking or keeping a matching record, run before it is sent, whichever source read it. Default: `[]`.
+      - <a id="-defs/SinkSection/oneOf/2/properties/filters"></a>**`filters`** *(array)*: Filter rules, each dropping, masking, scrubbing or keeping a matching record, run before it is sent, whichever source read it. Default: `[]`.
         - <a id="-defs/SinkSection/oneOf/2/properties/filters/items"></a>**Items**: Refer to *[#/$defs/FilterSection](#-defs/FilterSection)*.
       - <a id="-defs/SinkSection/oneOf/2/properties/tls"></a>**`tls`**: Trust and identity, for an `https://` URL. Refer to *[#/$defs/TlsSection](#-defs/TlsSection)*. Default: `{"client_identity": null, "exception": null, "exclusive": false, "extra_ca": [], "profile": "cnsa2"}`.
       - <a id="-defs/SinkSection/oneOf/2/properties/type"></a>**`type`** *(string, required)*: Must be: `"grpc"`.
@@ -386,7 +387,7 @@ loopback receiver. Cannot contain additional properties.
       - <a id="-defs/SinkSection/oneOf/3/properties/endpoint"></a>**`endpoint`** *(string, required)*: The collector's base URL: `https://`, or `http://` to a loopback host. With `protocol:
 http`, `/v1/logs` and `/v1/metrics` are added to it, and a URL that ends in one of them
 is read as the base.
-      - <a id="-defs/SinkSection/oneOf/3/properties/filters"></a>**`filters`** *(array)*: Filter rules, each dropping, masking or keeping a matching record, run before it is sent, whichever source read it. Default: `[]`.
+      - <a id="-defs/SinkSection/oneOf/3/properties/filters"></a>**`filters`** *(array)*: Filter rules, each dropping, masking, scrubbing or keeping a matching record, run before it is sent, whichever source read it. Default: `[]`.
         - <a id="-defs/SinkSection/oneOf/3/properties/filters/items"></a>**Items**: Refer to *[#/$defs/FilterSection](#-defs/FilterSection)*.
       - <a id="-defs/SinkSection/oneOf/3/properties/gzip"></a>**`gzip`** *(boolean)*: Compress requests with gzip. Off by default, because a collector that doesn't take gzip
 refuses every request. Default: `false`.
@@ -399,7 +400,7 @@ preferences reject header values, so set them in the config file. Can contain ad
       - <a id="-defs/SinkSection/oneOf/3/properties/tls"></a>**`tls`**: Trust and identity, for an `https://` endpoint. `extra_ca` takes at most one file. Refer to *[#/$defs/TlsSection](#-defs/TlsSection)*. Default: `{"client_identity": null, "exception": null, "exclusive": false, "extra_ca": [], "profile": "cnsa2"}`.
       - <a id="-defs/SinkSection/oneOf/3/properties/type"></a>**`type`** *(string, required)*: Must be: `"otlp"`.
     - <a id="-defs/SinkSection/oneOf/4"></a>**`type: file`** *object*: NDJSON file. Cannot contain additional properties.
-      - <a id="-defs/SinkSection/oneOf/4/properties/filters"></a>**`filters`** *(array)*: Filter rules, each dropping, masking or keeping a matching record, run before it is sent, whichever source read it. Default: `[]`.
+      - <a id="-defs/SinkSection/oneOf/4/properties/filters"></a>**`filters`** *(array)*: Filter rules, each dropping, masking, scrubbing or keeping a matching record, run before it is sent, whichever source read it. Default: `[]`.
         - <a id="-defs/SinkSection/oneOf/4/properties/filters/items"></a>**Items**: Refer to *[#/$defs/FilterSection](#-defs/FilterSection)*.
       - <a id="-defs/SinkSection/oneOf/4/properties/keep"></a>**`keep`** *(integer, format: uint32)*: Rotated files kept. Minimum: `0`. Default: `5`.
       - <a id="-defs/SinkSection/oneOf/4/properties/max_bytes"></a>**`max_bytes`** *(integer, format: uint64)*: Rotate past this size. Minimum: `0`. Default: `104857600`.
@@ -408,7 +409,7 @@ preferences reject header values, so set them in the config file. Can contain ad
     - <a id="-defs/SinkSection/oneOf/5"></a>**`type: routes`** *object*: Ordered routes to one destination, each used while its proof holds: an internal
 collector on the corporate network, an external one elsewhere, and a hold when neither
 is proven. Cannot contain additional properties.
-      - <a id="-defs/SinkSection/oneOf/5/properties/filters"></a>**`filters`** *(array)*: Filter rules every record passes before a route is chosen, each dropping, masking or keeping a matching record. Default: `[]`.
+      - <a id="-defs/SinkSection/oneOf/5/properties/filters"></a>**`filters`** *(array)*: Filter rules every record passes before a route is chosen, each dropping, masking, scrubbing or keeping a matching record. Default: `[]`.
         - <a id="-defs/SinkSection/oneOf/5/properties/filters/items"></a>**Items**: Refer to *[#/$defs/FilterSection](#-defs/FilterSection)*.
       - <a id="-defs/SinkSection/oneOf/5/properties/metered"></a>**`metered`**: On a network the OS reports as metered: `hold` keeps bulk records until it is not, while
 gap records and the agent's own records still go, and `send` sends everything. Refer to *[#/$defs/MeteredPolicy](#-defs/MeteredPolicy)*. Default: `"hold"`.
@@ -423,7 +424,7 @@ agent holds.
       - <a id="-defs/SourceSection/oneOf/0/properties/encoding"></a>**`encoding`**: How file contents are decoded. Refer to *[#/$defs/EncodingSection](#-defs/EncodingSection)*. Default: `"auto"`.
       - <a id="-defs/SourceSection/oneOf/0/properties/exclude"></a>**`exclude`** *(array)*: Regular expressions. A line that matches any is dropped. Default: `[]`.
         - <a id="-defs/SourceSection/oneOf/0/properties/exclude/items"></a>**Items** *(string)*
-      - <a id="-defs/SourceSection/oneOf/0/properties/filters"></a>**`filters`** *(array)*: Filter rules, each dropping, masking or keeping a matching record, run after `format` has split the fields. Default: `[]`.
+      - <a id="-defs/SourceSection/oneOf/0/properties/filters"></a>**`filters`** *(array)*: Filter rules, each dropping, masking, scrubbing or keeping a matching record, run after `format` has split the fields. Default: `[]`.
         - <a id="-defs/SourceSection/oneOf/0/properties/filters/items"></a>**Items**: Refer to *[#/$defs/FilterSection](#-defs/FilterSection)*.
       - <a id="-defs/SourceSection/oneOf/0/properties/follow_symlinks"></a>**`follow_symlinks`** *(boolean)*: Read through symbolic links and junctions, and files with more than one hard link. Off, a
 link below the fixed part of a pattern, or as the file, is skipped. A link on the fixed
@@ -461,7 +462,7 @@ that appears later is read from its first byte. Refer to *[#/$defs/StartSection]
       - <a id="-defs/SourceSection/oneOf/0/properties/type"></a>**`type`** *(string, required)*: Must be: `"file"`.
     - <a id="-defs/SourceSection/oneOf/1"></a>**`type: windows_event_log`** *object*: Windows Event Log channels. Cannot contain additional properties.
       - <a id="-defs/SourceSection/oneOf/1/properties/channel"></a>**`channel`** *(string or null)*: One channel, with `query` as its `XPath` filter. Give this or `query_list`, never both.
-      - <a id="-defs/SourceSection/oneOf/1/properties/filters"></a>**`filters`** *(array)*: Filter rules, each dropping, masking or keeping a matching record. `query` is cheaper where `XPath` can say it. Default: `[]`.
+      - <a id="-defs/SourceSection/oneOf/1/properties/filters"></a>**`filters`** *(array)*: Filter rules, each dropping, masking, scrubbing or keeping a matching record. `query` is cheaper where `XPath` can say it. Default: `[]`.
         - <a id="-defs/SourceSection/oneOf/1/properties/filters/items"></a>**Items**: Refer to *[#/$defs/FilterSection](#-defs/FilterSection)*.
       - <a id="-defs/SourceSection/oneOf/1/properties/name"></a>**`name`** *(string, required)*: Unique among sources.
       - <a id="-defs/SourceSection/oneOf/1/properties/optional_channels"></a>**`optional_channels`** *(array)*: Channels a host may lack without it being an error. Default: `[]`.
@@ -471,7 +472,7 @@ that appears later is read from its first byte. Refer to *[#/$defs/StartSection]
       - <a id="-defs/SourceSection/oneOf/1/properties/start"></a>**`start`**: Where a new channel starts. Refer to *[#/$defs/StartSection](#-defs/StartSection)*. Default: `"now"`.
       - <a id="-defs/SourceSection/oneOf/1/properties/type"></a>**`type`** *(string, required)*: Must be: `"windows_event_log"`.
     - <a id="-defs/SourceSection/oneOf/2"></a>**`type: journald`** *object*: The systemd journal. Cannot contain additional properties.
-      - <a id="-defs/SourceSection/oneOf/2/properties/filters"></a>**`filters`** *(array)*: Filter rules, each dropping, masking or keeping a matching record. Default: `[]`.
+      - <a id="-defs/SourceSection/oneOf/2/properties/filters"></a>**`filters`** *(array)*: Filter rules, each dropping, masking, scrubbing or keeping a matching record. Default: `[]`.
         - <a id="-defs/SourceSection/oneOf/2/properties/filters/items"></a>**Items**: Refer to *[#/$defs/FilterSection](#-defs/FilterSection)*.
       - <a id="-defs/SourceSection/oneOf/2/properties/matches"></a>**`matches`** *(array)*: Journal field matches, each `FIELD=value` such as `_SYSTEMD_UNIT=sshd.service`. An
 entry is read when it fits any of them. With no `matches` and no `units`, the whole
@@ -484,13 +485,13 @@ journal is read. Default: `[]`.
 service: `sshd` is `sshd.service`. Default: `[]`.
         - <a id="-defs/SourceSection/oneOf/2/properties/units/items"></a>**Items** *(string)*
     - <a id="-defs/SourceSection/oneOf/3"></a>**`type: hyperi_audit`** *object*: One stream of the macOS endpoint integration's spool. Cannot contain additional properties.
-      - <a id="-defs/SourceSection/oneOf/3/properties/filters"></a>**`filters`** *(array)*: Filter rules, each dropping, masking or keeping a matching record. Default: `[]`.
+      - <a id="-defs/SourceSection/oneOf/3/properties/filters"></a>**`filters`** *(array)*: Filter rules, each dropping, masking, scrubbing or keeping a matching record. Default: `[]`.
         - <a id="-defs/SourceSection/oneOf/3/properties/filters/items"></a>**Items**: Refer to *[#/$defs/FilterSection](#-defs/FilterSection)*.
       - <a id="-defs/SourceSection/oneOf/3/properties/name"></a>**`name`** *(string, required)*: Unique among sources.
       - <a id="-defs/SourceSection/oneOf/3/properties/stream"></a>**`stream`** *(required)*: `audit` for the Endpoint Security events the integration's rules match, `syslog` for the unified log records its predicate picks. Each stream is read by one source. Refer to *[#/$defs/HyperiAuditStream](#-defs/HyperiAuditStream)*.
       - <a id="-defs/SourceSection/oneOf/3/properties/type"></a>**`type`** *(string, required)*: Must be: `"hyperi_audit"`.
     - <a id="-defs/SourceSection/oneOf/4"></a>**`type: unified_log`** *object*: The macOS unified log. Cannot contain additional properties.
-      - <a id="-defs/SourceSection/oneOf/4/properties/filters"></a>**`filters`** *(array)*: Filter rules, each dropping, masking or keeping a matching record. Default: `[]`.
+      - <a id="-defs/SourceSection/oneOf/4/properties/filters"></a>**`filters`** *(array)*: Filter rules, each dropping, masking, scrubbing or keeping a matching record. Default: `[]`.
         - <a id="-defs/SourceSection/oneOf/4/properties/filters/items"></a>**Items**: Refer to *[#/$defs/FilterSection](#-defs/FilterSection)*.
       - <a id="-defs/SourceSection/oneOf/4/properties/name"></a>**`name`** *(string, required)*: Unique among sources.
       - <a id="-defs/SourceSection/oneOf/4/properties/predicate"></a>**`predicate`** *(string or null)*: A `log` predicate picking the records read. Left out, the predicate the macOS endpoint integration uses: sshd, sudo, su, login and loginwindow, the authorization and directory services, screen sharing, syspolicyd and `XProtect`, system extensions, installers and software update, the MDM client, TCC, the kernel, managed client and securityd. Default: `null`.

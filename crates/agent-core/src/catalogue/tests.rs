@@ -932,6 +932,10 @@ fn a_definition_that_breaks_a_check_is_refused_naming_its_key() {
             "config[0]",
         ),
         (
+            format!("{ok}values: {{ a: {{ unit_arg: {{ unit: '{{nope}}', flag: -c }} }} }}\n{LOG}"),
+            "values.a: `{nope}` is not a value here",
+        ),
+        (
             format!("{windows}config: [file: 'C:/x']\nformat: ini\n{LOG}"),
             "format: follows includes by paths that start at `/`",
         ),
@@ -1327,6 +1331,21 @@ fn a_yaml_config_of_comments_alone_sets_nothing_and_its_drop_ins_are_still_read(
         check(text, run(body, &host), Ok(&["-/p /v/dflt"]));
         let host = host.file("/c/k.yaml.d/a.yaml", "dir: /v/drop\n");
         check(text, run(body, &host), Ok(&["-/p /v/drop"]));
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn an_empty_value_unsets_those_before_it_and_not_those_after() {
+    let body = "os: linux\ninstalled: [file: /c/a.conf]\nconfig: [file: /c/a.conf]\nformat: keyvalue\n\
+                logs: [{ part: p, each: { setting: log, empty_is_unset: true, default: /v/dflt } }]";
+    for (text, want) in [
+        ("log=/v/a\nlog=/v/b\n", &["-/p /v/a,/v/b"][..]),
+        ("log=/v/a\nlog=\nlog=/v/b\n", &["-/p /v/b"]),
+        ("log=/v/a\nlog=\n", &["-/p /v/dflt"]),
+    ] {
+        let host = Mem::default().file("/c/a.conf", text);
+        check(text, run(body, &host), Ok(want));
     }
 }
 

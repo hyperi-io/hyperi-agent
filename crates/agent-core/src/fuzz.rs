@@ -31,7 +31,9 @@ pub fn cursor_file(data: &[u8]) {
         let written: Vec<Value> = serde_json::from_slice(data).unwrap_or_default();
         assert_eq!(written.len(), cursors.len());
         for ((_, cursor, _), entry) in cursors.iter().zip(&written) {
-            let hex = entry["cursor_hex"].as_str().unwrap_or_default();
+            // serde reads a cursor written as an array of its fields too.
+            let hex = entry.get("cursor_hex").or_else(|| entry.get(1));
+            let hex = hex.and_then(Value::as_str).unwrap_or_default();
             assert!(hex.eq_ignore_ascii_case(&to_hex(&cursor.0)));
             assert_eq!(from_hex(hex).as_deref(), Some(&cursor.0[..]));
         }
@@ -132,6 +134,19 @@ fn depth(nodes: &[Node]) -> usize {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_cursor_written_either_way_serde_reads_is_no_fault() {
+        for entry in [
+            r#"{"stream":"s","cursor_hex":"01","format":1,"seq":0}"#,
+            r#"["s","01",1,0]"#,
+        ] {
+            let file = format!("[{entry}]");
+            let read = parse_file(file.as_bytes());
+            assert!(read.is_some_and(|read| read.is_ok()), "{file}");
+            cursor_file(file.as_bytes());
+        }
+    }
 
     #[test]
     fn a_config_seed_named_for_a_check_gets_as_far_as_that_check() {

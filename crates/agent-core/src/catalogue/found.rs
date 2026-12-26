@@ -103,6 +103,7 @@ impl Found {
                 start: StartSection::default(),
                 filters: Vec::new(),
                 in_place_of: None,
+                takes_over: Vec::new(),
             }),
         );
     }

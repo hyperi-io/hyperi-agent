@@ -274,7 +274,7 @@ and a `section` name without regard to case. Cannot contain additional propertie
   - <a id="-defs/Lookup/properties/documented"></a>**`documented`** *(boolean)*: With `directive` or `setting`: used when the config sets none, the default the config
 documents in its comments. A `TAG: <name>` heading, then `Default:`, then a line of the
 name and its value, as `squid.conf` writes them. Default: `false`.
-  - <a id="-defs/Lookup/properties/empty_is_unset"></a>**`empty_is_unset`** *(boolean)*: Take an empty value as none read, so `default` is used. Default: `false`.
+  - <a id="-defs/Lookup/properties/empty_is_unset"></a>**`empty_is_unset`** *(boolean)*: Drop what was read up to the last empty value, so an empty last one leaves `default`. Default: `false`.
   - <a id="-defs/Lookup/properties/env"></a>**`env`** *(string or null)*: An environment variable of the agent's process.
   - <a id="-defs/Lookup/properties/equals"></a>**`equals`**: In a `when`: the value is this, without regard to case.
     - **Any of**

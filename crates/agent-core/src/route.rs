@@ -58,7 +58,7 @@ pub struct RoutesSection {
     /// gap records and the agent's own records still go, and `send` sends everything.
     #[serde(default)]
     pub metered: MeteredPolicy,
-    /// Filter rules every record passes before a route is chosen, each dropping, masking or keeping a matching record.
+    /// Filter rules every record passes before a route is chosen, each dropping, masking, scrubbing or keeping a matching record.
     #[serde(default)]
     pub filters: Vec<crate::config::FilterSection>,
 }

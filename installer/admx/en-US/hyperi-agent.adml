@@ -19,7 +19,7 @@
       <string id="Category_Scrub">Secrets and personal data</string>
       <string id="Category_Checks">Checks</string>
       <string id="SinkType">Sink type</string>
-      <string id="SinkType_Help">Where records go, and so which of the other Sink policies apply. The file and routes types also need sink.path or sink.routes, which only the config file sets.
+      <string id="SinkType_Help">Where records go, and so which of the other Sink policies apply. The file and routes types also need sink.path or sink.routes, which no policy sets.
 
 http: HTTPS intake.
 syslog: Syslog over TLS or TCP.

@@ -694,10 +694,14 @@ fn check_lookup(
     if let Selector::Path(template) = selector {
         names_only(template, known)?;
     }
-    if let Selector::UnitArg(from) = selector
-        && (from.unit.all().is_empty() || from.flag.all().is_empty())
-    {
-        return Err("`unit_arg` needs a unit and a flag".into());
+    if let Selector::UnitArg(from) = selector {
+        if from.unit.all().is_empty() || from.flag.all().is_empty() {
+            return Err("`unit_arg` needs a unit and a flag".into());
+        }
+        let copy: Vec<&str> = known.iter().copied().filter(|n| *n == "copy").collect();
+        for unit in from.unit.all() {
+            names_only(unit, &copy)?;
+        }
     }
     if let Selector::RegistryMatching(pattern) = selector {
         glob::Pattern::new(pattern).map_err(|e| format!("`{pattern}` is not a glob: {e}"))?;

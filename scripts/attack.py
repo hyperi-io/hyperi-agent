@@ -10,7 +10,7 @@
 # License:   Apache-2.0
 # Copyright: (c) 2026 HYPERI PTY LIMITED
 #
-# Usage: uv run scripts/attack.py [--ref TAG | --pinned] [--check] [--report FILE]
+# Usage: uv run scripts/attack.py [--ref TAG | --pinned] [--check | --report FILE]
 # The default ref is MITRE's latest release. --pinned uses the version attack.json names. --check
 # writes nothing and exits 1 on a difference. --report writes what changed, as Markdown.
 """Make attack/attack.json from a MITRE ATT&CK release."""

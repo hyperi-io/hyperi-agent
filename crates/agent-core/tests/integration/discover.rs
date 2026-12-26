@@ -137,7 +137,7 @@ fn each_copy_goes_through_the_three_steps_and_a_failed_step_is_named() {
     let root = dir.path();
     let services: Vec<Arc<dyn Service>> = vec![Arc::new(DirService { root: root.into() })];
 
-    let report = discover(&catalogue(), &services, &listed());
+    let report = discover(&catalogue(), &services, &listed(), &HashSet::new());
     assert!(report.found.is_empty());
     assert_eq!(
         report.skipped,
@@ -155,7 +155,7 @@ fn each_copy_goes_through_the_three_steps_and_a_failed_step_is_named() {
     )
     .unwrap();
     fs::write(root.join("c.conf"), "port = 1\n").unwrap();
-    let report = discover(&catalogue(), &services, &listed());
+    let report = discover(&catalogue(), &services, &listed(), &HashSet::new());
     assert_eq!(names(&report), vec!["testsvc-a-main", "testsvc-d-log"]);
     assert_eq!(
         paths(&report.found[0]),
@@ -195,7 +195,7 @@ fn an_override_replaces_the_config_step_or_the_logs_step() {
             ..ServiceOverride::default()
         },
     )]);
-    let report = discover(&catalogue(), &services, &config_only);
+    let report = discover(&catalogue(), &services, &config_only, &HashSet::new());
     assert_eq!(names(&report), vec!["testsvc-main"]);
     assert_eq!(paths(&report.found[0]), vec!["/srv/custom/*.log"]);
 
@@ -211,20 +211,20 @@ fn an_override_replaces_the_config_step_or_the_logs_step() {
             ..ServiceOverride::default()
         },
     )]);
-    let report = discover(&catalogue(), &services, &fixed);
+    let report = discover(&catalogue(), &services, &fixed, &HashSet::new());
     assert_eq!(names(&report), vec!["testsvc-files"]);
     assert_eq!(paths(&report.found[0]), vec!["/var/fixed/*.txt"]);
     let filters = report.found[0].section.filters();
     assert_eq!(filters.len(), 1, "the override's filters go with its paths");
 
     fs::write(root.join("installed"), "a\nb\n").unwrap();
-    let report = discover(&catalogue(), &services, &fixed);
+    let report = discover(&catalogue(), &services, &fixed, &HashSet::new());
     assert_eq!(
         names(&report),
         vec!["testsvc-files"],
         "fixed paths are read once, however many copies are installed"
     );
-    let report = discover(&catalogue(), &services, &config_only);
+    let report = discover(&catalogue(), &services, &config_only, &HashSet::new());
     assert_eq!(
         names(&report),
         vec!["testsvc-a-main"],
@@ -235,6 +235,14 @@ fn an_override_replaces_the_config_step_or_the_logs_step() {
         "{:?}",
         report.skipped
     );
+    for (section, name, left) in [
+        (&config_only, "testsvc-a-main", &["testsvc-b-main"][..]),
+        (&fixed, "testsvc-files", &[]),
+    ] {
+        let taken = HashSet::from([name.to_owned()]);
+        let report = discover(&catalogue(), &services, section, &taken);
+        assert_eq!(names(&report), left, "{name} is a listed source");
+    }
 }
 
 #[test]
@@ -251,12 +259,12 @@ fn selection_none_all_exclude_and_a_service_for_another_os() {
     all_but.exclude = vec!["testsvc".into()];
     let cases = [(none, 0), (all, 1), (all_but, 0)];
     for (selection, expected) in cases {
-        let report = discover(&catalogue(), &services, &selection);
+        let report = discover(&catalogue(), &services, &selection, &HashSet::new());
         assert_eq!(report.found.len(), expected, "{:?}", selection.services);
     }
 
     let elsewhere = section(ServiceSelection::List(vec!["dhcp".into(), "iis".into()]));
-    let report = discover(&catalogue(), &services, &elsewhere);
+    let report = discover(&catalogue(), &services, &elsewhere, &HashSet::new());
     assert!(report.found.is_empty());
     let mut skipped = report.skipped;
     skipped.sort();
@@ -661,7 +669,7 @@ fn a_site_definition_beside_the_config_or_listed_is_read_and_replaces_a_built_in
         .map(|name| (name, Arc::new(Unselected) as Arc<dyn Handler>))
         .collect();
     let services = catalogue.services("linux", &probe, &handlers).unwrap();
-    let report = discover(catalogue, &services, &loaded.discover);
+    let report = discover(catalogue, &services, &loaded.discover, &HashSet::new());
     let mut found = names(&report);
     found.sort();
     assert_eq!(found, ["acme-billing-app", "nginx-app"]);

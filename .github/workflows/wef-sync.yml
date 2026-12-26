@@ -13,6 +13,7 @@ name: WEF lists
     paths:
       - "crates/agent-windows/assets/hyperi-wef-*.xml"
       - "scripts/sync_wef.py"
+      - "scripts/web.py"
       - ".github/workflows/wef-sync.yml"
   schedule:
     - cron: "17 21 * * *"

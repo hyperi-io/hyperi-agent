@@ -152,10 +152,6 @@ impl DefinedService {
     fn lookup(&self, lookup: &ConfigLookup, copy: Option<&str>) -> Step {
         let fill = |text: &str| fill_copy(text, copy);
         let probe = self.probe.as_ref();
-        let filled = |text: &str| match self.definition.os {
-            Os::Windows => expand_percent(&fill(text), &|v| probe.var(v)),
-            Os::Linux => Ok(fill(text)),
-        };
         let named = |path: PathBuf, by: String| {
             if probe.exists(&path) {
                 Step::Found(path)
@@ -168,7 +164,7 @@ impl DefinedService {
         };
         match lookup {
             ConfigLookup::File(path) | ConfigLookup::OptionalFile(path) => {
-                let path = match filled(path) {
+                let path = match self.filled(path, copy) {
                     Ok(path) => PathBuf::from(path),
                     Err(why) => return Step::Stop(format!("{path}: {why}")),
                 };
@@ -179,7 +175,10 @@ impl DefinedService {
                 }
             }
             ConfigLookup::UnitArg {
-                unit, flag, file, ..
+                unit,
+                flag,
+                file,
+                every,
             } => {
                 let units = enabled(probe, unit.all().iter().map(|u| fill(u)).collect());
                 let flags: Vec<&str> = flag.all().iter().map(String::as_str).collect();
@@ -191,7 +190,12 @@ impl DefinedService {
                     };
                     installed = true;
                     refused.extend(read.refused.iter().cloned());
-                    if let Some(path) = read.path_after(&flags) {
+                    let path = if every.is_some() {
+                        first_absolute(&read.args_after(&flags)).map(Path::to_path_buf)
+                    } else {
+                        read.path_after(&flags)
+                    };
+                    if let Some(path) = path {
                         let path = match file {
                             Some(leaf) => path.join(fill(leaf)),
                             None => path,
@@ -258,6 +262,15 @@ impl DefinedService {
         }
     }
 
+    /// `text` with `{copy}` and, on Windows, each `%VAR%` filled in.
+    fn filled(&self, text: &str, copy: Option<&str>) -> Result<String, String> {
+        let text = fill_copy(text, copy);
+        match self.definition.os {
+            Os::Windows => expand_percent(&text, &|v| self.probe.var(v)),
+            Os::Linux => Ok(text),
+        }
+    }
+
     /// Whether the config may be missing at a path that `fits`.
     fn defaults(&self, fits: impl Fn(&str) -> bool) -> bool {
         let mut lookups = self.definition.config.iter();
@@ -295,8 +308,8 @@ impl DefinedService {
         refused
     }
 
-    /// The files to parse for `config`: each one the flag names, when `config` is the first of
-    /// them and the lookup reads `every` use, else `config` alone.
+    /// The files to parse for `config`: each one the flag names, when `config` is the first
+    /// absolute one of them and the lookup reads `every` use, else `config` alone.
     fn config_files(
         &self,
         probe: &dyn Probe,
@@ -320,7 +333,7 @@ impl DefinedService {
                 .into_iter()
                 .filter_map(|name| Unit::read(probe, &name))
                 .map(|unit| unit.args_after(&flags))
-                .find(|paths| paths.first().is_some_and(|path| Path::new(path) == config))?;
+                .find(|paths| first_absolute(paths) == Some(config))?;
             Some((paths, glob))
         });
         let Some((paths, glob)) = named else {
@@ -354,6 +367,10 @@ impl DefinedService {
             })
             .collect()
     }
+}
+
+fn first_absolute(paths: &[String]) -> Option<&Path> {
+    paths.iter().map(Path::new).find(|path| path.is_absolute())
 }
 
 /// How one step 2 lookup ended.
@@ -720,7 +737,12 @@ impl Scope<'_> {
             format @ (ConfigFormat::Xml | ConfigFormat::Json | ConfigFormat::Yaml) => {
                 if !probe.exists(self.config) {
                     let own = self.config.to_string_lossy();
-                    if !self.service.defaults(|path| path == own) {
+                    let copy = self.copy.as_deref();
+                    let is_own = |path: &str| {
+                        let path = self.service.filled(path, copy);
+                        path.is_ok_and(|path| path == own)
+                    };
+                    if !self.service.defaults(is_own) {
                         let note = format!("config {own} not read: it does not exist");
                         reader.passed.notes.push(note);
                     }
@@ -850,8 +872,10 @@ impl Scope<'_> {
             raw.push((usize::MAX, value));
         }
         // An empty value unsets those before it too.
-        if lookup.empty_is_unset && raw.last().is_some_and(|(_, text)| text.trim().is_empty()) {
-            raw.clear();
+        if lookup.empty_is_unset
+            && let Some(at) = raw.iter().rposition(|(_, text)| text.trim().is_empty())
+        {
+            raw.drain(..=at);
         }
         if raw.is_empty()
             && !(self.partial
@@ -871,7 +895,7 @@ impl Scope<'_> {
             .collect()
     }
 
-    /// Each argument of `from`'s flag in the units this host has.
+    /// Each argument of `from`'s flag in the first of its units that has one.
     fn unit_args(&self, from: &UnitFlag) -> Vec<(usize, String)> {
         let flags: Vec<&str> = from.flag.all().iter().map(String::as_str).collect();
         let copy = self.copy.as_deref();
@@ -879,7 +903,10 @@ impl Scope<'_> {
         enabled(self.probe, units.collect())
             .into_iter()
             .filter_map(|name| Unit::read(self.probe, &name))
-            .flat_map(|unit| unit.args_after(&flags))
+            .map(|unit| unit.args_after(&flags))
+            .find(|args| !args.is_empty())
+            .unwrap_or_default()
+            .into_iter()
             .map(|arg| (usize::MAX, arg))
             .collect()
     }

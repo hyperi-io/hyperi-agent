@@ -74,5 +74,3 @@ docs/superpowers/
 .playwright-mcp/
 .tmp/
 tmp/
-
-__pycache__/

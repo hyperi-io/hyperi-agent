@@ -7,7 +7,7 @@ metrics:
   enabled: true
 ```
 
-Once on, the agent measures the host and itself every `metrics.interval_secs` seconds, 60 by default and 10 at least. Each value goes through the `metrics` crate's facade, the one scalo's metrics use, except the filesystem and paging gauges and `agent_source_queue_depth`, which go to OpenTelemetry so a series ends with what it measures. The name, type, unit and attributes of every series the agent defines are in [metrics-manifest.json](metrics-manifest.json), in the format scalo's `/metrics/manifest` serves. scalo's own series, such as the process gauges and `tls_client_handshakes_total`, aren't in it.
+Once on, the agent measures the host and itself every `metrics.interval_secs` seconds, 60 by default and 10 at least. Each value goes through the `metrics` crate's facade, the one scalo's metrics use, except the filesystem and paging gauges and `agent_source_queue_depth`, which go to OpenTelemetry so a series ends with what it measures. The name, type, unit and attributes of every series the agent defines are in [metrics-manifest.json](metrics-manifest.json), in the format scalo's `/metrics/manifest` serves. The tables here give each unit as OTLP writes it, `By` and `s` where the manifest has `bytes` and `seconds`. scalo's own series, such as the process gauges and `tls_client_handshakes_total`, aren't in it.
 
 ## Where they go
 
@@ -105,7 +105,7 @@ The pipeline series come from the counts the heartbeat reports, so a counter and
 | `agent_pipeline_memory_pauses_total` | counter | `1` | - | Times reading paused at that limit |
 | `agent_source_errors_total` | counter | `1` | `source` | Errors a source has hit, as the heartbeat counts them |
 | `agent_source_gaps_total` | counter | `1` | `source` | Gap records sent, for what a source couldn't read |
-| `agent_source_undecodable_total` | counter | `1` | `source` | Records sent with bytes that didn't decode |
+| `agent_source_undecodable_total` | counter | `1` | `source` | Records read with bytes that didn't decode |
 | `agent_held_deleted_bytes` | gauge | `By` | - | Bytes in deleted files that sources still hold open |
 | `agent_tls_client_cert_expiry_timestamp_seconds` | gauge | `s` | - | Unix time the first of the client certificates expires |
 | `agent_scrub_findings_total` | counter | `1` | `rule`, `layer`, `kind` | What scrubbing found, by rule and kind |

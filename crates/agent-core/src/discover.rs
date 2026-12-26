@@ -131,13 +131,20 @@ pub struct Report {
 
 /// Runs the three steps for every selected service this OS can find, and names the selected
 /// services of `catalogue` it cannot.
+///
+/// A log whose source name is in `taken`, the names the config lists, is left to the listed source.
 #[must_use]
+#[expect(
+    clippy::implicit_hasher,
+    reason = "every set of names here has the standard hasher"
+)]
 pub fn discover(
     catalogue: &Catalogue,
     services: &[Arc<dyn Service>],
     section: &DiscoverSection,
+    taken: &HashSet<String>,
 ) -> Report {
-    let mut report = find_all(services, section);
+    let mut report = find_all(services, section, taken);
     let here: HashSet<&str> = services.iter().map(|s| s.id()).collect();
     for entry in catalogue.entries() {
         if section.lists(&entry.id) && !here.contains(entry.id.as_str()) {
@@ -164,37 +171,49 @@ pub fn discover(
 }
 
 /// The three steps for every selected service in `services`.
-fn find_all(services: &[Arc<dyn Service>], section: &DiscoverSection) -> Report {
+fn find_all(
+    services: &[Arc<dyn Service>],
+    section: &DiscoverSection,
+    taken: &HashSet<String>,
+) -> Report {
     let mut report = Report::default();
     for service in services.iter().filter(|s| section.selects(s.id())) {
         find(
             service.as_ref(),
             section.overrides.get(service.id()),
+            taken,
             &mut report,
         );
     }
-    number(&mut report.found);
+    number(&mut report.found, taken);
     report
 }
 
 /// Gives each source a name of its own. Of those that share one the last keeps it, with the
-/// positions stored under it, and each before it gets a number.
-fn number(found: &mut [Detected]) {
-    let mut used: HashSet<String> = HashSet::new();
+/// positions stored under it, and each before it gets a number no other source has.
+fn number(found: &mut [Detected], taken: &HashSet<String>) {
+    let plain = found.iter().map(|source| source.section.name().to_owned());
+    let mut reserved: HashSet<String> = plain.chain(taken.iter().cloned()).collect();
+    let mut kept: HashSet<String> = HashSet::new();
     for source in found.iter_mut().rev() {
         let plain = source.section.name().to_owned();
-        let (mut name, mut n) = (plain.clone(), 1);
-        while !used.insert(name.clone()) {
+        if kept.insert(plain.clone()) {
+            continue;
+        }
+        let mut n = 2;
+        while !reserved.insert(format!("{plain}-{n}")) {
             n += 1;
-            name = format!("{plain}-{n}");
         }
-        if n > 1 {
-            source.section.set_name(name);
-        }
+        source.section.set_name(format!("{plain}-{n}"));
     }
 }
 
-fn find(service: &dyn Service, overrides: Option<&ServiceOverride>, report: &mut Report) {
+fn find(
+    service: &dyn Service,
+    overrides: Option<&ServiceOverride>,
+    taken: &HashSet<String>,
+    report: &mut Report,
+) {
     let id = service.id();
     let copies = match service.installed() {
         Ok(copies) if !copies.is_empty() => copies,
@@ -211,8 +230,11 @@ fn find(service: &dyn Service, overrides: Option<&ServiceOverride>, report: &mut
     let profile = overrides.and_then(|o| o.profile.as_deref());
     if let Some(fixed) = overrides.filter(|o| !o.paths.is_empty()) {
         let details: Vec<&str> = copies.iter().map(|copy| copy.detail.as_str()).collect();
-        let mut section =
-            SourceSection::File(FileSection::new(format!("{id}-files"), fixed.paths.clone()));
+        let name = format!("{id}-files");
+        if taken.contains(&name) {
+            return;
+        }
+        let mut section = SourceSection::File(FileSection::new(name, fixed.paths.clone()));
         if let Some(filters) = filters {
             section.set_filters(filters);
         }
@@ -250,7 +272,11 @@ fn find(service: &dyn Service, overrides: Option<&ServiceOverride>, report: &mut
                     .extend(logs.refused.iter().map(|line| format!("{base}: {line}")));
                 for log in logs.sources {
                     let mut section = log.section;
-                    section.set_name(format!("{base}-{}", log.part));
+                    let name = format!("{base}-{}", log.part);
+                    if taken.contains(&name) {
+                        continue;
+                    }
+                    section.set_name(name);
                     if let Some(filters) = &filters {
                         section.set_filters(filters.clone());
                     } else if let Some(profile) = profile
@@ -447,15 +473,16 @@ impl Source for ServicesSource {
             let mut retries: HashMap<String, Retry> = HashMap::new();
             loop {
                 let (services, section) = (Arc::clone(&services), Arc::clone(&section));
-                let report =
-                    tokio::task::spawn_blocking(move || find_all(&services, &section)).await;
+                let listed = Arc::clone(&taken);
+                let look = move || find_all(&services, &section, &listed);
+                let report = tokio::task::spawn_blocking(look).await;
                 // `None` when looking failed, which says nothing of the services found before.
                 let wanted: Option<HashMap<String, Detected>> = match report {
                     Ok(report) => {
                         say_skipped(report.skipped, &said, &ctx);
                         let named = report.found.into_iter();
                         let named = named.map(|found| (found.section.name().to_owned(), found));
-                        Some(named.filter(|(name, _)| !taken.contains(name)).collect())
+                        Some(named.collect())
                     }
                     Err(e) => {
                         tracing::error!(error = %e, "looking for services failed; reading on from those already found");
@@ -464,6 +491,9 @@ impl Source for ServicesSource {
                         None
                     }
                 };
+                if let Some(wanted) = &wanted {
+                    retries.retain(|name, _| wanted.contains_key(name));
+                }
                 let ended: Vec<String> = children
                     .iter()
                     .filter(|(name, child)| {
@@ -562,6 +592,19 @@ impl Source for ServicesSource {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_number_is_never_the_name_of_another_source() {
+        let detected = |name: &&str| Detected {
+            section: SourceSection::File(FileSection::new(*name, vec!["/x".into()])),
+            reason: String::new(),
+        };
+        let taken = HashSet::from(["a-3".to_owned()]);
+        let mut found: Vec<Detected> = ["a-2", "a", "a", "b"].iter().map(detected).collect();
+        number(&mut found, &taken);
+        let names: Vec<&str> = found.iter().map(|d| d.section.name()).collect();
+        assert_eq!(names, ["a-2", "a-4", "a", "b"]);
+    }
 
     #[test]
     fn a_glob_special_in_a_path_is_escaped_on_either_os() {

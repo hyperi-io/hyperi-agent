@@ -10,8 +10,8 @@
 # License:   Apache-2.0
 # Copyright: (c) 2026 HYPERI PTY LIMITED
 #
-# Usage: uv run scripts/release_assets.py <version> <built dir> <out dir>
-"""Copies a release's files out of the run's own artifacts, and writes the notes' Downloads table.
+# Usage: uv run scripts/release_assets.py <version> <built dir> <out dir> [--notes FILE]
+"""Copies a release's files out of the run's own artifacts, and with --notes writes the notes' Downloads table.
 
 The built dir has a folder for each artifact: linux, macos, windows and policy.
 """
