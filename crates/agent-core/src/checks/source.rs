@@ -339,7 +339,7 @@ impl Runner {
             Device::new(&name, host_id(host), &os_name(), &host.os)
         });
         if self.services.get().is_none() {
-            let services = platform.services(&settings.catalogue);
+            let services = platform.checked_services(&settings.catalogue);
             let services = services.map_err(|e| e.to_string())?;
             self.services.get_or_init(|| services);
         }

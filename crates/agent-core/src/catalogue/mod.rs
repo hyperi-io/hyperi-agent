@@ -34,7 +34,7 @@ pub use definition::Definition;
 pub use engine::{DefinedService, expand_percent};
 pub use probe::{Probe, Unread};
 pub(crate) use read::reason;
-pub use read::{read_config, read_for_check, read_public, read_where};
+pub use read::{open_for_check, read_config, read_for_check, read_public, read_where};
 
 use crate::config::{AgentConfig, Checker, ConfigError, FormatSection};
 use crate::discover::{Installed, Logs, Service, escape_glob};

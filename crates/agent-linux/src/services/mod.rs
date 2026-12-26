@@ -40,6 +40,8 @@ use agent_core::discover::Service;
 mod bind;
 mod postgresql;
 
+use postgresql::PostgreSql;
+
 /// What a service's discovery reads from the host.
 pub use agent_core::catalogue::Probe as Host;
 pub use agent_core::catalogue::Unread;
@@ -109,7 +111,7 @@ impl Host for FsHost {
     }
 }
 
-/// Every Linux service `catalogue` holds, in its order.
+/// Every Linux service `catalogue` holds, in its order, as log collection finds them.
 ///
 /// # Errors
 ///
@@ -118,11 +120,29 @@ pub fn catalogue(
     catalogue: &Catalogue,
     host: &Arc<dyn Host>,
 ) -> Result<Vec<Arc<dyn Service>>, ConfigError> {
+    with(catalogue, host, PostgreSql::ForLogs)
+}
+
+/// The services of [`catalogue()`] for the checks, with the copies of PostgreSQL that Alpine and
+/// openSUSE start in their own ways. No log of those is collected unasked.
+///
+/// # Errors
+///
+/// As [`catalogue()`].
+pub fn for_checks(
+    catalogue: &Catalogue,
+    host: &Arc<dyn Host>,
+) -> Result<Vec<Arc<dyn Service>>, ConfigError> {
+    with(catalogue, host, PostgreSql::ForChecks)
+}
+
+fn with(
+    catalogue: &Catalogue,
+    host: &Arc<dyn Host>,
+    postgresql: PostgreSql,
+) -> Result<Vec<Arc<dyn Service>>, ConfigError> {
     let handlers: Handlers = Handlers::from([
-        (
-            "postgresql",
-            Arc::new(postgresql::PostgreSql) as Arc<dyn Handler>,
-        ),
+        ("postgresql", Arc::new(postgresql) as Arc<dyn Handler>),
         ("bind", Arc::new(bind::Bind) as Arc<dyn Handler>),
     ]);
     catalogue.services("linux", host, &handlers)

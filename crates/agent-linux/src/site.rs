@@ -9,7 +9,8 @@
 //! What a site's own checks read on Linux. A service is told from systemd's unit folders and
 //! its cgroups, so nothing is started or asked.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
+use std::io::{self, ErrorKind};
 use std::path::{Path, PathBuf};
 
 use agent_core::checks::facts::{Fact, Unreadable};
@@ -18,7 +19,17 @@ use agent_core::checks::service::Package;
 use agent_core::checks::site::{self, SiteHost, config_file, file_property};
 use agent_core::checks::{Check, FileProperty, ServiceAspect, ServiceProperty};
 
+use crate::reason;
 use crate::services::UNIT_DIRS;
+
+/// The unit folders that come ahead of [`UNIT_DIRS`], which hold what `systemctl` and the
+/// generators set.
+const FIRST_UNIT_DIRS: [&str; 4] = [
+    "/etc/systemd/system.control",
+    "/run/systemd/system.control",
+    "/run/systemd/transient",
+    "/run/systemd/generator.early",
+];
 
 /// The facts on each of a site's `checks`.
 pub fn site_facts(checks: &[Check]) -> Vec<Fact> {
@@ -37,7 +48,8 @@ impl SiteHost for LinuxHost {
     }
 
     fn service(&self, service: &ServiceProperty) -> Result<bool, Unreadable> {
-        let units: Vec<&Path> = UNIT_DIRS.iter().map(Path::new).collect();
+        let units = FIRST_UNIT_DIRS.iter().chain(UNIT_DIRS);
+        let units: Vec<&Path> = units.map(Path::new).collect();
         let systemd = Systemd {
             units: &units,
             cgroups: Path::new("/sys/fs/cgroup"),
@@ -101,41 +113,56 @@ impl Systemd<'_> {
     }
 
     /// The file of `unit`, or of its template for one such as `getty@tty1.service`.
-    fn file(&self, unit: &str) -> Option<PathBuf> {
+    fn file(&self, unit: &str) -> Result<Option<PathBuf>, Unreadable> {
         let template = unit.split_once('@').and_then(|(name, rest)| {
             let (_, kind) = rest.rsplit_once('.')?;
             Some(format!("{name}@.{kind}"))
         });
-        let find = |name: &str| {
-            let mut files = self.units.iter().map(|dir| dir.join(name));
-            files.find(|file| file.symlink_metadata().is_ok())
-        };
-        find(unit).or_else(|| find(&template?))
+        for name in [Some(unit.to_owned()), template].into_iter().flatten() {
+            for file in self.units.iter().map(|dir| dir.join(&name)) {
+                if there(file.symlink_metadata())?.is_some() {
+                    return Ok(Some(file));
+                }
+            }
+        }
+        Ok(None)
     }
 
-    /// Whether another unit wants or requires `unit`, by its own name or the one it is an alias
-    /// of. A masked unit never starts.
+    /// Whether another unit wants or requires `unit`, by its own name, the one it is an alias of
+    /// or another alias. A masked unit never starts.
     fn is_enabled(&self, unit: &str) -> Result<bool, Unreadable> {
-        let file = self.file(unit).ok_or(Unreadable::NotFound)?;
-        let real = file.canonicalize().unwrap_or(file);
-        if real == Path::new("/dev/null") {
+        let file = self.file(unit)?.ok_or(Unreadable::NotFound)?;
+        if is_masked(&file)? {
             return Ok(false);
         }
-        let alias = real.file_name().unwrap_or_default();
-        let is_wanted = |folder: &Path| {
-            let kind = folder.extension().unwrap_or_default();
-            let wants = kind == "wants" || kind == "requires" || kind == "upholds";
-            wants
-                && [unit.as_ref(), alias]
-                    .iter()
-                    .any(|name| folder.join(name).symlink_metadata().is_ok())
-        };
-        let folders = self
-            .units
-            .iter()
-            .filter_map(|dir| dir.read_dir().ok())
-            .flatten();
-        Ok(folders.flatten().any(|folder| is_wanted(&folder.path())))
+        let real = there(file.canonicalize())?.unwrap_or(file);
+        let names = BTreeSet::from([unit.as_ref(), real.file_name().unwrap_or_default()]);
+        let mut seen = BTreeSet::new();
+        for dir in self.units {
+            for folder in inside(dir)? {
+                let kind = folder.extension().unwrap_or_default();
+                if kind != "wants" && kind != "requires" && kind != "upholds" {
+                    continue;
+                }
+                for link in inside(&folder)? {
+                    let name = link.file_name().unwrap_or_default();
+                    // The first link of a name hides those in the folders after it.
+                    let place = [folder.file_name().unwrap_or_default(), name];
+                    let is_first = seen.insert(place.map(ToOwned::to_owned));
+                    // Each instance of a template leads to the one file.
+                    let is_alias =
+                        || !unit.contains('@') && link.canonicalize().is_ok_and(|to| to == real);
+                    if is_first
+                        && link.is_symlink()
+                        && (names.contains(name) || is_alias())
+                        && !is_masked(&link)?
+                    {
+                        return Ok(true);
+                    }
+                }
+            }
+        }
+        Ok(false)
     }
 
     /// Whether a process of the service `unit` is alive, from its cgroup.
@@ -150,50 +177,71 @@ impl Systemd<'_> {
         if !unit.ends_with(".service") || !root.join("system.slice").is_dir() {
             return Err(Unreadable::Error);
         }
-        let file = self.file(unit);
-        let real = file.as_deref().and_then(|file| file.canonicalize().ok());
+        let file = self.file(unit)?;
+        let real = file.as_ref().map(|file| there(file.canonicalize()));
+        let real = real.transpose()?.flatten();
         let alias = real
             .as_deref()
             .and_then(Path::file_name)
             .unwrap_or_default();
         let mut slices = vec![root];
         while let Some(slice) = slices.pop() {
-            if [unit.as_ref(), alias]
-                .iter()
-                .any(|name| !name.is_empty() && has_process(&slice.join(name)))
-            {
-                return Ok(true);
+            for name in [unit.as_ref(), alias] {
+                if !name.is_empty() && has_process(&slice.join(name))? {
+                    return Ok(true);
+                }
             }
-            let inside = slice
-                .read_dir()
-                .into_iter()
-                .flatten()
-                .flatten()
-                .map(|entry| entry.path());
-            slices
-                .extend(inside.filter(|path| path.extension().is_some_and(|kind| kind == "slice")));
+            let is_slice = |path: &PathBuf| path.extension().is_some_and(|kind| kind == "slice");
+            slices.extend(inside(&slice)?.into_iter().filter(is_slice));
         }
         file.map(|_| false).ok_or(Unreadable::NotFound)
     }
 }
 
+/// What `read` gave, or None where nothing is at its path. A cgroup that ends while it is read
+/// gives `ENODEV`.
+fn there<T>(read: io::Result<T>) -> Result<Option<T>, Unreadable> {
+    match read {
+        Ok(found) => Ok(Some(found)),
+        Err(e) if e.kind() == ErrorKind::NotFound || e.raw_os_error() == Some(libc::ENODEV) => {
+            Ok(None)
+        }
+        Err(e) => Err(reason(&e)),
+    }
+}
+
+/// The path of each entry of the folder `dir`, and none where there is no such folder.
+fn inside(dir: &Path) -> Result<Vec<PathBuf>, Unreadable> {
+    let Some(entries) = there(dir.read_dir())? else {
+        return Ok(Vec::new());
+    };
+    let paths: io::Result<_> = entries.map(|entry| Ok(entry?.path())).collect();
+    paths.map_err(|e| reason(&e))
+}
+
+/// Whether the unit file at `path` is empty or a link to `/dev/null`, which systemd takes as one
+/// that is never to start.
+fn is_masked(path: &Path) -> Result<bool, Unreadable> {
+    let about = there(path.metadata())?;
+    Ok(about.is_some_and(|about| !about.is_dir() && about.len() == 0))
+}
+
 /// Whether the cgroup at `path`, or one below it, has a process.
-fn has_process(path: &Path) -> bool {
-    if let Ok(events) = std::fs::read_to_string(path.join("cgroup.events")) {
-        return events.lines().any(|line| line == "populated 1");
+fn has_process(path: &Path) -> Result<bool, Unreadable> {
+    if let Some(events) = there(std::fs::read_to_string(path.join("cgroup.events")))? {
+        return Ok(events.lines().any(|line| line == "populated 1"));
     }
     // The older cgroups have no such file, so each is looked at.
-    let has_own =
-        std::fs::read_to_string(path.join("cgroup.procs")).is_ok_and(|ids| !ids.is_empty());
-    has_own
-        || path
-            .read_dir()
-            .into_iter()
-            .flatten()
-            .flatten()
-            .any(|entry| {
-                entry.file_type().is_ok_and(|kind| kind.is_dir()) && has_process(&entry.path())
-            })
+    let own = there(std::fs::read_to_string(path.join("cgroup.procs")))?;
+    if own.is_some_and(|ids| !ids.is_empty()) {
+        return Ok(true);
+    }
+    for entry in inside(path)? {
+        if entry.is_dir() && has_process(&entry)? {
+            return Ok(true);
+        }
+    }
+    Ok(false)
 }
 
 #[cfg(test)]
@@ -230,14 +278,25 @@ mod tests {
             "cg2/system.slice/system-getty.slice/getty@tty1.service",
             "cg1/systemd/system.slice/ssh.service/child",
             "bare",
+            "etc/other.target.requires",
+            "lib/other.target.requires",
+            "lib/other.target.upholds",
+            "cg3/system.slice/ssh.service/cgroup.events",
+            "cg4/system.slice",
         ] {
             fs::create_dir_all(at(folder)).unwrap();
         }
         for (file, text) in [
-            ("lib/ssh.service", ""),
-            ("lib/idle.service", ""),
-            ("lib/getty@.service", ""),
-            ("lib/a.socket", ""),
+            ("lib/ssh.service", "[Unit]\n"),
+            ("lib/idle.service", "[Unit]\n"),
+            ("lib/getty@.service", "[Unit]\n"),
+            ("lib/a.socket", "[Unit]\n"),
+            ("lib/hidden.service", "[Unit]\n"),
+            ("lib/held.service", "[Unit]\n"),
+            ("lib/empty.service", ""),
+            ("lib/other.target.upholds/idle.service", "[Unit]\n"),
+            ("cg4/broken.slice", ""),
+            ("file", ""),
             (
                 "cg2/system.slice/ssh.service/cgroup.events",
                 "populated 1\nfrozen 0\n",
@@ -266,17 +325,31 @@ mod tests {
                 "lib/getty@.service",
                 "etc/multi-user.target.wants/getty@tty1.service",
             ),
+            (
+                "lib/hidden.service",
+                "lib/other.target.requires/hidden.service",
+            ),
+            ("lib/held.service", "lib/other.target.upholds/alias.service"),
+            (
+                "lib/getty@.service",
+                "lib/other.target.upholds/getty@tty3.service",
+            ),
+            (
+                "lib/empty.service",
+                "lib/other.target.upholds/empty.service",
+            ),
         ] {
             symlink(at(to), at(link)).unwrap();
         }
         symlink("/dev/null", at("etc/masked.service")).unwrap();
+        symlink("/dev/null", at("etc/other.target.requires/hidden.service")).unwrap();
         symlink(
             "/dev/null",
             at("etc/multi-user.target.wants/masked.service"),
         )
         .unwrap();
 
-        let (etc, lib) = (at("etc"), at("lib"));
+        let (etc, lib, file) = (at("etc"), at("lib"), at("file"));
         let units = [etc.as_path(), lib.as_path()];
         let (missing, unknown) = (Err(Unreadable::NotFound), Err(Unreadable::Error));
         // (cgroups, unit, whether it runs, whether it is enabled).
@@ -291,6 +364,12 @@ mod tests {
             ("cg2", "masked", Ok(false), Ok(false)),
             ("cg2", "telnet", missing, missing),
             ("bare", "ssh", unknown, Ok(true)),
+            ("cg2", "hidden", Ok(false), Ok(false)),
+            ("cg2", "held", Ok(false), Ok(true)),
+            ("cg2", "empty", Ok(false), Ok(false)),
+            // Its events, then a slice, can't be read.
+            ("cg3", "ssh", unknown, Ok(true)),
+            ("cg4", "idle", unknown, Ok(false)),
         ] {
             let cgroups = at(cgroups);
             let systemd = Systemd {
@@ -308,5 +387,11 @@ mod tests {
                 "{unit}"
             );
         }
+        // A unit folder that can't be read may want any unit.
+        let systemd = Systemd {
+            units: &[lib.as_path(), file.as_path()],
+            cgroups: &at("cg2"),
+        };
+        assert_eq!(systemd.tell("idle", ServiceAspect::Enabled), unknown);
     }
 }

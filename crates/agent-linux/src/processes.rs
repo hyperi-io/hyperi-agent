@@ -41,20 +41,22 @@ fn runs_in(proc: &Path, names: &[String], owners: &[&str]) -> bool {
             .as_encoded_bytes()
             .iter()
             .all(u8::is_ascii_digit);
-        let read = |file| std::fs::read_to_string(entry.path().join(file)).unwrap_or_default();
         is_process
-            && names.iter().any(|name| read("comm").trim_end() == name)
-            && is_own(&read("status"), owners)
+            && std::fs::read_to_string(entry.path().join("status"))
+                .is_ok_and(|status| is_own(&status, names, owners))
     })
 }
 
-/// Whether one of `owners` started a process, and it has no number of its own in a namespace
-/// inside this one, as a container's has.
-fn is_own(status: &str, owners: &[&str]) -> bool {
-    let field = |name| (status.lines()).find_map(|line| line.strip_prefix(name));
+/// Whether a live process is one of `names` that one of `owners` started, with no number of its
+/// own in a namespace inside this one, as a container's has. All of it is from one read, as the
+/// number of a process is used again.
+fn is_own(status: &str, names: &[String], owners: &[&str]) -> bool {
+    let field = |name| (status.lines()).find_map(|line| line.strip_prefix(name).map(str::trim));
+    let is_named = field("Name:").is_some_and(|name| names.iter().any(|one| one == name));
+    let is_dead = field("State:").is_some_and(|state| state.starts_with(['Z', 'X']));
     let user = field("Uid:").and_then(|ids| ids.split_whitespace().next());
     let numbers = field("NSpid:").map_or(1, |numbers| numbers.split_whitespace().count());
-    numbers == 1 && user.is_some_and(|user| owners.contains(&user))
+    is_named && !is_dead && numbers == 1 && user.is_some_and(|user| owners.contains(&user))
 }
 
 #[cfg(test)]
@@ -77,8 +79,8 @@ mod tests {
             .map(|line| line.split(':').collect::<Vec<_>>()))
         .find(|fields| fields.get(2) == Some(&user));
         let owners: Vec<String> = own.iter().map(|fields| fields[0].to_owned()).collect();
-        // A container can run a test as an account it has no name for.
-        let is_known = !owners.is_empty();
+        // A container can run a test as an account it has no name for, and root always counts.
+        let is_known = !owners.is_empty() || user == "0";
         let names = ["no-such-name".to_owned(), name];
         assert_eq!(LinuxPlatform.is_running(&names, &owners), is_known);
         assert!(!LinuxPlatform.is_running(&names[..1], &owners));
@@ -90,7 +92,7 @@ mod tests {
         let add = |entry: &str, comm: &str, status: &str| {
             let dir = proc.path().join(entry);
             std::fs::create_dir(&dir).unwrap();
-            std::fs::write(dir.join("comm"), format!("{comm}\n")).unwrap();
+            let status = format!("Name:\t{comm}\n{status}");
             std::fs::write(dir.join("status"), status).unwrap();
         };
         let accounts = "root:x:0:0::/root:/bin/sh\npostgres:x:26:26::/var/lib/pgsql:/bin/sh\n";
@@ -103,12 +105,24 @@ mod tests {
         add("30", "httpd-old", &(uid(0) + "NSpid:\t30\n"));
         // A kernel before 4.1 has no such line.
         add("40", "haproxy", &uid(0));
+        add(
+            "50",
+            "mysqld",
+            &("State:\tZ (zombie)\n".to_owned() + &uid(0)),
+        );
+        add(
+            "51",
+            "named",
+            &("State:\tS (sleeping)\n".to_owned() + &uid(0)),
+        );
         add("self", "apache2", &uid(0));
         for (name, runs) in [
             ("postgres", true),
             ("nginx", false),
             ("httpd", false),
             ("haproxy", true),
+            ("mysqld", false),
+            ("named", true),
             ("apache2", false),
         ] {
             let given = runs_in(proc.path(), &[name.to_owned()], &owners);

@@ -132,6 +132,30 @@ pub fn read_where(
     })
 }
 
+/// Opens a file of any size for a check of the host, on a local disk, which root alone can change.
+///
+/// # Errors
+///
+/// Why the file was not opened, as a record has it.
+pub fn open_for_check(path: &Path) -> Result<File, Unreadable> {
+    let opened = open_local(path).and_then(|file| {
+        let trusted = check_trusted_path_owned_by(path, "root");
+        trusted.map_err(|e| (Unreadable::Untrusted, e.to_string()))?;
+        if is_file_at(&file, path).map_err(|e| (reason(&e), format!("cannot be read: {e}")))? {
+            Ok(file)
+        } else {
+            Err((
+                Unreadable::Untrusted,
+                "was replaced while it was checked".to_owned(),
+            ))
+        }
+    });
+    opened.map_err(|(why, text)| {
+        tracing::debug!(path = %path.display(), "a check could not open this file: it {text}");
+        why
+    })
+}
+
 /// Whether the accounts that can change a file are ones to trust.
 type Trust = Result<(), String>;
 
@@ -353,6 +377,9 @@ mod tests {
         let kernels = Path::new("/proc/self/status");
         assert!(kernels.metadata().unwrap().is_file());
         assert_eq!(read_public(kernels), Err(Unreadable::Error));
+        assert_eq!(open_for_check(kernels).unwrap_err(), Unreadable::Error);
+        assert_eq!(open_for_check(&missing).unwrap_err(), Unreadable::NotFound);
+        assert_eq!(open_for_check(&file).unwrap_err(), Unreadable::Untrusted);
         fs::write(&file, vec![0; (4 << 20) + 1]).unwrap();
         assert_eq!(read_public(&file), Err(Unreadable::TooLarge));
     }

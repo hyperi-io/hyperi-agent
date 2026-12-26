@@ -12,21 +12,24 @@
 //! file (Red Hat, Fedora, Amazon Linux) or in its own `ndb` file (SUSE). The Berkeley DB file of
 //! rpm before 4.16 isn't read.
 
-use std::fs::{File, OpenOptions};
+use std::fs::File;
 use std::io::{BufRead, BufReader, ErrorKind, Read};
-use std::os::unix::fs::{FileExt, OpenOptionsExt};
+use std::os::unix::fs::FileExt;
 use std::path::{Path, PathBuf};
-use std::time::Duration;
+use std::time::{Duration, SystemTime};
 
+use agent_core::catalogue::open_for_check;
 use agent_core::checks::facts::Unreadable;
 use agent_core::checks::service::{Package, Packages};
-use agent_core::secret::{check_trusted_path_owned_by, is_file_at};
+use rusqlite::types::ValueRef;
 use rusqlite::{Connection, OpenFlags};
+
+use crate::reason;
 
 /// The largest text database read. Debian's own archive comes to about 60 MB.
 const MAX_TEXT_BYTES: u64 = 256 << 20;
 /// The largest rpm header read whole.
-const MAX_HEADER: usize = 16 << 20;
+const MAX_HEADER: u32 = 16 << 20;
 /// What is read of a header first, which holds what is wanted of most.
 const HEAD: usize = 16 << 10;
 /// The most slot pages an `ndb` file has, for over a million packages.
@@ -69,7 +72,7 @@ enum Kind {
 ///
 /// [`Unreadable::NotFound`] with no package database, or why one was not read.
 pub fn installed(names: &[&str]) -> Result<Packages, Unreadable> {
-    installed_under(Path::new("/"), names, &open_trusted)
+    installed_under(Path::new("/"), names, &open_for_check)
 }
 
 fn installed_under(
@@ -81,10 +84,10 @@ fn installed_under(
     let mut is_there = false;
     for (kind, places) in DATABASES {
         let mut places = places.iter().map(|place| root.join(place));
-        let Some(path) = places.find(|path| path.exists()) else {
+        // One that can't be looked at counts as there, and opening it says why.
+        let Some(path) = places.find(|path| path.try_exists().unwrap_or(true)) else {
             continue;
         };
-        is_there = true;
         let file = open(&path)?;
         let mut add = |name: &str, version: &str, release: &str| {
             if names.contains(&name) {
@@ -98,14 +101,15 @@ fn installed_under(
                 }
             }
         };
-        match kind {
-            Kind::Dpkg => dpkg(BufReader::new(file.take(MAX_TEXT_BYTES)), &mut add)?,
-            Kind::Apk => apk(BufReader::new(file.take(MAX_TEXT_BYTES)), &mut add)?,
-            Kind::Rpm => match path.extension().and_then(|extension| extension.to_str()) {
-                Some("sqlite") => rpm_sqlite(&path, names, &mut add)?,
-                Some("db") => rpm_ndb(&file, &mut add)?,
-                _ => return Err(Unreadable::Error),
-            },
+        if *kind != Kind::Rpm {
+            is_there |= text(*kind, file, MAX_TEXT_BYTES, names, &mut add)?;
+            continue;
+        }
+        is_there = true;
+        match path.extension().and_then(|extension| extension.to_str()) {
+            Some("sqlite") => rpm_sqlite(&path, names, &mut add)?,
+            Some("db") => rpm_ndb(&file, &mut add)?,
+            _ => return Err(Unreadable::Error),
         }
     }
     if is_there {
@@ -118,50 +122,57 @@ fn installed_under(
 /// Takes a package's name, version and release.
 type Add<'a> = dyn FnMut(&str, &str, &str) + 'a;
 
-/// Opens a regular file that root alone can change.
-fn open_trusted(path: &Path) -> Result<File, Unreadable> {
-    let mut options = OpenOptions::new();
-    let file = options.read(true).custom_flags(libc::O_NONBLOCK).open(path);
-    let file = file.map_err(|e| reason(&e))?;
-    if !file.metadata().map_err(|e| reason(&e))?.is_file() {
-        return Err(Unreadable::Error);
+/// Reads a dpkg or apk database of up to `limit` bytes. False for an empty one, as a host of
+/// another package manager can have.
+fn text(
+    kind: Kind,
+    file: impl Read,
+    limit: u64,
+    names: &[&str],
+    add: &mut Add<'_>,
+) -> Result<bool, Unreadable> {
+    let mut text = BufReader::new(file.take(limit + 1));
+    let read = if kind == Kind::Dpkg {
+        dpkg(&mut text, names, add)
+    } else {
+        apk(&mut text, add)
+    };
+    // The cut can leave a stanza that looks damaged.
+    if text.get_ref().limit() == 0 {
+        return Err(Unreadable::TooLarge);
     }
-    if let Err(e) = check_trusted_path_owned_by(path, "root") {
-        tracing::debug!(path = %path.display(), error = %e, "a package database was not read");
-        return Err(Unreadable::Untrusted);
-    }
-    if !is_file_at(&file, path).map_err(|e| reason(&e))? {
-        return Err(Unreadable::Untrusted);
-    }
-    Ok(file)
+    read
 }
 
-fn reason(e: &std::io::Error) -> Unreadable {
-    match e.kind() {
-        ErrorKind::NotFound => Unreadable::NotFound,
-        ErrorKind::PermissionDenied => Unreadable::PermissionDenied,
-        _ => Unreadable::Error,
-    }
-}
-
-/// Gives `each` the fields of a stanza that `keys` names, in their order. A blank line ends one.
+/// Gives `each` the fields of a stanza that `keys` names, in their order, and says whether there
+/// was one. A blank line ends one.
 fn stanzas<const N: usize>(
     mut text: impl BufRead,
     keys: [&str; N],
-    mut each: impl FnMut([&str; N]),
-) -> Result<(), Unreadable> {
+    mut each: impl FnMut([&str; N]) -> Result<(), Unreadable>,
+) -> Result<bool, Unreadable> {
     let mut held: [String; N] = std::array::from_fn(|_| String::new());
     let mut line = Vec::new();
+    let (mut is_open, mut is_any) = (false, false);
     loop {
         line.clear();
         let is_end = text.read_until(b'\n', &mut line).map_err(|e| reason(&e))? == 0;
-        if is_end || line.trim_ascii().is_empty() {
-            each(std::array::from_fn(|i| held[i].as_str()));
-            held.iter_mut().for_each(String::clear);
+        if line.trim_ascii().is_empty() {
+            if std::mem::take(&mut is_open) {
+                each(std::array::from_fn(|i| held[i].as_str()))?;
+                held.iter_mut().for_each(String::clear);
+                is_any = true;
+            }
+            if is_end {
+                return Ok(is_any);
+            }
+            continue;
         }
-        if is_end {
-            return Ok(());
+        // One that starts with white space carries on the field before it.
+        if !line[0].is_ascii_whitespace() && !line.contains(&b':') {
+            return Err(Unreadable::Error);
         }
+        is_open = true;
         for (key, value) in keys.iter().zip(&mut held) {
             let given = line.strip_prefix(key.as_bytes());
             if let Some(given) = given.and_then(|rest| rest.strip_prefix(b":")) {
@@ -171,38 +182,82 @@ fn stanzas<const N: usize>(
     }
 }
 
-fn dpkg(text: impl BufRead, add: &mut Add<'_>) -> Result<(), Unreadable> {
+fn dpkg(text: impl BufRead, names: &[&str], add: &mut Add<'_>) -> Result<bool, Unreadable> {
     stanzas(text, ["Package", "Status", "Version"], |stanza| {
         let [name, status, version] = stanza;
-        // Its files are there in each of these states, and in no other.
-        let state = status.split(' ').nth(2);
-        if matches!(
-            state,
-            Some("installed" | "triggers-pending" | "triggers-awaited")
-        ) {
+        // The states are dpkg(1)'s. A package has its files on the disk from `unpacked` on,
+        // whether its setup ended or not.
+        let is_on_disk = match status.split_whitespace().nth(2) {
+            Some(
+                "unpacked" | "half-configured" | "triggers-awaited" | "triggers-pending"
+                | "installed",
+            ) => true,
+            Some("not-installed" | "config-files") => false,
+            // Any of its files may be there, so one that is asked for is an error.
+            Some("half-installed") if !names.contains(&name) => false,
+            _ => return Err(Unreadable::Error),
+        };
+        if name.is_empty() || (is_on_disk && version.is_empty()) {
+            return Err(Unreadable::Error);
+        }
+        if is_on_disk {
             let version = version.split_once(':').map_or(version, |(_, rest)| rest);
             let (version, release) = version.rsplit_once('-').unwrap_or((version, ""));
             add(name, version, release);
         }
+        Ok(())
     })
 }
 
-fn apk(text: impl BufRead, add: &mut Add<'_>) -> Result<(), Unreadable> {
+fn apk(text: impl BufRead, add: &mut Add<'_>) -> Result<bool, Unreadable> {
     stanzas(text, ["P", "V"], |[name, version]| {
+        if name.is_empty() || version.is_empty() {
+            return Err(Unreadable::Error);
+        }
         let (version, release) = version.rsplit_once("-r").unwrap_or((version, ""));
         add(name, version, release);
+        Ok(())
     })
 }
 
 /// Reads rpm's SQLite file. With nothing in its log no lock is taken and no file beside it is
 /// made. Else the log is read too, as a program that has the file open can hold changes there.
 fn rpm_sqlite(path: &Path, names: &[&str], add: &mut Add<'_>) -> Result<(), Unreadable> {
+    // What is read with no lock counts only when nothing wrote to either file meanwhile.
+    for _ in 0..3 {
+        let before = stamps(path)?;
+        let is_whole = before[1].is_none_or(|(length, _)| length == 0);
+        let found = rpm_rows(path, names, is_whole);
+        if !is_whole || stamps(path)? == before {
+            for [name, version, release] in found? {
+                add(&name, &version, &release);
+            }
+            return Ok(());
+        }
+    }
+    Err(Unreadable::Error)
+}
+
+/// The size of the SQLite file at `path` and of its log, and when each was last written.
+fn stamps(path: &Path) -> Result<[Option<(u64, SystemTime)>; 2], Unreadable> {
+    let stamp = |path: &Path| {
+        let about = path.metadata();
+        match about.and_then(|about| Ok((about.len(), about.modified()?))) {
+            Ok(stamp) => Ok(Some(stamp)),
+            Err(e) if e.kind() == ErrorKind::NotFound => Ok(None),
+            Err(e) => Err(reason(&e)),
+        }
+    };
+    let log = PathBuf::from(format!("{}-wal", path.display()));
+    Ok([stamp(path)?, stamp(&log)?])
+}
+
+/// The name, version and release of each copy of `names` in rpm's SQLite file at `path`.
+fn rpm_rows(path: &Path, names: &[&str], is_whole: bool) -> Result<Vec<[String; 3]>, Unreadable> {
     let failed = |e: rusqlite::Error| {
         tracing::debug!(path = %path.display(), error = %e, "the rpm database was not read");
         Unreadable::Error
     };
-    let log = PathBuf::from(format!("{}-wal", path.display()));
-    let is_whole = std::fs::metadata(log).map_or(true, |log| log.len() == 0);
     let mode = if is_whole { "immutable=1" } else { "mode=ro" };
     let flags = OpenFlags::SQLITE_OPEN_READ_ONLY
         | OpenFlags::SQLITE_OPEN_URI
@@ -212,19 +267,26 @@ fn rpm_sqlite(path: &Path, names: &[&str], add: &mut Add<'_>) -> Result<(), Unre
     database
         .busy_timeout(Duration::from_secs(1))
         .map_err(failed)?;
+    // Every name is looked up in one state of the file.
+    database.execute_batch("BEGIN").map_err(failed)?;
     let mut query = database
-        .prepare("SELECT blob FROM Packages WHERE hnum IN (SELECT hnum FROM Name WHERE key = ?1)")
+        .prepare(
+            "SELECT CASE WHEN length(blob) <= ?2 THEN blob END FROM Packages
+             WHERE hnum IN (SELECT hnum FROM Name WHERE key = ?1)",
+        )
         .map_err(failed)?;
+    let mut found = Vec::new();
     for name in names {
-        let mut rows = query.query([name]).map_err(failed)?;
+        let mut rows = query.query((name, MAX_HEADER)).map_err(failed)?;
         while let Some(row) = rows.next().map_err(failed)? {
-            let header = row.get_ref(0).map_err(failed)?;
-            let header = header.as_blob().map_err(|_| Unreadable::Error)?;
-            let [name, version, release] = package_of(header).ok_or(Unreadable::Error)?;
-            add(&name, &version, &release);
+            match row.get_ref(0).map_err(failed)? {
+                ValueRef::Blob(header) => found.push(package_of(header).ok_or(Unreadable::Error)?),
+                ValueRef::Null => return Err(Unreadable::TooLarge),
+                _ => return Err(Unreadable::Error),
+            }
         }
     }
-    Ok(())
+    Ok(found)
 }
 
 /// Reads rpm's `ndb` file: pages of 16-byte slots, each naming where a package's header is.
@@ -256,10 +318,11 @@ fn rpm_ndb(file: &File, add: &mut Add<'_>) -> Result<(), Unreadable> {
         if !blob.starts_with(b"BlbS") || word(&blob, 4) != Some(package) {
             return Err(Unreadable::Error);
         }
-        let length = word(&blob, 12).ok_or(Unreadable::Error)? as usize;
+        let length = word(&blob, 12).ok_or(Unreadable::Error)?;
         if length > MAX_HEADER {
             return Err(Unreadable::TooLarge);
         }
+        let length = length as usize;
         let mut found = package_of(&read(at + 16, length.min(HEAD))?);
         if found.is_none() && length > HEAD {
             found = package_of(&read(at + 16, length)?);
@@ -405,15 +468,24 @@ mod tests {
              Package: openssl\nStatus: hold ok installed\nVersion: 1:3.5.5-1ubuntu3.8\n\n\
              Package: apache2\nStatus: deinstall ok config-files\nVersion: 2.4.62-1\n\n\
              Package: other\nStatus: install ok installed\nVersion: 1\n\n\
-             Package: native\nStatus: install ok triggers-pending\nVersion: 12";
+             Package: native\nStatus: install ok triggers-pending\nVersion: 12\n\n\n\
+             Package: telnetd\nStatus: install ok half-configured\nVersion: 0.17-1\n\n\
+             Package: ftpd\nStatus: install ok unpacked\nVersion: 0.17-2\n\n\
+             Package: old\nStatus: unknown ok not-installed\n\n\
+             Package: half\nStatus: install reinstreq half-installed\nVersion: 1";
         place(root.path(), "var/lib/dpkg/status", status);
-        let names = ["nginx", "openssl", "apache2", "native", "gone"];
+        let names = [
+            "nginx", "openssl", "apache2", "native", "telnetd", "ftpd", "old", "gone",
+        ];
         let want: &[(&str, &[&str])] = &[
             ("nginx", &["1.26.3 3+deb13u1"]),
             ("openssl", &["3.5.5 1ubuntu3.8"]),
             ("native", &["12"]),
+            ("telnetd", &["0.17 1"]),
+            ("ftpd", &["0.17 2"]),
         ];
         assert_eq!(read(root.path(), &names), Ok(held(want)));
+        assert_eq!(read(root.path(), &["half"]), Err(Unreadable::Error));
     }
 
     #[test]
@@ -489,15 +561,74 @@ mod tests {
             );
             assert_eq!(read(root.path(), &["nginx"]), Err(Unreadable::Error));
         }
+        let (dpkg, apk) = ("var/lib/dpkg/status", "lib/apk/db/installed");
+        let installed = "Status: install ok installed\n";
+        // (its path, its text, what reading it gives).
+        for (path, text, why) in [
+            (dpkg, "not a database\n", Unreadable::Error),
+            (dpkg, &format!("Package: a\n{installed}"), Unreadable::Error),
+            (dpkg, "Package: a\nVersion: 1\n", Unreadable::Error),
+            (dpkg, &format!("{installed}Version: 1\n"), Unreadable::Error),
+            (dpkg, "Package: a\nStatus: a b odd\n", Unreadable::Error),
+            (dpkg, "\n", Unreadable::NotFound),
+            (apk, "not a database\n", Unreadable::Error),
+            (apk, "P:a\n", Unreadable::Error),
+            (apk, "V:1-r0\n", Unreadable::Error),
+            (apk, "", Unreadable::NotFound),
+        ] {
+            let root = tempfile::tempdir().unwrap();
+            place(root.path(), path, text);
+            assert_eq!(read(root.path(), &["nginx"]), Err(why), "{text}");
+        }
+        // A file in place of its folder stands for a path that can't be looked at.
+        let root = tempfile::tempdir().unwrap();
+        place(root.path(), "var/lib/dpkg", "");
+        assert_eq!(read(root.path(), &["nginx"]), Err(Unreadable::Error));
     }
 
-    /// Reads the databases of a real host, whose root is in `PACKAGE_ROOT`.
     #[test]
-    #[ignore = "needs a copy of a host's database"]
-    fn a_real_database_is_read() {
-        let root = std::env::var("PACKAGE_ROOT").unwrap();
-        let names = ["openssl-libs", "libopenssl3", "rpm", "nginx"];
-        println!("{:?}", read(Path::new(&root), &names).unwrap());
+    fn a_database_past_a_limit_is_never_read_in_part() {
+        let status = "Package: nginx\nStatus: install ok installed\nVersion: 1\n\n";
+        let whole = status.len() as u64;
+        // (kind, its text, the limit, what reading it gives).
+        for (kind, given, limit, expected) in [
+            (Kind::Dpkg, status, whole, Ok(true)),
+            (Kind::Dpkg, status, whole - 1, Err(Unreadable::TooLarge)),
+            (Kind::Dpkg, status, 20, Err(Unreadable::TooLarge)),
+            (Kind::Apk, "P:a\nV:1\n\nP:b\n", 9, Err(Unreadable::TooLarge)),
+        ] {
+            let read = text(kind, given.as_bytes(), limit, &[], &mut |_, _, _| {});
+            assert_eq!(read, expected, "{limit}");
+        }
+
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join("var/lib/rpm/rpmdb.sqlite");
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        let mut huge = header("nginx", "1.26.3-1", 0);
+        huge.resize(MAX_HEADER as usize + 1, 0);
+        drop(sqlite(&path, &[("nginx", huge)]));
+        assert_eq!(read(root.path(), &["nginx"]), Err(Unreadable::TooLarge));
+        assert_eq!(read(root.path(), &["httpd"]), Ok(held(&[])));
+    }
+
+    #[test]
+    fn a_write_to_an_rpm_database_changes_its_stamps() {
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join("rpmdb.sqlite");
+        let open = sqlite(&path, &[("nginx", header("nginx", "1.26.3-1", 0))]);
+        let before = stamps(&path).unwrap();
+        open.execute("DELETE FROM Name", ()).unwrap();
+        assert_ne!(stamps(&path).unwrap(), before);
+        drop(open);
+        assert_eq!(stamps(&path).unwrap()[1], None);
+    }
+
+    /// A package manager is a package of its own.
+    #[test]
+    fn this_hosts_own_database_is_read() {
+        let found = read(Path::new("/"), &["dpkg", "rpm", "apk-tools"]);
+        let is_read = found.as_ref().is_ok_and(|all| !all.is_empty());
+        assert!(is_read || found == Err(Unreadable::NotFound), "{found:?}");
     }
 
     #[test]

@@ -10,21 +10,23 @@
 //!
 //! A Debian host keeps one config per cluster under `/etc/postgresql/<version>/<cluster>`, and
 //! each is its own source. A RHEL host has a `postgresql*.service` unit per version, whose
-//! `PGDATA` holds the config. Alpine has a data folder per version under `/var/lib/postgresql`,
-//! with the config in `/etc/postgresql<version>` or `/etc/postgresql`.
-//! With `logging_collector` on, `log_directory` and `log_filename`
+//! `PGDATA` holds the config. With `logging_collector` on, `log_directory` and `log_filename`
 //! name the files, one set per `stderr`, `csvlog` and `jsonlog` destination. With it off, a
 //! `stderr` or `syslog` destination is the unit's journal, and on Debian `pg_ctlcluster` also
 //! sends stderr to `/var/log/postgresql/postgresql-<version>-<cluster>.log`, which no setting
 //! names. `postgresql.auto.conf` in the data directory, which `ALTER SYSTEM` writes, is read last.
 //! A `log_line_prefix` that does not open with a timestamp is not joined across the lines
 //! of one `stderr` record.
+//!
+//! The checks look in two more places. Alpine has a data folder per version under
+//! `/var/lib/postgresql`, with the config in `/etc/postgresql<version>` or `/etc/postgresql`, and
+//! openSUSE's start script has its data folder in `/etc/sysconfig/postgresql`.
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use agent_core::catalogue::Handler;
-use agent_core::catalogue::conf::{Item, Reader, dir_of, resolve, shell_setting};
+use agent_core::catalogue::conf::{Item, Reader, Setting, dir_of, resolve, shell_setting};
 use agent_core::catalogue::unit::Unit;
 use agent_core::config::{FileSection, MultilineSection};
 use agent_core::discover::{Installed, Logs, escape_glob};
@@ -48,8 +50,12 @@ const DEFAULT_FILENAME: &str = "postgresql-%Y-%m-%d_%H%M%S.log";
 /// A `csvlog` record opens with its `log_time` column, and a quoted field may span lines.
 const CSV_RECORD: &str = r"^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}";
 
-/// PostgreSQL.
-pub struct PostgreSql;
+/// PostgreSQL, by what its copies are looked for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PostgreSql {
+    ForLogs,
+    ForChecks,
+}
 
 /// Each Debian cluster: one config per version and cluster name.
 fn debian_clusters(host: &dyn Host) -> Vec<Installed> {
@@ -126,14 +132,25 @@ fn alpine_version<'a>(host: &dyn Host, installed: &'a Installed) -> Option<&'a s
 /// The config of such a copy. Its data folder has a link to it, which goes last, as an include
 /// starts at the config's own folder.
 fn alpine_config(host: &dyn Host, version: &str) -> Result<PathBuf, String> {
-    // With several data folders nothing says which one the folder with no version is for.
-    let shared = (data_folders(host).len() == 1).then(|| PathBuf::from(CLUSTERS));
+    let own = data_folder(version);
+    // Of several data folders, the folder with no version is for the one its config names.
+    let is_shared = data_folders(host).len() == 1 || shared_data(host).is_some_and(|at| at == own);
     let mut folders = std::iter::once(PathBuf::from(format!("{CLUSTERS}{version}")))
-        .chain(shared)
-        .chain([data_folder(version)]);
+        .chain(is_shared.then(|| PathBuf::from(CLUSTERS)))
+        .chain([own]);
     folders
         .find_map(|folder| Some(folder.join("postgresql.conf")).filter(|conf| host.exists(conf)))
         .ok_or_else(|| format!("no postgresql.conf for version {version}"))
+}
+
+/// The data folder that the config in the folder with no version names.
+fn shared_data(host: &dyn Host) -> Option<PathBuf> {
+    let config = Path::new(CLUSTERS).join("postgresql.conf");
+    let mut classify = |file: &Path, line: &str| classify(host, file, line);
+    let settings = Reader::new(host).settings(&config, "#", &mut classify);
+    let is_data = |setting: &&Setting| setting.name.eq_ignore_ascii_case("data_directory");
+    let last = settings.iter().rfind(is_data)?;
+    Some(PathBuf::from(&last.value))
 }
 
 /// The units whose journal holds this copy's output.
@@ -162,15 +179,20 @@ fn unit_name(installed: &Installed) -> String {
     )
 }
 
-/// The data folder openSUSE's start script uses. None for another unit, or for settings that
-/// can't be read.
-fn suse_data(host: &dyn Host, unit: &Unit) -> Option<PathBuf> {
-    if !unit.exec_start.first()?.ends_with("/postgresql-script") {
-        return None;
+/// The data folder openSUSE's start script uses, or None for another unit.
+///
+/// # Errors
+///
+/// Why the script's settings can't be read.
+fn suse_data(host: &dyn Host, unit: &Unit) -> Result<Option<PathBuf>, String> {
+    let command = unit.exec_start.first();
+    if !command.is_some_and(|command| command.ends_with("/postgresql-script")) {
+        return Ok(None);
     }
     let settings = Path::new(SUSE_SETTINGS);
     let text = if host.exists(settings) {
-        host.read_text(settings).ok()?
+        let text = host.read_text(settings);
+        text.map_err(|why| format!("{SUSE_SETTINGS}: {why}"))?
     } else {
         String::new()
     };
@@ -178,7 +200,7 @@ fn suse_data(host: &dyn Host, unit: &Unit) -> Option<PathBuf> {
     let set = set.unwrap_or_else(|| "~postgres/data".to_owned());
     let home = Path::new(SUSE_HOME);
     let in_home = set.strip_prefix("~postgres/").map(|rest| home.join(rest));
-    Some(in_home.unwrap_or_else(|| PathBuf::from(&set)))
+    Ok(Some(in_home.unwrap_or_else(|| PathBuf::from(&set))))
 }
 
 impl Handler for PostgreSql {
@@ -187,14 +209,12 @@ impl Handler for PostgreSql {
         if copies.is_empty() {
             copies = unit_copies(host);
         }
-        if copies.is_empty() {
+        if copies.is_empty() && *self == Self::ForChecks {
             copies = data_folders(host);
         }
         Some(if copies.is_empty() {
             Err(unlisted(host).unwrap_or_else(|| {
-                format!(
-                    "no cluster under {CLUSTERS}, no postgresql*.service unit and no data folder in {DATA}"
-                )
+                format!("no cluster under {CLUSTERS} and no postgresql*.service unit")
             }))
         } else {
             Ok(copies)
@@ -211,18 +231,22 @@ impl Handler for PostgreSql {
         }
         let unit_name = unit_name(installed);
         let Some(unit) = Unit::read(host, &unit_name) else {
-            let version = alpine_version(host, installed);
+            let version = alpine_version(host, installed).filter(|_| *self == Self::ForChecks);
             let gone = || Err(format!("unit {unit_name} is gone"));
             return Some(version.map_or_else(gone, |version| alpine_config(host, version)));
         };
-        let Some(data) = unit
+        let named = unit
             .path_after(&["-D"])
-            .or_else(|| unit.var("PGDATA").map(PathBuf::from))
-            .or_else(|| suse_data(host, &unit))
-        else {
+            .or_else(|| unit.var("PGDATA").map(PathBuf::from));
+        let data = match named {
+            None if *self == Self::ForChecks => suse_data(host, &unit),
+            named => Ok(named),
+        };
+        let Ok(Some(data)) = data else {
             let mut why = vec![format!(
                 "unit {unit_name} sets no PGDATA and starts postgres with no -D"
             )];
+            why.extend(data.err());
             why.extend(unit.refused);
             return Some(Err(why.join("; ")));
         };
@@ -249,10 +273,6 @@ impl Handler for PostgreSql {
         let mut values: BTreeMap<String, String> = BTreeMap::new();
         for setting in settings {
             values.insert(setting.name.to_ascii_lowercase(), setting.value);
-        }
-        if let Some(version) = alpine_version(host, installed) {
-            let folder = data_folder(version).display().to_string();
-            values.entry("data_directory".to_owned()).or_insert(folder);
         }
         // `ALTER SYSTEM` writes this one, and the server reads it last.
         let data = values.get("data_directory").map(PathBuf::from);

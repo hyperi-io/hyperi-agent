@@ -255,6 +255,19 @@ pub trait Platform: Send + Sync {
         Ok(Vec::new())
     }
 
+    /// The services whose settings the checks read. A copy whose logs aren't collected unasked is
+    /// found here alone.
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::services`].
+    fn checked_services(
+        &self,
+        catalogue: &Catalogue,
+    ) -> Result<Vec<Arc<dyn Service>>, ConfigError> {
+        self.services(catalogue)
+    }
+
     /// Whether the host is set to write the events the agent reads, as far as the service
     /// account can tell. The heartbeat carries it as `audit`.
     fn audit(&self) -> Option<serde_json::Value> {

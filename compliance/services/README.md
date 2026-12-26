@@ -47,8 +47,8 @@ A row in `defaults/linux.yaml` gives a check its values when the host's config h
 
 | Check | Commands that count |
 |---|---|
-| `tls.versions` | `MinProtocol`, `MaxProtocol` |
-| `tls.ciphers` | those two, `CipherString`, `Ciphersuites` |
+| `tls.versions` | `MinProtocol`, `MaxProtocol`, `CipherString` |
+| `tls.ciphers` | those three, `Ciphersuites`, `SignatureAlgorithms` |
 | `tls.groups` | `Groups`, `MaxProtocol`, `CipherString` |
 | `tls.signatures` | `SignatureAlgorithms`, `MinProtocol`, `CipherString` |
 

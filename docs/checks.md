@@ -24,7 +24,7 @@ A profile only decides what a record says. The agent's own connections follow [`
 The host's own libraries are read from:
 
 - OpenSSL on Linux: `system_default` in `/etc/pki/tls/openssl.cnf` or `/etc/ssl/openssl.cnf`, and what that file includes.
-- GnuTLS on Linux: the crypto policy's `gnutls.config`, or `/etc/gnutls/config`. One that isn't as the distribution ships it is `error`, because its lines add to lists that are inside the library.
+- GnuTLS on Linux: the crypto policy's `gnutls.config`, or `/etc/gnutls/config`. One that isn't as the distribution ships it is `error`, because its lines add to lists that are inside the library. So is a setting in Ubuntu's `/var/lib/crypto-config/profiles/current/gnutls.conf`.
 - Windows: Schannel's registry keys, a group policy's suites and curves first. A version set nowhere follows Microsoft's table for the build, and a handshake test of Windows 11 build 26300. TLS 1.0 and 1.1 are `not_set` on a later build.
 - macOS: the values measured on that exact version. LibreSSL goes by its own version.
 
@@ -32,7 +32,7 @@ The services are nginx, Apache and PostgreSQL on Linux, each with the config [di
 
 What a service leaves to OpenSSL has the host's value. With two versions of OpenSSL installed it is `not_set`, as nothing says which one the service loads. `PROFILE=SYSTEM` is `not_set` outside Red Hat's distributions and those built from them, as openSUSE's OpenSSL reads the name as `DEFAULT`.
 
-A value set nowhere on Linux is what a stock install of that release uses, from [the measured releases](../compliance/defaults/linux.yaml). A value set nowhere on a version nobody has measured is `not_set`. The agent doesn't read the rpm database of EL 8, so most of what nginx and Apache leave to their defaults is `not_set` there. OpenSSL's security level isn't applied to the lists. TLS 1.0 and 1.1 count where a config or a default has them, though OpenSSL 3 rejects both at the level the distributions set. A word for many suites such as `HIGH` stays that word. A program that sets its own TLS isn't covered by the host's settings.
+A value set nowhere on Linux is what a stock install of that release uses, from [the measured releases](../compliance/defaults/linux.yaml). A value set nowhere on a version nobody has measured is `not_set`. So is one where the config of Red Hat's distributions, Amazon Linux or openSUSE Leap 15.6 names no crypto policy, as the list is then the policy's. The agent doesn't read the rpm database of EL 8, so most of what nginx and Apache leave to their defaults is `not_set` there. OpenSSL's security level isn't applied to the lists. TLS 1.0 and 1.1 count where a config or a default has them, though OpenSSL 3 rejects both at the level the distributions set. A word for many suites such as `HIGH` stays that word. A program that sets its own TLS isn't covered by the host's settings.
 
 ## Asking the running services
 
