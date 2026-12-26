@@ -22,6 +22,10 @@
 //! the writer appends to it, and those lines are read from the offset. A segment deleted before
 //! the agent read it, as the integration's spool cap does when the agent falls behind, is a gap
 //! record.
+//!
+//! The cap deletes while the agent is stopped too. From v0.2.2 `spool/<stream>/.dropped` counts
+//! those records: its first line has an empty segment and the total since the file began, and the
+//! rest name the last segments. The cursor keeps the total, and a rise is a gap record.
 
 use std::collections::BTreeSet;
 use std::fs::{self, File};
@@ -66,6 +70,9 @@ const SETTINGS: [&str; 2] = [
     "/Library/Managed Preferences/io.hyperi.audit.plist",
     "/Library/Application Support/HyperI/audit/config",
 ];
+
+/// The most read of the integration's `.dropped`, which has at most 1,000 lines.
+const MAX_DROPS_BYTES: u64 = 1 << 20;
 
 /// The cursor layout, first in every cursor so a later layout can be told apart.
 const FORMAT: &str = "1";
@@ -167,26 +174,33 @@ struct Position {
     offset: u64,
     /// The newest segment read to its end once it was finished.
     done: Option<String>,
+    /// The total in the integration's `.dropped` that has been reported.
+    dropped: u64,
 }
 
 impl Position {
-    /// Before the oldest segment.
-    const fn oldest() -> Self {
+    /// Before the oldest segment, with `dropped` records lost before the stream was first read.
+    const fn oldest(dropped: u64) -> Self {
         Self {
             segment: String::new(),
             offset: 0,
             done: None,
+            dropped,
         }
     }
 
     fn encode(&self) -> Cursor {
         let name = |s: &str| if s.is_empty() { "-" } else { s }.to_owned();
-        let text = format!(
+        let mut text = format!(
             "{FORMAT} {} {} {}",
             name(&self.segment),
             self.offset,
             name(self.done.as_deref().unwrap_or_default()),
         );
+        // Left out at 0, so an agent from before it still reads the cursor.
+        if self.dropped > 0 {
+            text = format!("{text} {}", self.dropped);
+        }
         Cursor(Bytes::from(text))
     }
 
@@ -194,8 +208,10 @@ impl Position {
     fn decode(cursor: &Cursor) -> Option<Self> {
         let text = std::str::from_utf8(&cursor.0).ok()?;
         let parts: Vec<&str> = text.split(' ').collect();
-        let [FORMAT, segment, offset, done] = parts.as_slice() else {
-            return None;
+        let (segment, offset, done, dropped) = match parts.as_slice() {
+            [FORMAT, segment, offset, done] => (segment, offset, done, "0"),
+            [FORMAT, segment, offset, done, dropped] => (segment, offset, done, *dropped),
+            _ => return None,
         };
         let name = |s: &str| match s {
             "-" => Some(None),
@@ -206,8 +222,90 @@ impl Position {
             segment: name(segment)?.unwrap_or_default(),
             offset: offset.parse().ok()?,
             done: name(done)?,
+            dropped: dropped.parse().ok()?,
         })
     }
+}
+
+/// One segment the integration's spool cap deleted.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Drop {
+    segment: String,
+    records: u64,
+}
+
+/// What the integration's `.dropped` says.
+#[derive(Debug, Default, PartialEq, Eq)]
+struct Drops {
+    /// Records deleted since the file began.
+    total: u64,
+    /// The last segments deleted, oldest first.
+    named: Vec<Drop>,
+}
+
+impl Drops {
+    /// The counts in the file at `path`, or none counted when there is no file.
+    fn read(path: &Path) -> io::Result<Self> {
+        let invalid = |why| io::Error::new(io::ErrorKind::InvalidData, why);
+        match fs::symlink_metadata(path) {
+            Ok(found) if !found.is_file() => return Err(invalid("not a regular file")),
+            Ok(_) => {}
+            Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(Self::default()),
+            Err(e) => return Err(e),
+        }
+        let text = read_capped(path, MAX_DROPS_BYTES)?;
+        Self::parse(&text).ok_or_else(|| invalid("not its format"))
+    }
+
+    /// A line after the first that doesn't read, such as one still being written, is left out.
+    fn parse(text: &str) -> Option<Self> {
+        let entry = |line: &str| {
+            let entry: Value = serde_json::from_str(line).ok()?;
+            Some(Drop {
+                segment: entry["segment"].as_str()?.to_owned(),
+                records: entry["records"].as_u64()?,
+            })
+        };
+        let mut lines = text.lines();
+        let Some(first) = lines.next() else {
+            return Some(Self::default());
+        };
+        let first = entry(first)?;
+        let total = first.segment.is_empty().then_some(first.records);
+        let mut named: Vec<Drop> = lines.filter_map(entry).collect();
+        if total.is_none() {
+            named.insert(0, first);
+        }
+        // Before v0.2.2 the file had no total until its line cap cut it.
+        let sum = || {
+            named
+                .iter()
+                .fold(0_u64, |sum, d| sum.saturating_add(d.records))
+        };
+        Some(Self {
+            total: total.unwrap_or_else(sum),
+            named,
+        })
+    }
+
+    /// The segments behind the last `records` counted, as far back as the file names them.
+    fn last(&self, records: u64) -> &[Drop] {
+        let mut left = records;
+        let from = self.named.iter().rposition(|d| {
+            let done = left == 0;
+            left = left.saturating_sub(d.records);
+            done
+        });
+        &self.named[from.map_or(0, |at| at + 1)..]
+    }
+}
+
+/// What failed at the last look, so each failure is reported once.
+#[derive(Default)]
+struct Failing {
+    folder: bool,
+    cursor_file: bool,
+    drops: bool,
 }
 
 struct Run {
@@ -217,10 +315,12 @@ struct Run {
     position: Position,
     /// Segments listed and not yet read to their end, so one deleted unread is reported.
     unread: BTreeSet<String>,
-    /// Whether the spool folder was missing at the last look, so it is reported once.
-    missing: bool,
-    /// Whether the last cursor file write failed, so a failure is reported once.
-    cursor_file_failing: bool,
+    failing: Failing,
+    /// Whether the total at the stream's first read is still to be found, as `.dropped` didn't
+    /// read then.
+    before_unknown: bool,
+    /// The listed segments already counted as lost: each is named before it is deleted.
+    counted: BTreeSet<String>,
     /// The newest segment at the last look, which the cursor file never names.
     newest: Option<String>,
     skipped: Skipped,
@@ -238,10 +338,11 @@ impl Run {
             ),
             config,
             ctx,
-            position: Position::oldest(),
+            position: Position::oldest(0),
             unread: BTreeSet::new(),
-            missing: false,
-            cursor_file_failing: false,
+            failing: Failing::default(),
+            before_unknown: false,
+            counted: BTreeSet::new(),
             newest: None,
             skipped: Skipped::default(),
         }
@@ -287,9 +388,15 @@ impl Run {
 
     /// Fixes the starting point of a stream with no cursor and sends it as a position marker,
     /// and sends a gap record for a stored cursor that holds no position.
-    fn starting_position(&self) -> Result<Position, Halt> {
-        let Some(stored) = self.ctx.cursors.get(&self.emit.stream) else {
-            let position = Position::oldest();
+    fn starting_position(&mut self) -> Result<Position, Halt> {
+        // Records lost before the stream was first read are no gap in it.
+        let before = self.drops().map(|drops| drops.total);
+        let stored = self.ctx.cursors.get(&self.emit.stream);
+        let read_before = stored.is_some_and(|stored| Position::decode(stored).is_some());
+        self.before_unknown = before.is_none() && !read_before;
+        let before = before.unwrap_or_default();
+        let Some(stored) = stored else {
+            let position = Position::oldest(before);
             self.send(None, &position)?;
             return Ok(position);
         };
@@ -306,7 +413,7 @@ impl Run {
             &text,
             serde_json::json!({ "lost_after_cursor": text }),
         );
-        let position = Position::oldest();
+        let position = Position::oldest(before);
         self.send(Some(gap), &position)?;
         Ok(position)
     }
@@ -328,12 +435,12 @@ impl Run {
         let dir = self.spool_dir();
         let listed = match list_segments(&dir) {
             Ok(listed) => {
-                self.missing = false;
+                self.failing.folder = false;
                 listed
             }
             Err(e) if e.kind() == io::ErrorKind::NotFound => {
-                if !self.missing {
-                    self.missing = true;
+                if !self.failing.folder {
+                    self.failing.folder = true;
                     let text = format!("{} is missing: nothing to read yet", dir.display());
                     tracing::warn!(source = %self.config.name, "{text}");
                     self.emit.stats.note_error(&text);
@@ -344,11 +451,14 @@ impl Run {
                 return Err(Halt::Failed(format!("cannot list {}: {e}", dir.display())));
             }
         };
+        // After the listing: the integration names a segment before it deletes it.
+        self.report_dropped()?;
         self.report_deleted(&listed)?;
+        self.counted.retain(|name| listed.contains(name));
         for name in &listed {
             let unread = *name > self.position.segment
                 || (*name == self.position.segment && self.position.done.as_ref() != Some(name));
-            if unread {
+            if unread && !self.counted.contains(name) {
                 self.unread.insert(name.clone());
             }
         }
@@ -367,6 +477,84 @@ impl Run {
             }
         }
         Ok(())
+    }
+
+    /// What the integration's `.dropped` says, or none when it can't be read.
+    fn drops(&mut self) -> Option<Drops> {
+        let path = self.spool_dir().join(".dropped");
+        match Drops::read(&path) {
+            Ok(drops) => {
+                self.failing.drops = false;
+                Some(drops)
+            }
+            Err(e) => {
+                if !self.failing.drops {
+                    let text = format!("cannot read {}: {e}", path.display());
+                    tracing::warn!(source = %self.config.name, "{text}");
+                    self.emit.stats.note_error(&text);
+                }
+                self.failing.drops = true;
+                None
+            }
+        }
+    }
+
+    /// Sends a gap record for what the integration's spool cap has deleted since the last look.
+    fn report_dropped(&mut self) -> Result<(), Halt> {
+        let before = self.position.dropped;
+        // Nothing is counted in a file that is missing or being made again.
+        let changed = |drops: &Drops| drops.total != 0 && drops.total != before;
+        let Some(drops) = self.drops() else {
+            return Ok(());
+        };
+        let first_read = std::mem::take(&mut self.before_unknown);
+        if !changed(&drops) {
+            return Ok(());
+        }
+        self.position.dropped = drops.total;
+        if first_read {
+            return self.send(None, &self.position);
+        }
+        // A lower total is a new file.
+        let counted = drops.total.checked_sub(before).unwrap_or(drops.total);
+        let recent = drops.last(counted);
+        // The cursor file lags behind, so the integration counts segments read whole since. They
+        // are the oldest, and those the file no longer names are older still.
+        let sum = |drops: &[Drop]| {
+            drops
+                .iter()
+                .fold(0_u64, |sum, d| sum.saturating_add(d.records))
+        };
+        let read = |d: &Drop| self.position.done.as_ref() >= Some(&d.segment);
+        let unread = &recent[recent.partition_point(read)..];
+        let all_named = unread.len() < recent.len() || sum(recent) >= counted;
+        let lost = if all_named { sum(unread) } else { counted };
+        let first = unread.first().filter(|_| all_named).map(|d| &d.segment);
+        let end = unread.last().map(|d| &d.segment);
+        for gone in recent {
+            self.unread.remove(&gone.segment);
+            self.counted.insert(gone.segment.clone());
+        }
+        if lost == 0 {
+            return self.send(None, &self.position);
+        }
+        let gap = self.emit.gap(
+            "spool_records_dropped",
+            &format!(
+                "possible gap in the spool: the integration's spool cap deleted up to {lost} \
+                 records the agent had not read, as it does when the agent is stopped or falls \
+                 behind"
+            ),
+            &format!("dropped:{before}:{}", drops.total),
+            serde_json::json!({
+                "lost_records": lost,
+                "first_segment": first,
+                "last_segment": end,
+                "dropped_before": before,
+                "dropped_total": drops.total,
+            }),
+        );
+        self.send(Some(gap), &self.position)
     }
 
     /// Sends a gap record for each segment listed earlier and gone before it was read whole.
@@ -415,6 +603,8 @@ impl Run {
             // Deleted since it was listed. It is reported from this position, and those after it
             // are read at once, as the spool's cap can delete them next.
             Err(e) if e.kind() == io::ErrorKind::NotFound => {
+                // Before a later segment is read whole, which counts this one as read.
+                self.report_dropped()?;
                 self.report_gone(name)?;
                 return Ok(true);
             }
@@ -551,14 +741,14 @@ impl Run {
             return;
         }
         match replace_private_file(&dir, &name, format!("{done}\n").as_bytes()) {
-            Ok(()) => self.cursor_file_failing = false,
+            Ok(()) => self.failing.cursor_file = false,
             Err(e) => {
-                if !self.cursor_file_failing {
+                if !self.failing.cursor_file {
                     let text = format!("cannot write {}: {e}", file.display());
                     tracing::warn!(source = %self.config.name, "{text}");
                     self.emit.stats.note_error(&text);
                 }
-                self.cursor_file_failing = true;
+                self.failing.cursor_file = true;
             }
         }
     }
@@ -794,11 +984,13 @@ mod tests {
     #[test]
     fn a_position_round_trips_and_anything_else_is_no_position() {
         for position in [
-            Position::oldest(),
+            Position::oldest(0),
+            Position::oldest(12),
             Position {
                 segment: seg(MINUTE, 1),
                 offset: 4096,
                 done: Some(seg(MINUTE, 0)),
+                dropped: 7,
             },
         ] {
             assert_eq!(Position::decode(&position.encode()), Some(position));
@@ -808,6 +1000,8 @@ mod tests {
             "2 - 0 -",
             "1 - 0",
             "1 0 - 0 -",
+            "1 - 0 - x",
+            "1 - 0 - 7 7",
             "1 .last 0 -",
             "1 raw.fifo 0 -",
             "1 - -1 -",
@@ -894,6 +1088,7 @@ mod tests {
             segment: seg(MINUTE, 0),
             offset: u64::try_from(first.len()).unwrap(),
             done: None,
+            dropped: 0,
         };
         let cursors = |cursor: Cursor| HashMap::from([(stream(), cursor)]);
         let (mut run, mut rx) = h.run(cursors(at.encode()));
@@ -907,6 +1102,7 @@ mod tests {
             segment: seg(MINUTE, 0),
             offset: u64::try_from(first.len() + second.len()).unwrap(),
             done: Some(seg(MINUTE, 0)),
+            dropped: 0,
         };
         let (mut run, mut rx) = h.run(cursors(whole.encode()));
         run.poll().unwrap();
@@ -1046,6 +1242,7 @@ mod tests {
             segment: name.clone(),
             offset,
             done: None,
+            dropped: 0,
         };
         let (mut run, mut rx) = h.run(Cursors::from([(stream(), stored.encode())]));
         let spool = h.dir.path().join("spool/audit");
@@ -1067,6 +1264,7 @@ mod tests {
             segment: seg(MINUTE, 0),
             offset: u64::try_from(first.len()).unwrap(),
             done: None,
+            dropped: 0,
         };
         let (mut run, mut rx) = h.run(Cursors::from([(stream(), stored.encode())]));
         run.poll().unwrap();
@@ -1075,6 +1273,229 @@ mod tests {
         let gap = &envelopes[0].record.as_ref().unwrap().event;
         assert_eq!(gap["segment"], seg(MINUTE, 0));
         assert_eq!(gap["lost_after_offset"], first.len());
+    }
+
+    /// A `.dropped` as the integration writes it: the total, then each segment and its records.
+    fn dropped(total: u64, named: &[(i64, u64)]) -> String {
+        let line = |segment: &str, records: u64| {
+            format!(
+                "{{\"time\":\"2026-12-26T02:00:00Z\",\"segment\":\"{segment}\",\"records\":{records}}}\n"
+            )
+        };
+        named
+            .iter()
+            .fold(line("", total), |text, (minute, records)| {
+                text + &line(&seg(*minute, 0), *records)
+            })
+    }
+
+    impl Harness {
+        fn drop_file(&self, text: &str) {
+            fs::write(self.dir.path().join("spool/audit/.dropped"), text).unwrap();
+        }
+    }
+
+    /// The records lost, the first and the last segment of each gap record sent.
+    fn losses(receiver: &mut mpsc::Receiver<Envelope>) -> Vec<(u64, Value, Value)> {
+        sent(receiver)
+            .into_iter()
+            .filter_map(|e| e.record)
+            .filter(|r| r.event["reason"] == "spool_records_dropped")
+            .map(|r| {
+                let of = |field: &str| r.event[field].clone();
+                (
+                    of("lost_records").as_u64().unwrap(),
+                    of("first_segment"),
+                    of("last_segment"),
+                )
+            })
+            .collect()
+    }
+
+    #[test]
+    fn records_dropped_while_the_agent_was_stopped_are_one_gap() {
+        let h = Harness::new();
+        h.drop_file(&dropped(40, &[(MINUTE - 9, 40)]));
+        let (mut run, mut rx) = h.run(Cursors::new());
+        run.poll().unwrap();
+        assert_eq!(losses(&mut rx), [], "from before the stream was first read");
+        let cursor = run.position.encode();
+
+        let named = [(MINUTE - 9, 40), (MINUTE - 3, 5), (MINUTE - 2, 6)];
+        h.drop_file(&dropped(51, &named));
+        let (mut run, mut rx) = h.run(Cursors::from([(stream(), cursor)]));
+        run.poll().unwrap();
+        run.poll().unwrap();
+        let gap = (11, seg(MINUTE - 3, 0).into(), seg(MINUTE - 2, 0).into());
+        assert_eq!(losses(&mut rx), [gap], "once, and only the rise");
+        assert_eq!(run.position.dropped, 51, "kept in the cursor");
+
+        h.drop_file(&dropped(3, &[(MINUTE - 1, 3)]));
+        run.poll().unwrap();
+        let gap = (3, seg(MINUTE - 1, 0).into(), seg(MINUTE - 1, 0).into());
+        assert_eq!(losses(&mut rx), [gap], "a lower total is a new file");
+
+        h.drop_file(&dropped(5003, &[(MINUTE, 2)]));
+        run.poll().unwrap();
+        let gap = (5000, Value::Null, seg(MINUTE, 0).into());
+        assert_eq!(losses(&mut rx), [gap], "more than the file still names");
+
+        // Gone and back, as while it is made again.
+        fs::remove_file(h.dir.path().join("spool/audit/.dropped")).unwrap();
+        run.poll().unwrap();
+        h.drop_file(&dropped(5004, &[(MINUTE, 2), (MINUTE + 1, 1)]));
+        run.poll().unwrap();
+        let name = Value::from(seg(MINUTE + 1, 0));
+        assert_eq!(losses(&mut rx), [(1, name.clone(), name)]);
+    }
+
+    #[test]
+    fn segments_deleted_while_a_running_agent_is_behind_are_one_gap_with_their_count() {
+        let h = Harness::new();
+        for (minute, key) in [(0, "a"), (1, "b"), (2, "c"), (3, "d")] {
+            h.write(&seg(MINUTE + minute, 0), &line(key));
+        }
+        h.clock.store((MINUTE + 4) * 60 + 30, Ordering::Relaxed);
+        let (mut run, mut rx) = h.run(Cursors::new());
+        run.poll().unwrap();
+        assert_eq!(keys(&sent(&mut rx)), ["a", "b", "c", "d"]);
+
+        // The cap names and deletes two of the next three between the listing and the read.
+        for minute in 4..7 {
+            h.write(&seg(MINUTE + minute, 0), &line("late"));
+        }
+        h.clock.store((MINUTE + 8) * 60, Ordering::Relaxed);
+        let dir = h.dir.path().join("spool/audit");
+        let listed = list_segments(&dir).unwrap();
+        run.unread
+            .extend(listed.range(seg(MINUTE + 4, 0)..).cloned());
+        h.drop_file(&dropped(7, &[(MINUTE + 4, 3), (MINUTE + 5, 4)]));
+        for minute in [4, 5] {
+            fs::remove_file(dir.join(seg(MINUTE + minute, 0))).unwrap();
+        }
+        for name in listed.range(seg(MINUTE + 4, 0)..) {
+            assert!(run.read_segment(&dir, name, true).unwrap());
+        }
+        run.poll().unwrap();
+        let envelopes = sent(&mut rx);
+        assert_eq!(keys(&envelopes), ["spool_records_dropped", "late"]);
+        let gap = envelopes.iter().find_map(|e| {
+            let event = &e.record.as_ref()?.event;
+            event["lost_records"].as_u64()
+        });
+        assert_eq!(gap, Some(7));
+    }
+
+    #[test]
+    fn a_segment_named_but_not_yet_deleted_is_read_and_told_once() {
+        let h = Harness::new();
+        h.write(&seg(MINUTE, 0), &line("a"));
+        h.write(&seg(MINUTE + 1, 0), &line("b"));
+        h.clock.store(MINUTE * 60, Ordering::Relaxed);
+        h.drop_file("");
+        let (mut run, mut rx) = h.run(Cursors::new());
+        h.drop_file(&dropped(1, &[(MINUTE, 1)]));
+        run.poll().unwrap();
+        assert_eq!(keys(&sent(&mut rx)), ["spool_records_dropped", "a"]);
+        fs::remove_file(h.dir.path().join("spool/audit").join(seg(MINUTE, 0))).unwrap();
+        run.poll().unwrap();
+        assert_eq!(keys(&sent(&mut rx)), Vec::<String>::new());
+    }
+
+    #[test]
+    fn a_count_that_did_not_read_at_first_starts_where_it_does() {
+        let h = Harness::new();
+        h.drop_file("{");
+        let (mut run, mut rx) = h.run(Cursors::new());
+        h.drop_file(&dropped(9, &[(MINUTE - 1, 9)]));
+        run.poll().unwrap();
+        assert_eq!(losses(&mut rx), [], "from before the stream was first read");
+        h.drop_file(&dropped(11, &[(MINUTE - 1, 9), (MINUTE, 2)]));
+        run.poll().unwrap();
+        let name = Value::from(seg(MINUTE, 0));
+        assert_eq!(losses(&mut rx), [(2, name.clone(), name)]);
+    }
+
+    #[test]
+    fn what_the_file_no_longer_names_is_older_than_a_segment_read_whole() {
+        let h = Harness::new();
+        h.drop_file(&dropped(5000, &[(MINUTE - 5, 3), (MINUTE - 1, 9)]));
+        let old = Cursor(Bytes::from(format!("1 {0} 0 {0}", seg(MINUTE - 5, 0))));
+        let (mut run, mut rx) = h.run(Cursors::from([(stream(), old)]));
+        run.poll().unwrap();
+        let name = Value::from(seg(MINUTE - 1, 0));
+        assert_eq!(losses(&mut rx), [(9, name.clone(), name)]);
+    }
+
+    #[test]
+    fn a_cursor_from_before_the_count_reports_the_whole_of_it() {
+        let h = Harness::new();
+        h.drop_file(&dropped(9, &[(MINUTE - 1, 9)]));
+        let old = Cursor(Bytes::from(format!("1 {0} 0 {0}", seg(MINUTE - 5, 0))));
+        let (mut run, mut rx) = h.run(Cursors::from([(stream(), old)]));
+        run.poll().unwrap();
+        let name = Value::from(seg(MINUTE - 1, 0));
+        assert_eq!(losses(&mut rx), [(9, name.clone(), name)]);
+    }
+
+    #[test]
+    fn a_segment_read_whole_or_reported_already_is_not_lost_again() {
+        let h = Harness::new();
+        h.write(&seg(MINUTE, 0), &(line("a") + &line("b")));
+        h.write(&seg(MINUTE + 1, 0), &line("c"));
+        h.clock.store((MINUTE + 1) * 60, Ordering::Relaxed);
+        let (mut run, mut rx) = h.run(Cursors::new());
+        run.poll().unwrap();
+        assert_eq!(keys(&sent(&mut rx)), ["a", "b"]);
+
+        // The first was read whole, though the cursor file does not name it yet.
+        h.drop_file(&dropped(2, &[(MINUTE, 2)]));
+        run.poll().unwrap();
+        assert_eq!(keys(&sent(&mut rx)), Vec::<String>::new());
+
+        // The second was only listed, and the count stands for it alone.
+        h.drop_file(&dropped(3, &[(MINUTE, 2), (MINUTE + 1, 1)]));
+        fs::remove_file(h.dir.path().join("spool/audit").join(seg(MINUTE + 1, 0))).unwrap();
+        run.poll().unwrap();
+        assert_eq!(keys(&sent(&mut rx)), ["spool_records_dropped"]);
+    }
+
+    #[test]
+    fn a_dropped_file_reads_in_both_forms_and_a_damaged_one_is_reported_once() {
+        let named = |minute, records| Drop {
+            segment: seg(minute, 0),
+            records,
+        };
+        let text = dropped(70, &[(MINUTE, 4), (MINUTE + 1, 6)]);
+        let drops = Drops::parse(&text).unwrap();
+        assert_eq!(drops.total, 70);
+        assert_eq!(drops.named, [named(MINUTE, 4), named(MINUTE + 1, 6)]);
+        let (_, no_total) = text.split_once('\n').unwrap();
+        assert_eq!(Drops::parse(no_total).unwrap().total, 10, "before v0.2.2");
+        assert_eq!(Drops::parse(""), Some(Drops::default()));
+        let torn = format!("{text}{{\"time\":\"2026");
+        assert_eq!(
+            Drops::parse(&torn),
+            Some(drops),
+            "the last line half written"
+        );
+        let huge = dropped(u64::MAX, &[(MINUTE, u64::MAX), (MINUTE + 1, 1)]);
+        assert_eq!(Drops::parse(&huge).unwrap().last(u64::MAX).len(), 2);
+
+        let h = Harness::new();
+        let (mut run, mut rx) = h.run(Cursors::new());
+        for bad in [
+            "{",
+            "[]\n",
+            "{\"segment\":\"\",\"records\":-1}\n",
+            "{\"records\":1}\n",
+        ] {
+            h.drop_file(bad);
+            run.poll().unwrap();
+        }
+        assert_eq!(losses(&mut rx), []);
+        assert_eq!(run.emit.stats.snapshot("audit").errors, 1);
+        assert_eq!(run.position.dropped, 0);
     }
 
     #[test]

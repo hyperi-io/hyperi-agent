@@ -31,7 +31,7 @@ Where the macOS endpoint integration's marker, `/var/db/hyperi-audit/installed.s
 
 Each source reads a spool segment once a later one exists or its minute has passed. It skips `.last` and `raw.fifo`. It writes the integration's cursor file, `/var/db/hyperi-audit/cursor/hyperi-agent.<stream>`, with the newest segment it has stored that has a later one after it. The forwarder deletes no segment past that one.
 
-The integration's spool cap still deletes the oldest segments when the spool is full. A deleted segment the agent had listed or part read is a gap record. One deleted while the agent was stopped, and never listed, goes unreported.
+The integration's spool cap still deletes the oldest segments when the spool is full. A deleted segment the agent had listed or part read is a gap record. With the integration at v0.2.2 or later, so are the records it deleted while the agent was stopped, with their number and the first and last segment. The number can be too high by the part of a segment the agent had read. <!-- prose-disable-line DOC-AGE-1 -->
 
 The agent needs the macOS endpoint integration at v0.2.1 or later, which never names a segment below an earlier one, so a clock step leaves the order alone. After a step back the writer can append to the newest segment, which is why the cursor file never names it. The agent reads the new lines from where it stopped. <!-- prose-disable-line DOC-AGE-1 -->
 
