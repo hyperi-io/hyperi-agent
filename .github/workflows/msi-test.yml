@@ -1,0 +1,113 @@
+# Project:   hyperi-agent
+# File:      .github/workflows/msi-test.yml
+# Purpose:   Installs, upgrades and uninstalls the MSIs the MSI workflow built
+#
+# License:   Apache-2.0 - HYPERI PTY LIMITED
+# Copyright: (c) 2026 HYPERI PTY LIMITED
+
+name: MSI test
+
+"on":
+  workflow_call:
+    inputs:
+      runner:
+        type: string
+        required: true
+        description: "The Windows runner's label."
+      ref:
+        type: string
+        default: ""
+        description: "The tag to test with. Empty takes the checkout's own commit."
+      artifact:
+        type: string
+        required: true
+        description: "The artifact that holds both MSIs."
+      first:
+        type: string
+        required: true
+        description: "The file name of the MSI under test."
+      second:
+        type: string
+        required: true
+        description: "The file name of the MSI a version on, to upgrade to."
+      logs:
+        type: string
+        required: true
+        description: "The name of the artifact the installer logs go in."
+    outputs:
+      result:
+        description: "`success` or `failure`, and empty when the host stopped before the tests ended."
+        value: ${{ jobs.test.outputs.result }}
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ${{ inputs.runner }}
+    # Some of GitHub's Windows hosts stop for good (actions/runner-images#14938), so the caller
+    # goes by the output and not by how the job ended.
+    continue-on-error: true
+    timeout-minutes: 25
+    outputs:
+      result: ${{ steps.end.outputs.result }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.ref }}
+          persist-credentials: false
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: ${{ inputs.artifact }}
+
+      # The three test steps take about 8 minutes. The watcher ends one that hangs, which a step's
+      # limit doesn't. A runner that stops loses the log of the step it was in, so each stage has one.
+      - name: Watch for a hang
+        shell: powershell
+        run: Start-Process powershell.exe -WindowStyle Hidden -ArgumentList '-NoProfile -ExecutionPolicy Bypass -File installer\test-watch.ps1 -Minutes 18'
+
+      - name: Install, upgrade and uninstall
+        shell: powershell
+        timeout-minutes: 15
+        env:
+          FIRST: ${{ inputs.first }}
+          SECOND: ${{ inputs.second }}
+        run: .\installer\test-msi.ps1 -First "$env:FIRST" -Second "$env:SECOND" -Stage install
+
+      - name: Update task
+        shell: powershell
+        timeout-minutes: 15
+        env:
+          FIRST: ${{ inputs.first }}
+          SECOND: ${{ inputs.second }}
+        run: .\installer\test-msi.ps1 -First "$env:FIRST" -Second "$env:SECOND" -Stage update
+
+      - name: Config from ENDPOINT
+        id: last
+        shell: powershell
+        timeout-minutes: 15
+        env:
+          FIRST: ${{ inputs.first }}
+          SECOND: ${{ inputs.second }}
+        run: .\installer\test-msi.ps1 -First "$env:FIRST" -Second "$env:SECOND" -Stage endpoint
+
+      - name: Keep the installer logs
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ${{ inputs.logs }}
+          path: "*.log"
+          overwrite: true
+          if-no-files-found: ignore
+
+      # A stage that failed skips the last one, so the tests passed only when that did.
+      - name: Say how the tests ended
+        id: end
+        if: always()
+        shell: bash
+        env:
+          LAST: ${{ steps.last.outcome }}
+        run: |
+          if [ "$LAST" = success ]; then result=success; else result=failure; fi
+          echo "result=$result" >>"$GITHUB_OUTPUT"
