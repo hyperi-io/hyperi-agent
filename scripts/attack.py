@@ -11,11 +11,12 @@
 # Copyright: (c) 2026 HYPERI PTY LIMITED
 #
 # Usage: uv run scripts/attack.py [--ref TAG | --pinned] [--check | --report FILE]
-# The default ref is MITRE's latest release. --pinned uses the version attack.json names. --check
+# The default ref is MITRE's latest release. --pinned uses the commit pin.json names. --check
 # writes nothing and exits 1 on a difference. --report writes what changed, as Markdown.
 """Make attack/attack.json from a MITRE ATT&CK release."""
 
 import argparse
+import hashlib
 import json
 import os
 import re
@@ -27,12 +28,14 @@ from pathlib import Path
 REPO = "mitre-attack/attack-stix-data"
 FOLDER = Path(__file__).resolve().parent.parent / "attack"
 DATA = "attack.json"
+PIN = "pin.json"
 # The bundle is 56 MB, so one several times that size is not a release.
 MAX_BYTES = 256 * 1024 * 1024
 # `\d` takes digits of every script.
 TECHNIQUE = re.compile(r"T[0-9]{4}(?:\.[0-9]{3})?")
 TACTIC = re.compile(r"TA[0-9]{4}")
 TAG = re.compile(r"v[0-9]+\.[0-9]+")
+COMMIT = re.compile(r"[0-9a-f]{40}")
 # What MITRE's terms ask of every copy: the grant and the copyright line.
 LICENCE = (
     "hereby grants you a non-exclusive, royalty-free license to use ATT&CK",
@@ -72,6 +75,25 @@ def checked_ref(ref: str) -> str:
     if not TAG.fullmatch(ref):
         raise ValueError(f"{ref!r} is not an ATT&CK release tag")
     return ref
+
+
+def commit_of(ref: str) -> str:
+    """Return the commit a release tag names."""
+    return json.loads(fetch(f"https://api.github.com/repos/{REPO}/commits/{ref}"))[
+        "sha"
+    ]
+
+
+def pin_text(ref: str, commit: str, files: Mapping[str, str]) -> str:
+    """Return the pin beside the files: where they come from, and the hash of each."""
+    if not COMMIT.fullmatch(commit):
+        raise ValueError(f"{commit!r} is not a commit")
+    hashes = {
+        name: hashlib.sha256(text.encode("utf-8")).hexdigest()
+        for name, text in files.items()
+    }
+    pin = {"from": REPO, "version": ref, "commit": commit, "hold": [], "files": hashes}
+    return json.dumps(pin, indent=2) + "\n"
 
 
 def checked_name(name: str) -> str:
@@ -273,7 +295,7 @@ def main() -> int:
     which = parser.add_mutually_exclusive_group()
     which.add_argument("--ref", help="a release tag, such as v20.2")
     which.add_argument(
-        "--pinned", action="store_true", help="the version attack.json names"
+        "--pinned", action="store_true", help="the commit pin.json names"
     )
     what = parser.add_mutually_exclusive_group()
     what.add_argument(
@@ -284,16 +306,19 @@ def main() -> int:
 
     target = FOLDER / DATA
     old = json.loads(target.read_text(encoding="utf-8")) if target.exists() else None
-    if args.pinned and old is None:
-        parser.error(f"{target} does not exist, so it names no version")
-    pinned = f"v{old['attack_version']}" if args.pinned else None
-    ref = checked_ref(pinned or args.ref or latest_release())
-    raw = f"https://raw.githubusercontent.com/{REPO}/{ref}"
+    if args.pinned:
+        pin = json.loads((FOLDER / PIN).read_text(encoding="utf-8"))
+        ref, commit = checked_ref(pin["version"]), pin["commit"]
+    else:
+        ref = checked_ref(args.ref or latest_release())
+        commit = commit_of(ref)
+    raw = f"https://raw.githubusercontent.com/{REPO}/{commit}"
     wanted = make(
         ref,
         fetch(f"{raw}/enterprise-attack/enterprise-attack.json"),
         fetch(f"{raw}/LICENSE.txt"),
     )
+    wanted[PIN] = pin_text(ref, commit, wanted)
     stale = stale_files(FOLDER, wanted)
     if args.check and stale:
         print(f"differ from ATT&CK {ref}: {', '.join(stale)}", file=sys.stderr)
@@ -301,7 +326,9 @@ def main() -> int:
         return 1
     if args.report and old is not None:
         text = report(old, json.loads(wanted[DATA]))
-        text += "".join(f"\n{name} changed.\n" for name in stale if name != DATA)
+        text += "".join(
+            f"\n{name} changed.\n" for name in stale if name not in (DATA, PIN)
+        )
         args.report.write_text(text, encoding="utf-8", newline="\n")
     FOLDER.mkdir(exist_ok=True)
     for name in stale:

@@ -1,0 +1,170 @@
+# Project:   hyperi-agent
+# File:      rules/workflow/shared-files.yml
+# Purpose:   Checks a repo's copy of hyperi-agent's shared files, and opens a pull request for new ones
+#
+# License:   Apache-2.0 - HYPERI PTY LIMITED
+# Copyright: (c) 2026 HYPERI PTY LIMITED
+
+# An integration has this as .github/workflows/shared-files.yml, unchanged. rules/README.md in
+# hyperi-agent says what else it copies.
+name: Shared files
+
+"on":
+  pull_request:
+    branches: [main]
+    # An edit of the text can give the reason a narrowed collection needs.
+    types: [opened, synchronize, reopened, edited]
+    paths:
+      - "shared/**"
+      - ".github/workflows/shared-files.yml"
+  schedule:
+    - cron: "17 20 * * 2"
+  workflow_dispatch:
+    inputs:
+      commit:
+        description: A commit on hyperi-agent's main, in place of its newest release
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: shared-files-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  check:
+    if: github.event_name == 'pull_request'
+    # GitHub gives a fork's pull request no variables, so the default names its runner.
+    runs-on: ${{ fromJSON(vars.HYPERCI_RUNNERS || '{"public":{"linux-x64":{"light":"ubuntu-24.04"} } }')[(github.event.pull_request.head.repo.fork || github.event.repository.visibility == 'public') && 'public' || 'private']['linux-x64'].light }}
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # The merge commit's first parent is what the rules are compared with.
+          fetch-depth: 2
+          persist-credentials: false
+
+      - name: Install uv
+        # nosemgrep: yaml.github-actions.security.github-actions-mutable-action-tag.github-actions-mutable-action-tag
+        uses: hyperi-io/hyperi-ci/.github/actions/setup-uv@main # zizmor: ignore[unpinned-uses] hyperi-ci tracks main behind an interface gate
+
+      - name: Hold each copy to its pin
+        run: uv run shared/scripts/shared_files.py check shared/pin.json shared/checks-pin.json
+
+      - name: Check the rules, and say what changes on a host
+        env:
+          PR_BODY: ${{ github.event.pull_request.body }}
+        run: |
+          status=0
+          uv run shared/scripts/rules.py --base 'HEAD^1' --report "$RUNNER_TEMP/report.md" || status=$?
+          if [ -f "$RUNNER_TEMP/report.md" ]; then cat "$RUNNER_TEMP/report.md" >> "$GITHUB_STEP_SUMMARY"; fi
+          exit "$status"
+
+  # The new files are fetched here, in a job that holds no token able to write.
+  make:
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    runs-on: ${{ fromJSON(vars.HYPERCI_RUNNERS || '{}')[github.event.repository.visibility == 'public' && 'public' || 'private']['linux-x64'].light }}
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        # What checks the rules comes in a pull request of its own.
+        pin: [pin, checks-pin]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install uv
+        # nosemgrep: yaml.github-actions.security.github-actions-mutable-action-tag.github-actions-mutable-action-tag
+        uses: hyperi-io/hyperi-ci/.github/actions/setup-uv@main # zizmor: ignore[unpinned-uses] hyperi-ci tracks main behind an interface gate
+
+      - name: Take the newest files and write what is made from them
+        id: take
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PIN: ${{ matrix.pin }}
+          COMMIT: ${{ inputs.commit }}
+        run: |
+          mkdir "$RUNNER_TEMP/new"
+          uv run shared/scripts/shared_files.py update "shared/$PIN.json" \
+            --commit "$COMMIT" --report "$RUNNER_TEMP/new/report.md"
+          if [ ! -f "$RUNNER_TEMP/new/report.md" ]; then
+            echo "changed=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          if [ -x scripts/regenerate-shared.sh ]; then scripts/regenerate-shared.sh; fi
+          version="$(jq -r '.version | select(test("^v[0-9.]+(\\+[0-9]+)?$"))' "shared/$PIN.json")"
+          [ -n "$version" ]
+          git add --all
+          # Only a fix is released, and a change to the copies alone reaches no host.
+          type=chore
+          if ! git diff --cached --quiet -- . ':!shared'; then type=fix; fi
+          what="the shared rules"
+          if [ "$PIN" = checks-pin ]; then what="the shared rules' checks"; fi
+          echo "$type(rules): move $what to $version" > "$RUNNER_TEMP/new/title"
+          echo "fix/shared-$PIN-$version" > "$RUNNER_TEMP/new/branch"
+          git diff --cached --binary > "$RUNNER_TEMP/new/patch"
+          cat "$RUNNER_TEMP/new/report.md" >> "$GITHUB_STEP_SUMMARY"
+          echo "changed=true" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: steps.take.outputs.changed == 'true'
+        with:
+          name: shared-${{ matrix.pin }}
+          path: ${{ runner.temp }}/new/
+          retention-days: 7
+
+  propose:
+    needs: make
+    if: ${{ !cancelled() && github.event_name != 'pull_request' && github.ref == 'refs/heads/main' }}
+    runs-on: ${{ fromJSON(vars.HYPERCI_RUNNERS || '{}')[github.event.repository.visibility == 'public' && 'public' || 'private']['linux-x64'].light }}
+    timeout-minutes: 10
+    steps:
+      # GitHub starts no checks on a pull request opened with the job's own token.
+      - name: App token
+        id: bot
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          client-id: ${{ vars.GH_APP_CLIENT_ID }}
+          private-key: ${{ secrets.GH_APP_PRIVATE_KEY }}
+          owner: ${{ github.repository_owner }}
+          repositories: ${{ github.event.repository.name }}
+          permission-contents: write
+          permission-pull-requests: write
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: shared-*
+          path: ${{ runner.temp }}/new
+
+      - name: Open the pull requests
+        env:
+          GH_TOKEN: ${{ steps.bot.outputs.token }}
+        run: |
+          git config user.name "hypersec-ci-bot[bot]"
+          git config user.email "246025198+hypersec-ci-bot[bot]@users.noreply.github.com"
+          gh auth setup-git
+          for new in "$RUNNER_TEMP"/new/shared-*; do
+            [ -d "$new" ] || continue
+            branch="$(cat "$new/branch")"
+            title="$(cat "$new/title")"
+            # A fork can use the same branch name.
+            ours="$(gh pr list --head "$branch" --state all --json isCrossRepository \
+              --jq 'map(select(.isCrossRepository | not)) | length')"
+            if [ "$ours" -gt 0 ]; then
+              echo "$branch already has a pull request" | tee -a "$GITHUB_STEP_SUMMARY"
+              continue
+            fi
+            git switch -c "$branch" "$GITHUB_SHA"
+            git apply --index "$new/patch"
+            git commit -m "$title"
+            # Replaces a branch left by a run that failed before it opened the pull request.
+            git push --force origin "$branch"
+            gh pr create --base main --head "$branch" --title "$title" --body-file "$new/report.md"
+          done

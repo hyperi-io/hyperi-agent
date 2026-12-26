@@ -1,0 +1,64 @@
+# Project:   hyperi-agent
+# File:      .github/workflows/rules-pr.yml
+# Purpose:   Checks the shared event rules in a pull request, and says what a change does on a host
+#
+# License:   Apache-2.0 - HYPERI PTY LIMITED
+# Copyright: (c) 2026 HYPERI PTY LIMITED
+
+name: Event rules (pull request)
+
+"on":
+  pull_request:
+    branches: [main]
+    # An edit of the text can give the reason a narrowed collection needs.
+    types: [opened, synchronize, reopened, edited]
+    paths:
+      - "rules/**"
+      - "attack/**"
+      - "crates/agent-windows/assets/**"
+      - "scripts/rules.py"
+      - "scripts/shared_files.py"
+      - "scripts/test_rules.py"
+      - "scripts/web.py"
+      - "scripts/wef_lists.py"
+      - ".github/workflows/rules-pr.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: rules-pr-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  rules:
+    # GitHub gives a fork's pull request no variables, so the default names its runner.
+    runs-on: ${{ fromJSON(vars.HYPERCI_RUNNERS || '{"public":{"linux-x64":{"light":"ubuntu-24.04"} } }')[(github.event.pull_request.head.repo.fork || github.event.repository.visibility == 'public') && 'public' || 'private']['linux-x64'].light }}
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # The merge commit's first parent is what the rules are compared with.
+          fetch-depth: 2
+          persist-credentials: false
+
+      - name: Install uv
+        # nosemgrep: yaml.github-actions.security.github-actions-mutable-action-tag.github-actions-mutable-action-tag
+        uses: hyperi-io/hyperi-ci/.github/actions/setup-uv@main # zizmor: ignore[unpinned-uses] hyperi-ci tracks main behind an interface gate
+
+      - name: Test the scripts
+        run: uv run scripts/test_rules.py
+
+      - name: Check the query lists and the pin of attack/
+        run: |
+          uv run scripts/wef_lists.py --check
+          uv run scripts/shared_files.py check attack/pin.json
+
+      - name: Check the rules, and say what changes on a host
+        env:
+          PR_BODY: ${{ github.event.pull_request.body }}
+        run: |
+          status=0
+          uv run scripts/rules.py --base 'HEAD^1' --report "$RUNNER_TEMP/report.md" || status=$?
+          if [ -f "$RUNNER_TEMP/report.md" ]; then cat "$RUNNER_TEMP/report.md" >> "$GITHUB_STEP_SUMMARY"; fi
+          exit "$status"

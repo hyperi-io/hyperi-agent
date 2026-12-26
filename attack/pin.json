@@ -1,0 +1,10 @@
+{
+  "from": "mitre-attack/attack-stix-data",
+  "version": "v20.2",
+  "commit": "1a83e72713353005cd271abcf6a7ff18dae2e80f",
+  "hold": [],
+  "files": {
+    "attack.json": "c7aaae914187e6ad4c6047cb302121e50d93b2eefd159824545f12018ace1701",
+    "LICENSE-MITRE.txt": "738144f7fb054722a4ef9d3367c51710341dc12fc574c6ac3a41daaaecd8bf5e"
+  }
+}

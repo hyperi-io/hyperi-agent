@@ -132,7 +132,7 @@ jobs:
           git config user.name "hypersec-ci-bot[bot]"
           git config user.email "246025198+hypersec-ci-bot[bot]@users.noreply.github.com"
           git switch -c "$branch"
-          git add attack/attack.json attack/LICENSE-MITRE.txt
+          git add attack/attack.json attack/LICENSE-MITRE.txt attack/pin.json
           git commit -m "fix: move the ATT&CK data to $VERSION"
           gh auth setup-git
           # Replaces a branch left by a run that failed before it opened the pull request.
