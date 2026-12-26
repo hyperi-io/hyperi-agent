@@ -826,7 +826,7 @@ mod spool {
     use std::fmt::Write;
     use std::fs;
     use std::sync::Arc;
-    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
     use std::time::Duration;
 
     use agent_core::file_sink::{FileSink, NdjsonFile, Rotation};
@@ -839,16 +839,23 @@ mod spool {
     use super::{assert_at_least_once_in_order, every_line_in, numbered};
     use crate::common::{Fixture, WAIT, append, eventually, lines, pipeline_config};
 
-    /// A file sink that answers Retry, the start record included, until `open`, and then
-    /// refuses any record whose message is "bad".
+    /// A file sink that answers Retry until `open`, and then refuses any record whose message is
+    /// "bad".
     struct Gated {
         inner: FileSink,
         open: Arc<AtomicBool>,
+        /// Whether it takes the start record while shut.
+        takes_start: bool,
+        /// Batches of file records it answered Retry.
+        turned_away: Arc<AtomicUsize>,
     }
 
     impl Sink for Gated {
         fn deliver<'a>(&'a self, batch: &'a [Record], deadline: Instant) -> DeliveryFuture<'a> {
-            if !self.open.load(Ordering::Relaxed) {
+            let files = batch.iter().any(|r| &*r.stamp.source.kind == "file");
+            if !self.open.load(Ordering::Relaxed) && (files || !self.takes_start) {
+                self.turned_away
+                    .fetch_add(usize::from(files), Ordering::Relaxed);
                 return Box::pin(async {
                     Delivery::Retry {
                         after: None,
@@ -867,8 +874,8 @@ mod spool {
         }
     }
 
-    fn gated(fixture: &Fixture, open: &Arc<AtomicBool>) -> Arc<dyn Sink> {
-        Arc::new(Gated {
+    fn gated(fixture: &Fixture, open: &Arc<AtomicBool>) -> Gated {
+        Gated {
             inner: FileSink::new(NdjsonFile::new(
                 fixture.out(),
                 Rotation {
@@ -877,7 +884,9 @@ mod spool {
                 },
             )),
             open: Arc::clone(open),
-        })
+            takes_start: false,
+            turned_away: Arc::default(),
+        }
     }
 
     fn start(
@@ -886,15 +895,19 @@ mod spool {
         config: PipelineConfig,
         stats: &Arc<PipelineStats>,
     ) -> crate::common::Running {
+        start_into(fixture, gated(fixture, open), config, stats)
+    }
+
+    fn start_into(
+        fixture: &Fixture,
+        sink: Gated,
+        config: PipelineConfig,
+        stats: &Arc<PipelineStats>,
+    ) -> crate::common::Running {
         let source: Arc<dyn Source> = Arc::new(agent_core::file_tail::FileTailSource::new(
             fixture.tail_config("*.log"),
         ));
-        fixture.start_counting(
-            vec![source],
-            gated(fixture, open),
-            config,
-            Arc::clone(stats),
-        )
+        fixture.start_counting(vec![source], Arc::new(sink), config, Arc::clone(stats))
     }
 
     /// `n` lines of 200 hex characters that do not compress, each led by its prefix and number.
@@ -1192,7 +1205,11 @@ mod spool {
         let written = lines("u", 0..20);
         append(&fixture.log("app.log"), &written);
 
-        let running = start(&fixture, &open, config, &stats);
+        // It takes the start record, or no batch of lines would be tried.
+        let mut sink = gated(&fixture, &open);
+        sink.takes_start = true;
+        let turned_away = Arc::clone(&sink.turned_away);
+        let running = start_into(&fixture, sink, config, &stats);
         assert!(
             eventually(WAIT, || {
                 stats.snapshot().spool.is_some_and(|s| !s.available)
@@ -1200,7 +1217,10 @@ mod spool {
             .await,
             "the heartbeat never said the spool is unavailable"
         );
-        tokio::time::sleep(Duration::from_millis(500)).await;
+        assert!(
+            eventually(WAIT, || turned_away.load(Ordering::Relaxed) >= 2).await,
+            "no batch of lines was sent twice"
+        );
         assert!(
             fixture.stored_offsets().iter().all(|at| *at == 0),
             "a cursor moved with the sink down and no spool: {:?}",

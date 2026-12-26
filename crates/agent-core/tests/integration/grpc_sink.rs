@@ -6,8 +6,7 @@
 // License:   Apache-2.0
 // Copyright: (c) 2026 HYPERI PTY LIMITED
 
-use std::sync::Arc;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use agent_core::grpc_sink::{GrpcSink, GrpcSinkConfig};
@@ -19,12 +18,22 @@ use scalo::transport::vector_compat::proto::vector::{
 };
 use tokio::time::Instant;
 
-use crate::common::{agent, host};
+use crate::common::{WAIT, agent, host};
 
-/// A receiver that stores events, or answers every push with `refuse`.
+/// What a receiver does with every push.
+#[derive(Debug, Clone, Copy)]
+pub enum Answer {
+    Store,
+    Refuse(tonic::Code),
+    Hang,
+}
+
+/// Each event a receiver stored, as its protobuf bytes.
+pub type Events = Arc<Mutex<Vec<Vec<u8>>>>;
+
 struct Receiver {
-    refuse: Option<tonic::Code>,
-    events: Arc<AtomicUsize>,
+    answer: Answer,
+    events: Events,
 }
 
 #[tonic::async_trait]
@@ -33,11 +42,14 @@ impl Vector for Receiver {
         &self,
         request: tonic::Request<PushEventsRequest>,
     ) -> Result<tonic::Response<PushEventsResponse>, tonic::Status> {
-        if let Some(code) = self.refuse {
-            return Err(tonic::Status::new(code, "refused"));
+        match self.answer {
+            Answer::Store => {}
+            Answer::Refuse(code) => return Err(tonic::Status::new(code, "refused")),
+            Answer::Hang => std::future::pending().await,
         }
-        let events = request.into_inner().events.len();
-        self.events.fetch_add(events, Ordering::SeqCst);
+        let events = request.into_inner().events;
+        let stored = events.iter().map(prost::Message::encode_to_vec);
+        self.events.lock().unwrap().extend(stored);
         Ok(tonic::Response::new(PushEventsResponse {}))
     }
 
@@ -51,13 +63,13 @@ impl Vector for Receiver {
     }
 }
 
-/// Starts a receiver on a loopback port. Returns its URL and the count of events it stored.
-pub async fn receiver(refuse: Option<tonic::Code>) -> (String, Arc<AtomicUsize>) {
+/// Starts a receiver on a loopback port. Returns its URL and the events it stores.
+pub async fn receiver(answer: Answer) -> (String, Events) {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let url = format!("http://{}", listener.local_addr().unwrap());
-    let events = Arc::new(AtomicUsize::new(0));
+    let events = Events::default();
     let service = VectorServer::new(Receiver {
-        refuse,
+        answer,
         events: Arc::clone(&events),
     })
     .accept_compressed(tonic::codec::CompressionEncoding::Gzip);
@@ -105,10 +117,27 @@ fn soon() -> Instant {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_batch_reaches_the_receiver_as_one_event_per_record() {
-    let (url, events) = receiver(None).await;
+    let (url, events) = receiver(Answer::Store).await;
     let answer = sink(&url).deliver(&records(3), soon()).await;
     assert_eq!(answer, Delivery::Delivered);
-    assert_eq!(events.load(Ordering::SeqCst), 3);
+    let stored = events.lock().unwrap().clone();
+    assert_eq!(stored.len(), 3);
+    for (i, event) in stored.iter().enumerate() {
+        let text = String::from_utf8_lossy(event);
+        for part in [format!("g{i}"), format!("line {i}")] {
+            assert!(text.contains(&part), "event {i} has no {part:?}: {text:?}");
+        }
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_receiver_that_never_answers_is_a_retry_at_the_deadline() {
+    let (url, _) = receiver(Answer::Hang).await;
+    let deadline = Instant::now() + Duration::from_millis(300);
+    let (sink, batch) = (sink(&url), records(1));
+    let answer = tokio::time::timeout(WAIT, sink.deliver(&batch, deadline)).await;
+    let answer = answer.expect("the attempt outlived its deadline");
+    assert!(matches!(answer, Delivery::Retry { .. }), "{answer:?}");
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -118,7 +147,7 @@ async fn a_refusal_rejects_a_wrong_receiver_holds_and_a_dead_one_retries() {
         (tonic::Code::Unauthenticated, "hold"),
         (tonic::Code::Unavailable, "retry"),
     ] {
-        let (url, events) = receiver(Some(refuse)).await;
+        let (url, events) = receiver(Answer::Refuse(refuse)).await;
         let got = match sink(&url).deliver(&records(2), soon()).await {
             Delivery::Reject { .. } => "reject",
             Delivery::Hold { .. } => "hold",
@@ -126,7 +155,7 @@ async fn a_refusal_rejects_a_wrong_receiver_holds_and_a_dead_one_retries() {
             Delivery::Delivered => "delivered",
         };
         assert_eq!(got, wanted, "{refuse:?}");
-        assert_eq!(events.load(Ordering::SeqCst), 0);
+        assert!(events.lock().unwrap().is_empty());
     }
 
     let closed = {
@@ -140,9 +169,9 @@ async fn a_refusal_rejects_a_wrong_receiver_holds_and_a_dead_one_retries() {
     );
 }
 
-/// A receiver over TLS for `localhost`. Returns its URL, the count of events it stored and its
+/// A receiver over TLS for `localhost`. Returns its URL, the events it stores and its
 /// certificate as PEM.
-async fn tls_receiver() -> (String, Arc<AtomicUsize>, String) {
+async fn tls_receiver() -> (String, Events, String) {
     use tonic::transport::{Identity, Server, ServerTlsConfig};
 
     let issued = crate::common::self_signed(vec!["localhost".to_owned()]);
@@ -156,9 +185,9 @@ async fn tls_receiver() -> (String, Arc<AtomicUsize>, String) {
         "https://localhost:{}",
         listener.local_addr().unwrap().port()
     );
-    let events = Arc::new(AtomicUsize::new(0));
+    let events = Events::default();
     let service = VectorServer::new(Receiver {
-        refuse: None,
+        answer: Answer::Store,
         events: Arc::clone(&events),
     })
     .accept_compressed(tonic::codec::CompressionEncoding::Gzip);
@@ -218,5 +247,5 @@ async fn extra_ca_adds_to_the_host_roots_and_exclusive_trusts_only_the_listed_on
             "extra_ca {extra_ca:?}, exclusive {exclusive}: {answer:?}"
         );
     }
-    assert_eq!(events.load(Ordering::SeqCst), 2);
+    assert_eq!(events.lock().unwrap().len(), 2);
 }

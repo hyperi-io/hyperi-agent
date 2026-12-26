@@ -267,6 +267,8 @@ Iface\tDestination\tGateway \tFlags\tRefCnt\tUse\tMetric\tMask\t\tMTU\tWindow\tI
 wlan0\t00000000\t0102010A\t0003\t0\t0\t600\t00000000\t0\t0\t0
 eth0\t00000000\t0101A8C0\t0003\t0\t0\t100\t00000000\t0\t0\t0
 eth0\t0001A8C0\t00000000\t0001\t0\t0\t100\t00FFFFFF\t0\t0\t0
+ppp0\t00000000\t00000000\t0001\t0\t0\t10\t00000000\t0\t0\t0
+tun0\t00000000\t0101A8C0\t0003\t0\t0\t5\t00000080\t0\t0\t0
 ";
     const ARP: &str = "\
 IP address       HW type     Flags       HW address            Mask     Device
@@ -310,43 +312,47 @@ IP address       HW type     Flags       HW address            Mask     Device
         }
     }
 
-    /// Runs `test` again in a new user and network namespace, where it may change links and
-    /// routes. False where unprivileged namespaces or `ip` are missing, and the caller skips.
+    /// Runs `test` again in a new network namespace, where it may change links and routes, and
+    /// says whether this is that run. A CI host that allows no unprivileged namespace makes one
+    /// with sudo. Outside CI a host that can't make one skips.
     fn in_namespace(test: &str) -> bool {
         if std::env::var_os("HYPERI_AGENT_IN_NETNS").is_some() {
             return true;
         }
+        let in_ci = std::env::var_os("CI").is_some();
+        let skip = |why: &str| {
+            assert!(!in_ci, "{why}");
+            eprintln!("skipped: {why}");
+            false
+        };
         if let Err(e) = Command::new("ip").arg("-V").output() {
-            eprintln!("skipped: no `ip`: {e}");
-            return false;
+            return skip(&format!("no `ip`: {e}"));
         }
-        let exe = std::env::current_exe().unwrap();
-        let unshare = Command::new("unshare")
-            .args(["--user", "--map-root-user", "--net", "--"])
-            .arg(exe)
-            .args(["--exact", test, "--nocapture", "--include-ignored"])
-            .env("HYPERI_AGENT_IN_NETNS", "1")
-            .output();
-        match unshare {
-            Ok(out) if out.status.success() => {
-                let printed = String::from_utf8_lossy(&out.stdout);
-                assert!(printed.contains("1 passed"), "{printed}");
-                false
-            }
-            Ok(out) if namespace_refused(&out.stderr) => {
-                eprintln!("skipped: no unprivileged network namespace here");
-                false
-            }
-            Ok(out) => panic!(
-                "{}\n{}",
-                String::from_utf8_lossy(&out.stdout),
-                String::from_utf8_lossy(&out.stderr)
-            ),
-            Err(e) => {
-                eprintln!("skipped: no `unshare`: {e}");
-                false
+        let unprivileged: &[&str] = &["unshare", "--user", "--map-root-user"];
+        let ways = [unprivileged, &["sudo", "-n", "unshare"]];
+        for way in &ways[..=usize::from(in_ci)] {
+            let ran = Command::new(way[0])
+                .args(&way[1..])
+                .args(["--net", "--", "env", "HYPERI_AGENT_IN_NETNS=1"])
+                .arg(std::env::current_exe().unwrap())
+                .args(["--exact", test, "--nocapture", "--include-ignored"])
+                .output();
+            match ran {
+                Ok(out) if out.status.success() => {
+                    let printed = String::from_utf8_lossy(&out.stdout);
+                    assert!(printed.contains("1 passed"), "{printed}");
+                    return false;
+                }
+                Ok(out) if namespace_refused(&out.stderr) => {}
+                Ok(out) => panic!(
+                    "{}\n{}",
+                    String::from_utf8_lossy(&out.stdout),
+                    String::from_utf8_lossy(&out.stderr)
+                ),
+                Err(e) => return skip(&format!("no `{}`: {e}", way[0])),
             }
         }
+        skip("no network namespace can be made here")
     }
 
     /// True where the host has no unprivileged user namespace, including where `AppArmor`
@@ -387,13 +393,21 @@ IP address       HW type     Flags       HW address            Mask     Device
         ip("-6 addr add 2001:db8::3/64 dev d0 nodad");
         let woke = tokio::time::timeout(Duration::from_secs(5), changed.notified()).await;
         assert!(woke.is_ok(), "no wake within 5 s of a new gateway");
-        let gateway = LinuxNet.gateway();
-        assert_eq!(
-            gateway,
-            Some(Gateway {
-                address: "fe80::1".parse().unwrap(),
-                mac: [0, 0x11, 0x22, 0x33, 0x44, 0x55],
-            })
-        );
+        let want = Some(Gateway {
+            address: "fe80::1".parse().unwrap(),
+            mac: [0, 0x11, 0x22, 0x33, 0x44, 0x55],
+        });
+        assert_eq!(LinuxNet.gateway(), want);
+
+        // A higher metric loses, and a route in another table is not the default.
+        for (address, route) in [("fe80::8", "metric 200"), ("fe80::9", "metric 1 table 100")] {
+            ip(&format!(
+                "-6 neigh add {address} lladdr 66:66:66:66:66:66 dev d0"
+            ));
+            ip(&format!(
+                "-6 route add default via {address} dev d0 {route}"
+            ));
+        }
+        assert_eq!(LinuxNet.gateway(), want);
     }
 }

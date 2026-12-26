@@ -48,6 +48,9 @@ pub struct RequestSeen {
     pub content_type: String,
     pub gzip: bool,
     pub authorization: Option<String>,
+    pub tenant: Option<String>,
+    /// `object`, `array` or `lines`.
+    pub shape: &'static str,
 }
 
 #[derive(Clone)]
@@ -92,21 +95,25 @@ async fn ingest(State(shared): State<Arc<Shared>>, headers: HeaderMap, body: Byt
         raw = body.to_vec();
     }
     let content_type = header(&headers, "content-type").unwrap_or_default();
-    let records: Vec<Record> = if content_type == "application/x-ndjson" {
-        raw.split(|b| *b == b'\n')
+    let (shape, records): (_, Vec<Record>) = if content_type == "application/x-ndjson" {
+        let lines = raw
+            .split(|b| *b == b'\n')
             .filter(|l| !l.is_empty())
-            .map(|l| serde_json::from_slice(l).unwrap())
-            .collect()
+            .map(|l| serde_json::from_slice(l).unwrap());
+        ("lines", lines.collect())
     } else {
         let value: serde_json::Value = serde_json::from_slice(&raw).unwrap();
+        let shape = if value.is_array() { "array" } else { "object" };
         let list = value.get("events").cloned().unwrap_or(value);
-        serde_json::from_value(list).unwrap()
+        (shape, serde_json::from_value(list).unwrap())
     };
     shared.requests.lock().unwrap().push(RequestSeen {
         records: records.len(),
         content_type,
         gzip,
         authorization: header(&headers, "authorization"),
+        tenant: header(&headers, "x-tenant"),
+        shape,
     });
 
     let answer = shared
