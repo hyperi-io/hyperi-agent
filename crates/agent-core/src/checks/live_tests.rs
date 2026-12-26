@@ -272,6 +272,7 @@ fn a_service_that_does_what_its_config_says_has_seven_connections() {
 /// A fatal and a warning alert, and the start of a hello that never ends.
 const REFUSES: &[u8] = &[21, 3, 3, 0, 2, 2, 70];
 const UNKNOWN_NAME: &[u8] = &[21, 3, 3, 0, 2, 2, 112];
+const BREAKS: &[u8] = &[21, 3, 3, 0, 2, 2, 80];
 const WARNS: &[u8] = &[21, 3, 3, 0, 2, 1, 112];
 const CUT: &[u8] = &[22, 3, 3, 0, 90, 2, 0, 0, 86, 3, 3];
 
@@ -288,6 +289,9 @@ fn a_test_that_did_not_run_to_its_end_says_so_and_never_that_a_version_was_refus
     let old: &[u8] = Box::leak(hello(0x0301, &[]).into_boxed_slice());
     let answers: &[&[u8]] = Box::leak(Box::new([old, REFUSES, b""]));
     let old_then_nothing = || say(answers);
+    let tls12: &[u8] = Box::leak(hello(0x0303, &[]).into_boxed_slice());
+    let breaks_below_12: &[&[u8]] = Box::leak(Box::new([BREAKS, BREAKS, tls12, REFUSES]));
+    let breaks_at_13: &[&[u8]] = Box::leak(Box::new([REFUSES, REFUSES, tls12, BREAKS]));
     let read = [fact("tls.versions", &["TLSv1.1", "TLSv1.3"])];
     for (doors, why) in [
         (vec![], "!error"),
@@ -297,6 +301,9 @@ fn a_test_that_did_not_run_to_its_end_says_so_and_never_that_a_version_was_refus
         (vec![say(&[REFUSES, REFUSES, b""])], "!error"),
         (vec![say(&[UNKNOWN_NAME])], "!error"),
         (vec![say(&[UNKNOWN_NAME, REFUSES])], "!error"),
+        (vec![say(&[BREAKS])], "!error"),
+        (vec![say(breaks_below_12)], "TLSv1.2"),
+        (vec![say(breaks_at_13)], "TLSv1.2|!error"),
         (vec![say(&[WARNS])], "!error"),
         (vec![say(&[CUT])], "!error"),
         (vec![say(&[b"HTTP/1.1 400 Bad Request\r\n\r\n"])], "!error"),

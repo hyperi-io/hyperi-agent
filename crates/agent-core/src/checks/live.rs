@@ -338,7 +338,7 @@ impl Caller<'_> {
     ) -> Result<Option<Chosen>, Unreadable> {
         let name = self.door.name.as_deref();
         let hello = client_hello(version, suites, groups, &self.offer.signatures, name);
-        let chosen = match self.send(&hello)? {
+        let chosen = match self.send(&hello, version)? {
             Some(chosen) if chosen.version == version => chosen,
             _ => return Ok(None),
         };
@@ -347,7 +347,7 @@ impl Caller<'_> {
         was_offered.then_some(Some(chosen)).ok_or(Unreadable::Error)
     }
 
-    fn send(&self, hello: &[u8]) -> Result<Option<Chosen>, Unreadable> {
+    fn send(&self, hello: &[u8], version: u16) -> Result<Option<Chosen>, Unreadable> {
         let ends = self.ends.min(Instant::now() + CONNECTION);
         let left = || {
             let left = ends.checked_duration_since(Instant::now());
@@ -383,6 +383,8 @@ impl Caller<'_> {
             match read_answer(&answer) {
                 Ok(Answer::Chose(chosen)) => return Ok(Some(chosen)),
                 Ok(Answer::Refused) => return Ok(None),
+                // OpenSSL 3.0 says so where its security level leaves it no signature for TLS 1.0 or 1.1.
+                Ok(Answer::Broke) if version < TLS12 => return Ok(None),
                 Ok(Answer::Unfinished) if count > 0 => {}
                 _ => return Err(Unreadable::Error),
             }
@@ -453,6 +455,8 @@ fn sized(body: &[u8]) -> Vec<u8> {
 /// The fatal alerts that turn down what a hello offers: `handshake_failure`, `protocol_version` and
 /// `insufficient_security`. Any other says something else went wrong.
 const REFUSALS: [u8; 3] = [40, 70, 71];
+/// The `internal_error` alert.
+const INTERNAL_ERROR: u8 = 80;
 /// The kinds of TLS record that can answer a `ClientHello`.
 const ALERT: u8 = 21;
 const HANDSHAKE: u8 = 22;
@@ -464,6 +468,8 @@ pub enum Answer {
     Chose(Chosen),
     /// One of [`REFUSALS`].
     Refused,
+    /// An [`INTERNAL_ERROR`].
+    Broke,
     /// The start of either.
     Unfinished,
 }
@@ -486,6 +492,7 @@ pub fn read_answer(bytes: &[u8]) -> Result<Answer, Unreadable> {
         if *kind == ALERT {
             match body {
                 [2, code] if REFUSALS.contains(code) => return Ok(Answer::Refused),
+                [2, INTERNAL_ERROR] => return Ok(Answer::Broke),
                 // A warning, such as one that the name isn't known, comes before the hello.
                 [1, _] => continue,
                 _ => return Err(Unreadable::Error),
