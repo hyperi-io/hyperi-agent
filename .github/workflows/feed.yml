@@ -72,10 +72,7 @@ jobs:
             foreach ($key in ((Get-Content -Raw installer/update-key.txt).Trim() -split ',')) {
               $rsa = [Security.Cryptography.RSA]::Create()
               $rsa.ImportParameters([Security.Cryptography.RSAParameters]@{ Modulus = [Convert]::FromBase64String($key.Trim()); Exponent = [byte[]](1, 0, 1) })
-              # v0.3.8's feed is signed over SHA-256.
-              foreach ($hash in 'SHA384', 'SHA256') {
-                if ($rsa.VerifyData($Bytes, $Signature, $hash, [Security.Cryptography.RSASignaturePadding]::Pkcs1)) { return $true }
-              }
+              if ($rsa.VerifyData($Bytes, $Signature, 'SHA384', [Security.Cryptography.RSASignaturePadding]::Pkcs1)) { return $true }
             }
             return $false
           }

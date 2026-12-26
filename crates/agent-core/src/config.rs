@@ -2655,8 +2655,8 @@ impl AgentConfig {
         Self::validate_sink(&check, "sink", &self.sink)
     }
 
-    /// The settings that load but can't do what they say. Refusing one would stop an agent that
-    /// an earlier release started.
+    /// The settings that load but can't do what they say. Refusing one would stop the agent over a
+    /// setting it can run without.
     fn find_warnings(&self) -> Vec<String> {
         let mut found = Vec::new();
         let listed = self.sources.iter().flatten().enumerate();

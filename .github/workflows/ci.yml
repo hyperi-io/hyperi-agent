@@ -151,8 +151,8 @@ jobs:
       R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
       R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
 
-  # Uploads to R2 what the packages job tested: install.sh, the tarballs, the SBOMs, SHA384SUMS and
-  # SHA256SUMS, with the packages beside them, and the .asc linux-repo signed for each listing.
+  # Uploads to R2 what the packages job tested: install.sh, the tarballs, the SBOMs and
+  # SHA384SUMS, with the packages beside them, and the .asc linux-repo signed for it.
   # install.sh checks the tarball against SHA384SUMS and its signature.
   linux-publish:
     needs: [ci, linux-packages-release, linux-repo]
@@ -182,7 +182,6 @@ jobs:
           CHANNEL: ${{ needs.linux-packages-release.outputs.channel }}
         run: |
           test -s dist/SHA384SUMS.asc
-          test -s dist/SHA256SUMS.asc
           prefix=hyperi-agent/linux
           [ "$CHANNEL" = release ] || prefix="hyperi-agent/$CHANNEL/linux"
           # A failed publish run again must not move latest/ back from a newer release.
@@ -253,8 +252,8 @@ jobs:
           echo "::error::the published install.sh does not install $VERSION on $IMAGE"
           exit 1
 
-  # A run that released builds the tarballs from its tag, signs their SHA384SUMS and
-  # SHA256SUMS with the update key the Windows feed uses, and publishes them to R2.
+  # A run that released builds the tarballs from its tag, signs their SHA384SUMS with the update
+  # key the Windows feed uses, and publishes them to R2.
   macos-release:
     needs: ci
     if: needs.ci.result == 'success' && needs.ci.outputs.will-release == 'true' && needs.ci.outputs.next-version != ''

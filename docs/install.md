@@ -14,7 +14,7 @@ Put the config at `C:\ProgramData\HyperI\Agent\agent.yaml` and install the MSI:
 msiexec /i hyperi-agent-<version>.msi /qn /norestart
 ```
 
-An install never restarts Windows. One that exits 3010 finishes at the next restart, because another program held the agent's files open. An older MSI needs `/norestart` for that, on an uninstall too.
+An install never restarts Windows. One that exits 3010 finishes at the next restart, because another program held the agent's files open.
 
 Opening the MSI shows the licence, an accept box and an Install button, and `/qn` shows no window. The MSI starts the service when a config, `ENDPOINT` or a policy sink is there at install. Otherwise start it once the config is in place, or it starts at the next boot.
 
@@ -40,7 +40,7 @@ Set-Acl C:\ProgramData\Site\token.txt $acl
 
 The service runs under the account `NT SERVICE\HyperIAgent`. It logs to `C:\ProgramData\HyperI\Agent\state\agent.log`, 10 MB plus 2 rotated files.
 
-A newer MSI upgrades in place and keeps the config and state. Installing an older MSI over a newer one needs `ALLOWDOWNGRADE=1`, which replaces the program whatever version is on disk. An MSI up to 0.3.11 needs `REINSTALLMODE=amus` too, or Windows lists the old version and keeps the newer program. <!-- prose-disable-line DOC-AGE-1 -->
+A newer MSI upgrades in place and keeps the config and state. Installing an older MSI over a newer one needs `ALLOWDOWNGRADE=1`, which replaces the program whatever version is on disk.
 
 ## Windows updates
 
@@ -49,7 +49,7 @@ A newer MSI upgrades in place and keeps the config and state. Installing an olde
 - `feed.json` carries a valid signature from a pinned key
 - `feed.json` names the MSI's channel
 - `feed.json` has not expired
-- the MSI matches the SHA-384 in `feed.json`, or the SHA-256 where a feed has that alone
+- the MSI matches the SHA-384 in `feed.json`
 
 The task reads its feed and keys from `update-settings.json` beside it at every run. An upgrade can replace the package's default key and keep a site's `UPDATEFEED` and `UPDATEKEY`.
 

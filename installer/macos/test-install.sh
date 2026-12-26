@@ -113,8 +113,6 @@ owned="${work}/owned"
 mkdir -p "${owned}/tree"
 tar -xzf "${pkgs}/${name}" -C "${owned}/tree"
 [ -f "${owned}/tree/LICENSE" ] && [ -f "${owned}/tree/THIRD-PARTY-NOTICES" ] || fail "the tarball has no licence files"
-# Copies of install.sh saved from v0.3.11 or before install this plist unchanged, with the program there.
-grep -qF "<string>${command_link}</string>" "${owned}/tree/${label}.plist" || fail "the tarball's plist does not name ${command_link}"
 # shellcheck disable=SC2016 # preinstall.sh evaluates it.
 printf 'echo "unpacked as uid $(stat -f %%u "$(dirname "$0")") $(stat -f %%u "$0")"\nexit 1\n' >"${owned}/tree/preinstall.sh"
 env COPYFILE_DISABLE=1 tar --uid 501 --gid 20 -czf "${owned}/${name}" -C "${owned}/tree" .
@@ -147,19 +145,6 @@ done
 [ "$(readlink "${command_link}")" = "${program}" ] || fail "${command_link} does not link to the program"
 [ "$(ps -o comm= -p "${first}")" = "${program}" ] || fail "launchd does not run ${program}"
 echo "ok: launchd runs the program from a folder only root can write"
-
-# v0.3.11 and before ran the program from /usr/local/bin, so the reinstall replaces that layout.
-launchctl bootout "system/${label}" || true
-wait_for "! launchctl print system/${label}" "the daemon is unloaded"
-rm -f "${command_link}"
-mv "${program}" "${command_link}"
-rmdir "${support}/bin"
-cat "${owned}/tree/${label}.plist" >"${plist}"
-launchctl bootstrap system "${plist}"
-# shellcheck disable=SC2016 # wait_for evaluates it.
-wait_for '[ -n "$(agent_pid)" ]' "the daemon runs from the folder v0.3.11 used"
-first=$(agent_pid)
-[ "$(ps -o comm= -p "${first}")" = "${command_link}" ] || fail "the old layout does not run ${command_link}"
 
 # A reinstall from a local folder skips the check, and replaces the running agent.
 starts=$(grep -c 'agent starting' /Library/Logs/HyperI/agent.log)

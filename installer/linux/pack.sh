@@ -47,8 +47,7 @@ for arch in x86_64 aarch64; do
 	rm -rf "${tmp}"
 done
 sed -e "s|@DOWNLOADS@|${downloads}|" -e "s|@CHANNEL@|${channel}|" "${here}/install.sh" >"${out}/install.sh"
-# install.sh reads SHA384SUMS, and copies saved from v0.3.9 or before read SHA256SUMS.
-sums=$(mktemp -d)
-(cd "${out}" && sha384sum -- * >"${sums}/SHA384SUMS" && sha256sum -- * >"${sums}/SHA256SUMS")
-mv "${sums}/SHA384SUMS" "${sums}/SHA256SUMS" "${out}/"
-rmdir "${sums}"
+sums=$(mktemp)
+(cd "${out}" && sha384sum -- * >"${sums}")
+mv "${sums}" "${out}/SHA384SUMS"
+chmod 0644 "${out}/SHA384SUMS"
