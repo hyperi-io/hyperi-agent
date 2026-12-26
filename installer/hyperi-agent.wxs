@@ -235,6 +235,14 @@
     <CustomAction Id="SetAsideState" BinaryRef="Wix4UtilCA_$(sys.BUILDARCHSHORT)"
                   DllEntry="WixQuietExec" Execute="deferred" Return="check" Impersonate="no" />
 
+    <!-- Windows can hold the exe for a moment after the service reports it has stopped, and the
+         installer then asks for a restart to replace it. 30 s at most. $Binary is 2 where the exe is
+         removed and 3 where it is put in, and a change of another feature leaves the service running. -->
+    <SetProperty Id="WaitForExe" Sequence="execute" Before="WaitForExe"
+                 Value="&quot;[System64Folder]WindowsPowerShell\v1.0\powershell.exe&quot; -NoProfile -NonInteractive -Command &quot;$exe = '[INSTALLFOLDER]hyperi-agent.exe'; for ($i = 0; $i -lt 300 -and (Test-Path -LiteralPath $exe); $i++) { try { (Get-Item -LiteralPath $exe).Open('Open', 'ReadWrite', 'None').Close(); break } catch { Start-Sleep -Milliseconds 100 } }; exit 0&quot;" />
+    <CustomAction Id="WaitForExe" BinaryRef="Wix4UtilCA_$(sys.BUILDARCHSHORT)"
+                  DllEntry="WixQuietExec" Execute="deferred" Return="ignore" Impersonate="no" />
+
     <!-- The recovery actions run on an error stop as well as a crash, as the agent stops with an
          error on a fault a restart may clear. util:ServiceConfig has no setting for this. -->
     <SetProperty Id="RestartOnErrorStop" Sequence="execute" Before="RestartOnErrorStop"
@@ -328,6 +336,8 @@
     <InstallExecuteSequence>
       <Custom Action="CheckDataFolders" Before="CreateFolders" Condition="$(FirstInstall)" />
       <Custom Action="SetAsideState" After="CreateFolders" Condition="$(FirstInstall)" />
+      <Custom Action="WaitForExe" After="StopServices"
+              Condition="$Binary &gt; 1 AND NOT ($(FirstInstall)) AND NOT UPGRADINGPRODUCTCODE" />
       <Custom Action="UndoJoinEventLogReaders" Before="JoinEventLogReaders" Condition="$(FirstInstall)" />
       <Custom Action="UndoGrantChannelAccess" Before="GrantChannelAccess" Condition="$(FirstInstall)" />
       <Custom Action="UndoRegisterUpdateTask" Before="RegisterUpdateTask" Condition="&amp;UpdateTask=3" />

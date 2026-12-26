@@ -89,8 +89,12 @@ function Get-AgentEventText([datetime] $since) {
 }
 
 $modulus = [Convert]::ToBase64String($updateKey.ExportParameters($false).Modulus)
-Msiexec 'i' $First 'install-task.log' @('ADDLOCAL=Agent,UpdateTask', "UPDATEFEED=$siteFeed", "UPDATEKEY=$modulus", 'UPDATERING=50')
-WaitFor { (Get-Service $Service).Status -eq 'Running' } 60 'the service runs with the update task selected'
+Msiexec 'i' $First 'install-agent.log'
+WaitFor { (Get-Service $Service).Status -eq 'Running' } 60 'the service runs with no update task'
+$running = (Get-CimInstance Win32_Service -Filter "Name='$Service'").ProcessId
+Msiexec 'i' $First 'install-task.log' @('ADDLOCAL=UpdateTask', "UPDATEFEED=$siteFeed", "UPDATEKEY=$modulus", 'UPDATERING=50')
+Check ((Get-CimInstance Win32_Service -Filter "Name='$Service'").ProcessId -eq $running) 'the update task is added with the service left running'
+Check (-not (Select-String -Path 'install-task.log' -SimpleMatch -Pattern 'ActionStart(Name=WaitForExe' -Quiet)) 'and with no wait for the exe'
 $task = Get-ScheduledTask -TaskPath '\HyperI\' -TaskName 'Agent update' -ErrorAction SilentlyContinue
 Check ([bool]$task) 'the update task is registered'
 Check ($task.Principal.UserId -in 'SYSTEM', 'S-1-5-18') "the update task runs as SYSTEM (found $($task.Principal.UserId))"
@@ -253,11 +257,30 @@ WaitFor { (Get-Service $Service).Status -eq 'Running' } 60 'the service runs aft
 [IO.File]::WriteAllText((Join-Path $Data 'agent.yaml'), $goodConfig)
 Restart-Service $Service
 
+# The exe stays held for 3 s after the service stops, and the install waits for it, not a restart.
+$holder = Start-Job -ArgumentList $Service, $Bin {
+    param($service, $exe)
+    'ready'
+    $until = (Get-Date).AddSeconds(120)
+    while ((Get-Service $service).Status -ne 'Stopped') {
+        if ((Get-Date) -gt $until) { return 'the service never stopped' }
+        Start-Sleep -Milliseconds 10
+    }
+    $file = [IO.File]::Open($exe, 'Open', 'Read', 'Read')
+    Start-Sleep 3
+    $file.Close()
+    'held'
+}
+WaitFor { (Receive-Job $holder -Keep) -contains 'ready' } 60 'the job that holds the exe has started'
+Msiexec 'i' $First 'downgrade-again.log' @('ALLOWDOWNGRADE=1')
+Check (Select-String -Path 'downgrade-again.log' -SimpleMatch -Pattern 'ActionStart(Name=WaitForExe' -Quiet) 'the install waits for the exe'
+$held = @(Receive-Job $holder -Wait -AutoRemoveJob)[-1]
+Check ($held -eq 'held') "the exe was held as the install replaced it ($held)"
+
 # A rollback Windows Installer refuses leaves the newer release installed and running. The first
 # release stands in for the installed one, published with a file that is not an MSI. The agent
 # crashes as the task starts, and Windows starts it again 60 s later, so the task waits for it and
 # still watches the release. A crash loosens the check of every later update for a day.
-Msiexec 'i' $First 'downgrade-again.log' @('ALLOWDOWNGRADE=1')
 WaitFor { (Get-Service $Service).Status -eq 'Running' } 60 'the service runs before the second update'
 Set-UpdateSetting 'ring' 0
 $notAnMsi = Join-Path $previousDir 'hyperi-agent-broken.msi'
