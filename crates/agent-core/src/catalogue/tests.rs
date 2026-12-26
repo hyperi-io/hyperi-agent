@@ -846,6 +846,28 @@ fn a_definition_that_breaks_a_check_is_refused_naming_its_key() {
             "logs[0].when[0]: give one test",
         ),
         (
+            format!(
+                "{ok}config: [{{ unit_arg: {{ unit: u, flag: -f, every: '*' }} }}]\nformat: ini\n{LOG}"
+            ),
+            "config[0]: `every` reads `format: keyvalue`",
+        ),
+        (
+            format!(
+                "{ok}config: [{{ unit_arg: {{ unit: u, flag: -f, every: '*', file: x }} }}]\nformat: keyvalue\n{LOG}"
+            ),
+            "config[0]: give `file` or `every`, not both",
+        ),
+        (
+            format!(
+                "{ok}config: [{{ unit_arg: {{ unit: u, flag: -f, every: '[' }} }}]\nformat: keyvalue\n{LOG}"
+            ),
+            "config[0]: Pattern syntax error",
+        ),
+        (
+            format!("{ok}values: {{ a: {{ unit_arg: {{ unit: u, flag: [] }} }} }}\n{LOG}"),
+            "values.a: `unit_arg` needs a unit and a flag",
+        ),
+        (
             format!("{ok}values: {{ a: {{ env: X, is: set }} }}\n{LOG}"),
             "values.a: is, equals",
         ),

@@ -67,6 +67,8 @@ nothing, so each value takes its default. On Windows `%VAR%` is filled in. Canno
     - <a id="-defs/ConfigLookup/oneOf/2"></a>**`unit_arg`** *object*: The path after `flag` in the `ExecStart` of the first of `unit` this host has that names
 one, joined with `file` when given. Cannot contain additional properties.
       - <a id="-defs/ConfigLookup/oneOf/2/properties/unit_arg"></a>**`unit_arg`** *(object, required)*: Cannot contain additional properties.
+        - <a id="-defs/ConfigLookup/oneOf/2/properties/unit_arg/properties/every"></a>**`every`** *(string or null)*: With `format: keyvalue`: read the file each use of the flag names, in order, and in a
+folder those this glob names, such as `*.cfg`. Left out, only the first use is read. Default: `null`.
         - <a id="-defs/ConfigLookup/oneOf/2/properties/unit_arg/properties/file"></a>**`file`** *(string or null)*: A file name under the folder the flag names. Default: `null`.
         - <a id="-defs/ConfigLookup/oneOf/2/properties/unit_arg/properties/flag"></a>**`flag`** *(required)*: Such as `-c`, `--config`, or several. Refer to *[#/$defs/OneOrMany](#-defs/OneOrMany)*.
         - <a id="-defs/ConfigLookup/oneOf/2/properties/unit_arg/properties/unit"></a>**`unit`** *(required)*: The unit, or the units to try in order. Refer to *[#/$defs/OneOrMany](#-defs/OneOrMany)*.
@@ -255,8 +257,8 @@ definition's `default_profile`. A chosen profile this log has replaces `filters`
     - <a id="-defs/Log/properties/when/items"></a>**Items**: Refer to *[#/$defs/Lookup](#-defs/Lookup)*.
   - <a id="-defs/Log/properties/when_any"></a>**`when_any`** *(array)*: The log is read only when at least one of these holds. Default: `[]`.
     - <a id="-defs/Log/properties/when_any/items"></a>**Items**: Refer to *[#/$defs/Lookup](#-defs/Lookup)*.
-- <a id="-defs/Lookup"></a>**`Lookup`** *(object)*: A selector, what is done with what it reads, and in a `when`, the test.<br>  Exactly one selector is given: `directive`, `setting`, `registry`, `registry_matching`,
-`registry_dword`, `env`, `const`, `path`, `value` or `host`. `value` is for `each`, `when` and
+- <a id="-defs/Lookup"></a>**`Lookup`** *(object)*: A selector, what is done with what it reads, and in a `when`, the test.<br>  Exactly one selector is given: `directive`, `setting`, `unit_arg`, `registry`,
+`registry_matching`, `registry_dword`, `env`, `const`, `path`, `value` or `host`. `value` is for `each`, `when` and
 `when_any`, and its default and transforms go on the named value. A `setting` name matches without regard to case, `-`, `_` and spaces,
 and a `section` name without regard to case. Cannot contain additional properties.
   - <a id="-defs/Lookup/properties/const"></a>**`const`**: Fixed text.
@@ -272,6 +274,7 @@ and a `section` name without regard to case. Cannot contain additional propertie
   - <a id="-defs/Lookup/properties/documented"></a>**`documented`** *(boolean)*: With `directive` or `setting`: used when the config sets none, the default the config
 documents in its comments. A `TAG: <name>` heading, then `Default:`, then a line of the
 name and its value, as `squid.conf` writes them. Default: `false`.
+  - <a id="-defs/Lookup/properties/empty_is_unset"></a>**`empty_is_unset`** *(boolean)*: Take an empty value as none read, so `default` is used. Default: `false`.
   - <a id="-defs/Lookup/properties/env"></a>**`env`** *(string or null)*: An environment variable of the agent's process.
   - <a id="-defs/Lookup/properties/equals"></a>**`equals`**: In a `when`: the value is this, without regard to case.
     - **Any of**
@@ -317,6 +320,10 @@ value that starts with a `strip_prefix` is kept too. Default: `[]`.
   - <a id="-defs/Lookup/properties/setting"></a>**`setting`** *(string or null)*: A `keyvalue`, `ini`, `apache`, `xml`, `json` or `yaml` setting.
   - <a id="-defs/Lookup/properties/strip_prefix"></a>**`strip_prefix`** *(array)*: Prefixes the value may start with, the first that does is removed. Default: `[]`.
     - <a id="-defs/Lookup/properties/strip_prefix/items"></a>**Items** *(string)*
+  - <a id="-defs/Lookup/properties/unit_arg"></a>**`unit_arg`**: Each argument a flag has in the start command of the service's systemd units.
+    - **Any of**
+      - <a id="-defs/Lookup/properties/unit_arg/anyOf/0"></a>: Refer to *[#/$defs/UnitFlag](#-defs/UnitFlag)*.
+      - <a id="-defs/Lookup/properties/unit_arg/anyOf/1"></a>*null*
   - <a id="-defs/Lookup/properties/value"></a>**`value`** *(string or null)*: A named value.
   - <a id="-defs/Lookup/properties/variables"></a>**`variables`**: Variables the service fills in at run time, which become `*` where the value is used.
     - **Any of**
@@ -376,6 +383,9 @@ logs, such as a service's other startup arguments.
   - **Any of**
     - <a id="-defs/Skip/anyOf/0"></a>*boolean*: Say nothing.
     - <a id="-defs/Skip/anyOf/1"></a>*string*: Say why, after the value.
+- <a id="-defs/UnitFlag"></a>**`UnitFlag`** *(object)*: A flag in the `ExecStart` of a service's systemd units. Cannot contain additional properties.
+  - <a id="-defs/UnitFlag/properties/flag"></a>**`flag`** *(required)*: Such as `--data-dir`, or several of one meaning. Refer to *[#/$defs/OneOrMany](#-defs/OneOrMany)*.
+  - <a id="-defs/UnitFlag/properties/unit"></a>**`unit`** *(required)*: The unit, or several, each read where this host has it. Refer to *[#/$defs/OneOrMany](#-defs/OneOrMany)*.
 - <a id="-defs/Variables"></a>**`Variables`**: Variables a service fills in when it writes a log, as in nginx's `$host` or PostgreSQL's
 `%Y`.
   - **One of**

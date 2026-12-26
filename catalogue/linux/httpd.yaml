@@ -30,7 +30,7 @@ logs:
     each: { setting: ErrorLog, word: 1 }
     rules: &targets
       - { match: "|*", skip: "is piped to a program, which the agent cannot read" }
-      - { match: [syslog, "syslog:*"], journal: true }
+      - { match: [syslog, "syslog:*", /dev/stderr, /dev/stdout], journal: true }
       - { match: "*${*", skip: "names a variable the config does not set" }
       - file: "{value}"
         relative_to: ["{server_root}", "{config_dir}", "{config_dir}/.."]

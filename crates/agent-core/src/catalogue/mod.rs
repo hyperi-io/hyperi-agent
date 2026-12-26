@@ -569,12 +569,29 @@ fn check(def: &Definition) -> Result<(), (String, String)> {
             | ConfigLookup::RegistryKey(t) => t,
             ConfigLookup::UnitEnv { unit, .. } => unit,
             ConfigLookup::Registry { key, .. } => key,
-            ConfigLookup::UnitArg { unit, flag, file } => {
+            ConfigLookup::UnitArg {
+                unit,
+                flag,
+                file,
+                every,
+            } => {
                 for text in unit.all().iter().chain(file) {
                     names_only(text, copy).map_err(|m| (format!("config[{i}]"), m))?;
                 }
                 if flag.all().is_empty() {
                     return Err((format!("config[{i}]"), "give a flag".into()));
+                }
+                if let Some(glob) = every {
+                    let wrong = if def.format != ConfigFormat::Keyvalue {
+                        Some("`every` reads `format: keyvalue`".to_owned())
+                    } else if file.is_some() {
+                        Some("give `file` or `every`, not both".to_owned())
+                    } else {
+                        glob::Pattern::new(glob).err().map(|e| e.to_string())
+                    };
+                    if let Some(why) = wrong {
+                        return Err((format!("config[{i}]"), why));
+                    }
                 }
                 continue;
             }
@@ -644,7 +661,8 @@ fn check_lookup(
             _,
         )
         | (
-            Selector::Registry(_)
+            Selector::UnitArg(_)
+            | Selector::Registry(_)
             | Selector::RegistryMatching(_)
             | Selector::RegistryDword(_)
             | Selector::Env(_)
@@ -672,6 +690,11 @@ fn check_lookup(
     }
     if let Selector::Path(template) = selector {
         names_only(template, known)?;
+    }
+    if let Selector::UnitArg(from) = selector
+        && (from.unit.all().is_empty() || from.flag.all().is_empty())
+    {
+        return Err("`unit_arg` needs a unit and a flag".into());
     }
     if let Selector::RegistryMatching(pattern) = selector {
         glob::Pattern::new(pattern).map_err(|e| format!("`{pattern}` is not a glob: {e}"))?;

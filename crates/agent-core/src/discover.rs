@@ -173,7 +173,25 @@ fn find_all(services: &[Arc<dyn Service>], section: &DiscoverSection) -> Report 
             &mut report,
         );
     }
+    number(&mut report.found);
     report
+}
+
+/// Gives each source a name of its own. Of those that share one the last keeps it, with the
+/// positions stored under it, and each before it gets a number.
+fn number(found: &mut [Detected]) {
+    let mut used: HashSet<String> = HashSet::new();
+    for source in found.iter_mut().rev() {
+        let plain = source.section.name().to_owned();
+        let (mut name, mut n) = (plain.clone(), 1);
+        while !used.insert(name.clone()) {
+            n += 1;
+            name = format!("{plain}-{n}");
+        }
+        if n > 1 {
+            source.section.set_name(name);
+        }
+    }
 }
 
 fn find(service: &dyn Service, overrides: Option<&ServiceOverride>, report: &mut Report) {

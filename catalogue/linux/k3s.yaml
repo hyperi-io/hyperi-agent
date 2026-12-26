@@ -7,8 +7,9 @@
 #
 # The kubelet, the control plane and Flannel run inside the k3s process, so the journal holds
 # them. The drop-ins of config.yaml.d are read over config.yaml, as k3s does. The containerd log is
-# under config.yaml's data-dir, /var/lib/rancher/k3s by default. The
-# API server writes an audit log only where config.yaml's kube-apiserver-arg sets audit-log-path.
+# under data-dir, /var/lib/rancher/k3s by default. The API server writes an audit log only where
+# kube-apiserver-arg sets audit-log-path. A flag in the unit's ExecStart wins over config.yaml, but
+# an audit log either one names is read.
 
 id: k3s
 name: k3s
@@ -17,10 +18,15 @@ installed:
   - unit: k3s.service
   - unit: k3s-agent.service
 config:
+  - unit_arg: { unit: &units [k3s.service, k3s-agent.service], flag: [--config, -c] }
   - optional_file: /etc/rancher/k3s/config.yaml
 format: yaml
 values:
-  data_dir: { setting: data-dir, default: /var/lib/rancher/k3s }
+  data_dir_setting: { setting: data-dir, empty_is_unset: true, default: /var/lib/rancher/k3s }
+  data_dir:
+    unit_arg: { unit: *units, flag: [--data-dir, -d] }
+    empty_is_unset: true
+    default: '{data_dir_setting}'
 logs:
   - part: journal
     journal: true
@@ -30,6 +36,11 @@ logs:
     each:
       setting: kube-apiserver-arg
       require_prefix: ['audit-log-path=', '--audit-log-path=']
-    rules:
+    rules: &audit
       - { match: '/*', file: '{value}' }
       - { quiet_skip: 'is not the audit log path' }
+  - part: audit
+    each:
+      unit_arg: { unit: *units, flag: --kube-apiserver-arg }
+      require_prefix: ['audit-log-path=', '--audit-log-path=']
+    rules: *audit
