@@ -71,7 +71,7 @@ On a local disk the agent lets go of a file when another program opens it, as Wi
 
 Docker hosts and Kubernetes nodes are read only when `discover.services` names them or is `all`. The agent covers what the host itself holds. Application pod logs, labels, events and the cluster-wide view stay with the cluster's own tooling, such as Rancher.
 
-- Docker: the daemon's journal, and each container's json-file log under the `data-root` that `/etc/docker/daemon.json` names, or the snap's own daemon.json for `docker-snap`. Each record has `container_id`, plus `container` and `image` from the container's `config.v2.json`.
+- Docker: the daemon's journal, and each container's json-file log under the `data-root` that dockerd's `--data-root` or `/etc/docker/daemon.json` names, or the snap's own daemon.json for `docker-snap`. Each record has `container_id`, plus `container` and `image` from the container's `config.v2.json`.
 - Kubernetes node: the kubelet, containerd, CRI-O, etcd, k3s and RKE2 logs, and the kube-proxy, CNI, CoreDNS, ingress and control-plane pod logs. Each record has `namespace`, `pod` and `container` from its path.
 - Control plane: the API server audit log, from `--audit-log-path` in the kube-apiserver manifest, or `audit-log-path` in the `kube-apiserver-arg` of k3s and RKE2. RKE2's default, `server/logs/audit.log`, is read too.
 

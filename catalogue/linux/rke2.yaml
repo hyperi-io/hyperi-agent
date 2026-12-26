@@ -5,8 +5,8 @@
 # License:   Apache-2.0 - HYPERI PTY LIMITED
 # Copyright: (c) 2026 HYPERI PTY LIMITED
 #
-# RKE2 sets the kubelet's log-file under the data-dir config.yaml sets, /var/lib/rancher/rke2
-# by default, and its containerd writes a file of its own there.
+# RKE2 sets the kubelet's log-file under data-dir, /var/lib/rancher/rke2 by default, and its
+# containerd writes a file of its own there. A flag in the unit's ExecStart wins over config.yaml.
 
 id: rke2
 name: RKE2
@@ -16,10 +16,15 @@ installed:
   - unit: rke2-agent.service
 # The drop-ins of config.yaml.d are read over config.yaml, as RKE2 does.
 config:
+  - unit_arg: { unit: &units [rke2-server.service, rke2-agent.service], flag: [--config, -c] }
   - optional_file: /etc/rancher/rke2/config.yaml
 format: yaml
 values:
-  data_dir: { setting: data-dir, default: /var/lib/rancher/rke2 }
+  data_dir_setting: { setting: data-dir, empty_is_unset: true, default: /var/lib/rancher/rke2 }
+  data_dir:
+    unit_arg: { unit: *units, flag: [--data-dir, -d] }
+    empty_is_unset: true
+    default: '{data_dir_setting}'
 logs:
   - part: journal
     journal: true
@@ -35,6 +40,11 @@ logs:
     each:
       setting: kube-apiserver-arg
       require_prefix: ['audit-log-path=', '--audit-log-path=']
-    rules:
+    rules: &audit
       - { match: '/*', file: '{value}' }
       - { quiet_skip: 'is not the audit log path' }
+  - part: audit
+    each:
+      unit_arg: { unit: *units, flag: --kube-apiserver-arg }
+      require_prefix: ['audit-log-path=', '--audit-log-path=']
+    rules: *audit

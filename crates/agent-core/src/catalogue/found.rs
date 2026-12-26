@@ -76,10 +76,16 @@ impl Found {
         }
     }
 
+    /// Whether a log labelled `part` was found.
+    #[must_use]
+    pub fn has(&self, part: &str) -> bool {
+        self.logs.iter().any(|log| log.part == part)
+    }
+
     /// The journal of `units`, labelled `part`. With no unit to match, it passes over the
     /// journal instead of reading the whole of it.
     pub fn journal_as(&mut self, part: &str, units: &[String], reason: &str) {
-        if self.logs.iter().any(|log| log.part == part) {
+        if self.has(part) {
             return;
         }
         if units.is_empty() {

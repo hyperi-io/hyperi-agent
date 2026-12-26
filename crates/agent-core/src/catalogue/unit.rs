@@ -22,6 +22,9 @@ use super::probe::{Probe, Unread};
 /// The folder of administrator drop-ins for a unit.
 const DROP_IN_ROOT: &str = "/etc/systemd/system";
 
+/// The folder of links to the units a boot starts.
+const WANTS: &str = "/etc/systemd/system/multi-user.target.wants";
+
 /// The file of the unit `name`: its own, or for an instance such as `postfix@-.service` the file
 /// of its template, `postfix@.service`.
 #[must_use]
@@ -31,6 +34,18 @@ pub fn unit_file(host: &dyn Probe, name: &str) -> Option<PathBuf> {
         let (_, kind) = rest.rsplit_once('.')?;
         host.unit_file(&format!("{stem}@.{kind}"))
     })
+}
+
+/// The units of `names` a boot starts, or all of them when it starts none. A package can install
+/// a unit the host doesn't run, as RKE2's does its agent on a server.
+#[must_use]
+pub fn enabled(host: &dyn Probe, names: Vec<String>) -> Vec<String> {
+    let starts = |name: &String| host.exists(&Path::new(WANTS).join(name));
+    if names.iter().any(starts) {
+        names.into_iter().filter(starts).collect()
+    } else {
+        names
+    }
 }
 
 /// A unit's start command and environment.
@@ -101,11 +116,18 @@ impl Unit {
         }
     }
 
-    /// The absolute path that follows one of `flags` in the start command, as `-c path`,
+    /// The first argument one of `flags` has in the start command, when it is an absolute path.
+    #[must_use]
+    pub fn path_after(&self, flags: &[&str]) -> Option<PathBuf> {
+        let first = self.args_after(flags).into_iter().next()?;
+        first.starts_with('/').then(|| PathBuf::from(first))
+    }
+
+    /// Each argument one of `flags` has in the start command, in order, as `-c path`,
     /// `--config path` or `--config=path`. A `$VAR` is filled from the unit's environment, and
     /// one that is a whole word becomes an argument for each word it holds, as systemd does.
     #[must_use]
-    pub fn path_after(&self, flags: &[&str]) -> Option<PathBuf> {
+    pub fn args_after(&self, flags: &[&str]) -> Vec<String> {
         let args: Vec<Option<String>> = self
             .exec_start
             .iter()
@@ -121,7 +143,7 @@ impl Unit {
                 }
             })
             .collect();
-        let found = args.iter().enumerate().find_map(|(i, word)| {
+        let after = |(i, word): (usize, &Option<String>)| {
             let word = word.as_deref()?;
             flags.iter().find_map(|flag| {
                 if word == *flag {
@@ -130,8 +152,8 @@ impl Unit {
                     word.strip_prefix(&format!("{flag}=")).map(str::to_owned)
                 }
             })
-        })?;
-        found.starts_with('/').then(|| PathBuf::from(found))
+        };
+        args.iter().enumerate().filter_map(after).collect()
     }
 
     /// The value of the environment variable `name`.
@@ -211,5 +233,7 @@ mod tests {
         );
         assert_eq!(u.path_after(&["-c"]), Some(PathBuf::from("/two")));
         assert_eq!((u.var("A"), u.var("B")), (Some("2"), Some("3")));
+        let u = unit("Environment=D=/two\nExecStart=/a -f /one -f $D --file=three -f $NONE\n");
+        assert_eq!(u.args_after(&["-f", "--file"]), ["/one", "/two", "three"]);
     }
 }

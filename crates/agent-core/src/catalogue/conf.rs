@@ -1061,15 +1061,21 @@ fn envvars(host: &dyn Probe, path: &Path) -> (BTreeMap<String, String>, Option<S
         Err(Unread::Failed(_)) => return (defines, None),
     };
     for line in logical_lines(&text, "#") {
-        let Some((name, value)) = line.strip_prefix("export ").and_then(name_value) else {
+        let Some(rest) = line.strip_prefix("export ") else {
             continue;
         };
         let shell = ["$(", "`", ":-", "##"];
-        if shell.iter().any(|needle| value.contains(needle)) {
-            continue;
+        for word in words(rest).iter().take_while(|word| !word.starts_with('#')) {
+            if shell.iter().any(|needle| word.contains(needle)) {
+                break;
+            }
+            // A `;` ends the shell's command.
+            let word = word.split(';').next().unwrap_or_default();
+            if let Some((name, value)) = word.split_once('=') {
+                let value = fill(value, &defines, Unset::Empty);
+                defines.insert(name.to_owned(), value);
+            }
         }
-        let value = fill(&value, &defines, Unset::Empty);
-        defines.insert(name, value);
     }
     (defines, None)
 }
