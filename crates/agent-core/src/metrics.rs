@@ -332,7 +332,7 @@ const DESCRIPTORS: &[Descriptor] = &[
         name: CERT_EXPIRY,
         instrument: Instrument::Gauge,
         unit: Some(Unit::Seconds),
-        description: "Unix time the sink's client certificate stops being valid, as loaded. Absent when the sink has none, and 0 once a reload removes it",
+        description: "Unix time the first of the client certificates stops being valid, as loaded. Absent when there are none, and 0 once a reload removes the last",
         labels: &[],
         group: "app",
     },
@@ -973,7 +973,7 @@ fn record_depths(stats: &PipelineStats, live: &Live) {
     live.set(SOURCE_QUEUE_DEPTH, depths.collect());
 }
 
-/// Records when the sink's client certificate stops being valid. A window before 1970 is left
+/// Records when a client certificate stops being valid. A window before 1970 is left
 /// out, as no certificate has one.
 pub fn record_cert(window: &CertWindow) {
     if let Ok(at) = u64::try_from(window.not_after.unix_timestamp()) {
@@ -1004,7 +1004,7 @@ pub struct Run<'a> {
     /// The settings that connection was built from, as written down, to tell a reload that
     /// changed them.
     pub destination: Option<&'a serde_json::Value>,
-    /// Watches the sink's client certificate, whose expiry the agent series carry.
+    /// Watches the client certificates, whose first expiry the agent series carry.
     pub cert: Option<&'a Arc<CertWatch>>,
     /// The OS crate, which reads CPU time by mode and dropped packets. None leaves those
     /// series out.

@@ -467,7 +467,7 @@ async fn a_reload_splits_the_counts_by_sink_and_ends_the_certificate_series() {
         use std::os::unix::fs::PermissionsExt;
         std::fs::set_permissions(&pem, std::fs::Permissions::from_mode(0o600)).unwrap();
     }
-    let cert = Arc::new(agent_core::cert_health::CertWatch::new(pem));
+    let cert = Arc::new(agent_core::cert_health::CertWatch::new(vec![pem]));
     assert!(cert.window().is_some());
 
     let mut export = Export::default();
