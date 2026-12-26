@@ -90,7 +90,10 @@ impl State {
                 let (target, check) = row.split_once('/')?;
                 TargetId::new(target).filter(|_| is_check_id(check))?;
                 // An array of its fields in order would read as one.
-                let outcome = Some(outcome).filter(Value::is_object)?;
+                let is_text = |key| outcome.get(key).is_some_and(Value::is_string);
+                if !is_text("kind") {
+                    return None;
+                }
                 let outcome = serde_json::from_value::<Outcome>(outcome).ok()?;
                 outcome.holds().then(|| (row.to_owned(), outcome))
             })
@@ -107,7 +110,8 @@ impl State {
 
     /// The state of `set` that `cursors` hold, or None as [`State::read`].
     pub(super) fn from_cursors(set: Set, cursors: &Cursors, now: OffsetDateTime) -> Option<Self> {
-        let head: Head = serde_json::from_slice(&cursors.get(&head_stream(set))?.0).ok()?;
+        let head: Value = serde_json::from_slice(&cursors.get(&head_stream(set))?.0).ok()?;
+        let head: Head = serde_json::from_value(Some(head).filter(Value::is_object)?).ok()?;
         let prefix = rows_prefix(set);
         let rows = cursors
             .iter()

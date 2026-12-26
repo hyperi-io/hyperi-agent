@@ -51,13 +51,14 @@ impl SiteHost for TestHost {
         Err(Unreadable::Error)
     }
 
-    fn package_versions(
-        &self,
-        names: &[&str],
-    ) -> Result<BTreeMap<String, Vec<String>>, Unreadable> {
+    fn package_versions(&self, names: &[&str]) -> Result<BTreeMap<String, Installed>, Unreadable> {
         assert_eq!(names, ["agent", "telnetd"]);
-        let versions = vec!["0.3.12".to_owned()];
-        Ok(BTreeMap::from([("agent".to_owned(), versions)]))
+        // Another copy that wasn't read doesn't matter to a check that asks for one alone.
+        let copies = Installed {
+            versions: vec!["0.3.12".to_owned()],
+            unread: Some(Unreadable::Error),
+        };
+        Ok(BTreeMap::from([("agent".to_owned(), copies)]))
     }
 }
 
@@ -145,7 +146,8 @@ fn every_value_a_line_format_gives_a_key_is_found() {
         ("key-value", None, "[mode]\n;mode=x\n", &["unset"]),
         ("key-value", None, "mode yes\n", &["!error"]),
         ("key-value", None, "mode = a # b\n", &["a", "!error"]),
-        ("key-value", None, "mode = a ; b\n", &["a ; b"]),
+        ("key-value", None, "mode = a ; b\n", &["a ; b", "!error"]),
+        ("key-value", None, "mode = a;b\n", &["a;b"]),
         ("ini", None, "mode: a=b\n", &["!error"]),
         ("ini", None, "mode = 'a ; b' ; c\n", &["a ; b", "!error"]),
         ("ini", Some("a"), "[b]\nmode yes\n", &["unset"]),

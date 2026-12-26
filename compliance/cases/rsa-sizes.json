@@ -340,21 +340,21 @@
       "nginx/tls.certificate": {
         "status_id": 1,
         "status_code": "met",
-        "seen": "0b148fa2dc7776427473cdc114f72f78ce17e11dcd4963ca638b7ee009af9c5d",
+        "seen": "c1c72c712f7a53975c27cc7585871c35af013e5e7417ccdf4e8f8edabe0a30b8",
         "name": "nginx",
         "kind": "service"
       },
       "postgresql/tls.certificate": {
         "status_id": 3,
         "status_code": "not_allowed",
-        "seen": "0d2b463503693be16e7bb71625722c77a4d91b02ae72f54cbcdd9dd462cefd32",
+        "seen": "5d66b68678dc27e0bbba46195fe795827e0b0c09270bade74f296c375bd4dfd7",
         "name": "PostgreSQL",
         "kind": "service"
       },
       "etcd/tls.certificate": {
         "status_id": 1,
         "status_code": "met",
-        "seen": "0aa3dadf043bd5500a418df413a7e6c1df60f01b1935d8d0d7cd13e66dd54f70",
+        "seen": "81b2906da32a051744591f518378ca7e510bf6f0f9b6422b228891e03fc7b4cc",
         "name": "etcd",
         "kind": "service"
       }

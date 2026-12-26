@@ -10,13 +10,19 @@
   ],
   "dependentRequired": { "target": ["check"], "check": ["target"] },
   "oneOf": [
-    { "properties": { "activity_id": { "const": 1 }, "type_uid": { "const": 200301 } } },
-    { "properties": { "activity_id": { "const": 2 }, "type_uid": { "const": 200302 } } },
-    { "properties": { "activity_id": { "const": 3 }, "type_uid": { "const": 200303 } } }
+    { "properties": { "activity_id": { "const": 1 }, "type_uid": { "const": 200301 }, "compliance": { "$ref": "#/$defs/kept" } } },
+    { "properties": { "activity_id": { "const": 2 }, "type_uid": { "const": 200302 }, "compliance": { "$ref": "#/$defs/kept" } } },
+    { "properties": { "activity_id": { "const": 3 }, "type_uid": { "const": 200303 }, "compliance": { "properties": { "status_code": { "const": "removed" } } } } }
   ],
   "anyOf": [
-    { "required": ["target"] },
-    { "properties": { "report": { "required": ["interval_secs"] } } }
+    { "required": ["target"], "properties": { "compliance": { "properties": { "status_code": { "not": { "enum": ["warn", "unknown", "fail", "none_apply", "profile_error", "checks_error"] } } } } } },
+    {
+      "not": { "required": ["target"] },
+      "properties": {
+        "compliance": { "properties": { "status_code": { "enum": ["met", "warn", "unknown", "fail", "none_apply", "untrusted", "error", "profile_error", "checks_error"] } } },
+        "report": { "required": ["interval_secs"] }
+      }
+    }
   ],
   "properties": {
     "activity_id": { "description": "1 first sent, 2 sent again, 3 no longer checked.", "enum": [1, 2, 3] },
@@ -129,7 +135,7 @@
         "reason": { "enum": ["start", "change", "daily", "interval"] },
         "scan_uid": { "description": "The same on every record of one scan.", "$ref": "#/$defs/short" },
         "checker_hash": { "description": "SHA-256 of the program that checked, as it read itself. It shows drift between hosts, not tampering. Empty when the check would not run because something it uses is not trusted.", "type": "string", "pattern": "^([0-9a-f]{64})?$" },
-        "interval_secs": { "description": "From 300 to 86400.", "type": "integer", "minimum": 300 },
+        "interval_secs": { "type": "integer", "minimum": 300, "maximum": 86400 },
         "checks": { "type": "integer", "minimum": 0 },
         "passed": { "type": "integer", "minimum": 0 },
         "warned": { "type": "integer", "minimum": 0 },
@@ -140,6 +146,7 @@
     }
   },
   "$defs": {
+    "kept": { "properties": { "status_code": { "not": { "const": "removed" } } } },
     "short": { "type": "string", "pattern": "^[ -~]{0,256}$" },
     "text": { "type": "string", "pattern": "^[ -~]{0,800}$" },
     "device": {

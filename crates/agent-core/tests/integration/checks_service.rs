@@ -13,6 +13,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+use agent_core::checks::defaults::library_version;
 use agent_core::checks::facts::{End, Fact, Found, Kind, Method, Target, TargetId, Unreadable};
 use agent_core::checks::service::{Copied, Installed, Library, OnHost, Package, facts, read};
 use agent_core::checks::{Files, Shared, Version};
@@ -32,24 +33,25 @@ impl Held {
         let path = path.to_str().unwrap().replace('\\', "/");
         assert!(!is_key, "a private key was opened: {path}");
         let file = self.0.get(&path).ok_or(Unreadable::NotFound)?;
+        // The host's reader takes no more of a file.
+        let whole = |text: String| {
+            let is_small = text.len() <= 4 << 20;
+            is_small.then_some(text).ok_or(Unreadable::TooLarge)
+        };
         if let Some(text) = file.as_str() {
-            return Ok(text.to_owned());
+            return whole(text.to_owned());
         }
         if let Some(owner) = file["owner"].as_str() {
             let is_trusted = owners.iter().any(|one| one == owner);
             let text = file["text"].as_str().unwrap().to_owned();
             return if is_trusted {
-                Ok(text)
+                whole(text)
             } else {
                 Err(Unreadable::Untrusted)
             };
         }
         if let Some(size) = file["fill"].as_u64() {
-            let is_small = size <= 4 * 1024 * 1024;
-            let size = usize::try_from(size).unwrap();
-            return is_small
-                .then(|| "#".repeat(size))
-                .ok_or(Unreadable::TooLarge);
+            return whole("#".repeat(usize::try_from(size).unwrap()));
         }
         let why = [
             ("denied", Unreadable::PermissionDenied),
@@ -91,7 +93,10 @@ impl Files for Held {
         if names.is_empty() {
             return Err(Unreadable::NotFound);
         }
-        Ok(Some(names.into_iter().collect()))
+        // Nor of a folder.
+        let is_small = names.len() <= 10_000;
+        let names = is_small.then(|| names.into_iter().collect());
+        names.map(Some).ok_or(Unreadable::TooLarge)
     }
 }
 
@@ -123,7 +128,7 @@ fn the_reader_gives_the_facts_of_every_config_case() {
         let text = |key: &str| case[key].as_str().unwrap();
         let uses = case.get("library").map(BTreeMap::deserialize);
         let library = Library {
-            version: case["library_version"].as_str().and_then(Version::new),
+            version: case["library_version"].as_str().and_then(library_version),
             uses: uses.transpose().unwrap().unwrap_or_default(),
         };
         let files = Held::deserialize(&case["files"]).unwrap();
@@ -162,7 +167,7 @@ fn the_reader_gives_the_facts_of_every_config_case() {
             wrong.push(format!("{name}\n  gives {given:#?}\n  wants {wanted:#?}"));
         }
     }
-    assert_eq!(count, 64, "a case was added or lost");
+    assert_eq!(count, 77, "a case was added or lost");
     assert!(
         wrong.is_empty(),
         "{} of {count} differ:\n{}",
@@ -328,10 +333,23 @@ fn a_config_past_a_limit_says_so_beside_what_was_read() {
             names.join(":")
         )
     };
+    // The last word is a group that TLS 1.2 can't use.
+    let groups = |count: usize| {
+        let names = vec!["X25519"; count - 1].join(":");
+        format!("listen 443 ssl; ssl_protocols TLSv1.2; ssl_ecdh_curve {names}:MLKEM1024;")
+    };
+    let words = |count: usize| {
+        let words = vec!["!AESCCM"; count - 1].join(":");
+        format!("listen 443 ssl; ssl_protocols TLSv1.2; ssl_ciphers AES256-SHA:{words};")
+    };
     let keys = |count: usize| format!("{on} {}", "ssl_certificate /none;".repeat(count));
     for (own, check, is_whole) in [
         (signed(512), "tls.signatures", true),
-        (signed(514), "tls.signatures", false),
+        (signed(513), "tls.signatures", false),
+        (groups(512), "tls.groups", true),
+        (groups(513), "tls.groups", false),
+        (words(1024), "tls.ciphers", true),
+        (words(1025), "tls.ciphers", false),
         (
             suites(1100).replace("TLSv1.3", "TLSv1.2"),
             "tls.ciphers",

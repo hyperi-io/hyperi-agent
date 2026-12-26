@@ -12,7 +12,7 @@
 //! user can write is a way to redirect them.
 
 use std::fs::File;
-use std::path::Path;
+use std::path::{Component, Path, PathBuf};
 
 /// A file that failed the trust check or could not be read.
 #[derive(Debug, thiserror::Error)]
@@ -185,6 +185,56 @@ impl From<String> for Untrusted {
             why: Distrust::Unread,
             detail,
         }
+    }
+}
+
+/// Most links followed on the way to one file, as Linux has it.
+const MAX_LINKS: usize = 40;
+
+/// Where `path` leads, one link at a time. `check` is given each path on the way before anything
+/// is asked of it, as looking through a link to a share signs in there.
+///
+/// # Errors
+///
+/// What `check` returns, or why a link could not be followed.
+pub fn follow<E: From<std::io::Error>>(
+    path: &Path,
+    mut check: impl FnMut(&Path) -> Result<(), E>,
+) -> Result<PathBuf, E> {
+    let mut at = std::path::absolute(path)?;
+    for _ in 0..MAX_LINKS {
+        check(&at)?;
+        let mut link = None;
+        for part in at.ancestors().collect::<Vec<_>>().into_iter().rev() {
+            if std::fs::symlink_metadata(part)?.file_type().is_symlink() {
+                link = Some(part);
+                break;
+            }
+        }
+        let Some(link) = link else {
+            return Ok(at);
+        };
+        let rest = at.strip_prefix(link).unwrap_or_else(|_| Path::new(""));
+        // No folder above the first link is one, so a `..` in it is the folder's own parent.
+        let mut next = link.parent().unwrap_or(link).to_path_buf();
+        for part in std::fs::read_link(link)?.join(rest).components() {
+            match part {
+                Component::ParentDir => {
+                    next.pop();
+                }
+                Component::CurDir => {}
+                part => next.push(part),
+            }
+        }
+        at = next;
+    }
+    Err(std::io::Error::other("more links than are followed").into())
+}
+
+/// A link that could not be followed.
+impl From<std::io::Error> for Untrusted {
+    fn from(error: std::io::Error) -> Self {
+        error.to_string().into()
     }
 }
 

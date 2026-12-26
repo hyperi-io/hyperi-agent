@@ -13,7 +13,7 @@ use std::cmp::Reverse;
 use time::Date;
 
 use super::facts::{Fact, Found, Unreadable};
-use super::names::{Axis, MAX_TEXT, MAX_VALUE, Names, clean, distinct, joined};
+use super::names::{Axis, MAX_TEXT, MAX_VALUE, Names, clean, distinct, joined, named};
 use super::profile::{Limits, Ruling, takes};
 use super::spec::{Check, Read, Want, is_version};
 use crate::hashes::text_hash;
@@ -104,9 +104,11 @@ impl Verdict {
         (self.grade, is_known, Reverse(&self.until))
     }
 
-    /// The hash of every value found, as a list in a record can be cut.
+    /// The hash of every value found, as a list in a record can be cut. Each has its length in
+    /// bytes before it, so no two lists read the same.
     pub(super) fn seen(&self) -> String {
-        text_hash(&self.values.join("\n"))
+        let each = self.values.iter().map(|v| format!("{}:{v}\n", v.len()));
+        text_hash(&each.collect::<String>())
     }
 
     /// The record's message about the check `title` on `target`.
@@ -125,7 +127,7 @@ impl Verdict {
 }
 
 /// The values of `fact`, none for a service with TLS off, or why there is nothing to judge.
-fn values_of(fact: &Fact) -> Result<&[String], Unreadable> {
+pub(super) fn values_of(fact: &Fact) -> Result<&[String], Unreadable> {
     match &fact.found {
         Found::Values(values) if values.len() > MAX_VALUES => Err(Unreadable::TooLarge),
         Found::Values(values) => Ok(values),
@@ -146,14 +148,25 @@ struct Sorted {
 /// The versions a live test asks for, each by itself.
 const ASKED_VERSIONS: [&str; 4] = ["TLSv1.0", "TLSv1.1", "TLSv1.2", "TLSv1.3"];
 
-/// Judges one TLS fact, with the live test of it where there was one.
+/// What the live tests of one target and check found together.
+#[derive(Debug, Clone, Default)]
+pub(super) struct Tested {
+    /// Every value, or None where no test ended.
+    pub seen: Option<Vec<String>>,
+    /// Whether one of them didn't end, so what it would have taken isn't known.
+    pub is_partial: bool,
+}
+
+/// Judges one TLS fact, with the live test of it where there was one. With `is_part` another fact
+/// says that there may be more, so no name counts as missing.
 pub(super) fn judge_axis(
     fact: &Fact,
-    live: Option<&Fact>,
+    live: Option<&Tested>,
     axis: Axis,
     limits: Option<&Limits>,
     names: Names<'_>,
     today: Date,
+    is_part: bool,
 ) -> Verdict {
     let Some(limits) = limits else {
         return Verdict {
@@ -168,18 +181,18 @@ pub(super) fn judge_axis(
     };
     let readable = read.is_ok();
     let values = names.canonical(axis, read.unwrap_or_default());
-    let (seen, tested) = match live.map(|live| &live.found) {
-        Some(Found::Values(seen)) => (names.canonical(axis, seen), true),
-        _ => (Vec::new(), false),
-    };
+    let seen = live.and_then(|live| live.seen.as_ref());
+    let tested = seen.is_some();
+    let seen = seen.map_or_default(|seen| names.canonical(axis, seen));
     let extra = seen.iter().filter(|name| !values.contains(name));
     let extra: Vec<String> = extra.cloned().collect();
     // Each of these is asked for, so one the config has and the server didn't take was refused.
     let is_refused =
         |name: &&String| ASKED_VERSIONS.contains(&name.as_str()) && !seen.contains(name);
-    let is_whole = tested && axis == Axis::Versions;
+    let is_partial = live.is_some_and(|live| live.is_partial);
+    let has_asked = tested && !is_partial && axis == Axis::Versions;
     let refused: Vec<&String> = (values.iter())
-        .filter(|name| is_whole && is_refused(name))
+        .filter(|name| has_asked && is_refused(name))
         .collect();
     let state = match (live, tested, readable) {
         (None, ..) => "",
@@ -191,7 +204,7 @@ pub(super) fn judge_axis(
     let wanted = limits.wanted();
     let mut verdict = match read {
         Err(why) => Verdict {
-            found: joined(&seen, MAX_TEXT),
+            found: joined(&named(&seen), MAX_TEXT),
             ..Verdict::unreadable(why, wanted)
         },
         Ok(_) if values.is_empty() && seen.is_empty() => {
@@ -204,15 +217,15 @@ pub(super) fn judge_axis(
             };
         }
         Ok(_) => {
-            let show = |name: &String| {
-                if refused.contains(&name) {
+            let show = |name: String| {
+                if refused.contains(&&name) {
                     format!("{name} (refused)")
                 } else {
-                    name.clone()
+                    name
                 }
             };
-            let mut shown: Vec<String> = values.iter().map(show).collect();
-            shown.extend(extra.iter().map(|name| format!("{name} (live)")));
+            let mut shown: Vec<String> = named(&values).into_iter().map(show).collect();
+            shown.extend(named(&extra).iter().map(|name| format!("{name} (live)")));
             Verdict {
                 grade: Grade::Pass,
                 code: "met",
@@ -241,7 +254,8 @@ pub(super) fn judge_axis(
     };
     let config = sort(&values);
     let is_there = |name: &str| values.iter().any(|value| takes(name, value));
-    let needed = |(name, _): &&(String, Option<Date>)| readable && !is_there(name);
+    let is_whole = readable && !is_part;
+    let needed = |(name, _): &&(String, Option<Date>)| is_whole && !is_there(name);
     let (absent, later): (Vec<_>, Vec<_>) = (limits.require.iter().filter(needed))
         .partition(|(_, day)| day.is_none_or(|day| today >= day));
     let absent: Vec<String> = absent.into_iter().map(|(name, _)| name.clone()).collect();
@@ -287,7 +301,10 @@ pub(super) fn judge_axis(
     } else if readable && !both.unknown.is_empty() {
         verdict.grade = Grade::Unknown;
         verdict.code = "unrecognized";
-        verdict.detail = format!("not recognised: {}", joined(&both.unknown, MAX_PART));
+        verdict.detail = format!(
+            "not recognised: {}",
+            joined(&named(&both.unknown), MAX_PART)
+        );
     } else if readable && !(both.dated.is_empty() && later.is_empty()) {
         let needed = || (later.iter()).filter_map(|(name, day)| Some((name, (*day)?)));
         let last = (both.dated.iter().map(|(_, day)| *day))
@@ -323,7 +340,7 @@ fn version_limited(
     let available = names.canonical(axis, available);
     let accepts =
         |name: &String| matches!(limits.rule(name, today), Ruling::Allowed | Ruling::Until(_));
-    let can_be = |name: &String| available.iter().any(|a| takes(name, a));
+    let can_be = |name: &String| available.iter().any(|a| takes(name, a) && accepts(a));
     !available.iter().any(accepts) || !absent.iter().all(can_be)
 }
 

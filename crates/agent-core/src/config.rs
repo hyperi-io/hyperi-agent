@@ -394,7 +394,8 @@ impl Default for ChecksSection {
 
 impl ChecksSection {
     /// Whether `site` has anything in it, a mistake included.
-    pub(crate) fn has_site_checks(&self) -> bool {
+    #[must_use]
+    pub fn has_site_checks(&self) -> bool {
         self.site.as_array().is_none_or(|checks| !checks.is_empty())
     }
 

@@ -6,8 +6,8 @@
   "additionalProperties": false,
   "required": ["activity_id", "category_uid", "class_name", "class_uid", "type_uid", "time", "severity_id", "message", "metadata", "app", "device"],
   "oneOf": [
-    { "not": { "required": ["activity_name"] }, "properties": { "activity_id": { "const": 3 }, "type_uid": { "const": 600203 } } },
-    { "required": ["activity_name"], "properties": { "activity_id": { "const": 99 }, "type_uid": { "const": 600299 } } }
+    { "not": { "required": ["activity_name"] }, "properties": { "activity_id": { "const": 3 }, "type_uid": { "const": 600203 }, "message": { "pattern": " started, " } } },
+    { "required": ["activity_name"], "properties": { "activity_id": { "const": 99 }, "type_uid": { "const": 600299 }, "message": { "pattern": " is running, " } } }
   ],
   "properties": {
     "activity_id": { "description": "3 at start, 99 for the daily one.", "enum": [3, 99] },

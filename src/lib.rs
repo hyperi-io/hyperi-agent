@@ -18,6 +18,7 @@ use std::io::{self, Write as _};
 use std::path::{Path, PathBuf};
 use std::pin::pin;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use agent_core::catalogue::Catalogue;
@@ -833,6 +834,7 @@ struct Current {
     log: LogLevel,
     /// The file the config was read from, whose control the checks look at.
     read_from: Option<PathBuf>,
+    has_checks: bool,
     /// What the sampler runs under, which a reload that changes it restarts with the pipeline.
     metrics: MetricsSection,
     /// The sink's `type`, which labels the agent's delivery series.
@@ -869,6 +871,10 @@ impl Current {
             fingerprint,
             log: setup.config.log.level,
             read_from: setup.read_from.clone(),
+            has_checks: {
+                let checks = &setup.config.checks;
+                checks.tls.enabled || checks.has_site_checks()
+            },
             metrics: setup.config.metrics.clone(),
             transport: setup.config.sink.kind(),
             destination: None,
@@ -907,7 +913,7 @@ impl Current {
     fn only_the_log_differs(&self, next: &Self) -> bool {
         self.fingerprint.is_some()
             && self.fingerprint == next.fingerprint
-            && self.read_from == next.read_from
+            && (!self.has_checks || self.read_from == next.read_from)
             && self.log != next.log
     }
 }
@@ -921,6 +927,8 @@ struct Shared<'a> {
     limits: Option<&'a str>,
     /// This start of the agent, for the checks' records.
     boot: String,
+    /// Whether the running checks refuse to judge until the config is loaded again.
+    is_untrusted: AtomicBool,
     /// The program's path as it started, since Linux renames it once an upgrade replaces it.
     program: Option<PathBuf>,
     /// The tap, opened once at boot so every pipeline a reload builds keeps its viewers.
@@ -991,7 +999,7 @@ fn assemble(
     if pipeline_config.spool.is_none() {
         pipeline_config.left_over_spool = Some(setup.state_dir.join("spool"));
     }
-    sources.push(Arc::new(ChecksSource::new(
+    let checks = ChecksSource::new(
         ChecksSettings {
             section: setup.config.checks.clone(),
             config: setup.read_from.clone(),
@@ -1004,7 +1012,9 @@ fn assemble(
         Arc::clone(shared.platform),
         setup.host.clone(),
         setup.agent.clone(),
-    )));
+    );
+    let is_untrusted = checks.is_untrusted();
+    sources.push(Arc::new(checks));
     let sink_stats = Arc::clone(shared.stats);
     pipeline_config.sink_filter = RecordFilter::with_scrubbing(
         setup.config.sink.filters(),
@@ -1032,6 +1042,7 @@ fn assemble(
         pipeline_config,
         Arc::clone(shared.stats),
     );
+    shared.is_untrusted.store(is_untrusted, Ordering::Relaxed);
     Ok((pipeline, level))
 }
 
@@ -1090,7 +1101,9 @@ fn reload_config(
     }
     let next = Current::of_built(&built);
     let origin = built.setup.config.origin.clone();
-    if running.only_the_log_differs(&next) {
+    // The checks look at who controls the config as it is loaded, so theirs is loaded again.
+    let is_untrusted = shared.is_untrusted.load(Ordering::Relaxed);
+    if running.only_the_log_differs(&next) && !is_untrusted {
         tracing::info!(level = ?next.log, "config reloaded; only the log level changed, so the pipeline keeps running");
         logging::apply(next.log);
         running.log = next.log;
@@ -1181,6 +1194,7 @@ async fn run_pipelines(
         started: Instant::now(),
         limits: limits.as_deref(),
         boot: new_id(),
+        is_untrusted: AtomicBool::new(false),
         program: std::env::current_exe().ok(),
         tap,
         tap_enabled,
@@ -1652,7 +1666,6 @@ fn start_record(
 
 #[cfg(test)]
 mod tests {
-    use std::sync::atomic::{AtomicBool, Ordering};
 
     use tracing_subscriber::layer::SubscriberExt as _;
 
@@ -2083,6 +2096,7 @@ mod tests {
             started: Instant::now(),
             limits: None,
             boot: "boot".into(),
+            is_untrusted: AtomicBool::new(false),
             program: None,
             tap: None,
             tap_enabled: true,
@@ -2131,6 +2145,12 @@ mod tests {
                 Reloaded::KeepsRunning,
                 LogLevel::Warn,
             ),
+            (
+                "only the log level, with a file the checks don't trust",
+                "log: { level: info }\npipeline: { max_events: 9 }\n",
+                Reloaded::Restarts,
+                LogLevel::Info,
+            ),
         ];
         // What reaches the host's own log, the Application log on Windows.
         let events: Arc<std::sync::Mutex<Vec<(Kind, String)>>> = Arc::default();
@@ -2145,6 +2165,8 @@ mod tests {
         let mut good = std::fs::read(state_dir.join(LAST_GOOD)).unwrap();
         for (name, extra, want, level) in cases {
             write(extra);
+            let is_untrusted = name.contains("don't trust");
+            shared.is_untrusted.store(is_untrusted, Ordering::Relaxed);
             let got = reload_config(&platform, &config, &state_dir, &mut running, &shared);
             let outcome = if let Some((_, next)) = got {
                 running = next;
@@ -2479,6 +2501,7 @@ mod tests {
             started: Instant::now(),
             limits: None,
             boot: "boot".into(),
+            is_untrusted: AtomicBool::new(false),
             program: None,
             tap: Some(Arc::clone(&tap)),
             tap_enabled: true,
@@ -2562,6 +2585,7 @@ mod tests {
             started: Instant::now(),
             limits: None,
             boot: "boot".into(),
+            is_untrusted: AtomicBool::new(false),
             program: None,
             tap: None,
             tap_enabled: true,

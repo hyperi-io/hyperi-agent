@@ -521,14 +521,14 @@
       "nginx/tls.ciphers": {
         "status_id": 0,
         "status_code": "unrecognized",
-        "seen": "7a30323018c1835f9175ff1ee0738ee401ee10117ab0209d047b3dc756feab01",
+        "seen": "b555c12fd9a39f79ba6db79d9c66954b725957ab821163b325352d3a98ebfa09",
         "name": "nginx",
         "kind": "service"
       },
       "postgresql/tls.ciphers": {
         "status_id": 3,
         "status_code": "not_allowed",
-        "seen": "21d6dc4967bcda05ff7c8b05938e5f195dc6b519644a90079f78ecf78804d9e3",
+        "seen": "dcb980686f825e54f198a31e5cd59a42ee38ed0f423ed6e2d7f85805810ecf19",
         "name": "PostgreSQL",
         "kind": "service"
       }

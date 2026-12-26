@@ -15,7 +15,7 @@ use std::os::unix::ffi::OsStrExt;
 use std::path::Path;
 use std::ptr;
 
-use agent_core::secret::{Distrust, Untrusted, check_admin_only as check_modes};
+use agent_core::secret::{Distrust, Untrusted, check_admin_only as check_modes, follow};
 
 type Object = *mut c_void;
 
@@ -33,8 +33,12 @@ const EXTENDED: c_int = 0x100;
 /// `ACL_FIRST_ENTRY` and `ACL_NEXT_ENTRY`.
 const FIRST: c_int = 0;
 const NEXT: c_int = -1;
-/// `ACL_EXTENDED_ALLOW`.
+/// `ACL_EXTENDED_ALLOW` and `ACL_EXTENDED_DENY`.
 const ALLOW: c_int = 1;
+const DENY: c_int = 2;
+/// The rights to read data, and to search a folder.
+const READS: u64 = 1 << 1;
+const SEARCHES: u64 = 1 << 3;
 /// The rights to write or append data, delete, delete a child, and change the ACL or the owner.
 /// On a folder the first two add a file and a folder.
 const CHANGES: u64 = 1 << 2 | 1 << 5 | 1 << 4 | 1 << 6 | 1 << 12 | 1 << 13;
@@ -50,28 +54,48 @@ pub fn check_admin_only(path: &Path) -> Result<(), Untrusted> {
     check_entries(path)
 }
 
-/// Whether no ACL lets an account change `path`, what it leads to or a folder above either.
+/// Whether no ACL lets an account change `path`, a folder above it or any part of the way a link
+/// leads.
 ///
 /// # Errors
 ///
 /// As [`check_admin_only`].
 pub fn check_entries(path: &Path) -> Result<(), Untrusted> {
-    let failed = |at: &Path, e: &io::Error| format!("{}: its ACL: {e}", at.display());
-    let real = path.canonicalize().map_err(|e| failed(path, &e))?;
-    for at in path.ancestors().chain(real.ancestors()) {
-        // A relative path ends in an empty one.
-        if !at.as_os_str().is_empty() && lets_change(at).map_err(|e| failed(at, &e))? {
-            return Err(Untrusted {
-                why: Distrust::Writable,
-                detail: format!("{}: its ACL lets an account change it", at.display()),
-            });
+    let check = |at: &Path| {
+        for at in at.ancestors() {
+            let lets_change = |tag, mask| tag == ALLOW && mask & CHANGES != 0;
+            let found = has_entry(at, lets_change);
+            if found.map_err(|e| format!("{}: its ACL: {e}", at.display()))? {
+                return Err(Untrusted {
+                    why: Distrust::Writable,
+                    detail: format!("{}: its ACL lets an account change it", at.display()),
+                });
+            }
         }
-    }
-    Ok(())
+        Ok(())
+    };
+    follow(path, check).map(|_| ())
 }
 
-/// Whether an entry in the ACL of `path` allows a change, whoever it names.
-fn lets_change(path: &Path) -> io::Result<bool> {
+/// Whether an ACL keeps an account from reading the file at `path`.
+///
+/// # Errors
+///
+/// Returns why an ACL could not be read.
+pub fn is_hidden(path: &Path) -> io::Result<bool> {
+    let real = path.canonicalize()?;
+    let rights = std::iter::once(READS).chain(std::iter::repeat(SEARCHES));
+    for (at, right) in real.ancestors().zip(rights) {
+        if has_entry(at, |tag, mask| tag == DENY && mask & right != 0)? {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
+/// Whether `is_one` takes the tag and rights of an entry in the ACL of `path`, whoever it names.
+/// One that can't be read counts.
+fn has_entry(path: &Path, is_one: impl Fn(c_int, u64) -> bool) -> io::Result<bool> {
     let text = CString::new(path.as_os_str().as_bytes())?;
     #[allow(unsafe_code)]
     // SAFETY: text is NUL-terminated.
@@ -91,7 +115,7 @@ fn lets_change(path: &Path) -> io::Result<bool> {
             let (mut tag, mut mask) = (0, 0);
             let is_read = acl_get_tag_type(entry, &raw mut tag) == 0
                 && acl_get_permset_mask_np(entry, &raw mut mask) == 0;
-            found |= !is_read || (tag == ALLOW && mask & CHANGES != 0);
+            found |= !is_read || is_one(tag, mask);
             next = NEXT;
         }
         acl_free(acl);
@@ -133,6 +157,27 @@ mod tests {
             chmod(&["-N"]);
         }
         check_entries(&file).unwrap();
+        // The folder of a link in the middle of the way.
+        let middle = dir.path().join("middle");
+        std::fs::create_dir(&middle).unwrap();
+        std::os::unix::fs::symlink(&file, middle.join("agent.yaml")).unwrap();
+        let far = dir.path().join("far.yaml");
+        std::os::unix::fs::symlink("middle/../middle/agent.yaml", &far).unwrap();
+        check_entries(&far).unwrap();
+        for (at, entry, is_loose, hides) in [
+            (&middle, "nobody allow add_file,delete_child", true, false),
+            (&file, "nobody deny read", false, true),
+        ] {
+            let status = Command::new("/bin/chmod")
+                .args(["+a", entry])
+                .arg(at)
+                .status();
+            assert!(status.unwrap().success(), "{entry}");
+            assert_eq!(check_entries(&far).is_err(), is_loose, "{entry}");
+            assert_eq!(is_hidden(&far).unwrap(), hides, "{entry}");
+            let status = Command::new("/bin/chmod").arg("-N").arg(at).status();
+            assert!(status.unwrap().success(), "{entry}");
+        }
         check_entries(&dir.path().join("missing")).unwrap_err();
         check_admin_only(Path::new("/usr/bin/openssl")).unwrap();
         assert_eq!(check_admin_only(&file).unwrap_err().why, Distrust::Writable);

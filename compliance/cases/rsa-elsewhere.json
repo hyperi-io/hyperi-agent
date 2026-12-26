@@ -426,28 +426,28 @@
       "nginx/tls.ciphers": {
         "status_id": 0,
         "status_code": "unrecognized",
-        "seen": "0d2b463503693be16e7bb71625722c77a4d91b02ae72f54cbcdd9dd462cefd32",
+        "seen": "5d66b68678dc27e0bbba46195fe795827e0b0c09270bade74f296c375bd4dfd7",
         "name": "nginx",
         "kind": "service"
       },
       "nginx/tls.certificate": {
         "status_id": 3,
         "status_code": "not_allowed",
-        "seen": "c94d81c2a4a131d012860632702399640c082dc16f0e59516b2f8f46721708db",
+        "seen": "c4fe7c26143850bc7ccbee5c33d08e7b85c5a72ff63ec99d5dce33cc7d02d1e5",
         "name": "nginx",
         "kind": "service"
       },
       "httpd/tls.certificate": {
         "status_id": 1,
         "status_code": "met",
-        "seen": "307ea8d0acd59d77d3bf280d2e31e82b641bdde8287627e337797bf52640816f",
+        "seen": "260f630a6cdb2f11ae9967bde4a4831b54465e6b3be365dcdf981f33facd3c22",
         "name": "httpd",
         "kind": "service"
       },
       "etcd/tls.certificate": {
         "status_id": 3,
         "status_code": "not_allowed",
-        "seen": "0b7f214ea9c6834e4f839eabbd15ab17d80864d75983314d0658880fb9f55ebd",
+        "seen": "424e7ed047d62bbf5ae88922150024fc891b34aa574dde087f71c2c132f5569f",
         "name": "etcd",
         "kind": "service"
       }

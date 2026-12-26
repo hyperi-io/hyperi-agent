@@ -1184,13 +1184,9 @@ fn postgresql_with_no_unit_is_found_by_its_data_folder_for_the_checks_alone() {
         (
             vec![main, &own_conf, &older_conf],
             true,
-            vec![Some(older_conf.as_str()), Some(&own_conf)],
+            vec![Some(older_conf.as_str()), Some(main)],
         ),
-        (
-            vec![main, &own_conf],
-            true,
-            vec![None, Some(own_conf.as_str())],
-        ),
+        (vec![main, &own_conf], true, vec![None, Some(main)]),
     ] {
         let mut files = Fs::default()
             .file(&format!("{own}/PG_VERSION"), "18\n")
@@ -1276,6 +1272,9 @@ fn postgresql_rhel_finds_the_config_through_the_units_pgdata() {
         "{:?}",
         logs.refused
     );
+    // It may name another data folder, so the checks have no config.
+    let why = checked_postgresql(&host).config_of(&copy).unwrap_err();
+    assert!(why.contains(&drop_in("postgresql-16")), "{why}");
 
     let host = Fs::default()
         .unit("postgresql.service", "[Service]\nExecStart=/bin/true\n")

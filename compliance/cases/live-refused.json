@@ -289,14 +289,14 @@
       "nginx/tls.versions": {
         "status_id": 3,
         "status_code": "not_allowed",
-        "seen": "dba3dc4d144a9d41b86bad11a06b269c116ccfc967f5fec2f3243e275e9d4fce",
+        "seen": "e159eea339c13241bba26c124615e8e9e477404e39103f8b2c2fdc188930ed77",
         "name": "nginx",
         "kind": "service"
       },
       "nginx/tls.groups": {
         "status_id": 2,
         "status_code": "allowed_until",
-        "seen": "ccd23601a2c944d22a77ed73f3a70a866b2286db6610652e63e7055932b1bfd5",
+        "seen": "831172a0b9561c9d4025f09f469696e26ae70c608ccd8971d401f13d3624bdf1",
         "name": "nginx",
         "kind": "service"
       }

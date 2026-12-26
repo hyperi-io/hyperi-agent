@@ -217,17 +217,20 @@ fn a_check_has_a_live_fact_for_one_list_of_known_names_or_a_version_no_list_has(
         (vec![versions(), fact("tls.versions", &["TLSv1.2"])], vec![]),
         (vec![versions(), unread()], vec![]),
         // One that no list has is told whatever the config says.
-        (vec![unread()], vec!["tls.versions TLSv1.3"]),
+        (
+            vec![unread()],
+            vec!["tls.versions TLSv1.3", "tls.versions !error"],
+        ),
         (
             vec![fact("tls.versions", &["?"])],
-            vec!["tls.versions ? TLSv1.3"],
+            vec!["tls.versions TLSv1.3", "tls.versions !error"],
         ),
         (
             vec![
                 fact("tls.versions", &["TLSv1.1"]),
                 fact("tls.versions", &["TLSv1.2"]),
             ],
-            vec!["tls.versions TLSv1.1 TLSv1.2 TLSv1.3"],
+            vec!["tls.versions TLSv1.3", "tls.versions !error"],
         ),
         (vec![with("tls.versions", Found::Off)], vec![]),
         (vec![fact("tls.signatures", &["ed25519"])], vec![]),
@@ -297,24 +300,20 @@ fn a_test_that_did_not_run_to_its_end_says_so_and_never_that_a_version_was_refus
         (vec![works, nothing_there], "!error"),
         (vec![nothing_there, works], "!error"),
         // What one took that the config leaves out stands, and nothing is said to be refused.
-        (vec![old_then_nothing()], "TLSv1.1 TLSv1.3 TLSv1.0"),
-        (
-            vec![old_then_nothing(), nothing_there],
-            "TLSv1.1 TLSv1.3 TLSv1.0",
-        ),
-        (
-            vec![nothing_there, old_then_nothing()],
-            "TLSv1.1 TLSv1.3 TLSv1.0",
-        ),
+        (vec![old_then_nothing()], "TLSv1.0|!error"),
+        (vec![old_then_nothing(), nothing_there], "TLSv1.0|!error"),
+        (vec![nothing_there, old_then_nothing()], "TLSv1.0|!error"),
     ] {
         // Windows takes about 2 s to say nothing listens on a port, as long as a connection may,
         // and macOS never says so of a port that is held.
         let is_slow = cfg!(any(windows, target_os = "macos")) && doors.contains(&nothing_there);
         let doors: Vec<Door> = doors.into_iter().map(door).collect();
-        let told = told(&read, &doors, limit(why));
+        let told = told(&read, &doors, limit(why)).join("|");
+        let slow = why.replace("!error", "!timeout");
         assert!(
-            told == [format!("tls.versions {why}")] || is_slow && told == ["tls.versions !timeout"],
-            "{told:?}, not {why}: {doors:?}"
+            told.replace("tls.versions ", "") == why
+                || is_slow && told.replace("tls.versions ", "") == slow,
+            "{told}, not {why}: {doors:?}"
         );
     }
 }

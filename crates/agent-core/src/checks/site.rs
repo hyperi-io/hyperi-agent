@@ -11,20 +11,23 @@
 //! The config formats are read here, and the rest through a [`SiteHost`] each OS has. A name in a
 //! check is compared or looked up, and never run, matched as a pattern or put in a command.
 
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, HashMap};
 use std::fmt;
 use std::path::{Component, Path, PathBuf};
+use std::time::Instant;
 
 use serde::de::{Deserialize, Deserializer, Error as _, MapAccess, SeqAccess, Visitor};
 use serde_json::{Map, Value};
 
 use super::Shared;
+use super::conf_tree::{Counted, Files, HostFiles, Snapshot, expand};
 use super::facts::{Fact, Found, Method, Unreadable};
-use super::service::OnHost;
-use super::spec::{Check, FileProperty, Format, Place, Read, Registry, ServiceProperty, Setting};
+use super::service::{OnHost, READING};
+use super::spec::{
+    Check, FileProperty, Format, Place, Read, Registry, ServiceProperty, Setting, Want,
+};
 use super::verdict::MAX_VALUES;
 use crate::catalogue::conf::{unquote, words};
-use crate::catalogue::reason;
 use crate::secret::file_text;
 
 /// Most files one check reads, its config's includes among them.
@@ -78,14 +81,12 @@ pub trait SiteHost {
     /// Why it could not be told.
     fn service(&self, service: &ServiceProperty) -> Result<bool, Unreadable>;
 
-    /// The installed versions of each package in `names`, less those that are not installed.
-    /// One whose version can't be told is `unknown`.
+    /// The installed copies of each package in `names`, less those that are not installed.
     ///
     /// # Errors
     ///
     /// Why the package database was not read.
-    fn package_versions(&self, names: &[&str])
-    -> Result<BTreeMap<String, Vec<String>>, Unreadable>;
+    fn package_versions(&self, names: &[&str]) -> Result<BTreeMap<String, Installed>, Unreadable>;
 
     /// The values of a registry value, none where it is not set.
     ///
@@ -95,6 +96,15 @@ pub trait SiteHost {
     fn registry(&self, _registry: &Registry) -> Result<Vec<String>, Unreadable> {
         Err(Unreadable::Error)
     }
+}
+
+/// The copies of one package on a host.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Installed {
+    /// The version of each, or `unknown` where it has none.
+    pub versions: Vec<String>,
+    /// Why there may be another copy or another version.
+    pub unread: Option<Unreadable>,
 }
 
 /// What a config gives for one key.
@@ -154,13 +164,20 @@ pub fn site_facts(checks: &[Check], host: &dyn SiteHost) -> Vec<Fact> {
                 (Method::Registry, registry.default.as_ref(), given)
             }
             Read::Package(package) => {
-                let versions = packages.as_ref().map_err(|why| *why);
-                let versions = versions.map(|all| all.get(&package.name).cloned());
-                (
-                    Method::Config,
-                    None,
-                    told(versions.map(Option::unwrap_or_default)),
-                )
+                let given = packages.as_ref().map_or_else(
+                    |why| Given::unread(*why),
+                    |all| {
+                        let held = all.get(&package.name).cloned().unwrap_or_default();
+                        // One copy is enough to say that it is there.
+                        let is_told =
+                            matches!(check.want, Want::Present(_)) && !held.versions.is_empty();
+                        Given {
+                            values: held.versions,
+                            unread: held.unread.filter(|_| !is_told),
+                        }
+                    },
+                );
+                (Method::Config, None, given)
             }
             Read::File(file) => {
                 let property = host.file(file).map(|property| vec![property]);
@@ -179,6 +196,11 @@ pub fn site_facts(checks: &[Check], host: &dyn SiteHost) -> Vec<Fact> {
 /// The facts on each of a site's `checks` that names the config of a service, read through `host`.
 pub(super) fn service_facts(checks: &[Check], shared: &Shared, host: &OnHost<'_>) -> Vec<Fact> {
     let mut facts = Vec::new();
+    let files = Snapshot::new(host.files, Instant::now() + READING);
+    let host = OnHost {
+        files: &files,
+        ..*host
+    };
     for check in checks {
         let Some(Read::Setting(setting)) = &check.read else {
             continue;
@@ -246,12 +268,14 @@ fn file_setting(path: &Path, format: Format, setting: &Setting, host: &dyn SiteH
         }
         Format::Ini | Format::KeyValue | Format::Words => {
             let folder = path.parent().unwrap_or(path);
+            let folders = Folders(host);
             let mut lines = Lines {
                 format,
                 setting,
                 host,
                 folder,
-                seen: HashSet::from([(path.to_owned(), String::new())]),
+                folders: &Counted::new(&folders),
+                seen: HashMap::from([((path.to_owned(), String::new()), true)]),
                 given: Given::default(),
             };
             lines.add(&text, String::new(), folder);
@@ -292,7 +316,11 @@ impl<'de> Deserialize<'de> for Unique {
                 Ok(Unique(n.into()))
             }
 
-            fn visit_f64<E>(self, n: f64) -> Result<Unique, E> {
+            fn visit_f64<E: serde::de::Error>(self, n: f64) -> Result<Unique, E> {
+                // Past this a whole number has lost digits, which some programs keep.
+                if n.fract() == 0.0 && n.abs() >= 9_007_199_254_740_992.0 {
+                    return Err(E::custom("a number is too large"));
+                }
                 Ok(Unique(n.into()))
             }
 
@@ -374,6 +402,24 @@ fn tree_setting(tree: &Value, setting: &Setting) -> Given {
     given
 }
 
+/// The folders a check may look in, with nothing else read through them.
+struct Folders<'a>(&'a dyn SiteHost);
+
+impl Files for Folders<'_> {
+    fn text(&self, _: &Path, _: &[String]) -> Result<String, Unreadable> {
+        Err(Unreadable::Error)
+    }
+
+    fn certificate(&self, _: &Path) -> Result<Vec<u8>, Unreadable> {
+        Err(Unreadable::Error)
+    }
+
+    fn list(&self, dir: &Path) -> Result<Option<Vec<String>>, Unreadable> {
+        self.0.may_look_in(dir)?;
+        HostFiles.list(dir)
+    }
+}
+
 /// Reads the formats that have a setting a line.
 struct Lines<'a> {
     format: Format,
@@ -381,8 +427,9 @@ struct Lines<'a> {
     host: &'a dyn SiteHost,
     /// The first config's folder, where a relative include starts.
     folder: &'a Path,
-    /// Each file read, with the section it was included in.
-    seen: HashSet<(PathBuf, String)>,
+    folders: &'a Counted<'a>,
+    /// Each file read, with the section it was included in, and whether it was there.
+    seen: HashMap<(PathBuf, String), bool>,
     given: Given,
 }
 
@@ -391,27 +438,50 @@ impl Lines<'_> {
     /// differ on whether a line that ends in a backslash carries on, so its value is unsure.
     fn add(&mut self, text: &str, mut section: String, here: &Path) {
         let setting = self.setting;
+        let format = self.format;
+        let is_comment =
+            |line: &str| line.starts_with('#') || (format == Format::Ini && line.starts_with(';'));
         let mut carried = false;
-        for line in text.lines().map(str::trim) {
-            let is_comment =
-                line.starts_with('#') || (self.format == Format::Ini && line.starts_with(';'));
-            if line.is_empty() || is_comment {
+        // How far in the key's own line starts, until another line does.
+        let mut ours: Option<usize> = None;
+        for whole in text.lines() {
+            let mut line = whole.trim();
+            if line.is_empty() {
                 carried = false;
                 continue;
             }
+            if is_comment(line) {
+                // Apache joins lines first, so a comment goes on, and others pass over it.
+                carried |= line.ends_with('\\');
+                continue;
+            }
             let is_part = std::mem::replace(&mut carried, line.ends_with('\\')) || carried;
+            let indent = whole.len() - whole.trim_start().len();
+            if self.format != Format::Words && ours.is_some_and(|ours| indent > ours) {
+                // Postfix and Python's configparser add such a line to the value above it.
+                self.unsure();
+                continue;
+            }
+            ours = None;
             if self.format == Format::Ini
                 && let Some(header) = line.strip_prefix('[')
             {
-                let name = header.split(']').next().unwrap_or(header).trim();
+                let (name, after) = header.split_once(']').unwrap_or((header, ""));
+                let name = name.trim();
                 if name.to_ascii_lowercase().starts_with("include") {
                     self.unsure();
                 }
                 name.clone_into(&mut section);
-                continue;
+                // git takes a setting beside the header.
+                line = after.trim();
+                if line.is_empty() || is_comment(line) {
+                    continue;
+                }
             }
             let (first, rest) = first_word(line);
-            self.include(first, rest, &section, here);
+            if self.include(first, rest, &section, here) && is_part {
+                self.unsure();
+            }
             let in_section = |wanted: &String| wanted.eq_ignore_ascii_case(&section);
             if !setting.section.as_ref().is_none_or(in_section) {
                 continue;
@@ -424,16 +494,25 @@ impl Lines<'_> {
                 (_, None) => (line, ""),
             };
             if is_key(name) {
+                ours = Some(indent);
                 let (value, has_comment) = without_comment(value, self.format);
-                // Only some programs end a value at a comment.
-                if is_part || (has_comment && self.format != Format::Words) {
+                // Only some programs end a value at a comment, and a shell ends one at a `;`.
+                let is_cut = has_comment || value.contains(" ;");
+                if is_part || (is_cut && self.format != Format::Words) {
                     self.unsure();
                 }
                 self.given.push(unquote(value));
-            } else if is_key(first.trim_end_matches(':')) {
+            } else if is_key(first.trim_end_matches(':')) || self.may_set(line, name, is_key) {
                 self.unsure();
             }
         }
+    }
+
+    /// Whether some programs take `line` to set the key, as `key:value` or `export key=value`.
+    fn may_set(&self, line: &str, name: &str, is_key: impl Fn(&str) -> bool) -> bool {
+        let before = line.split_once(':').map_or("", |(before, _)| before.trim());
+        let last = name.split_whitespace().next_back().unwrap_or_default();
+        self.format != Format::Words && (is_key(before) || (line.contains('=') && is_key(last)))
     }
 
     const fn unsure(&mut self) {
@@ -441,7 +520,8 @@ impl Lines<'_> {
     }
 
     /// Adds the files a line includes, `first` being its first word and `rest` what follows.
-    fn include(&mut self, first: &str, rest: &str, section: &str, here: &Path) {
+    /// False for a line that includes none.
+    fn include(&mut self, first: &str, rest: &str, section: &str, here: &Path) -> bool {
         let word = first
             .trim_start_matches(['!', '.', '@', '$', '%'])
             .trim_end_matches(':')
@@ -451,9 +531,12 @@ impl Lines<'_> {
             if is_other || OTHER_INCLUDES.contains(&word.as_str()) {
                 self.unsure();
             }
-            return;
+            return false;
         };
-        let (names, _) = without_comment(rest, self.format);
+        let Some(names) = before_comment(rest, self.format) else {
+            self.unsure();
+            return true;
+        };
         // A backslash in a Windows path is no escape.
         let names = if cfg!(windows) {
             words(&names.replace('\\', r"\\"))
@@ -479,40 +562,37 @@ impl Lines<'_> {
             }
             if !is_wild {
                 if !self.file(pattern, section, *is_optional) {
-                    return;
+                    return true;
                 }
                 continue;
             }
-            // `**` would walk every folder below.
-            let options = glob::MatchOptions {
-                require_literal_leading_dot: true,
-                ..glob::MatchOptions::new()
-            };
-            let files = (pattern.to_str())
-                .filter(|pattern| !pattern.contains("**"))
-                .and_then(|pattern| glob::glob_with(pattern, options).ok());
-            let Some(files) = files else {
+            // `**` would be every folder below.
+            if name.contains("**") {
                 self.unsure();
                 continue;
-            };
-            for file in files {
-                match file {
-                    Ok(file) => {
+            }
+            match expand(self.folders, &pattern) {
+                Ok(files) => {
+                    for file in files {
                         if !self.file(file, section, false) {
-                            return;
+                            return true;
                         }
                     }
-                    Err(e) => self.given.unread = Some(reason(e.error())),
                 }
+                Err(why) => self.given.unread = Some(why),
             }
         }
+        true
     }
 
     /// Adds what the file at `path` gives the key, once for each section it is included in.
     /// False once there are too many files.
     fn file(&mut self, path: PathBuf, section: &str, is_optional: bool) -> bool {
         let key = (path, section.to_owned());
-        if self.seen.contains(&key) {
+        if let Some(is_there) = self.seen.get(&key) {
+            if !is_there && !is_optional {
+                self.given.unread = Some(Unreadable::NotFound);
+            }
             return true;
         }
         if self.seen.len() >= MAX_FILES {
@@ -520,7 +600,8 @@ impl Lines<'_> {
             return false;
         }
         let read = self.host.config(&key.0);
-        self.seen.insert(key.clone());
+        let is_there = !matches!(read, Err(Unreadable::NotFound));
+        self.seen.insert(key.clone(), is_there);
         let (path, section) = key;
         match read.map(file_text) {
             Ok(Some(text)) => self.add(&text, section, path.parent().unwrap_or(&path)),
@@ -530,6 +611,24 @@ impl Lines<'_> {
         }
         true
     }
+}
+
+/// The file names in `text` up to a comment that ends them, or None where a quote never closes.
+fn before_comment(text: &str, format: Format) -> Option<&str> {
+    let mut quote = None;
+    let mut before = ' ';
+    for (at, c) in text.char_indices() {
+        match quote {
+            Some(open) => quote = quote.filter(|_| c != open),
+            None if matches!(c, '"' | '\'') => quote = Some(c),
+            None if before.is_whitespace() && (c == '#' || (c == ';' && format == Format::Ini)) => {
+                return Some(text[..at].trim_end());
+            }
+            None => {}
+        }
+        before = c;
+    }
+    quote.is_none().then_some(text)
 }
 
 /// `value` up to a comment that ends it, and whether one does.
@@ -639,8 +738,9 @@ mod unix {
 
     fn name_of(accounts: &str, id: u32) -> Result<String, Unreadable> {
         let id = id.to_string();
-        let accounts = std::fs::read_to_string(accounts).map_err(|e| reason(&e))?;
-        let name = accounts.lines().find_map(|line| {
+        let accounts = std::fs::read(accounts).map_err(|e| reason(&e))?;
+        // A comment there can hold any byte.
+        let name = String::from_utf8_lossy(&accounts).lines().find_map(|line| {
             let mut fields = line.split(':');
             let name = fields.next()?;
             (fields.nth(1)? == id).then(|| name.to_owned())

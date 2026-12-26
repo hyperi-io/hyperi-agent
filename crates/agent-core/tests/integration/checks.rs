@@ -105,12 +105,16 @@ fn run_case(shared: &Shared, case: &Value) -> (Vec<Value>, Value) {
         device: &device,
     };
     let before = case.get("state").and_then(|state| {
-        if !problems(&schema("state"), state).is_empty() {
-            return None;
-        }
         let results = state["results"].as_object()?;
         let rows = results.iter().map(|(row, one)| (row.as_str(), one.clone()));
-        State::read(state["boot"].as_str()?, state["full"].as_str()?, rows, now)
+        let read = State::read(state["boot"].as_str()?, state["full"].as_str()?, rows, now);
+        // The agent keeps no `schema` number with its state.
+        if state["schema"] != 1 {
+            return None;
+        }
+        let wrong = problems(&schema("state"), state);
+        assert!(read.is_none() || wrong.is_empty(), "{wrong:?}");
+        read
     });
     if let Some(untrusted) = case.get("untrusted") {
         let loose = Loose {
@@ -262,7 +266,9 @@ fn a_profile_loads_or_names_its_first_mistake() {
     let shared = Shared::built_in().unwrap();
     let schema = schema("profile");
     let good = json!({ "schema": 1, "name": "site-web", "version": "2027.1", "groups": "x25519" });
-    let many = |n: usize| vec!["x25519"; n];
+    let names = json_file(compliance("compliance.json"))["names"]["ciphers"].take();
+    let suites: Vec<&String> = names.as_object().unwrap().keys().collect();
+    let many = |n: usize| json!({ "ciphers": suites[..n] });
     let own = |row: Value| json!({ "groups": "newkem", "names": { "groups": { "newkem": row } } });
     let dated = |date: &str| json!({ "groups": { "until": [{ "name": "x25519", "date": date }] } });
     let needed = |needs: Value| json!({ "groups": { "require": needs } });
@@ -273,7 +279,7 @@ fn a_profile_loads_or_names_its_first_mistake() {
         json!({ "groups": {} }),
         json!({ "schema": 1.0 }),
         json!({ "extends": "cnsa2", "groups": { "allow": "0x001D", "replace": true } }),
-        json!({ "groups": many(128) }),
+        many(128),
         json!({ "certificates": ["RSA-3072", "ec p384"] }),
         json!({ "signatures": "RSAE-PSS/SHA256" }),
         json!({ "title": "Web", "source": "https://example.com/a" }),
@@ -304,8 +310,16 @@ fn a_profile_loads_or_names_its_first_mistake() {
             "groups: x2519 is not a known name",
         ),
         (
-            json!({ "names": { "ciphers": { "newkem": {} } }, "groups": "newkem" }),
-            "groups: newkem is not a known name",
+            json!({ "names": { "ciphers": { "new-suite": {} } }, "groups": "new-suite" }),
+            "groups: new-suite is not a known name",
+        ),
+        (
+            json!({ "names": { "ciphers": { "newsuite": {} } } }),
+            "names is not valid",
+        ),
+        (
+            json!({ "names": { "ciphers": { "NEW+SUITE-1": {} } } }),
+            "names is not valid",
         ),
         (
             json!({ "name": "cnsa2" }),

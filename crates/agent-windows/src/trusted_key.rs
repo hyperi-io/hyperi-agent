@@ -124,6 +124,10 @@ pub fn value_in(key: &Key, name: &str) -> Result<Option<Data>, Unreadable> {
         status => return Err(reason(result(status))),
     }
     bytes.truncate(length as usize);
+    let is_text = !matches!(Type::from(kind), Type::U32 | Type::U64);
+    if is_text && bytes.len() % 2 != 0 {
+        return Err(Unreadable::Error);
+    }
     let mut value = Value::from(&*bytes);
     let kind = Type::from(kind);
     value.set_ty(kind);
@@ -134,7 +138,11 @@ pub fn value_in(key: &Key, name: &str) -> Result<Option<Data>, Unreadable> {
         Type::MultiString => Vec::try_from(value).map(Data::Texts),
         Type::Bytes | Type::Other(_) => return Err(Unreadable::Error),
     };
-    data.map(Some).map_err(|_| Unreadable::Error)
+    match data {
+        // A program that takes the text to its first NUL sees less of it.
+        Ok(Data::Text(text)) if text.contains('\0') => Err(Unreadable::Error),
+        data => data.map(Some).map_err(|_| Unreadable::Error),
+    }
 }
 
 type Opened = Result<Option<Key>, Unreadable>;

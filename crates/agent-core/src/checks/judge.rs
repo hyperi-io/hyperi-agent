@@ -20,12 +20,14 @@ use super::facts::{Fact, Found, Method, Target, TargetId, Unreadable};
 use super::names::{Index, MAX_TEXT, MAX_VALUE, clean};
 use super::spec::{Check, Severity, Want};
 use super::state::{Outcome, State, stamp};
-use super::verdict::{Grade, MAX_DETAIL, Verdict, judge_axis, judge_value};
+use super::verdict::{
+    Grade, MAX_DETAIL, MAX_VALUES, Tested, Verdict, judge_axis, judge_value, values_of,
+};
 use super::{Loose, Plan, Reference, Refusal, Set, Shared};
 use crate::product;
 
 /// How long until every record is sent again.
-const FULL_EVERY: Duration = Duration::hours(24);
+pub(super) const FULL_EVERY: Duration = Duration::hours(24);
 
 /// What every record of one scan says about it.
 #[derive(Debug, Clone, Copy)]
@@ -264,15 +266,22 @@ impl Scan<'_> {
         let (live, read): (Vec<&Fact>, Vec<&Fact>) =
             (facts.iter()).partition(|fact| fact.method == Method::Live);
         // Every value any of the live tests saw, as each may have asked another address.
-        let mut tested: HashMap<_, Fact> = HashMap::new();
+        let mut tested: HashMap<_, Tested> = HashMap::new();
         for fact in live {
-            let held = tested.entry(key(fact)).or_insert_with(|| fact.clone());
-            match (&mut held.found, &fact.found) {
-                (Found::Values(all), Found::Values(more)) => all.extend(more.iter().cloned()),
-                (found, more @ Found::Values(_)) => *found = more.clone(),
-                _ => {}
+            let held: &mut Tested = tested.entry(key(fact)).or_default();
+            match &fact.found {
+                Found::Values(more) if more.len() <= MAX_VALUES => {
+                    held.seen
+                        .get_or_insert_default()
+                        .extend(more.iter().cloned());
+                }
+                _ => held.is_partial = true,
             }
         }
+        // Each side of each library or service with a part that wasn't read.
+        let part = |fact: &'f Fact| (key(fact), fact.target.role, &fact.target.version);
+        let parts = read.iter().filter(|fact| values_of(fact).is_err());
+        let parts: Vec<_> = parts.map(|fact| part(fact)).collect();
         let (mut places, mut worst) = (HashMap::new(), Vec::new());
         for fact in read {
             let Some(check) = plan.checks.get(&fact.check) else {
@@ -281,7 +290,16 @@ impl Scan<'_> {
             let mut verdict = if let Want::Profile(axis) = check.want {
                 let (live, limits) = (tested.get(&key(fact)), plan.profile.limits(axis));
                 let names = plan.profile.names(names);
-                judge_axis(fact, live, axis, limits, names, self.second().date())
+                let is_part = parts.contains(&part(fact));
+                judge_axis(
+                    fact,
+                    live,
+                    axis,
+                    limits,
+                    names,
+                    self.second().date(),
+                    is_part,
+                )
             } else {
                 judge_value(fact, check)
             };

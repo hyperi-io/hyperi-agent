@@ -39,7 +39,7 @@
     "value": {
       "oneOf": [
         { "type": "string", "pattern": "^[ -~]{0,256}$" },
-        { "description": "Written with no decimal point.", "type": "integer" },
+        { "description": "Written with no decimal point, in 64 bits.", "type": "integer", "minimum": -9223372036854775808, "maximum": 18446744073709551615 },
         { "type": "boolean" }
       ]
     },

@@ -176,7 +176,7 @@
       "nginx/tls.groups": {
         "status_id": 0,
         "status_code": "unrecognized",
-        "seen": "b97c7f0ad258273cfeea783bdd9cafe96aa8c4fbe40b42991585ed63979c0c53",
+        "seen": "2d9089a5a744b226f4820259dcf069416e46402654cb56cc2b795f1487711053",
         "name": "nginx ??[31m",
         "kind": "service"
       }

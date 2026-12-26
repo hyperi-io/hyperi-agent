@@ -129,7 +129,10 @@
         ]
       },
       "TLS_RSA_EXPORT_WITH_RC4_40_MD5": {
-        "code": "0x0003"
+        "code": "0x0003",
+        "also": [
+          "EXP-RC4-MD5"
+        ]
       },
       "TLS_RSA_WITH_RC4_128_MD5": {
         "code": "0x0004",
@@ -144,7 +147,10 @@
         ]
       },
       "TLS_RSA_EXPORT_WITH_RC2_CBC_40_MD5": {
-        "code": "0x0006"
+        "code": "0x0006",
+        "also": [
+          "EXP-RC2-CBC-MD5"
+        ]
       },
       "TLS_RSA_WITH_IDEA_CBC_SHA": {
         "code": "0x0007",
@@ -153,10 +159,16 @@
         ]
       },
       "TLS_RSA_EXPORT_WITH_DES40_CBC_SHA": {
-        "code": "0x0008"
+        "code": "0x0008",
+        "also": [
+          "EXP-DES-CBC-SHA"
+        ]
       },
       "TLS_RSA_WITH_DES_CBC_SHA": {
-        "code": "0x0009"
+        "code": "0x0009",
+        "also": [
+          "DES-CBC-SHA"
+        ]
       },
       "TLS_RSA_WITH_3DES_EDE_CBC_SHA": {
         "code": "0x000A",
@@ -165,10 +177,16 @@
         ]
       },
       "TLS_DH_DSS_EXPORT_WITH_DES40_CBC_SHA": {
-        "code": "0x000B"
+        "code": "0x000B",
+        "also": [
+          "EXP-DH-DSS-DES-CBC-SHA"
+        ]
       },
       "TLS_DH_DSS_WITH_DES_CBC_SHA": {
-        "code": "0x000C"
+        "code": "0x000C",
+        "also": [
+          "DH-DSS-DES-CBC-SHA"
+        ]
       },
       "TLS_DH_DSS_WITH_3DES_EDE_CBC_SHA": {
         "code": "0x000D",
@@ -177,10 +195,16 @@
         ]
       },
       "TLS_DH_RSA_EXPORT_WITH_DES40_CBC_SHA": {
-        "code": "0x000E"
+        "code": "0x000E",
+        "also": [
+          "EXP-DH-RSA-DES-CBC-SHA"
+        ]
       },
       "TLS_DH_RSA_WITH_DES_CBC_SHA": {
-        "code": "0x000F"
+        "code": "0x000F",
+        "also": [
+          "DH-RSA-DES-CBC-SHA"
+        ]
       },
       "TLS_DH_RSA_WITH_3DES_EDE_CBC_SHA": {
         "code": "0x0010",
@@ -189,10 +213,16 @@
         ]
       },
       "TLS_DHE_DSS_EXPORT_WITH_DES40_CBC_SHA": {
-        "code": "0x0011"
+        "code": "0x0011",
+        "also": [
+          "EXP-EDH-DSS-DES-CBC-SHA"
+        ]
       },
       "TLS_DHE_DSS_WITH_DES_CBC_SHA": {
-        "code": "0x0012"
+        "code": "0x0012",
+        "also": [
+          "EDH-DSS-DES-CBC-SHA"
+        ]
       },
       "TLS_DHE_DSS_WITH_3DES_EDE_CBC_SHA": {
         "code": "0x0013",
@@ -202,10 +232,16 @@
         ]
       },
       "TLS_DHE_RSA_EXPORT_WITH_DES40_CBC_SHA": {
-        "code": "0x0014"
+        "code": "0x0014",
+        "also": [
+          "EXP-EDH-RSA-DES-CBC-SHA"
+        ]
       },
       "TLS_DHE_RSA_WITH_DES_CBC_SHA": {
-        "code": "0x0015"
+        "code": "0x0015",
+        "also": [
+          "EDH-RSA-DES-CBC-SHA"
+        ]
       },
       "TLS_DHE_RSA_WITH_3DES_EDE_CBC_SHA": {
         "code": "0x0016",
@@ -215,7 +251,10 @@
         ]
       },
       "TLS_DH_anon_EXPORT_WITH_RC4_40_MD5": {
-        "code": "0x0017"
+        "code": "0x0017",
+        "also": [
+          "EXP-ADH-RC4-MD5"
+        ]
       },
       "TLS_DH_anon_WITH_RC4_128_MD5": {
         "code": "0x0018",
@@ -224,10 +263,16 @@
         ]
       },
       "TLS_DH_anon_EXPORT_WITH_DES40_CBC_SHA": {
-        "code": "0x0019"
+        "code": "0x0019",
+        "also": [
+          "EXP-ADH-DES-CBC-SHA"
+        ]
       },
       "TLS_DH_anon_WITH_DES_CBC_SHA": {
-        "code": "0x001A"
+        "code": "0x001A",
+        "also": [
+          "ADH-DES-CBC-SHA"
+        ]
       },
       "TLS_DH_anon_WITH_3DES_EDE_CBC_SHA": {
         "code": "0x001B",
@@ -236,46 +281,88 @@
         ]
       },
       "TLS_KRB5_WITH_DES_CBC_SHA": {
-        "code": "0x001E"
+        "code": "0x001E",
+        "also": [
+          "KRB5-DES-CBC-SHA"
+        ]
       },
       "TLS_KRB5_WITH_3DES_EDE_CBC_SHA": {
-        "code": "0x001F"
+        "code": "0x001F",
+        "also": [
+          "KRB5-DES-CBC3-SHA"
+        ]
       },
       "TLS_KRB5_WITH_RC4_128_SHA": {
-        "code": "0x0020"
+        "code": "0x0020",
+        "also": [
+          "KRB5-RC4-SHA"
+        ]
       },
       "TLS_KRB5_WITH_IDEA_CBC_SHA": {
-        "code": "0x0021"
+        "code": "0x0021",
+        "also": [
+          "KRB5-IDEA-CBC-SHA"
+        ]
       },
       "TLS_KRB5_WITH_DES_CBC_MD5": {
-        "code": "0x0022"
+        "code": "0x0022",
+        "also": [
+          "KRB5-DES-CBC-MD5"
+        ]
       },
       "TLS_KRB5_WITH_3DES_EDE_CBC_MD5": {
-        "code": "0x0023"
+        "code": "0x0023",
+        "also": [
+          "KRB5-DES-CBC3-MD5"
+        ]
       },
       "TLS_KRB5_WITH_RC4_128_MD5": {
-        "code": "0x0024"
+        "code": "0x0024",
+        "also": [
+          "KRB5-RC4-MD5"
+        ]
       },
       "TLS_KRB5_WITH_IDEA_CBC_MD5": {
-        "code": "0x0025"
+        "code": "0x0025",
+        "also": [
+          "KRB5-IDEA-CBC-MD5"
+        ]
       },
       "TLS_KRB5_EXPORT_WITH_DES_CBC_40_SHA": {
-        "code": "0x0026"
+        "code": "0x0026",
+        "also": [
+          "EXP-KRB5-DES-CBC-SHA"
+        ]
       },
       "TLS_KRB5_EXPORT_WITH_RC2_CBC_40_SHA": {
-        "code": "0x0027"
+        "code": "0x0027",
+        "also": [
+          "EXP-KRB5-RC2-CBC-SHA"
+        ]
       },
       "TLS_KRB5_EXPORT_WITH_RC4_40_SHA": {
-        "code": "0x0028"
+        "code": "0x0028",
+        "also": [
+          "EXP-KRB5-RC4-SHA"
+        ]
       },
       "TLS_KRB5_EXPORT_WITH_DES_CBC_40_MD5": {
-        "code": "0x0029"
+        "code": "0x0029",
+        "also": [
+          "EXP-KRB5-DES-CBC-MD5"
+        ]
       },
       "TLS_KRB5_EXPORT_WITH_RC2_CBC_40_MD5": {
-        "code": "0x002A"
+        "code": "0x002A",
+        "also": [
+          "EXP-KRB5-RC2-CBC-MD5"
+        ]
       },
       "TLS_KRB5_EXPORT_WITH_RC4_40_MD5": {
-        "code": "0x002B"
+        "code": "0x002B",
+        "also": [
+          "EXP-KRB5-RC4-MD5"
+        ]
       },
       "TLS_PSK_WITH_NULL_SHA": {
         "code": "0x002C",
@@ -302,10 +389,16 @@
         ]
       },
       "TLS_DH_DSS_WITH_AES_128_CBC_SHA": {
-        "code": "0x0030"
+        "code": "0x0030",
+        "also": [
+          "DH-DSS-AES128-SHA"
+        ]
       },
       "TLS_DH_RSA_WITH_AES_128_CBC_SHA": {
-        "code": "0x0031"
+        "code": "0x0031",
+        "also": [
+          "DH-RSA-AES128-SHA"
+        ]
       },
       "TLS_DHE_DSS_WITH_AES_128_CBC_SHA": {
         "code": "0x0032",
@@ -332,10 +425,16 @@
         ]
       },
       "TLS_DH_DSS_WITH_AES_256_CBC_SHA": {
-        "code": "0x0036"
+        "code": "0x0036",
+        "also": [
+          "DH-DSS-AES256-SHA"
+        ]
       },
       "TLS_DH_RSA_WITH_AES_256_CBC_SHA": {
-        "code": "0x0037"
+        "code": "0x0037",
+        "also": [
+          "DH-RSA-AES256-SHA"
+        ]
       },
       "TLS_DHE_DSS_WITH_AES_256_CBC_SHA": {
         "code": "0x0038",
@@ -374,10 +473,16 @@
         ]
       },
       "TLS_DH_DSS_WITH_AES_128_CBC_SHA256": {
-        "code": "0x003E"
+        "code": "0x003E",
+        "also": [
+          "DH-DSS-AES128-SHA256"
+        ]
       },
       "TLS_DH_RSA_WITH_AES_128_CBC_SHA256": {
-        "code": "0x003F"
+        "code": "0x003F",
+        "also": [
+          "DH-RSA-AES128-SHA256"
+        ]
       },
       "TLS_DHE_DSS_WITH_AES_128_CBC_SHA256": {
         "code": "0x0040",
@@ -392,10 +497,16 @@
         ]
       },
       "TLS_DH_DSS_WITH_CAMELLIA_128_CBC_SHA": {
-        "code": "0x0042"
+        "code": "0x0042",
+        "also": [
+          "DH-DSS-CAMELLIA128-SHA"
+        ]
       },
       "TLS_DH_RSA_WITH_CAMELLIA_128_CBC_SHA": {
-        "code": "0x0043"
+        "code": "0x0043",
+        "also": [
+          "DH-RSA-CAMELLIA128-SHA"
+        ]
       },
       "TLS_DHE_DSS_WITH_CAMELLIA_128_CBC_SHA": {
         "code": "0x0044",
@@ -422,10 +533,16 @@
         ]
       },
       "TLS_DH_DSS_WITH_AES_256_CBC_SHA256": {
-        "code": "0x0068"
+        "code": "0x0068",
+        "also": [
+          "DH-DSS-AES256-SHA256"
+        ]
       },
       "TLS_DH_RSA_WITH_AES_256_CBC_SHA256": {
-        "code": "0x0069"
+        "code": "0x0069",
+        "also": [
+          "DH-RSA-AES256-SHA256"
+        ]
       },
       "TLS_DHE_DSS_WITH_AES_256_CBC_SHA256": {
         "code": "0x006A",
@@ -476,10 +593,16 @@
         ]
       },
       "TLS_DH_DSS_WITH_CAMELLIA_256_CBC_SHA": {
-        "code": "0x0085"
+        "code": "0x0085",
+        "also": [
+          "DH-DSS-CAMELLIA256-SHA"
+        ]
       },
       "TLS_DH_RSA_WITH_CAMELLIA_256_CBC_SHA": {
-        "code": "0x0086"
+        "code": "0x0086",
+        "also": [
+          "DH-RSA-CAMELLIA256-SHA"
+        ]
       },
       "TLS_DHE_DSS_WITH_CAMELLIA_256_CBC_SHA": {
         "code": "0x0087",
@@ -632,10 +755,16 @@
         ]
       },
       "TLS_DH_RSA_WITH_AES_128_GCM_SHA256": {
-        "code": "0x00A0"
+        "code": "0x00A0",
+        "also": [
+          "DH-RSA-AES128-GCM-SHA256"
+        ]
       },
       "TLS_DH_RSA_WITH_AES_256_GCM_SHA384": {
-        "code": "0x00A1"
+        "code": "0x00A1",
+        "also": [
+          "DH-RSA-AES256-GCM-SHA384"
+        ]
       },
       "TLS_DHE_DSS_WITH_AES_128_GCM_SHA256": {
         "code": "0x00A2",
@@ -650,10 +779,16 @@
         ]
       },
       "TLS_DH_DSS_WITH_AES_128_GCM_SHA256": {
-        "code": "0x00A4"
+        "code": "0x00A4",
+        "also": [
+          "DH-DSS-AES128-GCM-SHA256"
+        ]
       },
       "TLS_DH_DSS_WITH_AES_256_GCM_SHA384": {
-        "code": "0x00A5"
+        "code": "0x00A5",
+        "also": [
+          "DH-DSS-AES256-GCM-SHA384"
+        ]
       },
       "TLS_DH_anon_WITH_AES_128_GCM_SHA256": {
         "code": "0x00A6",
@@ -863,7 +998,10 @@
         "code": "0x1307"
       },
       "TLS_ECDH_ECDSA_WITH_NULL_SHA": {
-        "code": "0xC001"
+        "code": "0xC001",
+        "also": [
+          "ECDH-ECDSA-NULL-SHA"
+        ]
       },
       "TLS_ECDH_ECDSA_WITH_RC4_128_SHA": {
         "code": "0xC002",
@@ -878,10 +1016,16 @@
         ]
       },
       "TLS_ECDH_ECDSA_WITH_AES_128_CBC_SHA": {
-        "code": "0xC004"
+        "code": "0xC004",
+        "also": [
+          "ECDH-ECDSA-AES128-SHA"
+        ]
       },
       "TLS_ECDH_ECDSA_WITH_AES_256_CBC_SHA": {
-        "code": "0xC005"
+        "code": "0xC005",
+        "also": [
+          "ECDH-ECDSA-AES256-SHA"
+        ]
       },
       "TLS_ECDHE_ECDSA_WITH_NULL_SHA": {
         "code": "0xC006",
@@ -914,7 +1058,10 @@
         ]
       },
       "TLS_ECDH_RSA_WITH_NULL_SHA": {
-        "code": "0xC00B"
+        "code": "0xC00B",
+        "also": [
+          "ECDH-RSA-NULL-SHA"
+        ]
       },
       "TLS_ECDH_RSA_WITH_RC4_128_SHA": {
         "code": "0xC00C",
@@ -929,10 +1076,16 @@
         ]
       },
       "TLS_ECDH_RSA_WITH_AES_128_CBC_SHA": {
-        "code": "0xC00E"
+        "code": "0xC00E",
+        "also": [
+          "ECDH-RSA-AES128-SHA"
+        ]
       },
       "TLS_ECDH_RSA_WITH_AES_256_CBC_SHA": {
-        "code": "0xC00F"
+        "code": "0xC00F",
+        "also": [
+          "ECDH-RSA-AES256-SHA"
+        ]
       },
       "TLS_ECDHE_RSA_WITH_NULL_SHA": {
         "code": "0xC010",
@@ -1061,10 +1214,16 @@
         ]
       },
       "TLS_ECDH_ECDSA_WITH_AES_128_CBC_SHA256": {
-        "code": "0xC025"
+        "code": "0xC025",
+        "also": [
+          "ECDH-ECDSA-AES128-SHA256"
+        ]
       },
       "TLS_ECDH_ECDSA_WITH_AES_256_CBC_SHA384": {
-        "code": "0xC026"
+        "code": "0xC026",
+        "also": [
+          "ECDH-ECDSA-AES256-SHA384"
+        ]
       },
       "TLS_ECDHE_RSA_WITH_AES_128_CBC_SHA256": {
         "code": "0xC027",
@@ -1079,10 +1238,16 @@
         ]
       },
       "TLS_ECDH_RSA_WITH_AES_128_CBC_SHA256": {
-        "code": "0xC029"
+        "code": "0xC029",
+        "also": [
+          "ECDH-RSA-AES128-SHA256"
+        ]
       },
       "TLS_ECDH_RSA_WITH_AES_256_CBC_SHA384": {
-        "code": "0xC02A"
+        "code": "0xC02A",
+        "also": [
+          "ECDH-RSA-AES256-SHA384"
+        ]
       },
       "TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256": {
         "code": "0xC02B",
@@ -1097,10 +1262,16 @@
         ]
       },
       "TLS_ECDH_ECDSA_WITH_AES_128_GCM_SHA256": {
-        "code": "0xC02D"
+        "code": "0xC02D",
+        "also": [
+          "ECDH-ECDSA-AES128-GCM-SHA256"
+        ]
       },
       "TLS_ECDH_ECDSA_WITH_AES_256_GCM_SHA384": {
-        "code": "0xC02E"
+        "code": "0xC02E",
+        "also": [
+          "ECDH-ECDSA-AES256-GCM-SHA384"
+        ]
       },
       "TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256": {
         "code": "0xC02F",
@@ -1115,10 +1286,16 @@
         ]
       },
       "TLS_ECDH_RSA_WITH_AES_128_GCM_SHA256": {
-        "code": "0xC031"
+        "code": "0xC031",
+        "also": [
+          "ECDH-RSA-AES128-GCM-SHA256"
+        ]
       },
       "TLS_ECDH_RSA_WITH_AES_256_GCM_SHA384": {
-        "code": "0xC032"
+        "code": "0xC032",
+        "also": [
+          "ECDH-RSA-AES256-GCM-SHA384"
+        ]
       },
       "TLS_ECDHE_PSK_WITH_RC4_128_SHA": {
         "code": "0xC033",
@@ -6272,6 +6449,10 @@
           "default_server",
           "default"
         ],
+        "datagram": [
+          "udp",
+          "quic"
+        ],
         "before": "1.29.2",
         "checks": [
           "tls.versions"
@@ -6518,6 +6699,18 @@
             "ye",
             "yes",
             "1"
+          ],
+          "is_off": [
+            "of",
+            "off",
+            "f",
+            "fa",
+            "fal",
+            "fals",
+            "false",
+            "n",
+            "no",
+            "0"
           ]
         }
       ],

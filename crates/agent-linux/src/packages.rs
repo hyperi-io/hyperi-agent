@@ -151,7 +151,7 @@ fn stanzas<const N: usize>(
     keys: [&str; N],
     mut each: impl FnMut([&str; N]) -> Result<(), Unreadable>,
 ) -> Result<bool, Unreadable> {
-    let mut held: [String; N] = std::array::from_fn(|_| String::new());
+    let mut held: [Option<String>; N] = std::array::from_fn(|_| None);
     let mut line = Vec::new();
     let (mut is_open, mut is_any) = (false, false);
     loop {
@@ -159,8 +159,10 @@ fn stanzas<const N: usize>(
         let is_end = text.read_until(b'\n', &mut line).map_err(|e| reason(&e))? == 0;
         if line.trim_ascii().is_empty() {
             if std::mem::take(&mut is_open) {
-                each(std::array::from_fn(|i| held[i].as_str()))?;
-                held.iter_mut().for_each(String::clear);
+                each(std::array::from_fn(|i| {
+                    held[i].as_deref().unwrap_or_default()
+                }))?;
+                held.fill(None);
                 is_any = true;
             }
             if is_end {
@@ -176,7 +178,11 @@ fn stanzas<const N: usize>(
         for (key, value) in keys.iter().zip(&mut held) {
             let given = line.strip_prefix(key.as_bytes());
             if let Some(given) = given.and_then(|rest| rest.strip_prefix(b":")) {
-                String::from_utf8_lossy(given).trim().clone_into(value);
+                // Two packages with no blank line between them read as one.
+                if value.is_some() {
+                    return Err(Unreadable::Error);
+                }
+                *value = Some(String::from_utf8_lossy(given).trim().to_owned());
             }
         }
     }
@@ -570,6 +576,11 @@ mod tests {
             (dpkg, "Package: a\nVersion: 1\n", Unreadable::Error),
             (dpkg, &format!("{installed}Version: 1\n"), Unreadable::Error),
             (dpkg, "Package: a\nStatus: a b odd\n", Unreadable::Error),
+            (
+                dpkg,
+                &format!("Package: a\n{installed}Version: 1\nPackage: b\n{installed}Version: 2\n"),
+                Unreadable::Error,
+            ),
             (dpkg, "\n", Unreadable::NotFound),
             (apk, "not a database\n", Unreadable::Error),
             (apk, "P:a\n", Unreadable::Error),
@@ -628,7 +639,14 @@ mod tests {
     fn this_hosts_own_database_is_read() {
         let found = read(Path::new("/"), &["dpkg", "rpm", "apk-tools"]);
         let is_read = found.as_ref().is_ok_and(|all| !all.is_empty());
-        assert!(is_read || found == Err(Unreadable::NotFound), "{found:?}");
+        // RHEL 8's Berkeley database isn't read.
+        let is_old = Path::new("/var/lib/rpm/Packages").exists();
+        let why = if is_old {
+            Unreadable::Error
+        } else {
+            Unreadable::NotFound
+        };
+        assert!(is_read || found == Err(why), "{found:?}");
     }
 
     #[test]

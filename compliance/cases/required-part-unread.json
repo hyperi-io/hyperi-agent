@@ -1,0 +1,201 @@
+{
+  "about": "A required version that may be in the part that wasn't read is unknown, not missing.",
+  "set": "tls",
+  "now": "2026-12-28T02:00:00Z",
+  "boot": "boot-1",
+  "interval_secs": 3600,
+  "scan_uid": "scan-hourly-unchanged",
+  "checker_hash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+  "product": {
+    "name": "edge-integration-linux",
+    "version": "0.0.0-test"
+  },
+  "device": {
+    "hostname": "Web1.example",
+    "uid": "11111111111111111111111111111111",
+    "os": {
+      "name": "Ubuntu 24.04",
+      "type": "linux"
+    }
+  },
+  "profile": {
+    "schema": 1,
+    "name": "site-web",
+    "version": "1",
+    "versions": {
+      "allow": "TLSv1.2",
+      "require": "TLSv1.3"
+    }
+  },
+  "facts": [
+    {
+      "target": {
+        "id": "os-schannel",
+        "name": "OS default",
+        "kind": "os",
+        "version": "10.0.20348",
+        "path": "HKLM",
+        "role": "server"
+      },
+      "check": "tls.versions",
+      "method": "registry",
+      "values": [
+        "TLSv1.2"
+      ]
+    },
+    {
+      "target": {
+        "id": "os-schannel",
+        "name": "OS default",
+        "kind": "os",
+        "version": "10.0.20348",
+        "path": "HKLM",
+        "role": "server"
+      },
+      "check": "tls.versions",
+      "method": "registry",
+      "unreadable": "untrusted"
+    }
+  ],
+  "records": [
+    {
+      "activity_id": 1,
+      "category_uid": 2,
+      "class_name": "Compliance Finding",
+      "class_uid": 2003,
+      "type_uid": 200301,
+      "time": "2026-12-28T02:00:00Z",
+      "severity_id": 2,
+      "message": "OS default, TLS versions: could not be checked (an account that is not an administrator can change its settings)",
+      "metadata": {
+        "version": "1.10.0",
+        "product": {
+          "vendor_name": "HyperI",
+          "name": "edge-integration-linux",
+          "version": "0.0.0-test"
+        }
+      },
+      "device": {
+        "hostname": "Web1.example",
+        "uid": "11111111111111111111111111111111",
+        "os": {
+          "name": "Ubuntu 24.04",
+          "type": "linux"
+        }
+      },
+      "finding_info": {
+        "uid": "web1.example/11111111111111111111111111111111/os-schannel/tls.versions",
+        "title": "TLS versions"
+      },
+      "compliance": {
+        "control": "tls.versions",
+        "standards": [
+          "site-web"
+        ],
+        "status_id": 0,
+        "status": "Unknown",
+        "status_code": "untrusted",
+        "status_detail": "an account that is not an administrator can change its settings"
+      },
+      "profile": {
+        "name": "site-web",
+        "version": "1",
+        "hash": "c182d884b5f9334dddd777916af325c97034aeff3829044579605cd73a975001"
+      },
+      "report": {
+        "schema": 1,
+        "reason": "start",
+        "scan_uid": "scan-hourly-unchanged",
+        "checker_hash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      "target": {
+        "id": "os-schannel",
+        "name": "OS default",
+        "kind": "os",
+        "version": "10.0.20348",
+        "path": "HKLM",
+        "role": "server"
+      },
+      "check": {
+        "found": "",
+        "wanted": "TLSv1.2, TLSv1.3",
+        "outside": "",
+        "until": "",
+        "method": "registry",
+        "live": ""
+      }
+    },
+    {
+      "activity_id": 1,
+      "category_uid": 2,
+      "class_name": "Compliance Finding",
+      "class_uid": 2003,
+      "type_uid": 200301,
+      "time": "2026-12-28T02:00:00Z",
+      "severity_id": 2,
+      "message": "TLS compliance, site-web: 1 checked, 0 passed, 0 warned, 0 failed, 1 could not be checked, 0 not applicable",
+      "metadata": {
+        "version": "1.10.0",
+        "product": {
+          "vendor_name": "HyperI",
+          "name": "edge-integration-linux",
+          "version": "0.0.0-test"
+        }
+      },
+      "device": {
+        "hostname": "Web1.example",
+        "uid": "11111111111111111111111111111111",
+        "os": {
+          "name": "Ubuntu 24.04",
+          "type": "linux"
+        }
+      },
+      "finding_info": {
+        "uid": "web1.example/11111111111111111111111111111111/summary/tls.summary",
+        "title": "TLS compliance summary"
+      },
+      "compliance": {
+        "control": "tls.summary",
+        "standards": [
+          "site-web"
+        ],
+        "status_id": 0,
+        "status": "Unknown",
+        "status_code": "unknown",
+        "status_detail": ""
+      },
+      "profile": {
+        "name": "site-web",
+        "version": "1",
+        "hash": "c182d884b5f9334dddd777916af325c97034aeff3829044579605cd73a975001"
+      },
+      "report": {
+        "schema": 1,
+        "reason": "start",
+        "scan_uid": "scan-hourly-unchanged",
+        "checker_hash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "interval_secs": 3600,
+        "checks": 1,
+        "passed": 0,
+        "warned": 0,
+        "failed": 0,
+        "unreadable": 1,
+        "not_in_use": 0
+      }
+    }
+  ],
+  "state_after": {
+    "schema": 1,
+    "boot": "boot-1",
+    "full": "2026-12-28T02:00:00Z",
+    "results": {
+      "os-schannel/tls.versions": {
+        "status_id": 0,
+        "status_code": "untrusted",
+        "seen": "8bfda87a90f41e19223ba25ab72a0c31c15ac53d41f881c7c260a74bceda9535",
+        "name": "OS default",
+        "kind": "os"
+      }
+    }
+  }
+}

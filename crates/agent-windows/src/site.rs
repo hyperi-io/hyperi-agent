@@ -16,7 +16,7 @@ use std::path::Path;
 
 use agent_core::catalogue::read_where;
 use agent_core::checks::facts::{Fact, Unreadable};
-use agent_core::checks::site::{self, SiteHost};
+use agent_core::checks::site::{self, Installed, SiteHost};
 use agent_core::checks::{
     Check, FileAspect, FileProperty, Registry, ServiceAspect, ServiceProperty,
 };
@@ -24,7 +24,7 @@ use agent_core::secret::{Distrust, Untrusted};
 use windows_service::service::{ServiceAccess, ServiceStartType, ServiceState};
 use windows_service::service_manager::{ServiceManager, ServiceManagerAccess};
 
-use crate::acl::{check_admin_only, check_way_to, every_user_reads, owner};
+use crate::acl::{check_admin_only, check_way_through, check_way_to, every_user_reads, owner};
 use crate::trusted_key::{Data, UNINSTALL, open, value, value_in};
 
 /// `ERROR_SERVICE_DOES_NOT_EXIST` and `ERROR_ACCESS_DENIED`.
@@ -48,13 +48,7 @@ struct WindowsHost {
 
 impl SiteHost for WindowsHost {
     fn may_look_in(&self, folder: &Path) -> Result<(), Unreadable> {
-        check_way_to(&folder.join("any")).map_err(|Untrusted { why, detail }| {
-            tracing::debug!(folder = %folder.display(), "a check did not look in this folder: {detail}");
-            match why {
-                Distrust::Unread => Unreadable::Error,
-                _ => Unreadable::Untrusted,
-            }
-        })
+        check_way_to(&folder.join("any")).map_err(|e| way(folder, &e))
     }
 
     fn config(&self, path: &Path) -> Result<Vec<u8>, Unreadable> {
@@ -88,7 +82,7 @@ impl SiteHost for WindowsHost {
     /// a domain controller to find. A link is followed where the rule for a folder's would be.
     fn file(&self, file: &FileProperty) -> Result<String, Unreadable> {
         let path = Path::new(&file.path);
-        self.may_look_in(path)?;
+        check_way_through(path).map_err(|e| way(path, &e))?;
         std::fs::metadata(path).map_err(|e| match e.kind() {
             ErrorKind::NotFound => Unreadable::NotFound,
             ErrorKind::PermissionDenied => Unreadable::PermissionDenied,
@@ -128,19 +122,13 @@ impl SiteHost for WindowsHost {
         })
     }
 
-    fn package_versions(
-        &self,
-        names: &[&str],
-    ) -> Result<BTreeMap<String, Vec<String>>, Unreadable> {
+    fn package_versions(&self, names: &[&str]) -> Result<BTreeMap<String, Installed>, Unreadable> {
         let programs = self.programs.get_or_init(Programs::read);
         let programs = programs.as_ref().map_err(|why| *why)?;
-        let mut found = BTreeMap::new();
-        for name in names {
-            if let Some(versions) = programs.versions(name)? {
-                found.insert((*name).to_owned(), versions.clone());
-            }
-        }
-        Ok(found)
+        let copies = names
+            .iter()
+            .map(|name| ((*name).to_owned(), programs.copies(name)));
+        Ok(copies.collect())
     }
 
     fn registry(&self, registry: &Registry) -> Result<Vec<String>, Unreadable> {
@@ -159,11 +147,20 @@ impl SiteHost for WindowsHost {
     }
 }
 
+/// Why nothing was looked for at `path`, as a record has it.
+fn way(path: &Path, Untrusted { why, detail }: &Untrusted) -> Unreadable {
+    tracing::debug!(path = %path.display(), "a check did not look here: {detail}");
+    match why {
+        Distrust::Unread => Unreadable::Error,
+        _ => Unreadable::Untrusted,
+    }
+}
+
 /// The programs installed for every user.
 #[derive(Default)]
 struct Programs {
-    /// The versions of each, by the exact name Installed apps has for it.
-    found: BTreeMap<String, Vec<String>>,
+    /// The copies of each, by the exact name Installed apps has for it.
+    found: BTreeMap<String, Installed>,
     /// Why one that could have any name was not read.
     unread: Option<Unreadable>,
 }
@@ -206,20 +203,19 @@ impl Programs {
                 return;
             }
         };
-        let version = match version {
+        let copies = self.found.entry(name).or_default();
+        copies.unread = copies.unread.or(version.as_ref().err().copied());
+        copies.versions.push(match version {
             Ok(Some(Data::Text(version))) if !version.is_empty() => version,
             _ => "unknown".to_owned(),
-        };
-        self.found.entry(name).or_default().push(version);
+        });
     }
 
-    /// The versions of the program `name`, or None where it is not installed.
-    fn versions(&self, name: &str) -> Result<Option<&Vec<String>>, Unreadable> {
-        match (self.found.get(name), self.unread) {
-            (Some(versions), _) => Ok(Some(versions)),
-            (None, Some(why)) => Err(why),
-            (None, None) => Ok(None),
-        }
+    /// The copies of the program `name`. One that was not read may be another.
+    fn copies(&self, name: &str) -> Installed {
+        let mut copies = self.found.get(name).cloned().unwrap_or_default();
+        copies.unread = copies.unread.or(self.unread);
+        copies
     }
 }
 
@@ -402,13 +398,14 @@ mod tests {
             }
         }
         let programs = Programs::read().unwrap();
-        assert_eq!(programs.versions("HyperI none"), Ok(None));
+        assert!(programs.copies("HyperI none").versions.is_empty());
         assert!(
             names.iter().all(|name| programs.found.contains_key(name)),
             "{:?}",
             programs.found
         );
-        assert!((programs.found.values().flatten()).any(|version| version != "unknown"));
+        let mut versions = programs.found.values().flat_map(|copies| &copies.versions);
+        assert!(versions.any(|version| version != "unknown"));
     }
 
     #[test]
@@ -428,27 +425,29 @@ mod tests {
         ] {
             programs.add(name, version);
         }
-        for (name, expected) in [
-            ("One", Some("1.0 2.0")),
-            ("Odd", Some("1.0beta")),
-            ("None", Some("unknown")),
-            ("Number", Some("unknown")),
-            ("Large", Some("unknown")),
-            ("Two", Some("unknown 1.0")),
-            ("absent", None),
+        for (name, versions, unread) in [
+            ("One", "1.0 2.0", None),
+            ("Odd", "1.0beta", None),
+            ("None", "unknown", None),
+            ("Number", "unknown", None),
+            ("Large", "unknown", Some(Unreadable::TooLarge)),
+            ("Two", "unknown 1.0", None),
+            ("absent", "", None),
         ] {
-            let told = programs.versions(name).unwrap();
-            let told = told.map(|versions| versions.join(" "));
-            assert_eq!(told.as_deref(), expected, "{name}");
+            let told = programs.copies(name);
+            assert_eq!(told.versions.join(" "), versions, "{name}");
+            assert_eq!(told.unread, unread, "{name}");
         }
-        // One whose name is not known could be any that wasn't found.
+        // One whose name is not known could be a copy of any.
         for (name, why) in [
             (Ok(Some(Data::Number(1))), Unreadable::Error),
             (Err(Unreadable::Untrusted), Unreadable::Untrusted),
         ] {
             programs.add(name, text("1.0"));
-            assert_eq!(programs.versions("absent"), Err(why));
-            assert_eq!(programs.versions("One").unwrap().unwrap().len(), 2);
+            for (name, copies) in [("absent", 0), ("One", 2)] {
+                let told = programs.copies(name);
+                assert_eq!((told.versions.len(), told.unread), (copies, Some(why)));
+            }
         }
     }
 }

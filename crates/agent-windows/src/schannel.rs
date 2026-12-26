@@ -26,14 +26,15 @@ const PROVIDER: &str = r"SYSTEM\CurrentControlSet\Control\Cryptography\Providers
 const WINDOWS: &str = r"SOFTWARE\Microsoft\Windows NT\CurrentVersion";
 
 /// Each version and its key, newest first.
-const PROTOCOLS: [(&str, &str); 5] = [
+const PROTOCOLS: [(&str, &str); 6] = [
     ("TLSv1.3", "TLS 1.3"),
     ("TLSv1.2", "TLS 1.2"),
     ("TLSv1.1", "TLS 1.1"),
     ("TLSv1.0", "TLS 1.0"),
     ("SSLv3", "SSL 3.0"),
+    ("SSLv2", "SSL 2.0"),
 ];
-/// Windows 10 1607 and Server 2016, the first build with SSL 3.0 off.
+/// Windows 10 1607 and Server 2016, the first build with SSL 3.0 off and no SSL 2.0.
 const SSL_3_OFF: u32 = 14393;
 /// The first build with TLS 1.3, Server 2022.
 const HAS_1_3: u32 = 20348;
@@ -165,7 +166,11 @@ fn versions(
 
 /// Whether `build` can use `version` at all, whatever its key says.
 fn has(version: &str, build: u32) -> bool {
-    version != "TLSv1.3" || build >= HAS_1_3
+    match version {
+        "TLSv1.3" => build >= HAS_1_3,
+        "SSLv2" => build < SSL_3_OFF,
+        _ => true,
+    }
 }
 
 /// Whether `version` is on, given its two registry values, or why that is not known.
@@ -178,12 +183,17 @@ fn is_on(
     if enabled == Some(0) || off_by_default.is_some_and(|off| off != 0) {
         return Ok(false);
     }
-    if enabled.or(off_by_default).is_some() && version != "TLSv1.3" {
+    let is_set = enabled.or(off_by_default).is_some();
+    if is_set && !["TLSv1.3", "SSLv2"].contains(&version) {
         return Ok(true);
+    }
+    // No build has SSL 2.0 on by default.
+    if !is_set && version == "SSLv2" {
+        return Ok(false);
     }
     let build = build?;
     match version {
-        "TLSv1.3" | "TLSv1.2" => Ok(has(version, build)),
+        "TLSv1.3" | "TLSv1.2" | "SSLv2" => Ok(has(version, build)),
         "TLSv1.1" | "TLSv1.0" if build <= HAD_1_0 => Ok(true),
         "SSLv3" if build >= SSL_3_OFF => Ok(false),
         _ => Err(Unreadable::NotSet),

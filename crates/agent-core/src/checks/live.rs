@@ -103,8 +103,8 @@ impl Heard {
 }
 
 /// The live facts beside `read`, the facts of the config of one copy of a service that listens at
-/// `doors`. Suites and groups need a config with a single list, all of known names. Versions the
-/// service takes that no list has are told whatever the config says.
+/// `doors`. Suites and groups need a config whose lists are all of known names, and what the
+/// service takes that none of them has is told. Versions are told whatever the config says.
 pub(super) fn facts(
     shared: &Shared,
     read: &[Fact],
@@ -117,14 +117,16 @@ pub(super) fn facts(
         own: &own,
     };
     let of = |check: &'static str| read.iter().filter(move |fact| fact.check == check);
+    // The names in every list of a check, where each is read and known.
     let listed = |(axis, check): (Axis, &'static str)| {
-        let mut facts = of(check);
-        let (Some(fact), None) = (facts.next(), facts.next()) else {
-            return None;
-        };
         let is_known = |value: &String| names.find(axis, value).is_some();
-        let values = values_of(fact);
-        (!values.is_empty() && values.iter().all(is_known)).then_some(values)
+        let is_read = |fact: &Fact| {
+            let values = values_of(fact);
+            !values.is_empty() && values.iter().all(is_known)
+        };
+        let is_there = of(check).next().is_some() && of(check).all(is_read);
+        let values = || of(check).flat_map(values_of).cloned().collect::<Vec<_>>();
+        is_there.then(values)
     };
     let config = [VERSIONS, CIPHERS, GROUPS].map(listed);
     let is_on = of(VERSIONS.1).any(|fact| fact.found != Found::Off);
@@ -132,8 +134,10 @@ pub(super) fn facts(
         return Vec::new();
     }
     let offer = Offer::new(&shared.names);
-    let [_, suites, groups] = config;
+    let [_, suites, groups] = &config;
+    let suites = suites.as_ref();
     let suites = suites.map(|values| offer.codes_of(names, Axis::Ciphers, values));
+    let groups = groups.as_ref();
     let groups = groups.map(|values| offer.codes_of(names, Axis::Groups, values));
     let ends = scan_ends.min(Instant::now() + SERVICE);
     let mut heard: [Heard; 3] = Default::default();
@@ -159,18 +163,20 @@ pub(super) fn facts(
         let all: Vec<String> = of(check).flat_map(values_of).cloned().collect();
         let seen = offer.spell(names, axis, &heard.codes, &all);
         let is_new = !seen.iter().all(|name| all.contains(name));
-        let found = match (listed, heard.why) {
-            (Some(_), None) if !seen.is_empty() => Found::Values(seen),
-            // What the config has stays, as nobody can say the service refused it.
-            _ if is_new && (listed.is_some() || axis == Axis::Versions) => {
-                let new = seen.into_iter().filter(|name| !all.contains(name));
-                Found::Values(all.iter().cloned().chain(new).collect())
+        let is_one = listed.is_some() && of(check).count() == 1;
+        let found = match (is_one, heard.why) {
+            (true, None) if !seen.is_empty() => vec![Found::Values(seen)],
+            // A reason beside them says there may be more, so nothing counts as refused.
+            (_, why) if is_new && (listed.is_some() || axis == Axis::Versions) => {
+                let why = why.unwrap_or(Unreadable::Error);
+                vec![Found::Values(seen), Found::Unreadable(why)]
             }
-            (Some(_), Some(why)) => Found::Unreadable(why),
+            (true, Some(why)) => vec![Found::Unreadable(why)],
             // It has no version the test is for, or no one list to set beside what it takes.
             _ => continue,
         };
-        out.push(Fact::new(fact.target.clone(), check, Method::Live, found));
+        let told = |found| Fact::new(fact.target.clone(), check, Method::Live, found);
+        out.extend(found.into_iter().map(told));
     }
     out
 }

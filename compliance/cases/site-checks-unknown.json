@@ -567,35 +567,35 @@
       "ssh-root-login/site.ssh-root-login": {
         "status_id": 0,
         "status_code": "not_set",
-        "seen": "14262596ceb7fadde272e15b6d5e15dc38566795f003d57fdb3880ed992b2dd6",
+        "seen": "bad7f8922f1100287197dbd7bd767f28309766b0fb98e58958a908d03f0fd7ff",
         "name": "SSH server",
         "kind": "site"
       },
       "agent-version/site.agent-version": {
         "status_id": 0,
         "status_code": "unrecognized",
-        "seen": "4048e26a2a0dc334c3a9d8151a80c17e74b2d58a8f324d1bad57a26b1bb51cf8",
+        "seen": "3e1a5f4c19f3832eefecf0c5204bd1c755e7af55001d55bb459715763c02fe00",
         "name": "hyperi-agent",
         "kind": "site"
       },
       "no-telnet/site.no-telnet": {
         "status_id": 0,
         "status_code": "not_found",
-        "seen": "8bf1172df581a12c2c602a62dd15e76b3096035a2d65c910c29838f277eafa0d",
+        "seen": "c6d606a8a604719fabac96e77789f45b19b8f9be920be7b28a41fbe23630dccf",
         "name": "telnetd",
         "kind": "site"
       },
       "shadow-mode/site.shadow-mode": {
         "status_id": 0,
         "status_code": "permission_denied",
-        "seen": "2c46245a3a2dbc8e8afdd7c7471625e8daf0a9b12757db3444850ec03e8a27cd",
+        "seen": "c3acdacd94bfcdddae172de3591d42cb55a48c0b43f1a4c8a82468fa65770da5",
         "name": "shadow",
         "kind": "site"
       },
       "cache-memory/site.cache-memory": {
         "status_id": 0,
         "status_code": "unrecognized",
-        "seen": "1bad6b8cf97131fceab8543e81f7757195fbb1d36b376ee994ad1cf17699c464",
+        "seen": "d618373363b8886e0dcf54d547dbc35cb1eceb5d99126ebe6a6cfcada29ad0e0",
         "name": "cache",
         "kind": "site"
       }

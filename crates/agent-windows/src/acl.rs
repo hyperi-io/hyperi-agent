@@ -21,7 +21,7 @@ use std::os::windows::io::AsRawHandle;
 use std::path::{Component, Path, PathBuf, Prefix};
 use std::ptr;
 
-use agent_core::secret::{Distrust, Readers, Untrusted};
+use agent_core::secret::{Distrust, Readers, Untrusted, follow};
 use windows_sys::Win32::Foundation::{CloseHandle, HANDLE, LocalFree};
 use windows_sys::Win32::Security::Authorization::{
     ConvertSidToStringSidW, GetNamedSecurityInfoW, GetSecurityInfo, SE_FILE_OBJECT,
@@ -122,16 +122,51 @@ pub fn check_admin_only(path: &Path) -> Result<(), Untrusted> {
 }
 
 /// Whether an administrator alone can repoint each folder link above `path`, which is on no
-/// share. Nothing is asked of `path` itself.
+/// share, and each link those lead to. Nothing is asked of `path` itself.
 ///
 /// # Errors
 ///
 /// As [`check`].
 pub(crate) fn check_way_to(path: &Path) -> Result<(), Untrusted> {
-    if is_on_share(path, drive_type) {
-        return Err(writable(format!("{}: is on a share", path.display())));
+    check_way(&folders_above(path))
+}
+
+/// [`check_way_to`] with `path` itself followed too, where it is a link.
+///
+/// # Errors
+///
+/// As [`check`].
+pub(crate) fn check_way_through(path: &Path) -> Result<(), Untrusted> {
+    let mut parts = vec![path.to_path_buf()];
+    parts.append(&mut folders_above(path));
+    check_way(&parts)
+}
+
+/// Whether an administrator alone can repoint each link among `parts`, the nearest to a file
+/// first, and each one on the way it leads. None is on a share.
+fn check_way(parts: &[PathBuf]) -> Result<(), Untrusted> {
+    let trusted = |sid: &str| is_trusted(sid, SYSTEM, None);
+    let local = |path: &Path| {
+        let is_shared = is_on_share(path, drive_type);
+        let shared = || writable(format!("{}: is on a share", path.display()));
+        (!is_shared).then_some(()).ok_or_else(shared)
+    };
+    let Some(nearest) = parts.first() else {
+        return Ok(());
+    };
+    local(nearest)?;
+    if !check_links(parts, &trusted)? {
+        return Ok(());
     }
-    check_links(&folders_above(path), &|sid| is_trusted(sid, SYSTEM, None)).map(|_| ())
+    let mut folders = parts.iter();
+    let there = folders.find(|part| std::fs::symlink_metadata(part).is_ok());
+    let check = |at: &Path| {
+        local(at)?;
+        let mut parts = vec![at.to_path_buf()];
+        parts.append(&mut folders_above(at));
+        check_links(&parts, &trusted).map(|_| ())
+    };
+    there.map_or(Ok(()), |there| follow(there, check).map(|_| ()))
 }
 
 /// Whether `path` is on a share, by its name or by a letter whose drive type `drive_type` gives.
@@ -441,20 +476,21 @@ impl Descriptor {
         read
     }
 
-    /// Whether one entry gives all users the whole right to read with no condition, and none
-    /// takes a part of it from anyone.
+    /// Whether the entries for the groups every user is in give the whole right to read with no
+    /// condition, and none takes a part of it from anyone.
     fn every_user_reads(&self) -> bool {
         /// Everyone, Authenticated Users and Users.
         const ALL: [&str; 3] = ["S-1-1-0", "S-1-5-11", "S-1-5-32-545"];
-        let gives = |entry: &Entry| {
-            entry.kind == ACCESS_ALLOWED_ACE_TYPE
-                && entry.mask & FILE_GENERIC_READ == FILE_GENERIC_READ
-                && ALL.contains(&entry.sid.as_str())
+        let is_for_all = |entry: &&Entry| {
+            entry.kind == ACCESS_ALLOWED_ACE_TYPE && ALL.contains(&entry.sid.as_str())
         };
         let takes =
             |entry: &Entry| !entry.allows() && entry.mask & (FILE_GENERIC_READ | READS) != 0;
-        (self.entries.as_ref())
-            .is_none_or(|entries| entries.iter().any(gives) && !entries.iter().any(takes))
+        self.entries.as_ref().is_none_or(|entries| {
+            let given = entries.iter().filter(is_for_all);
+            let given = given.fold(0, |all, entry| all | entry.mask);
+            given & FILE_GENERIC_READ == FILE_GENERIC_READ && !entries.iter().any(takes)
+        })
     }
 
     fn refuse(

@@ -25,7 +25,7 @@ when:
   - { key: listen, word: [ssl, quic] }
   - { key: ssl, is: ["on"] }
   - { key: starttls, is: ["on", only] }
-listener: { key: listen, default: [default_server, default], before: "1.29.2", checks: [tls.versions] }
+listener: { key: listen, default: [default_server, default], datagram: [udp, quic], before: "1.29.2", checks: [tls.versions] }
 live: { address: listen, word: ssl, port: 80, name: server_name }
 checks:
   # Red Hat's builds for 8 and 9 up to 1.24 follow OpenSSL where ssl_protocols isn't set (their patch

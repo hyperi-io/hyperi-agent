@@ -29,14 +29,14 @@ A judge passes when each case gives the same records, whatever the key order and
 
 ## Facts
 
-- An empty list passes only a check that wants `present: false`. A service with TLS off is `off`, a key set nowhere is `not_set`, and an uninstalled package has no values. A missing path or package database is `not_found`.
-- A setting is every value its key is given, in the file and each it includes. `default` stands in only when all were read. A line a reader can't take whole, such as a comment after an `ini` value or one that ends in a backslash, gives what it could read and an `error`.
-- A running service with a config that can't be read gives an unreadable fact, never none.
-- Two facts on one target and check make one record, the worst: a failure, an unknown, a warning, a pass, then nothing to check. Of two unknowns a `not_set` is the lesser, of two warnings the one with the later date, and otherwise the first counts. A change in any is a change. Two OpenSSL versions on one host are two facts, and so are Windows' server and client settings. Live facts, one for each address asked, count as one with every value any of them has.
-- A default comes from `defaults/` by the version of the OS, or of the library where `by` says so. On Linux it's by both and the config it was measured with, as `services/README.md` says. Windows has no file, and its reporter holds them by build number. A row's version is matched number by number, so `9` fits 9.9 and not 90. No row is `not_set`.
+- An empty list passes only a check that wants `present: false`. A service with TLS off is `off`, a key set nowhere is `not_set`, and an uninstalled package has no values. A missing path or package database is `not_found`. In a site's check a key set to null or an empty list has one empty value.
+- A setting is every value its key is given, in the file and each it includes. `default` stands in only when all were read. A line a reader can't take whole, such as one that ends in a backslash, gives what it could read and an `error`.
+- A running service with a config that can't be read gives an unreadable fact, never none. A reason beside the values of a check says there may be more, so a name the profile requires is then never `missing`.
+- Two facts on one target and check make one record, the worst: a failure, an unknown, a warning, a pass, then nothing to check. Of two unknowns a `not_set` is the lesser, of two warnings the one with the earlier date, and otherwise the first counts. A change in any is a change. Two OpenSSL versions on one host are two facts, and so are Windows' server and client settings. Live facts, one for each address asked, count as one with every value any of them has. One that didn't end, or is `too_large`, leaves it in part, and no version then counts as rejected.
+- A default comes from `defaults/` by the version of the OS, or of the library where `by` says so. On Linux it's by both and the config it was measured with, as `services/README.md` says. Windows has no file, and its reporter holds them by build number. Those rows match number by number, so `9` fits 9.9 and not 90. A row by the OS or the library is for that exact version. No row is `not_set`.
 - A package version has no epoch or distro revision, and is `unknown` where the package gives none. One that isn't plain numbers and dots is `unrecognized`, unless `none_of` lists it. `present` asks only whether the package is there.
-- More than 512 values, a file over 4 MiB or a registry value over 256 KiB, is `too_large` and never judged in part.
-- An OS target's id and name are in `checks.yaml`. The target id of a site's own check is its check id without `site.`.
+- More than 512 values, a file over 4 MiB or a registry value over 256 KiB, is `too_large`.
+- An OS target's id and name are in `checks.yaml`. A site's check has its own id as the target's, without `site.`.
 
 ## Profiles
 
@@ -55,10 +55,10 @@ groups:
 
 - `allow` passes. `until` passes with a warning up to and including its date in UTC, then fails. `require` has to be there, and with `from` its absence is a warning before that date. A name in `require` passes with no need to be in `allow`. Any other name in `names.yaml` fails, and one it doesn't have is `unrecognized`.
 - With `extends`, an axis adds to the base's, and `replace: true` takes its place. An axis left out keeps the base's, or with no base sets nothing.
-- A name is any spelling in `names.yaml` or a code point, with case ignored and `-`, `_`, `.` and a space the same. A profile's own `names` adds an algorithm this release doesn't know. `RSA-3072` takes an RSA key of 3,072 bits or more, in `require` too. An axis that says one algorithm twice, or names a list such as `HIGH` or `DEFAULT`, is a mistake.
+- A name is any spelling in `names.yaml` or a code point, with case ignored and `-`, `_`, `.` and a space the same. A profile's own `names` adds an algorithm this release doesn't know, a cipher suite with a dash or an underscore in it. `RSA-3072` takes an RSA key of 3,072 bits or more, and one that meets a `require` has to pass as well. An axis that says one algorithm twice, or names a list such as `HIGH` or `DEFAULT`, is a mistake.
 - A name `names.yaml` doesn't have is `unrecognized`, and ends in `?` where it was cut. Whole values are compared and hashed, and only what a record shows is cut.
 - A site's profile can't take a built-in's name. The hash in each record covers its lists and its own names.
-- A mistake in a profile or a site's check file stops the check, not the reporter. One summary goes out at high severity as `profile_error` or `checks_error`, and the state stays as it was. Of several mistakes it names one, in the order `schema/profile.schema.json` gives.
+- A mistake in a profile or a site's check file stops the check, not the reporter. One summary goes out at high severity as `profile_error` or `checks_error`, and the state stays as it was. Of several mistakes it names one, in the order `schema/profile.schema.json` gives, and a built-in's name comes right after `name`.
 
 ## Results
 
@@ -85,7 +85,7 @@ It's off by default, and hyperi-agent alone has it. A rejected version changes n
 ## When records go
 
 - The check runs at start and every hour, or at a site's interval of 5 minutes to a day. A scan waits out the second the last one ran in, over a restart too, so no two records of one check share a `time`.
-- Every check's record goes at the first scan after a boot or with no state, once a day, and when its result changes. Between them the summary goes alone.
+- Every check's record goes at the first scan after a boot or with no state, once a day, and when its result changes. Between them the summary goes alone. A long interval is cut short for the daily one.
 - A check that goes away sends a last record, `removed`, over a restart too.
 - The state moves on only once the records are handed over. One that breaks its schema or comes from the future counts as none.
 

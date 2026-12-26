@@ -264,14 +264,14 @@
       "postgresql/tls.versions": {
         "status_id": 3,
         "status_code": "not_allowed",
-        "seen": "38f99a510b0921a87665334ccab696978058863dc42b39f3e0852fdd269b18d8",
+        "seen": "1707d9574bf2218c391caeacb5d024d73422bcfc60b1f6d52eca320da3f24af5",
         "name": "PostgreSQL",
         "kind": "service"
       },
       "etcd/tls.ciphers": {
         "status_id": 0,
         "status_code": "not_set",
-        "seen": "14262596ceb7fadde272e15b6d5e15dc38566795f003d57fdb3880ed992b2dd6",
+        "seen": "bad7f8922f1100287197dbd7bd767f28309766b0fb98e58958a908d03f0fd7ff",
         "name": "etcd",
         "kind": "service"
       }

@@ -189,7 +189,7 @@
       "tls-required/site.tls-required": {
         "status_id": 3,
         "status_code": "not_allowed",
-        "seen": "fcbcf165908dd18a9e49f7ff27810176db8e9f63b4352213741664245224f8aa",
+        "seen": "448c69c4ffc765cdeaa236a5fc177a4e3de8052923503486b80a280aa23587d8",
         "name": "cache",
         "kind": "site"
       }

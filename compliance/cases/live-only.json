@@ -279,14 +279,14 @@
       "nginx/tls.versions": {
         "status_id": 0,
         "status_code": "permission_denied",
-        "seen": "5e3c36a8c372822f153a900848de7204c05e015f5865b3915cd9a2d7601b2c73",
+        "seen": "260b1e897b95b34605482fd42d2b33f7c6a66e58ab6f90a11509044ab3616e3a",
         "name": "nginx",
         "kind": "service"
       },
       "postgresql/tls.versions": {
         "status_id": 3,
         "status_code": "not_allowed",
-        "seen": "13e4ea8eddff08af018658d1407e1183c35e1591c0ef4224f98a2a703e3e936c",
+        "seen": "3e9f5d125e2cbe22791aa844a3c2579c52ba8f4f3be6ed3fb932e77379dd78ce",
         "name": "PostgreSQL",
         "kind": "service"
       }
