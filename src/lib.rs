@@ -1469,14 +1469,21 @@ fn with_last_good<T>(
         Err(refused) => refused,
     };
     let (copy, policy) = (state.join(LAST_GOOD), state.join(LAST_GOOD_POLICY));
+    // A copy this user can't look for reads as no file, which starts on policy and the environment.
+    let is_kept = |path: &Path| {
+        path.try_exists().unwrap_or_else(|e| {
+            tracing::warn!(path = %path.display(), error = %e, "can't look for the last config that started");
+            false
+        })
+    };
     let kept = [
         (
-            copy.try_exists().unwrap_or(true),
+            is_kept(&copy),
             Read::File(&copy),
             "config refused; running the last config that started",
         ),
         (
-            policy.try_exists().unwrap_or(true),
+            is_kept(&policy),
             Read::Kept {
                 copy: &copy,
                 policy: &policy,
@@ -1995,6 +2002,15 @@ mod tests {
             "bad config: bad 8|p",
             "a copy that fails too gives the config's own error"
         );
+
+        // A state folder that can't be looked in has no copy to read.
+        let reads = std::cell::Cell::new(0);
+        let refused = with_last_good(&config, &config, |read| {
+            reads.set(reads.get() + 1);
+            make_from(read, "p")
+        });
+        assert!(refused.is_err());
+        assert_eq!(reads.get(), 1);
     }
 
     /// A config tailing logs into a file sink, with `extra` appended.

@@ -147,11 +147,12 @@ tarball_uninstall() {
 apk_key=MIICIjANBgkqhkiG9w0BAQEFAAOCAg8AMIICCgKCAgEA0+f0KfXJbAFX2YAEbTbcWHQG2auS9WAAmwA/9/cu1RiDKh8hfNUqanunGQvEQAhacHjxOvEN46RO3MVmKWqLJaxmxuBbpqIi99vUBzxqXXytlvvpxY93efkvVL+URzI+yP5gkGFe8+ecJthmdBbFRwUAIZXTE3PWk9wF2ZlVLY1ogebpnbHJJrinoUpnS3ygciUBllLE5PWApH8Vy2y7Vgfwcf4HhJiF0WvHo6jlC2LQBwnVTfbfalBCZx6pBn6IUOpkLA4d68zXFGdZCIghPozbp+OrGg9TxxI6GwxKXpFBawKyaaSTUqvHLQckRKMqGtDC4BhWzMmwhEL4rRr5XKQzVLv+wDhxTidJMPa9XlvTnlRc7OuGfXUn9RgutSYPPVzn4EgljqLfdo8gAGPilUlH0LjPfyNos6o2hxNsnUnahGPq2o1CTuTILxTp8c8FnIMrcLBps0Oj5HhVLg4EPjA+ndEqCAWsD7rtEcLhrDxSslh3YugiWdk4VYidrqkJUGfADRJ62mKg3VvLwFvuFrABtZ++dEbkYTj26n92LzYab2zeEeeKv3vANymfrDclGZJQ+PazYLk1k3Z/e7/yJisA/DlOd1Fes8No/kCfz2jKhzOpnnSIuf7RtcmNAFz09y+MeE2ju8dWoH8OwWEgi/hArmqdBcqBN1hzLDBLvPcCAwEAAQ==
 
 # Copies repo key $1 from ${keys} to $2 once it matches $3, the copy carried here. The same bytes
-# make the same base64, so the bodies of the armor or PEM compare as text.
+# make the same base64, so the bodies of the armor or PEM compare as text. gpg takes a line of blanks
+# or a carriage return for the empty line that starts a body, so line ends are trimmed first.
 repo_key() {
 	get "${keys}/$1" "${work}/$1"
 	case "$1" in
-	*.asc) body=$(sed -e '1,/^$/d' -e '/^=/d' -e '/^-----/d' "${work}/$1") ;;
+	*.asc) body=$(sed -e 's/[[:space:]]*$//' "${work}/$1" | sed -e '1,/^$/d' -e '/^=/d' -e '/^-----/d') ;;
 	*) body=$(sed -e '/^-----/d' "${work}/$1") ;;
 	esac
 	[ "$(printf '%s' "${body}" | tr -d ' \r\n')" = "$(printf '%s' "$3" | tr -d ' \r\n')" ] ||
