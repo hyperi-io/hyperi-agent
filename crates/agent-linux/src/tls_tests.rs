@@ -49,11 +49,12 @@ fn target(id: &str) -> Target {
 /// of `others`.
 fn facts_by(table: &Defaults, main: &str, others: &[(&str, &str)]) -> Vec<(String, Found)> {
     let dir = tempfile::tempdir().unwrap();
-    let base = dir.path().to_str().unwrap();
+    // OpenSSL takes a backslash as an escape.
+    let base = dir.path().to_str().unwrap().replace('\\', "/");
     for (name, text) in others.iter().chain(&[("openssl.cnf", main)]) {
         let path = dir.path().join(name);
         fs::create_dir_all(path.parent().unwrap()).unwrap();
-        fs::write(path, text.replace("DIR", base)).unwrap();
+        fs::write(path, text.replace("DIR", &base)).unwrap();
     }
     let read = |path: &Path| {
         if path.ends_with("loose.cnf") {

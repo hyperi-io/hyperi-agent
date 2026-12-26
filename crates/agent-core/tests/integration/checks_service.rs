@@ -27,7 +27,8 @@ struct Held(BTreeMap<String, Value>);
 
 impl Held {
     fn get(&self, path: &Path, owners: &[String]) -> Result<String, Unreadable> {
-        let file = self.0.get(path.to_str().unwrap());
+        // A name joined to a folder on Windows has a backslash between them.
+        let file = self.0.get(&path.to_str().unwrap().replace('\\', "/"));
         let file = file.ok_or(Unreadable::NotFound)?;
         if let Some(text) = file.as_str() {
             return Ok(text.to_owned());

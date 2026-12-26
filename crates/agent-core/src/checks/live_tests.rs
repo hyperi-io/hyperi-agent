@@ -262,7 +262,8 @@ fn a_test_that_did_not_run_to_its_end_says_so_and_never_that_a_version_was_refus
     drop(closed);
     // It takes the connection and never answers.
     let silent = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
-    let limit = Duration::from_millis(300);
+    // Windows takes 2 s to say nothing listens on a port.
+    let limit = |why: &str| Duration::from_millis(if why == "!timeout" { 300 } else { 10_000 });
     let works = serve(&[&V13], &[AES_256], &[kx_group::X25519], None);
     let read = [fact("tls.versions", &["TLSv1", "TLSv1.3"])];
     for (doors, why) in [
@@ -279,7 +280,7 @@ fn a_test_that_did_not_run_to_its_end_says_so_and_never_that_a_version_was_refus
         (vec![nothing_there, works], "!error"),
     ] {
         let doors: Vec<Door> = doors.into_iter().map(door).collect();
-        let told = told(&read, &doors, limit);
+        let told = told(&read, &doors, limit(why));
         assert_eq!(told, [format!("tls.versions {why}")], "{doors:?}");
     }
 }
