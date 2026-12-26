@@ -130,7 +130,7 @@ impl Inner {
         let len = file.metadata()?.len();
         let whole = whole_lines_end(&mut file, len)?;
         if whole < len {
-            tracing::warn!(path = %self.path.display(), bytes = len - whole, "cut a partial line from the end of the file");
+            tracing::info!(path = %self.path.display(), bytes = len - whole, "cut a partial line from the end of the file");
             file.set_len(whole)?;
         }
         file.seek(SeekFrom::End(0))?;

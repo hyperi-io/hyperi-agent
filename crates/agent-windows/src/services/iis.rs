@@ -46,7 +46,7 @@ impl Handler for IisLogs {
             .and_then(|xml| logs_from_application_host(&xml, &env))
             .map_err(|why| format!("{}: {why}", file.display()));
         let (mut logs, mut refused) = match sites {
-            Ok(logs) => (logs, Vec::new()),
+            Ok(logs) => (logs.sources, logs.refused),
             Err(why) => (Vec::new(), vec![why]),
         };
         match httperr_dir(
@@ -156,7 +156,8 @@ fn writes_files(target: Option<&str>) -> bool {
 /// The site logs `applicationHost.config` names.
 ///
 /// A site on the default directory is covered by one `W3SVC*` pattern, so a site added later is
-/// read without a rescan finding it. A site with its own directory gets its own pattern.
+/// read without a rescan finding it. A site with its own directory gets its own pattern. One the
+/// agent can't read is named in `refused`, unless its logging is off.
 ///
 /// # Errors
 ///
@@ -164,7 +165,7 @@ fn writes_files(target: Option<&str>) -> bool {
 pub fn logs_from_application_host(
     xml: &str,
     env: &dyn Fn(&str) -> Option<String>,
-) -> Result<Vec<LogSource>, String> {
+) -> Result<Logs, String> {
     let doc = Document::parse(xml.trim_start_matches('\u{feff}'))
         .map_err(|e| format!("it is not valid XML: {e}"))?;
     let host = doc
@@ -189,10 +190,8 @@ pub fn logs_from_application_host(
             }
             let dir = absolute_dir(dir, env).map_err(|why| format!("centralW3CLogFile: {why}"))?;
             let folder = join(&escape_glob(&dir), "W3SVC");
-            Ok(vec![w3c_source(
-                Kind::W3c,
-                Kind::W3c.patterns(&folder).into(),
-            )])
+            let central = w3c_source(Kind::W3c, Kind::W3c.patterns(&folder).into());
+            Ok(vec![central].into())
         }
         _ => site_logs(host, env),
     }
@@ -206,10 +205,10 @@ fn w3c_source(kind: Kind, patterns: BTreeSet<String>) -> LogSource {
     log
 }
 
-fn site_logs(
-    host: Node<'_, '_>,
-    env: &dyn Fn(&str) -> Option<String>,
-) -> Result<Vec<LogSource>, String> {
+/// What a line about `siteDefaults` starts with.
+const SITE_DEFAULTS: &str = "the site defaults";
+
+fn site_logs(host: Node<'_, '_>, env: &dyn Fn(&str) -> Option<String>) -> Result<Logs, String> {
     let sites = child(host, "sites");
     let defaults = sites
         .and_then(|s| child(s, "siteDefaults"))
@@ -218,11 +217,12 @@ fn site_logs(
         .and_then(|d| d.attribute("directory"))
         .and_then(|raw| expand(raw, env).ok());
     let mut patterns: BTreeMap<Kind, BTreeSet<String>> = BTreeMap::new();
+    let mut off: Vec<String> = Vec::new();
     let mut passed_over: Vec<String> = Vec::new();
 
     let mut add = |label: &str, site: Option<Node<'_, '_>>, id: Option<&str>| {
         if is_off(attr(site, defaults, "enabled")) {
-            passed_over.push(format!("{label} has logging off"));
+            off.push(format!("{label} has logging off"));
             return;
         }
         let format = attr(site, defaults, "logFormat").unwrap_or("W3C");
@@ -264,7 +264,7 @@ fn site_logs(
             .extend(kind.patterns(&join(&escape_glob(&dir), &folder)));
     };
 
-    add("the site defaults", None, None);
+    add(SITE_DEFAULTS, None, None);
     for site in sites
         .into_iter()
         .flat_map(|s| s.children())
@@ -275,14 +275,20 @@ fn site_logs(
     }
 
     if patterns.is_empty() {
-        return Err(if passed_over.is_empty() {
+        off.append(&mut passed_over);
+        return Err(if off.is_empty() {
             "it names no site log".into()
         } else {
-            passed_over.join("; ")
+            off.join("; ")
         });
     }
-    Ok(patterns
-        .into_iter()
-        .map(|(kind, set)| w3c_source(kind, set))
-        .collect())
+    // The defaults write no log themselves, and a site that takes them is named itself.
+    passed_over.retain(|why| !why.starts_with(SITE_DEFAULTS));
+    Ok(Logs {
+        sources: patterns
+            .into_iter()
+            .map(|(kind, set)| w3c_source(kind, set))
+            .collect(),
+        refused: passed_over,
+    })
 }

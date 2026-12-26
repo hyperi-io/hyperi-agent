@@ -235,7 +235,9 @@ fn the_catalogue_has_every_windows_entry_in_order() {
 
 #[test]
 fn iis_reads_each_sites_log_directory_from_application_host_config() {
-    let logs = iis::logs_from_application_host(APPLICATION_HOST, &env).unwrap();
+    let logs = iis::logs_from_application_host(APPLICATION_HOST, &env)
+        .unwrap()
+        .sources;
     let got: Vec<(&str, Vec<&str>)> = logs
         .iter()
         .map(|log| {
@@ -341,7 +343,8 @@ fn iis_application_host_config_cases() {
         match want {
             Ok(patterns) => {
                 let logs = got.unwrap_or_else(|why| panic!("{label}: {why}"));
-                assert_eq!(files_of(&logs[0]).paths, patterns, "{label}");
+                assert_eq!(files_of(&logs.sources[0]).paths, patterns, "{label}");
+                assert!(logs.refused.is_empty(), "{label}: {:?}", logs.refused);
             }
             Err(needle) => {
                 let why = got.err().unwrap_or_else(|| panic!("{label}: found logs"));
@@ -349,6 +352,23 @@ fn iis_application_host_config_cases() {
             }
         }
     }
+    let some = wrap(
+        r#"<sites><siteDefaults><logFile directory="logs" /></siteDefaults>
+        <site name="good" id="1"><logFile directory="D:\l" /></site>
+        <site name="off" id="2"><logFile enabled="false" /></site>
+        <site name="etw" id="3"><logFile directory="D:\l" logTargetW3C="ETW" /></site>
+        <site name="defaults" id="4" /></sites>"#,
+    );
+    let logs = iis::logs_from_application_host(&some, &env).unwrap();
+    assert_eq!(files_of(&logs.sources[0]).paths.len(), 2);
+    assert_eq!(
+        logs.refused,
+        [
+            "site etw writes W3C logs to ETW, not to files",
+            "site defaults: `logs` is not an absolute path",
+        ]
+    );
+
     let why = iis::logs_from_application_host("<configuration/>", &env).unwrap_err();
     assert!(why.contains("system.applicationHost"), "{why}");
     let why = iis::logs_from_application_host("<a>", &env).unwrap_err();

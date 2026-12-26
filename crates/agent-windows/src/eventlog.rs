@@ -99,12 +99,22 @@ pub fn build(
         name: section.name.clone(),
         message,
     };
+    let parse = |text: &str| {
+        let unread = query::unread_elements(text);
+        if !unread.is_empty() {
+            tracing::warn!(
+                source = %section.name,
+                elements = %unread.join(", "),
+                "query list elements passed over: only Query, Select and Suppress are read"
+            );
+        }
+        query::from_query_list(text)
+    };
     let channels = if let Some(text) = &section.query_list_text {
-        query::from_query_list(text).map_err(|e| invalid(e.to_string()))?
+        parse(text).map_err(|e| invalid(e.to_string()))?
     } else if let Some(path) = &section.query_list {
         let text = crate::read_query_list(path).map_err(|e| invalid(format!("query_list {e}")))?;
-        query::from_query_list(&text)
-            .map_err(|e| invalid(format!("query_list {}: {e}", path.display())))?
+        parse(&text).map_err(|e| invalid(format!("query_list {}: {e}", path.display())))?
     } else if let Some(channel) = &section.channel {
         vec![query::from_xpath(channel, section.query.as_deref())]
     } else {

@@ -11,7 +11,7 @@
 //! sleep.
 
 use std::ffi::c_void;
-use std::net::{IpAddr, Ipv4Addr};
+use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 use std::ptr;
 use std::sync::{Arc, OnceLock};
 
@@ -24,11 +24,12 @@ use windows_sys::Win32::NetworkManagement::IpHelper::{
     NotifyUnicastIpAddressChange, PNETWORK_CONNECTIVITY_HINT_CHANGE_CALLBACK,
 };
 use windows_sys::Win32::Networking::WinSock::{
-    AF_INET, AF_UNSPEC, IN_ADDR, IN_ADDR_0, NL_NETWORK_CONNECTIVITY_HINT,
-    NetworkConnectivityCostHintFixed, NetworkConnectivityCostHintUnrestricted,
-    NetworkConnectivityCostHintVariable, NetworkConnectivityLevelHintConstrainedInternetAccess,
+    AF_INET, AF_INET6, AF_UNSPEC, IN_ADDR, IN_ADDR_0, IN6_ADDR, IN6_ADDR_0,
+    NL_NETWORK_CONNECTIVITY_HINT, NetworkConnectivityCostHintFixed,
+    NetworkConnectivityCostHintUnrestricted, NetworkConnectivityCostHintVariable,
+    NetworkConnectivityLevelHintConstrainedInternetAccess,
     NetworkConnectivityLevelHintInternetAccess, NetworkConnectivityLevelHintLocalAccess,
-    NetworkConnectivityLevelHintNone, SOCKADDR_IN, SOCKADDR_INET,
+    NetworkConnectivityLevelHintNone, SOCKADDR_IN, SOCKADDR_IN6, SOCKADDR_INET,
 };
 use windows_sys::Win32::System::LibraryLoader::{
     GetProcAddress, LOAD_LIBRARY_SEARCH_SYSTEM32, LoadLibraryExW,
@@ -47,45 +48,15 @@ pub struct WindowsNet;
 
 impl Net for WindowsNet {
     fn gateway(&self) -> Option<Gateway> {
-        // Any off-link address takes the default route. Nothing is sent to it.
-        let destination = ipv4([198, 51, 100, 1]);
-        let mut route = MIB_IPFORWARD_ROW2::default();
-        let mut source = SOCKADDR_INET::default();
-        #[allow(unsafe_code)]
-        // SAFETY: every pointer is to a local, and the null interface and source let the stack
-        // choose them.
-        let status = unsafe {
-            GetBestRoute2(
-                ptr::null(),
-                0,
-                ptr::null(),
-                &raw const destination,
-                0,
-                &raw mut route,
-                &raw mut source,
-            )
-        };
-        if status != NO_ERROR {
-            return None;
-        }
-        let next_hop = ipv4_of(route.NextHop).filter(|a| !a.is_unspecified())?;
-        let mut neighbour = MIB_IPNET_ROW2 {
-            Address: route.NextHop,
-            InterfaceIndex: route.InterfaceIndex,
-            ..MIB_IPNET_ROW2::default()
-        };
-        #[allow(unsafe_code)]
-        // SAFETY: neighbour is a local row with the address and interface the call looks up.
-        let status = unsafe { GetIpNetEntry2(&raw mut neighbour) };
-        if status != NO_ERROR || neighbour.PhysicalAddressLength != 6 {
-            return None;
-        }
-        let mut mac = [0; 6];
-        mac.copy_from_slice(&neighbour.PhysicalAddress[..6]);
-        (mac != [0; 6]).then_some(Gateway {
-            address: IpAddr::V4(next_hop),
-            mac,
-        })
+        // Any off-link address takes the default route. Nothing is sent to these.
+        let (v4, v6) = (
+            [198, 51, 100, 1],
+            [0x20, 1, 0xd, 0xb8, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1],
+        );
+        // An IPv4 route with no router, as a VPN's, is still the way out, whatever IPv6 has.
+        best_route(&ipv4(v4))
+            .or_else(|| best_route(&ipv6(v6)))
+            .and_then(|route| router(&route))
     }
 
     fn link(&self) -> Link {
@@ -114,6 +85,46 @@ impl Net for WindowsNet {
     }
 }
 
+/// The route Windows takes to `destination`.
+fn best_route(destination: &SOCKADDR_INET) -> Option<MIB_IPFORWARD_ROW2> {
+    let mut route = MIB_IPFORWARD_ROW2::default();
+    let mut source = SOCKADDR_INET::default();
+    #[allow(unsafe_code)]
+    // SAFETY: every pointer is to a local or to `destination`, and the null interface and source
+    // let the stack choose them.
+    let status = unsafe {
+        GetBestRoute2(
+            ptr::null(),
+            0,
+            ptr::null(),
+            destination,
+            0,
+            &raw mut route,
+            &raw mut source,
+        )
+    };
+    (status == NO_ERROR).then_some(route)
+}
+
+/// The router `route` goes through, with its MAC from the neighbour table.
+fn router(route: &MIB_IPFORWARD_ROW2) -> Option<Gateway> {
+    let address = address_of(route.NextHop).filter(|a| !a.is_unspecified())?;
+    let mut neighbour = MIB_IPNET_ROW2 {
+        Address: route.NextHop,
+        InterfaceIndex: route.InterfaceIndex,
+        ..MIB_IPNET_ROW2::default()
+    };
+    #[allow(unsafe_code)]
+    // SAFETY: neighbour is a local row with the address and interface the call looks up.
+    let status = unsafe { GetIpNetEntry2(&raw mut neighbour) };
+    if status != NO_ERROR || neighbour.PhysicalAddressLength != 6 {
+        return None;
+    }
+    let mut mac = [0; 6];
+    mac.copy_from_slice(&neighbour.PhysicalAddress[..6]);
+    (mac != [0; 6]).then_some(Gateway { address, mac })
+}
+
 const fn ipv4(octets: [u8; 4]) -> SOCKADDR_INET {
     SOCKADDR_INET {
         Ipv4: SOCKADDR_IN {
@@ -129,12 +140,30 @@ const fn ipv4(octets: [u8; 4]) -> SOCKADDR_INET {
     }
 }
 
-fn ipv4_of(address: SOCKADDR_INET) -> Option<Ipv4Addr> {
+fn ipv6(octets: [u8; 16]) -> SOCKADDR_INET {
+    SOCKADDR_INET {
+        Ipv6: SOCKADDR_IN6 {
+            sin6_family: AF_INET6,
+            sin6_addr: IN6_ADDR {
+                u: IN6_ADDR_0 { Byte: octets },
+            },
+            ..SOCKADDR_IN6::default()
+        },
+    }
+}
+
+fn address_of(address: SOCKADDR_INET) -> Option<IpAddr> {
     #[allow(unsafe_code)]
-    // SAFETY: every view starts with the family, and the IPv4 view is read only under AF_INET.
+    // SAFETY: every view starts with the family, and each view is read only under its own.
     unsafe {
-        (address.si_family == AF_INET)
-            .then(|| Ipv4Addr::from(address.Ipv4.sin_addr.S_un.S_addr.to_ne_bytes()))
+        match address.si_family {
+            AF_INET => {
+                let octets = address.Ipv4.sin_addr.S_un.S_addr.to_ne_bytes();
+                Some(Ipv4Addr::from(octets).into())
+            }
+            AF_INET6 => Some(Ipv6Addr::from(address.Ipv6.sin6_addr.u.Byte).into()),
+            _ => None,
+        }
     }
 }
 
@@ -389,6 +418,20 @@ mod tests {
     fn this_host_has_a_default_gateway_with_a_mac() {
         let gateway = WindowsNet.gateway();
         assert!(gateway.is_some_and(|g| g.mac != [0; 6]), "{gateway:?}");
+    }
+
+    #[test]
+    fn an_address_of_either_family_reads_back_and_ipv6_finds_no_ipv4_gateway() {
+        let (v4, v6) = (
+            [192, 0, 2, 7],
+            [0xfe, 0x80, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 9],
+        );
+        assert_eq!(address_of(ipv4(v4)), Some(Ipv4Addr::from(v4).into()));
+        assert_eq!(address_of(ipv6(v6)), Some(Ipv6Addr::from(v6).into()));
+        assert_eq!(address_of(SOCKADDR_INET::default()), None);
+        // A host with no IPv6 router has none here.
+        let gateway = best_route(&ipv6(v6)).and_then(|route| router(&route));
+        assert!(gateway.is_none_or(|g| g.address.is_ipv6()), "{gateway:?}");
     }
 
     /// Server 2016 and 2019 lack the hint, and report nothing.

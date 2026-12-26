@@ -64,6 +64,8 @@ fn a_file_another_account_can_change_or_a_secret_it_can_read_is_refused() {
         }
         icacls(target, &["/remove:g", USERS]);
     }
+    // OWNER RIGHTS stands for the owner, who is trusted here.
+    icacls(&file, &["/grant", "*S-1-3-4:(M)"]);
     check(&file, Readers::OwnerOnly).unwrap();
 
     let deep = dir.path().join("d".repeat(150)).join("e".repeat(150));
