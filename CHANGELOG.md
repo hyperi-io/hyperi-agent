@@ -3,6 +3,34 @@
 Rendered by CI and committed back at the end of a release -- do not edit by
 hand. Release notes also appear on the GitHub Releases page, one per tag.
 
+## [0.3.13](https://github.com/hyperi-io/hyperi-agent/compare/v0.3.12...v0.3.13) (2026-12-27)
+
+### Bug Fixes
+
+* add the ATT&CK data file and its update job ([a0c754f](https://github.com/hyperi-io/hyperi-agent/commit/a0c754f052dc25871a7b71563f4939960c9ddf20))
+* check each bench arm's whole output once in CI ([3dcdeec](https://github.com/hyperi-io/hyperi-agent/commit/3dcdeecf79527e0746195b475a7ca480382a82dd))
+* **ci:** attach release files from the run that built them ([468806e](https://github.com/hyperi-io/hyperi-agent/commit/468806ec0cadaf43310040b1f190fd9c4f1a3812))
+* **ci:** give a fork's pull request a runner ([565d9cf](https://github.com/hyperi-io/hyperi-agent/commit/565d9cf2e836d5ad9b7bfbf1628021767aeb24c8))
+* correct settings handling and warn on risky settings ([bdced53](https://github.com/hyperi-io/hyperi-agent/commit/bdced53223d50aba2950aee68e3967151a0bb21b))
+* fuzz the journal, unified log and audit spool parsers ([db634d0](https://github.com/hyperi-io/hyperi-agent/commit/db634d05f26b5e6f13e01067e6224972eed137f8))
+* give each Windows event its own task and opcode text ([daddf96](https://github.com/hyperi-io/hyperi-agent/commit/daddf96d142ef2f42e76bc18d4a0a408a81141ea))
+* keep file positions through read errors and wait out a crash ([b85b273](https://github.com/hyperi-io/hyperi-agent/commit/b85b273c455eb5ccd3584ab32631e9524d21f4fb))
+* make tests fail when the rule they name is broken ([451a68a](https://github.com/hyperi-io/hyperi-agent/commit/451a68aadefc7753eb34a640ccc79ce226f8e2fb))
+* move to grippo 0.5.11 and keep log positions ([695ed3d](https://github.com/hyperi-io/hyperi-agent/commit/695ed3dd5e0f3e691b67a7bdf221f359231140a2))
+* publish the Windows installer and update feed ([17cd6dc](https://github.com/hyperi-io/hyperi-agent/commit/17cd6dca98451b8b4807ee574efa0e91ddfce55a))
+* read a file refilled to the same length ([31cf38b](https://github.com/hyperi-io/hyperi-agent/commit/31cf38b92fe479f462c29e23b68ba8441d6dcf79))
+* read IIS logs on request and stop losing data ([11bcd8a](https://github.com/hyperi-io/hyperi-agent/commit/11bcd8aa24c2ac838a39acfda3d10a2918f84860))
+* read journal logins when auth.log is a link ([0addb6b](https://github.com/hyperi-io/hyperi-agent/commit/0addb6b9ebb2f23429fb68ce78580e08539edead))
+* read lines a late or copied log file still holds ([c7784e0](https://github.com/hyperi-io/hyperi-agent/commit/c7784e01d35c767b7aeb940330d16641710bf81f))
+* read macOS unified logs after a boot ([1b5709a](https://github.com/hyperi-io/hyperi-agent/commit/1b5709a039d48251505f258bfc6a3bce005e5c42))
+* read the logs a service's start command names ([97e2032](https://github.com/hyperi-io/hyperi-agent/commit/97e2032131da0d5689bbf13efbb12c90675a9a02))
+* report macOS audit records the spool cap deleted ([2cf6556](https://github.com/hyperi-io/hyperi-agent/commit/2cf6556d106cefe0b111201edd06f37f9af32212))
+* restart sources separately and read auth logs from journal ([97ec7dd](https://github.com/hyperi-io/hyperi-agent/commit/97ec7dd87c4943d35d6fa3e06e228d0d1360039d))
+* **security:** reject a second key in the served repo key ([c3072dd](https://github.com/hyperi-io/hyperi-agent/commit/c3072dd1ca9b3340207ec78261d359e16288aeb2))
+* watch every sink certificate's expiry each day ([29b8603](https://github.com/hyperi-io/hyperi-agent/commit/29b8603ca357d84ae577c4e1828e70071d51e311))
+* **windows:** wait for the agent's exe before replacing it ([f411ece](https://github.com/hyperi-io/hyperi-agent/commit/f411ece3463a6b0dd9ea91449cedb7940f1b287f))
+* **windows:** write an event again when Windows rejects it ([4441c26](https://github.com/hyperi-io/hyperi-agent/commit/4441c262aade63317cbf4f8109a338587d11b3ef))
+
 ## [0.3.12](https://github.com/hyperi-io/hyperi-agent/compare/v0.3.11...v0.3.12) (2026-12-25)
 
 ### Bug Fixes
