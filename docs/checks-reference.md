@@ -34,6 +34,7 @@ The host's versions, cipher suites, key exchange groups and signature algorithms
 - An installed service with no config that discovery can find is `not_found`, running or not, until an override names its config. For one discovery doesn't see at all, the agent looks for its process outside a container, run by root (or by `postgres` for PostgreSQL). With one it uses the config in `discover.overrides`, or is `not_found`. With none no record names the service, override or not.
 - Where `/proc` is mounted with `hidepid` the agent can't see such a process.
 - Options on a service's command line, such as PostgreSQL's `-c`, aren't read. Neither is a second copy started by hand beside the package's. Turn on [the live test](checks.md#live-test) to see what the options change.
+- An Apache config that uses a macro (`Use`) has an `error` in each check, as the agent doesn't fill macros in.
 
 ## Unset values
 

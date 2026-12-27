@@ -183,7 +183,7 @@ fn the_reader_gives_the_facts_of_every_config_case() {
             wrong.push(format!("{name}\n  gives {given:#?}\n  wants {wanted:#?}"));
         }
     }
-    assert_eq!(count, 128, "a case was added or lost");
+    assert_eq!(count, 130, "a case was added or lost");
     assert!(
         wrong.is_empty(),
         "{} of {count} differ:\n{}",

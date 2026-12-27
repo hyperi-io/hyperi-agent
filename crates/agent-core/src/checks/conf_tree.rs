@@ -793,6 +793,8 @@ impl Reader<'_> {
             }
             // One without it reads these, and a site's own check can ask about such a host.
             "define" | "undefine" | "serverroot" if has_no_module => self.fault(Unreadable::Error),
+            // A macro's text can hold any setting, block or include.
+            "use" => self.fault(Unreadable::Error),
             _ if self.idle > 0 => {}
             "loadmodule" if is_mod_ssl(first) => {
                 if self.mod_ssl == ModSsl::Asked {
@@ -1007,7 +1009,7 @@ fn is_qualified(text: &str) -> bool {
 }
 
 /// Whether PostgreSQL takes `value` with no quotes round it: a word that starts with a letter, or
-/// a number, a whole one with or without a unit. `server.crt` reads as an extension's setting,
+/// a number, a whole one with or without a unit. An exponent needs a point. `server.crt` reads as an extension's setting,
 /// which no value can be.
 fn is_bare(value: &str) -> bool {
     if is_qualified(value) {
@@ -1025,7 +1027,7 @@ fn is_bare(value: &str) -> bool {
     let unit = number.trim_start_matches(|c: char| c.is_ascii_digit());
     hex.chars().all(|c| c.is_ascii_alphanumeric())
         || unit.chars().all(|c| c.is_ascii_alphabetic())
-        || number.parse::<f64>().is_ok()
+        || number.contains('.') && number.parse::<f64>().is_ok()
 }
 
 /// The paths `pattern` names, sorted. One with no wildcard is itself, there or not.
