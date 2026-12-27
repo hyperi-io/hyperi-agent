@@ -66,14 +66,14 @@ curl -fsSLO https://downloads.hyperi.io/hyperi-agent/linux/latest/install.sh
 sudo sh install.sh
 ```
 
-The package starts the service when the config is there at install, else start it once you place one. Each build is a static binary needing no system libraries.
+The package starts the service when the config is there at install, else start it once you place one. Each build is a static binary needing no system libraries. [Supported distros](supported-distros.md) lists where CI tests it.
 
-- Where no package fits, or rpm is older than 4.16 (EL8, SLES 15), `install.sh` installs the tarball after checking it against the release's signed `SHA384SUMS`.
+- Where no package fits, or rpm is older than 4.16 (RHEL 7 and 8, Amazon Linux 2, SLES 15), `install.sh` installs the tarball after checking it against the release's signed `SHA384SUMS`.
 - Upgrade with the distro's package manager, or run `install.sh` again. Both keep the config and state. An upgrade restarts a running service and leaves one you stopped, disabled or masked as it is.
 - Removing the package keeps the config, the state and the user, and so does `sudo sh install.sh --uninstall` for a tarball install.
 - A first install, from a deb, an rpm or the tarball, stops when the filesystem holding `/var/lib/hyperi-agent` has under 200 MB free. apk runs its scripts after it unpacks, so Alpine isn't checked.
 
-Every Linux install runs it as the `hyperi-agent` user, which reads every log through `CAP_DAC_READ_SEARCH`. Under systemd it can write nothing but `/var/lib/hyperi-agent`, `/var/log/hyperi-agent` and a private `/tmp` that goes when the service stops. OpenRC sets the user and capability and confines no writes. systemd restarts it if it fails or stops answering its watchdog, and OpenRC's `supervise-daemon` if it dies. It logs to the journal, or to syslog under OpenRC.
+Every Linux install runs it as the `hyperi-agent` user, which reads every log through `CAP_DAC_READ_SEARCH`. Under systemd it can write nothing but `/var/lib/hyperi-agent`, `/var/log/hyperi-agent` and a private `/tmp` that goes when the service stops. Its limits are fewer on [older systemd](supported-distros.md#older-systemd). OpenRC sets the user and capability and confines no writes. systemd restarts it if it fails or stops answering its watchdog, and OpenRC's `supervise-daemon` if it dies. It logs to the journal, or to syslog under OpenRC.
 
 ## macOS
 
@@ -104,6 +104,7 @@ A fleet installs the agent with the tool that already manages its hosts, and set
 
 ```bash
 # Debian and Ubuntu
+install -d -m 0755 /etc/apt/keyrings
 curl -fsSL https://downloads.hyperi.io/keys/hyperi-packages.asc -o /etc/apt/keyrings/hyperi-packages.asc
 chmod 0644 /etc/apt/keyrings/hyperi-packages.asc
 echo "deb [signed-by=/etc/apt/keyrings/hyperi-packages.asc] https://downloads.hyperi.io/hyperi-agent/apt stable main" >/etc/apt/sources.list.d/hyperi-agent.list

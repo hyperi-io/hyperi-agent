@@ -248,6 +248,62 @@ fn suse_data(host: &dyn Host, unit: &Unit) -> Result<Option<PathBuf>, String> {
     Ok(Some(folder))
 }
 
+/// The unit `name`. Its environment files are read only where its command has a variable or names
+/// no data folder.
+fn unit_of(host: &dyn Host, name: &str) -> Option<Unit> {
+    let unit = Unit::read(host, name)?;
+    if data_of(&unit).is_some_and(|data| data.is_absolute()) {
+        return Some(unit);
+    }
+    Unit::read_with_env(host, name)
+}
+
+/// The options of the server and of `pg_ctl` that take no value, which another can follow in one
+/// word.
+const BARE: [char; 12] = ['e', 'E', 'F', 'i', 'j', 'l', 'n', 'O', 'P', 's', 'w', 'W'];
+
+/// The data folder the unit's command names, the last one counting: `-D /data`, `-D/data`,
+/// `-iD /data`, or `--pgdata` for `pg_ctl`. It is empty where a variable nothing sets names it.
+fn data_of(unit: &Unit) -> Option<PathBuf> {
+    let args = unit.args();
+    let after = |(i, word): (usize, &Option<String>)| {
+        let word = word.as_deref()?;
+        let short = || {
+            let flags = word.strip_prefix('-')?;
+            flags.trim_start_matches(BARE).strip_prefix('D')
+        };
+        let attached = word.strip_prefix("--pgdata=").or_else(short);
+        if word == "--pgdata" || attached == Some("") {
+            return args.get(i + 1).map(|next| next.clone().unwrap_or_default());
+        }
+        attached.map(str::to_owned)
+    };
+    let named = args.iter().enumerate().filter_map(after).next_back();
+    named.map(PathBuf::from)
+}
+
+/// Whether the unit gives the server its config file apart from its data folder, as `-c` or as an
+/// option of its own, whose name takes a `-` for each `_`.
+fn names_config(unit: &Unit) -> bool {
+    let args = unit.args();
+    let mut words = unit.exec_start.iter().chain(args.iter().flatten());
+    words.any(|word| {
+        let mut options = word.split(|c: char| c.is_whitespace() || matches!(c, '\'' | '"'));
+        options.any(|option| {
+            let option = option.to_ascii_lowercase().replace('-', "_");
+            let Some((before, _)) = option.split_once("config_file=") else {
+                return false;
+            };
+            // `pg_ctl` and the server's own `-c` and `-o` take it attached to their name.
+            let in_flags = || {
+                let flags = before.strip_prefix('_').and_then(|f| f.strip_suffix('c'));
+                flags.is_some_and(|flags| flags.chars().all(|c| c.is_ascii_alphabetic()))
+            };
+            before.is_empty() || before.ends_with("__") || before.ends_with("_c") || in_flags()
+        })
+    })
+}
+
 impl Handler for PostgreSql {
     fn installed(&self, host: &dyn Host) -> Option<Result<Vec<Installed>, String>> {
         let mut copies = debian_clusters(host);
@@ -278,7 +334,7 @@ impl Handler for PostgreSql {
             return Some(Ok(conf));
         }
         let unit_name = unit_name(installed);
-        let Some(unit) = Unit::read(host, &unit_name) else {
+        let Some(unit) = unit_of(host, &unit_name) else {
             let version = alpine_version(host, installed).filter(|_| *self == Self::ForChecks);
             let gone = || Err(format!("unit {unit_name} is gone"));
             return Some(version.map_or_else(gone, |version| alpine_config(host, version)));
@@ -290,9 +346,18 @@ impl Handler for PostgreSql {
                 return Some(Err(unread.join("; ")));
             }
         }
-        let named = unit
-            .path_after(&["-D"])
-            .or_else(|| unit.var("PGDATA").map(PathBuf::from));
+        if names_config(&unit) {
+            return Some(Err(format!(
+                "unit {unit_name} sets config_file, which is not followed"
+            )));
+        }
+        let named = data_of(&unit);
+        if named.as_ref().is_some_and(|data| !data.is_absolute()) {
+            return Some(Err(format!(
+                "unit {unit_name} starts postgres with a data folder that isn't a whole path"
+            )));
+        }
+        let named = named.or_else(|| unit.var("PGDATA").map(PathBuf::from));
         let data = match named {
             None if *self == Self::ForChecks => suse_data(host, &unit),
             named => Ok(named),
@@ -347,7 +412,7 @@ impl Handler for PostgreSql {
         let mut passed = reader.passed;
         passed.notes.extend(unlisted(host));
         if debian.is_none()
-            && let Some(unit) = Unit::read(host, &unit_name(installed))
+            && let Some(unit) = unit_of(host, &unit_name(installed))
         {
             passed.refused.extend(unit.all_refused());
         }

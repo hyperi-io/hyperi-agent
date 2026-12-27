@@ -4,9 +4,9 @@ Before a reader takes a setting it checks who can change the source and who can 
 
 - A regular file on a local disk (no network mount, FUSE or `/proc`), checked after it is open. A read or the whole run has a time limit. A path has no `..`, share, stream or device name. A registry key has to be one that administrators alone can write, else it's `untrusted`. Where the key is missing the nearest one above it has to be.
 - Stock Windows lets other accounts write some keys. These alone are accepted, and what is read there is compared or reported, never opened as a path:
-  - Cryptographic Operators (`S-1-5-32-569`) on `Cryptography\Configuration\Local\SSL` and the keys below it.
-  - `NT SERVICE\sppsvc` on `Windows NT\CurrentVersion` and none below it.
-  - Terminal Server User (`S-1-5-13`) on the Uninstall keys and those below them, while `TSUserEnabled` in `HKLM\SYSTEM\CurrentControlSet\Control\Terminal Server` is 0.
+  - Cryptographic Operators (`S-1-5-32-569`) on `HKLM\SYSTEM\CurrentControlSet\Control\Cryptography\Configuration\Local` and every key below it.
+  - `NT SERVICE\sppsvc` on `HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion` itself, and no key below it.
+  - Terminal Server User (`S-1-5-13`) on `HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall`, the same key under `HKLM\SOFTWARE\WOW6432Node` and every key below both, while `TSUserEnabled` in `HKLM\SYSTEM\CurrentControlSet\Control\Terminal Server` is 0.
   - `S-1-5-32-577` on that `Terminal Server` key, for `TSUserEnabled` alone.
   - Anyone's right to make links (`0x20`) in a program's own Uninstall key, as it changes no value there.
 - `CREATOR OWNER` (`S-1-3-0`) on a key is ignored. A link is followed only where administrators alone can change it and the key it is in, each one of a chain, and never at a program's Uninstall key.

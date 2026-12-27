@@ -353,7 +353,8 @@ impl Tree {
     }
 
     /// Each block named `each`, as the levels round it and its own, or the whole config as one
-    /// level with no `each`. The words after a block's name are its own first setting.
+    /// level with no `each`. The words after a block's name are its own first setting, which stands
+    /// as the block does.
     pub(super) fn blocks(&self, each: Option<&str>) -> Vec<Vec<Level>> {
         let Some(each) = each else {
             return vec![vec![self.top(None)]];
@@ -363,32 +364,56 @@ impl Tree {
         out
     }
 
-    /// Every setting in whatever block it is, or those inside each block named `section`.
+    /// Every setting in whatever block it is, or those inside each block named `section`. One
+    /// that Apache starts with a name against is left out.
     pub(super) fn every(&self, section: Option<&str>) -> Vec<Given> {
-        fn add(nodes: &[Node], section: Option<&str>, out: &mut Vec<Given>) {
-            for node in nodes {
-                if node.block {
-                    let round = section.filter(|name| !node.name.eq_ignore_ascii_case(name));
-                    add(&node.children, round, out);
-                } else if section.is_none() {
+        let mut out = Vec::new();
+        self.add_every(&self.nodes, section, &["ifdefine"], &mut out);
+        out
+    }
+
+    /// Every setting but those that never count for TLS.
+    pub(super) fn every_for_tls(&self) -> Vec<Given> {
+        let mut out = Vec::new();
+        self.add_every(&self.nodes, None, &["ifdefine", "ifmodule"], &mut out);
+        out
+    }
+
+    /// Adds the settings of `nodes`, but those in one of Apache's blocks `tests` that never holds.
+    fn add_every(
+        &self,
+        nodes: &[Node],
+        section: Option<&str>,
+        tests: &[&str],
+        out: &mut Vec<Given>,
+    ) {
+        for node in nodes {
+            if !node.block {
+                if section.is_none() {
                     out.push(held(node));
                 }
+                continue;
             }
+            let is_test = self.syntax == Syntax::Apache
+                && (tests.iter()).any(|test| node.name.eq_ignore_ascii_case(test));
+            if is_test && self.standing_of(node).is_none() {
+                continue;
+            }
+            let round = section.filter(|name| !node.name.eq_ignore_ascii_case(name));
+            self.add_every(&node.children, round, tests, out);
         }
-        let mut out = Vec::new();
-        add(&self.nodes, section, &mut out);
-        out
     }
 
     fn walk(&self, nodes: &[Node], each: &str, round: &mut Vec<Level>, out: &mut Vec<Vec<Level>>) {
         let (level, inner) = self.level(nodes, Some(each));
         round.push(Rc::new(level));
-        for node in inner {
+        for (node, standing) in inner {
             if node.name.eq_ignore_ascii_case(each) {
                 let mut levels = round.clone();
                 let mut own = self.level(&node.children, Some(each)).0;
                 if !node.args.is_empty() {
-                    own.insert(0, held(node));
+                    let words = held(node);
+                    own.insert(0, Given { standing, ..words });
                 }
                 levels.push(Rc::new(own));
                 out.push(levels);
@@ -399,8 +424,9 @@ impl Tree {
         round.pop();
     }
 
-    /// The settings of `nodes`, and each block in them that is a level of its own.
-    fn level<'a>(&self, nodes: &'a [Node], each: Option<&str>) -> (Vec<Given>, Vec<&'a Node>) {
+    /// The settings of `nodes`, and each block in them that is a level of its own, with how it
+    /// stands.
+    fn level<'a>(&self, nodes: &'a [Node], each: Option<&str>) -> Flat<'a> {
         let mut out = (Vec::new(), Vec::new());
         self.flatten(nodes, each, Standing::Holds, &mut out);
         out
@@ -413,7 +439,7 @@ impl Tree {
         nodes: &'a [Node],
         each: Option<&str>,
         standing: Standing,
-        out: &mut (Vec<Given>, Vec<&'a Node>),
+        out: &mut Flat<'a>,
     ) {
         for node in nodes {
             if !node.block {
@@ -426,7 +452,7 @@ impl Tree {
             }
             let is_each = each.is_some_and(|each| node.name.eq_ignore_ascii_case(each));
             if is_each || self.syntax != Syntax::Apache {
-                out.1.push(node);
+                out.1.push((node, standing));
             } else if let Some(own) = self.standing_of(node) {
                 self.flatten(&node.children, each, standing.max(own), out);
             }
@@ -483,6 +509,9 @@ fn fill_braced(line: &str, value: impl Fn(&str) -> Option<String>) -> String {
 const fn is_mod_ssl(test: &str) -> bool {
     test.eq_ignore_ascii_case("mod_ssl.c") || test.eq_ignore_ascii_case("ssl_module")
 }
+
+/// Settings, and the blocks beside them with how each stands.
+type Flat<'a> = (Vec<Given>, Vec<(&'a Node, Standing)>);
 
 fn held(node: &Node) -> Given {
     Given {
@@ -543,6 +572,9 @@ struct Reader<'a> {
 
 impl Reader<'_> {
     fn fault(&mut self, why: Unreadable) {
+        if self.never_holds() {
+            return;
+        }
         let faults = if self.idle > 0 {
             &mut self.idle_faults
         } else {
@@ -604,6 +636,11 @@ impl Reader<'_> {
             }
             name => name.starts_with("if"),
         }
+    }
+
+    /// Whether a name Apache starts with keeps it from ever reading this place.
+    const fn never_holds(&self) -> bool {
+        self.idle > self.unloaded
     }
 
     /// Whether what is in one of Apache's blocks never counts, as it is for a build without
@@ -799,6 +836,7 @@ impl Reader<'_> {
         }
         let has_no_module = self.unloaded > 0 && self.idle == self.unloaded;
         match name.as_str() {
+            "include" | "includeoptional" if self.never_holds() => {}
             "include" => return self.apache_include(first, Missing::IsFault),
             "includeoptional" => return self.apache_include(first, Missing::IsFine),
             // A block for an Apache without the module applies until a line in it loads that.
@@ -808,7 +846,7 @@ impl Reader<'_> {
             // One without it reads these, and a site's own check can ask about such a host.
             "define" | "undefine" | "serverroot" if has_no_module => self.fault(Unreadable::Error),
             // A macro's text can hold any setting, block or include.
-            "use" if self.idle == self.unloaded => self.fault(Unreadable::Error),
+            "use" => self.fault(Unreadable::Error),
             _ if self.idle > 0 => {}
             "loadmodule" if is_mod_ssl(first) => {
                 if self.mod_ssl == ModSsl::Asked {

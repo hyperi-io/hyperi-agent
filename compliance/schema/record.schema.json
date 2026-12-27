@@ -14,6 +14,29 @@
     { "properties": { "activity_id": { "const": 2 }, "type_uid": { "const": 200302 }, "compliance": { "$ref": "#/$defs/kept" } } },
     { "properties": { "activity_id": { "const": 3 }, "type_uid": { "const": 200303 }, "compliance": { "properties": { "status_code": { "const": "removed" } } } } }
   ],
+  "allOf": [
+    {
+      "$comment": "A summary's status is the worst its counts say.",
+      "if": { "not": { "required": ["target"] }, "properties": { "compliance": { "properties": { "status_code": { "const": "met" } } } } },
+      "then": { "properties": { "report": { "properties": { "passed": { "minimum": 1 }, "warned": { "const": 0 }, "failed": { "const": 0 }, "unreadable": { "const": 0 } } } } }
+    },
+    {
+      "if": { "not": { "required": ["target"] }, "properties": { "compliance": { "properties": { "status_code": { "const": "warn" } } } } },
+      "then": { "properties": { "report": { "properties": { "warned": { "minimum": 1 }, "failed": { "const": 0 }, "unreadable": { "const": 0 } } } } }
+    },
+    {
+      "if": { "not": { "required": ["target"] }, "properties": { "compliance": { "properties": { "status_code": { "const": "unknown" } } } } },
+      "then": { "properties": { "report": { "properties": { "unreadable": { "minimum": 1 }, "failed": { "const": 0 } } } } }
+    },
+    {
+      "if": { "not": { "required": ["target"] }, "properties": { "compliance": { "properties": { "status_code": { "const": "fail" } } } } },
+      "then": { "properties": { "report": { "properties": { "failed": { "minimum": 1 } } } } }
+    },
+    {
+      "if": { "not": { "required": ["target"] }, "properties": { "compliance": { "properties": { "status_code": { "const": "none_apply" } } } } },
+      "then": { "properties": { "report": { "properties": { "passed": { "const": 0 }, "warned": { "const": 0 }, "failed": { "const": 0 }, "unreadable": { "const": 0 } } } } }
+    }
+  ],
   "anyOf": [
     { "required": ["target"], "properties": { "compliance": { "properties": { "status_code": { "not": { "enum": ["warn", "unknown", "fail", "none_apply", "profile_error", "checks_error"] } } } } } },
     {

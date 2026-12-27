@@ -8,10 +8,12 @@
 
 //! The service reader against `compliance/config-cases`.
 
+use std::cell::Cell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 use agent_core::checks::defaults::library_version;
 use agent_core::checks::facts::{End, Fact, Found, Kind, Method, Target, TargetId, Unreadable};
@@ -21,6 +23,9 @@ use agent_core::config::ServiceOverride;
 use agent_core::discover;
 use serde::Deserialize;
 use serde_json::{Value, json};
+
+/// How long a scan may read.
+const SCAN: Duration = Duration::from_secs(45);
 
 /// The files of a case, by path.
 #[derive(Deserialize)]
@@ -114,6 +119,29 @@ impl Files for Held {
     }
 }
 
+/// Files that can be read, with a time limit that runs out after some looks at it.
+struct Late(Held, Cell<usize>);
+
+impl Files for Late {
+    fn text(&self, path: &Path, owners: &[String]) -> Result<String, Unreadable> {
+        self.0.text(path, owners)
+    }
+
+    fn certificate(&self, path: &Path) -> Result<Vec<u8>, Unreadable> {
+        self.0.certificate(path)
+    }
+
+    fn list(&self, dir: &Path) -> Result<Option<Vec<String>>, Unreadable> {
+        self.0.list(dir)
+    }
+
+    fn in_time(&self) -> Result<(), Unreadable> {
+        let left = self.1.get().checked_sub(1).ok_or(Unreadable::Timeout)?;
+        self.1.set(left);
+        Ok(())
+    }
+}
+
 /// Each config case, by its file's name.
 fn cases() -> Vec<(String, Value)> {
     let cases = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../compliance/config-cases");
@@ -183,7 +211,7 @@ fn the_reader_gives_the_facts_of_every_config_case() {
             wrong.push(format!("{name}\n  gives {given:#?}\n  wants {wanted:#?}"));
         }
     }
-    assert_eq!(count, 131, "a case was added or lost");
+    assert_eq!(count, 146, "a case was added or lost");
     assert!(
         wrong.is_empty(),
         "{} of {count} differ:\n{}",
@@ -257,7 +285,7 @@ fn a_sites_check_gets_every_value_a_services_key_is_given() {
             count += 1;
         }
     }
-    assert_eq!(count, 16, "a setting was added or lost");
+    assert_eq!(count, 17, "a setting was added or lost");
 }
 
 #[test]
@@ -277,6 +305,7 @@ fn a_sites_check_reads_each_copy_of_a_service() {
             files: &Held::deserialize(&files).unwrap(),
             packages: &|_| Err(Unreadable::Error),
             is_running: &|_| false,
+            ends: Instant::now() + SCAN,
         };
         host.setting(service, None, "port")
     };
@@ -437,6 +466,77 @@ fn a_config_past_a_limit_says_so_beside_what_was_read() {
 }
 
 #[test]
+fn hosts_that_may_each_be_the_first_are_counted_up_to_a_limit() {
+    let shared = Shared::built_in().unwrap();
+    let known = Library {
+        version: Version::new("3.0.13"),
+        ..Library::default()
+    };
+    let own = "SSLProtocol -all +TLSv1.3\n";
+    for (count, set, library, is_whole) in [
+        (400, "", &Library::default(), true),
+        (20_000, "", &Library::default(), false),
+        // A host that takes nothing from the first isn't counted.
+        (1_000, own, &known, true),
+        (1_000, own, &Library::default(), false),
+    ] {
+        let host = format!("<VirtualHost *:443>\n{set}</VirtualHost>\n").repeat(count);
+        let conf = format!("SSLEngine on\n<IfVersion >= 2.4>\n{host}</IfVersion>\n");
+        let files = Held::deserialize(json!({ "/etc/apache2/apache2.conf": conf })).unwrap();
+        let version = Version::new("2.4.58");
+        let at = Installed {
+            version: version.as_ref(),
+            package: "apache2",
+            release: "",
+            config: Path::new("/etc/apache2/apache2.conf"),
+            library,
+        };
+        let facts = read(&shared.services["httpd"], &shared, &files, &at);
+        let too_large = Found::Unreadable(Unreadable::TooLarge);
+        for check in [
+            "tls.versions",
+            "tls.ciphers",
+            "tls.groups",
+            "tls.signatures",
+            "tls.certificate",
+        ] {
+            let is_told = (facts.iter()).any(|one| one.check == check && one.found == too_large);
+            assert_eq!(!is_told, is_whole, "{count} {set} {check}");
+        }
+    }
+}
+
+#[test]
+fn a_scan_out_of_time_says_so_wherever_it_stopped() {
+    let shared = Shared::built_in().unwrap();
+    let host = "<VirtualHost *:443>\nSSLEngine on\nSSLProtocol -all +TLSv1.2\n</VirtualHost>\n";
+    let conf = json!({ "/etc/apache2/apache2.conf": host.repeat(3) });
+    let version = Version::new("2.4.58");
+    let at = Installed {
+        version: version.as_ref(),
+        package: "apache2",
+        release: "",
+        config: Path::new("/etc/apache2/apache2.conf"),
+        library: &Library::default(),
+    };
+    let facts_after = |looks: usize| {
+        let files = Late(Held::deserialize(&conf).unwrap(), Cell::new(looks));
+        read(&shared.services["httpd"], &shared, &files, &at)
+    };
+    let whole = facts_after(usize::MAX);
+    let late = Found::Unreadable(Unreadable::Timeout);
+    assert!(whole.iter().all(|one| one.found != late));
+    let mut looks = 0;
+    while facts_after(looks) != whole {
+        let is_told = facts_after(looks).iter().any(|one| one.found == late);
+        assert!(is_told, "{looks}");
+        looks += 1;
+    }
+    // Each check of each host looks at the time.
+    assert!(looks > 3, "{looks}");
+}
+
+#[test]
 fn a_packages_release_picks_its_builders_default() {
     let shared = Shared::built_in().unwrap();
     let conf = json!({ "/etc/nginx/nginx.conf": "http { server { listen 443 ssl; } }" });
@@ -557,6 +657,7 @@ fn on_host(found: Vec<FoundService>, os: &[Fact], nginx: Option<&str>) -> Vec<St
             )]))
         },
         is_running: &|service| service.id == "nginx",
+        ends: Instant::now() + SCAN,
     };
     let facts = host.facts(&shared, os).into_iter().map(|fact| {
         let Target {
@@ -738,6 +839,7 @@ fn a_service_takes_the_librarys_groups_and_suites_by_its_own_versions() {
             Ok(BTreeMap::from([("nginx".to_owned(), nginx)]))
         },
         is_running: &|_| false,
+        ends: Instant::now() + SCAN,
     };
     let facts = host.tls_facts(
         &shared,

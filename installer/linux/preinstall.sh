@@ -23,7 +23,12 @@ dir=/var/lib/hyperi-agent
 
 # The folder is made at the first start, so until then its filesystem is the nearest parent's.
 while [ ! -d "${dir}" ]; do dir=$(dirname "${dir}"); done
-free_kb=$(df -Pk "${dir}" 2>/dev/null | awk 'NR == 2 { print $4 }')
+# Azure Linux has no awk, so the shell takes the fourth field of the second line.
+free_kb=$(df -Pk "${dir}" 2>/dev/null | {
+	read -r _ || true
+	read -r _ _ _ free _ || true
+	echo "${free:-}"
+})
 # A df that cannot be read is no reason to refuse.
 case "${free_kb}" in
 '' | *[!0-9]*) exit 0 ;;

@@ -32,9 +32,8 @@ fn check(root: &Value, schema: &Value, doc: &Value, at: &str, found: &mut Vec<St
     let rules = schema.as_object().expect("a schema is an object");
     for (keyword, rule) in rules {
         let held = match keyword.as_str() {
-            "$schema" | "$defs" | "title" | "description" | "default" | "minimum" | "maximum" => {
-                true
-            }
+            "$schema" | "$defs" | "$comment" | "title" | "description" | "default" | "minimum"
+            | "maximum" | "then" => true,
             "$ref" => {
                 let path = rule.as_str().and_then(|r| r.strip_prefix('#')).unwrap();
                 check(root, root.pointer(path).unwrap(), doc, at, found);
@@ -50,6 +49,20 @@ fn check(root: &Value, schema: &Value, doc: &Value, at: &str, found: &mut Vec<St
             "anyOf" => {
                 let options = rule.as_array().unwrap();
                 options.iter().any(|one| holds(root, one, doc))
+            }
+            "allOf" => {
+                for one in rule.as_array().unwrap() {
+                    check(root, one, doc, at, found);
+                }
+                true
+            }
+            "if" => {
+                if let Some(then) = rules.get("then")
+                    && holds(root, rule, doc)
+                {
+                    check(root, then, doc, at, found);
+                }
+                true
             }
             "not" => !holds(root, rule, doc),
             _ if !is_known(keyword) => panic!("the test reader has no {keyword}"),

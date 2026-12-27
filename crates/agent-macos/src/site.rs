@@ -357,6 +357,20 @@ mod tests {
         for bad in [&b"<plist><array/></plist>"[..], b"x", b""] {
             assert!(List::parse(bad).is_none());
         }
+        // Any account may have written the list, and a scan runs on a stack of 2 MiB.
+        let deep = 1 << 18;
+        for (head, open, close, tail) in [
+            ("{a=", "(", ")", ";}"),
+            (
+                "<plist><dict><key>a</key>",
+                "<array>",
+                "</array>",
+                "</dict></plist>",
+            ),
+        ] {
+            let text = [head, &open.repeat(deep), &close.repeat(deep), tail].concat();
+            assert!(List::parse(text.as_bytes()).is_none(), "{open}");
+        }
     }
 
     #[test]

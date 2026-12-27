@@ -75,9 +75,21 @@ pub(super) struct Spellings {
     /// The first OpenSSL that uses a group or a signature before TLS 1.3, or [`NEVER`].
     #[serde(default, deserialize_with = "given")]
     pub tls12: Option<String>,
+    /// The first OpenSSL that leaves a group out of TLS 1.3, or [`NEVER`] for one TLS 1.3 never
+    /// had.
+    #[serde(default, deserialize_with = "given")]
+    pub tls13: Option<String>,
 }
 
-/// The `tls12` of a name for TLS 1.3 alone.
+/// Which TLS versions a service or a library uses, as far as that is known.
+#[derive(Debug, Clone, Copy)]
+pub(super) struct Uses {
+    /// Any version before TLS 1.3.
+    pub(super) tls12: bool,
+    pub(super) tls13: bool,
+}
+
+/// The `tls12` of a name for TLS 1.3 alone, and the `tls13` of one it never had.
 const NEVER: &str = "never";
 
 /// Algorithms by axis and name.
@@ -89,6 +101,8 @@ pub(super) struct Index {
     names: [BTreeMap<String, String>; Axis::ALL.len()],
     /// What `tls12` says of each group and signature that has it.
     tls12: BTreeMap<String, String>,
+    /// What `tls13` says of each group and signature that has it.
+    tls13: BTreeMap<String, String>,
     /// OpenSSL's own names for the cipher suites, letter for letter.
     openssl: HashSet<String>,
 }
@@ -103,6 +117,9 @@ impl Index {
                 }
                 if let Some(since) = &row.tls12 {
                     index.tls12.insert(name.clone(), since.clone());
+                }
+                if let Some(until) = &row.tls13 {
+                    index.tls13.insert(name.clone(), until.clone());
                 }
                 for spelling in std::iter::once(name).chain(&row.also).chain(&row.code) {
                     index.names[*axis as usize]
@@ -123,14 +140,29 @@ impl Index {
         codes.collect()
     }
 
-    /// Whether an OpenSSL of `version` can use the group or signature `name` before TLS 1.3. One
-    /// whose version isn't known may be the latest.
-    pub(super) fn is_in_tls12(&self, axis: Axis, name: &str, version: Option<&Version>) -> bool {
-        let known = self.get(axis, &norm(name));
-        let Some(since) = known.and_then(|name| self.tls12.get(name)) else {
+    /// Whether an OpenSSL of `version` can use the group or signature `name` in a TLS version of
+    /// `uses`. One whose version isn't known may be the latest.
+    pub(super) fn is_used(
+        &self,
+        axis: Axis,
+        name: &str,
+        version: Option<&Version>,
+        uses: Uses,
+    ) -> bool {
+        let Some(name) = self.get(axis, &norm(name)) else {
             return true;
         };
-        since != NEVER && version.is_none_or(|v| Version::new(since).is_none_or(|from| *v >= from))
+        let is_in_tls12 = || {
+            self.tls12.get(name).is_none_or(|since| {
+                let is_there = |v: &Version| Version::new(since).is_none_or(|from| *v >= from);
+                since != NEVER && version.is_none_or(is_there)
+            })
+        };
+        let is_left_out = self.tls13.get(name).is_some_and(|until| {
+            let is_past = |v: &Version| Version::new(until).is_some_and(|until| *v >= until);
+            until == NEVER || version.is_some_and(is_past)
+        });
+        uses.tls13 && !is_left_out || (uses.tls12 || !uses.tls13) && is_in_tls12()
     }
 
     /// Whether `name` is a cipher suite's OpenSSL name, letter for letter.

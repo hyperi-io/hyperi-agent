@@ -14,7 +14,6 @@
 use std::collections::{BTreeMap, HashMap};
 use std::fmt;
 use std::path::{Component, Path, PathBuf};
-use std::time::Instant;
 
 use serde::de::{Deserialize, Deserializer, Error as _, MapAccess, SeqAccess, Visitor};
 use serde_json::{Map, Value};
@@ -22,7 +21,7 @@ use serde_json::{Map, Value};
 use super::Shared;
 use super::conf_tree::{Counted, Files, HostFiles, Snapshot, expand};
 use super::facts::{Fact, Found, Method, Unreadable};
-use super::service::{OnHost, READING};
+use super::service::OnHost;
 use super::spec::{
     Check, FileProperty, Format, Place, Read, Registry, ServiceProperty, Setting, Want,
 };
@@ -215,7 +214,7 @@ pub fn site_facts(checks: &[Check], host: &dyn SiteHost) -> Vec<Fact> {
 /// The facts on each of a site's `checks` that names the config of a service, read through `host`.
 pub(super) fn service_facts(checks: &[Check], shared: &Shared, host: &OnHost<'_>) -> Vec<Fact> {
     let mut facts = Vec::new();
-    let files = Snapshot::new(host.files, Instant::now() + READING);
+    let files = Snapshot::new(host.files, host.ends);
     let host = OnHost {
         files: &files,
         ..*host

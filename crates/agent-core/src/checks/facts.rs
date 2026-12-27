@@ -107,6 +107,7 @@ impl From<&std::io::Error> for Unreadable {
         match e.kind() {
             ErrorKind::NotFound => Self::NotFound,
             ErrorKind::PermissionDenied => Self::PermissionDenied,
+            ErrorKind::FileTooLarge => Self::TooLarge,
             _ => Self::Error,
         }
     }

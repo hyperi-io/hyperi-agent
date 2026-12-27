@@ -74,3 +74,4 @@ checks:
       unread: [ssl_conf_command Certificate]
       kind: certificate
       repeat: true
+      none_when: { key: ssl_reject_handshake, is: ["on"] }

@@ -368,9 +368,8 @@ def load_profile(
         raise ProfileError("the profile is not valid")
     tops = {path[0] for path in wrong}
     taken = isinstance(doc["name"], str) and doc["name"] in builtin
-    if taken and doc != builtin[doc["name"]]:
-        if not {"schema", "name"} & tops:
-            raise ProfileError(f"name: {doc['name']} is a built-in profile's")
+    if taken and doc != builtin[doc["name"]] and not {"schema", "name"} & tops:
+        raise ProfileError(f"name: {doc['name']} is a built-in profile's")
     if "names" not in tops and not own_names_hold(doc.get("names", {})):
         tops.add("names")
     if first := next((key for key in known if key in tops), ""):
@@ -582,7 +581,7 @@ def judge_axis(
     if why is not None:
         verdict = unreadable(why, axis.wanted())
         verdict.found = joined(named(seen))
-    elif not values and not seen:
+    elif not values and not extra:
         return Verdict(OTHER, "tls_off", "TLS is off", wanted=axis.wanted(), live=state)
     else:
         shown = [
@@ -893,7 +892,9 @@ def judge_all(
             tested[key]["listed"] += fact.get("values", [])
     # Each side of each library or service with a part that wasn't read.
     parts = [
-        side(fact) for fact in case["facts"] if fact["method"] != "live" and why_unreadable(fact)
+        side(fact)
+        for fact in case["facts"]
+        if fact["method"] != "live" and why_unreadable(fact)
     ]
     worst: dict[tuple[str, str], tuple[Doc, Doc, Verdict]] = {}
     lines: dict[tuple[str, str], str] = {}
@@ -1094,16 +1095,29 @@ def check_examples() -> list[str]:
     ]
 
 
+TLS = {"tls12", "tls13"}
+# What a row can say of each. TLS 1.3 names no signature that a later OpenSSL drops.
+SINCE = {
+    ("groups", "tls12"): f"never|{VERSION}",
+    ("groups", "tls13"): VERSION,
+    ("signatures", "tls12"): f"never|{VERSION}",
+    ("signatures", "tls13"): "never",
+}
+
+
 def check_names(shared: Doc) -> list[str]:
-    """Return each group and signature whose first OpenSSL for TLS 1.2 is no version."""
-    rows = shared["names"]["groups"] | shared["names"]["signatures"]
-    since = {name: row.get("tls12", "never") for name, row in rows.items()}
-    return [
-        f"names.yaml: {name} has tls12 {value}"
-        for name, value in since.items()
-        if not isinstance(value, str)
-        or not re.fullmatch(r"never|[0-9]+(\.[0-9]+)*", value)
+    """Return each group and signature with a TLS version its row can't have."""
+    rows = [
+        (axis, name, row)
+        for axis in ("groups", "signatures")
+        for name, row in shared["names"][axis].items()
     ]
+    return [
+        f"names.yaml: {name} has {key} {row[key]}"
+        for axis, name, row in rows
+        for key in sorted(TLS & row.keys())
+        if not isinstance(row[key], str) or not re.fullmatch(SINCE[axis, key], row[key])
+    ] + [f"names.yaml: {name} has both" for _, name, row in rows if TLS <= row.keys()]
 
 
 def check_defaults(shared: Doc) -> list[str]:
@@ -1165,6 +1179,11 @@ def check_services(shared: Doc) -> list[str]:
         problems += [
             f"services/{name}.yaml: {check} is not a check"
             for check in sorted(doc["checks"].keys() - axes.keys())
+        ]
+        named = set(doc.get("first", {}).get("checks", []))
+        problems += [
+            f"services/{name}.yaml: first has {check}, which is not one of its checks"
+            for check in sorted(named - doc["checks"].keys())
         ]
         problems += [
             f"services/{name}.yaml: {value} is not a name in names.yaml"

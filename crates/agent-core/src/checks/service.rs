@@ -23,7 +23,7 @@ use super::conf_tree::{Files, Given, Level, Snapshot, Standing, Syntax, Tree, ex
 use super::defaults::library_version;
 use super::facts::{End, Fact, Found, Kind, Method, Target, TargetId, Unreadable};
 use super::live::{self, Door};
-use super::names::{Axis, Index, norm};
+use super::names::{Axis, Index, Uses, norm};
 use super::openssl::{MAX_WORDS, OpenSsl};
 use super::{Shared, Version};
 use crate::catalogue::conf::shell_setting;
@@ -34,7 +34,7 @@ use crate::discover::Service as Discovered;
 const VERSIONS: [&str; 4] = ["TLSv1", "TLSv1.1", "TLSv1.2", "TLSv1.3"];
 /// Most copies of one service read, as the service's own account can make more.
 const MAX_COPIES: usize = 32;
-/// How long reading the services of one scan may take.
+/// How long into a scan its services may be read.
 pub(super) const READING: Duration = Duration::from_secs(45);
 
 /// Most addresses taken from one config, which can list any number.
@@ -92,6 +92,7 @@ pub struct Service {
     flags: Option<Flags>,
     when: Option<Vec<When>>,
     listener: Option<Listener>,
+    first: Option<First>,
     live: Option<Live>,
     checks: BTreeMap<String, Vec<Part>>,
 }
@@ -173,6 +174,18 @@ struct Listener {
     #[serde(default)]
     datagram: Vec<String>,
     before: Version,
+    checks: BTreeSet<String>,
+}
+
+/// The settings a block takes from the first one at its address.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct First {
+    key: Key,
+    /// Below this version it takes them whatever its own are.
+    before: Version,
+    /// The same of the OpenSSL it uses.
+    library: Version,
     checks: BTreeSet<String>,
 }
 
@@ -269,8 +282,17 @@ struct Part {
     library_on: Vec<String>,
     relative_to: Option<Key>,
     curve_in: Option<Key>,
+    none_when: Option<NoneWhen>,
     #[serde(default)]
     default: Vec<Row>,
+}
+
+/// A setting that leaves a block with nothing for a part to read.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct NoneWhen {
+    key: Key,
+    is: Vec<String>,
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize)]
@@ -360,6 +382,8 @@ pub struct OnHost<'a> {
     pub is_running: &'a dyn Fn(&Service) -> bool,
     /// Whether to ask each running service what it accepts too.
     pub live: bool,
+    /// When nothing more is read.
+    pub ends: Instant,
 }
 
 /// An installed copy of a package.
@@ -407,7 +431,7 @@ impl OnHost<'_> {
                     instance: instance.as_deref(),
                     config: config.as_deref().map_err(|why| *why),
                 };
-                let files = Snapshot::new(self.files, started + READING);
+                let files = Snapshot::new(self.files, self.ends);
                 let mut told = self::facts(service, shared, &files, copy, &packages, &library);
                 if let Ok(config) = copy.config
                     && is_asked
@@ -474,6 +498,9 @@ impl OnHost<'_> {
         key: &str,
     ) -> (Vec<String>, Option<Unreadable>) {
         let (mut values, mut unread) = (Vec::new(), None);
+        if let Err(why) = self.files.in_time() {
+            return (values, Some(why));
+        }
         let Some(copies) = self.copies(service) else {
             return (values, Some(Unreadable::NotFound));
         };
@@ -536,7 +563,8 @@ struct Block {
     levels: Vec<Level>,
     /// It takes datagrams alone, which QUIC sends and with TLS 1.3 only.
     is_datagram: bool,
-    /// The levels its settings of the listener's checks come from: its own, or a default block's.
+    /// The levels its settings of the listener's checks come from: its own, or a default or a
+    /// first block's.
     shared: Vec<Vec<Level>>,
 }
 
@@ -601,13 +629,6 @@ impl Piece {
     }
 }
 
-/// Which TLS versions a block uses, as far as that is known.
-#[derive(Debug, Clone, Copy)]
-struct Uses {
-    tls12: bool,
-    tls13: bool,
-}
-
 /// The facts of `service`, whose files are read through `files`.
 #[must_use]
 pub fn read(
@@ -630,17 +651,20 @@ pub fn read(
     reader.is_whole &= !is_cut;
     let mut faults = tree.faults;
     faults.extend(is_cut.then_some(Unreadable::TooLarge));
-    if blocks.is_empty() && faults.is_empty() {
-        for check in service.checks.keys() {
-            out.add(check, Method::Config, Found::Off);
-        }
-    }
     for block in &blocks {
         if let Err(why) = files.in_time() {
             faults.push(why);
             break;
         }
         reader.judge(block, &mut out);
+    }
+    if faults.is_empty() {
+        for check in service.checks.keys() {
+            // No block had anything for it.
+            if out.0.iter().all(|one| one.check != *check) {
+                out.add(check, Method::Config, Found::Off);
+            }
+        }
     }
     for check in service.checks.keys() {
         for why in &faults {
@@ -768,6 +792,8 @@ impl Service {
                 shared: Vec::new(),
             }));
         }
+        // One that rejects every handshake says nothing for another at its address.
+        blocks.sort_by_key(|block| reader.rejects(&block.levels));
         let mut out: Vec<Door> = Vec::new();
         for block in blocks {
             for door in reader.doors(&block, own) {
@@ -812,8 +838,24 @@ impl Service {
             let knows = |word: &String| is_one_of(word, &when.is) || is_one_of(word, &when.is_off);
             !when.is_off.is_empty() && said.any(|words| !words.iter().all(knows))
         };
-        if self.when.iter().flatten().any(is_odd) {
-            // The service keeps the value it had, which nothing here tells.
+        // A switch with nothing after it, which the service refuses.
+        let every = match self.syntax {
+            Syntax::KeyValue => Vec::new(),
+            Syntax::Nginx | Syntax::Apache => tree.every_for_tls(),
+        };
+        // An nginx `map` can have an entry of a switch's name with an empty value.
+        let is_apache = self.syntax == Syntax::Apache;
+        let is_bare = |key: &Key| {
+            let mut said = every.iter().filter_map(|given| key.value(given));
+            said.any(|words| words.is_empty() || is_apache && words.iter().all(String::is_empty))
+        };
+        // Else the service keeps the value it had, which nothing here tells.
+        let parts = self.checks.values().flatten();
+        let mut stops = parts.filter_map(|part| part.none_when.as_ref());
+        let mut switches = self.when.iter().flatten();
+        if stops.any(|when| is_bare(&when.key))
+            || switches.any(|when| is_odd(when) || when.word.is_empty() && is_bare(&when.key))
+        {
             tree.faults.push(Unreadable::Error);
         }
         tree
@@ -967,8 +1009,22 @@ impl Reader<'_> {
         let is_on = |(i, _): &(usize, bool)| found.get(*i).is_some_and(|one| self.is_on_apart(one));
         let on = defaults.iter().filter(|(_, default)| is_on(default));
         secure.extend(on.map(|(address, _)| *address));
+        // The blocks that can be the first at each address, up to one that is there for certain.
+        let mut firsts: BTreeMap<String, (Vec<usize>, bool)> = BTreeMap::new();
+        for (i, levels) in found.iter().enumerate() {
+            let words = levels.last().and_then(|own| own.first());
+            let is_there = words.is_some_and(|words| words.standing == Standing::Holds);
+            for at in (service.first.iter()).flat_map(|first| first_words(levels, first)) {
+                let (all, is_known) = firsts.entry(at).or_default();
+                if !*is_known {
+                    all.push(i);
+                    *is_known = is_there;
+                }
+            }
+        }
         let mut out = Vec::new();
-        for (levels, all) in found.iter().zip(&listeners) {
+        let mut room = MAX_LISTENERS;
+        for (i, (levels, all)) in found.iter().zip(&listeners).enumerate() {
             let addresses = all.iter().map(|at| at.address.as_str());
             let secured: Vec<&str> = addresses.filter(|at| secure.contains(at)).collect();
             let has_none = secured.is_empty();
@@ -983,7 +1039,33 @@ impl Reader<'_> {
                 let from: BTreeSet<usize> = from.map(|(i, _)| *i).collect();
                 shared.extend(from.into_iter().filter_map(|i| found.get(i).cloned()));
             }
-            if shared.is_empty() || self.at.version.is_none() {
+            if let Some(first) = &service.first {
+                let is_forced = self.is_forced(first);
+                let has_own = !self.may_lack(first, levels);
+                // It takes nothing from a first host, so none is counted.
+                let is_apart = is_forced == Some(false) && has_own;
+                let most = if is_apart { 0 } else { room + 1 };
+                let from = first_words(levels, first)
+                    .filter_map(|at| firsts.get(&at))
+                    .flat_map(|(all, _)| all.iter().take_while(|one| **one <= i));
+                let from: Vec<usize> = from.copied().take(most).collect();
+                is_cut |= from.len() > room;
+                room = room.saturating_sub(from.len());
+                let from: BTreeSet<usize> = from.into_iter().collect();
+                for one in from.into_iter().filter_map(|one| found.get(one)) {
+                    if is_forced != Some(false) {
+                        shared.push(one.clone());
+                    }
+                    if is_forced != Some(true) && !has_own {
+                        shared.push(one.last().into_iter().chain(levels).cloned().collect());
+                    }
+                }
+                if is_forced != Some(true) && has_own {
+                    shared.push(levels.clone());
+                }
+            }
+            let may_differ = service.listener.is_some() && self.at.version.is_none();
+            if shared.is_empty() || may_differ {
                 shared.push(levels.clone());
             }
             out.push(Block {
@@ -1219,7 +1301,15 @@ impl Reader<'_> {
         let uses = self.uses(block);
         for (check, parts) in &self.service.checks {
             for levels in self.levels_for(check, block) {
+                if let Err(why) = self.files.in_time() {
+                    out.add(check, Method::Config, Found::Unreadable(why));
+                    break;
+                }
+                if parts.iter().all(|part| self.is_none(part, levels)) {
+                    continue;
+                }
                 let mut pieces: Vec<Vec<Piece>> = (parts.iter())
+                    .filter(|part| !self.is_none(part, levels))
                     .filter(|part| match part.suites {
                         None => true,
                         Some(Suites::Tls12) => uses.tls12,
@@ -1231,9 +1321,9 @@ impl Reader<'_> {
                     let all = pieces.iter_mut().flatten();
                     all.for_each(|piece| self.keep_tls13(piece));
                 }
-                if let Some(axis) = tls13_axis(check).filter(|_| !uses.tls13) {
+                if let Some(axis) = tls13_axis(check) {
                     let all = pieces.iter_mut().flatten();
-                    all.for_each(|piece| self.keep_tls12(axis, piece));
+                    all.for_each(|piece| self.keep_used(axis, piece, uses));
                 }
                 let is_silent = |piece: &Piece| piece.values.is_empty() && piece.faults.is_empty();
                 if self.is_whole && pieces.iter().flatten().all(is_silent) {
@@ -1264,20 +1354,47 @@ impl Reader<'_> {
         }
     }
 
-    /// Drops the names TLS 1.3 alone uses, as one left in could meet a rule that asks for it.
-    /// With none left nobody knows what the service does.
-    fn keep_tls12(&self, axis: Axis, piece: &mut Piece) {
+    /// Drops the names no version of `uses` takes, as one left in could meet a rule that asks for
+    /// it. With none left nobody knows what the service does.
+    fn keep_used(&self, axis: Axis, piece: &mut Piece, uses: Uses) {
         let had_any = !piece.values.is_empty();
         let version = self.at.library.version.as_ref();
-        (piece.values).retain(|name| self.names.is_in_tls12(axis, name, version));
+        (piece.values).retain(|name| self.names.is_used(axis, name, version, uses));
         if had_any && piece.values.is_empty() {
             piece.faults.push(Unreadable::Error);
         }
     }
 
+    /// Whether a block takes the checks of `first` whatever it sets, or None where nobody knows
+    /// the version that tells.
+    fn is_forced(&self, first: &First) -> Option<bool> {
+        let service = self.at.version.map(|v| *v < first.before);
+        let library = self.at.library.version.as_ref();
+        let library = library.map(|v| *v < first.library);
+        match (service, library) {
+            (Some(true), _) | (_, Some(true)) => Some(true),
+            (Some(false), Some(false)) => Some(false),
+            _ => None,
+        }
+    }
+
+    /// Whether `levels` may leave a setting of `first`'s checks to the first block.
+    fn may_lack(&self, first: &First, levels: &[Level]) -> bool {
+        let checks =
+            (self.service.checks.iter()).filter(|(check, _)| first.checks.contains(*check));
+        checks.flat_map(|(_, parts)| parts).any(|part| {
+            let own = self.candidates(levels, &part.key.0, part.unless.as_deref());
+            own.contains(&Candidate::Unset)
+        })
+    }
+
     fn levels_for<'b>(&self, check: &str, block: &'b Block) -> Vec<&'b [Level]> {
-        let listener = self.service.listener.as_ref();
-        if listener.is_some_and(|listener| listener.checks.contains(check)) {
+        let listener = self.service.listener.as_ref().map(|one| &one.checks);
+        let first = self.service.first.as_ref().map(|one| &one.checks);
+        if listener
+            .or(first)
+            .is_some_and(|checks| checks.contains(check))
+        {
             return block.shared.iter().map(Vec::as_slice).collect();
         }
         vec![&block.levels]
@@ -1323,6 +1440,23 @@ impl Reader<'_> {
             }
         }
         uses
+    }
+
+    /// Whether a setting certainly leaves the block with no certificate to answer with.
+    fn rejects(&self, levels: &[Level]) -> bool {
+        let mut parts = self.service.checks.values().flatten();
+        parts.any(|part| self.is_none(part, levels))
+    }
+
+    /// Whether a setting certainly leaves the block with nothing for `part` to read.
+    fn is_none(&self, part: &Part, levels: &[Level]) -> bool {
+        part.none_when.as_ref().is_some_and(|when| {
+            let values = self.candidates(levels, std::slice::from_ref(&when.key), None);
+            values.iter().all(|value| match value {
+                Candidate::Words(words) => is_one_of(&words.join(" "), &when.is),
+                Candidate::Unset | Candidate::Blank => false,
+            })
+        })
     }
 
     /// What `part` comes to, once for each value its setting has or may have.
@@ -1809,6 +1943,27 @@ fn between(low: &Piece, high: &Piece) -> Piece {
 /// The place of a version, the oldest first.
 fn place_of(name: &str) -> Option<usize> {
     (VERSIONS.iter()).position(|one| one.eq_ignore_ascii_case(name))
+}
+
+/// The addresses of a block, as `first` names them, each with its port or `*` for any.
+fn first_words(levels: &[Level], first: &First) -> impl Iterator<Item = String> {
+    let given = levels.last().into_iter().flat_map(|level| level.iter());
+    let words = given.filter_map(|given| first.key.value(given)).flatten();
+    words.map(|word| {
+        let word = word.to_ascii_lowercase();
+        // The colons of an IPv6 address are inside its brackets.
+        let (host, port) = match word.rsplit_once(':') {
+            Some((host, port)) if !port.contains(']') => (host, port),
+            _ => (word.as_str(), "*"),
+        };
+        let ip = host.trim_matches(['[', ']']).parse::<IpAddr>();
+        match ip {
+            Ok(ip) if !ip.is_unspecified() => format!("{ip} {port}"),
+            Err(_) if host != "_default_" => format!("{host} {port}"),
+            // Apache takes each of these for `*`.
+            _ => format!("* {port}"),
+        }
+    })
 }
 
 fn is_one_of(word: &str, list: &[String]) -> bool {

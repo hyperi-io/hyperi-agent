@@ -366,6 +366,7 @@ fn own_names_hold(axis: Axis, rows: &BTreeMap<String, Object<Spellings>>) -> boo
                 && is_free(name, row)
                 && std::iter::once(name).chain(&row.also).all(is_one)
                 && row.tls12.is_none()
+                && row.tls13.is_none()
                 && row.also.len() <= MAX_FEW
                 && row.also.iter().all(|other| is_name(other))
                 && row.code.as_deref().is_none_or(|code| {
