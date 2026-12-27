@@ -173,6 +173,14 @@ lto = "thin"
 codegen-units = 1
 strip = true
 
+# With all debug info each of the test programs is about 600 MB, and linking them fills a build
+# host's disk queue. A backtrace still has its files and lines.
+[profile.dev]
+debug = "line-tables-only"
+
+[profile.dev.package."*"]
+debug = false
+
 # The agent hashes its own binary at start, and an unoptimised SHA-256 over a debug build
 # delays the start past what the smoke tests allow.
 [profile.dev.package.sha2]
