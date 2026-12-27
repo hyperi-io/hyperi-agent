@@ -65,7 +65,7 @@ A copy is a folder, `shared/`, with the same paths inside and a pin beside them:
 3. Fetch them all with `uv run shared/scripts/shared_files.py update shared/pin.json --commit <sha> --report report.md`.
 4. Copy `shared/rules/workflow/shared-files.yml` to `.github/workflows/`, and again when a pull request changes it.
 
-On a pull request the workflow holds every copy to its hash, and reads the pin's commit and files in this repo to prove them: the commit has to be the one the release tag points at, or that many past it on main. A file in `shared/` that no pin lists fails, pages apart, and so does one missing from a folder copied whole.
+On a pull request the workflow holds every copy to its hash, and reads the pin's commit and files in this repo to prove them: the commit has to be the one the release tag points at, or that many past it on main. A file in `shared/` that no pin lists fails, though a page may stay outside the folders copied whole. A file missing from one of those folders fails too.
 
 Each week it takes the newest release and opens a pull request that says what changes on a host. The new files have to pass the checks that come with them, or nothing changes. Run by hand it takes any commit on main since that release. `scripts/regenerate-shared.sh`, where the repo has one, writes the files made from the copy. The pull request is a `fix(rules):`, unless only the checks changed.
 

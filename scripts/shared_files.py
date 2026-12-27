@@ -97,16 +97,23 @@ def is_inside(name: str) -> bool:
 
 
 def place(folder: Path, name: str) -> Path:
-    """Return where a copy goes, or raise when a link there leads out of the folder."""
+    """Return where a copy goes, or raise when it is a link or is reached by one."""
     copy = folder / name
-    if not copy.resolve().is_relative_to(folder.resolve()):
-        raise ValueError(f"{copy} is outside the pin's folder")
+    if copy.resolve() != folder.resolve() / name:
+        raise ValueError(
+            f"{copy} goes through a link, and may be outside the pin's folder"
+        )
     return copy
 
 
 def is_in_folders(pin: Pin, name: str) -> bool:
     """Return True for a file in a folder the pin copies whole."""
-    return any(PurePosixPath(name).is_relative_to(one) for one in pin["folders"])
+    return any(is_under(name, one) for one in pin["folders"])
+
+
+def is_under(name: str, folder: str) -> bool:
+    """Return True for a file somewhere below a folder."""
+    return PurePosixPath(folder) in PurePosixPath(name).parents
 
 
 def listed(pin: Pin, commit: str, get: Fetch) -> set[str]:
@@ -124,7 +131,7 @@ def listed(pin: Pin, commit: str, get: Fetch) -> set[str]:
         if mode != PLAIN or not is_inside(name):
             raise ValueError(f"{name!r} at {commit} is not a plain file")
     for one in pin["folders"]:
-        if not any(PurePosixPath(name).is_relative_to(one) for name in there):
+        if not any(is_under(name, one) for name in there):
             raise ValueError(f"{one} has no file at {commit}")
     return named | there.keys()
 
@@ -140,7 +147,8 @@ def pin_faults(path: Path) -> Iterator[str]:
             yield f"{copy} differs from {pin['from']} {pin['version']}: change it there"
     for copy in sorted(folder.rglob("*")):
         name = copy.relative_to(folder).as_posix()
-        if copy.is_dir() or copy == path or name in pin["files"]:
+        is_folder = copy.is_dir() and not copy.is_symlink()
+        if is_folder or copy == path or name in pin["files"]:
             continue
         # A page about the files is read by nobody's build.
         if copy.suffix != ".md" or is_in_folders(pin, name):
@@ -242,41 +250,26 @@ def checked(tree: Path, before: Path) -> str:
     return report.read_text(encoding="utf-8")
 
 
-def move(source: Path, target: Path) -> None:
-    """Rename a file, with the folders it goes in."""
-    target.parent.mkdir(parents=True, exist_ok=True)
-    source.replace(target)
-
-
 def write(folder: Path, bodies: Mapping[str, bytes], gone: Iterable[str] = ()) -> None:
     """Write each file and take out the gone ones, or leave all as it was when one fails."""
-    copies = {name: place(folder, name) for name in [*gone, *bodies]}
-    # On the copies' own disk, so a rename takes no more of it once each file is staged.
-    with tempfile.TemporaryDirectory(dir=folder, prefix=".update-") as made:
+    for name in [*gone, *bodies]:
+        place(folder, name)
+    beside = folder.resolve().parent
+    with tempfile.TemporaryDirectory(dir=beside, prefix=".update-") as made:
         new, old = Path(made, "new"), Path(made, "old")
+        shutil.copytree(folder, new, symlinks=True)
+        for name in gone:
+            (new / name).unlink(missing_ok=True)
+            clear(new, (new / name).parent)
         for name, body in bodies.items():
-            move_in = new / name
-            move_in.parent.mkdir(parents=True, exist_ok=True)
-            move_in.write_bytes(body)
-            if copies[name].is_file():
-                shutil.copymode(copies[name], move_in)
-        out, put = [], []
+            (new / name).parent.mkdir(parents=True, exist_ok=True)
+            (new / name).write_bytes(body)
+        # The two renames are all that touches the copy, and neither takes more of the disk.
+        folder.rename(old)
         try:
-            for name, copy in copies.items():
-                if copy.is_file():
-                    move(copy, old / name)
-                    out.append(name)
-            for name in out:
-                clear(folder, copies[name].parent)
-            for name in bodies:
-                move(new / name, copies[name])
-                put.append(name)
+            new.rename(folder)
         except OSError:
-            for name in put:
-                copies[name].unlink()
-                clear(folder, copies[name].parent)
-            for name in out:
-                move(old / name, copies[name])
+            old.rename(folder)
             raise
 
 
@@ -348,6 +341,8 @@ def main() -> int:
             found = list(upstream_faults(args.pin, fetch))
         print("\n".join(found or ["every copy matches its pin"]))
         return 1 if found else 0
+    if not args.report.parent.is_dir():
+        parser.error(f"{args.report.parent} is not a folder to write the report in")
     text = update(args.pin, args.commit or None, fetch)
     if text is None:
         print(f"{args.pin} has nothing newer to take")

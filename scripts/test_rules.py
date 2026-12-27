@@ -474,6 +474,7 @@ class Repo:
         if not api:
             *_, commit, name = url.split("/", 6)
             assert commit in self.ORDER, "a file is read by commit"
+            assert not set(name) & set(" #?"), "the name is quoted"
             return self.files[unquote(name)]
         answers = {
             "releases/latest": {"tag_name": "v1.2.3"},
@@ -677,27 +678,37 @@ def test_a_folder_moves_whole_or_not_at_all(tmp_path: Path) -> None:
     assert list(shared_files.pin_faults(path)) == []
     assert list(shared_files.upstream_faults(path, get)) == []
     (root / home / "note.md").write_bytes(b"")
-    (extra,) = shared_files.pin_faults(path)
-    assert "note.md isn't in" in extra
+    (root / "linked").symlink_to(tmp_path)
+    (note, link) = shared_files.pin_faults(path)
+    assert "note.md isn't in" in note
+    assert "linked isn't in" in link
 
     path = start()
     (root / home / "d/ours").write_bytes(b"in the way of the new d")
-    were = {p: p.read_bytes() for p in root.rglob("*") if p.is_file()}
+    were = {p: p.is_file() and p.read_bytes() for p in root.rglob("*")}
     with pytest.raises(OSError, match="directory"):
         shared_files.update(path, None, get)
-    assert were == {p: p.read_bytes() for p in root.rglob("*") if p.is_file()}
+    assert were == {p: p.is_file() and p.read_bytes() for p in root.rglob("*")}
+    assert [p.name for p in tmp_path.iterdir()] == ["shared"], (
+        "nothing is left beside it"
+    )
 
-    path = start()
-    shutil.rmtree(root / home)
-    (tmp_path / "other").mkdir()
-    (root / home).symlink_to(tmp_path / "other")
-    for run in (
-        lambda: list(shared_files.pin_faults(path)),
-        lambda: shared_files.update(path, None, get),
-    ):
-        with pytest.raises(ValueError, match="outside"):
-            run()
-    assert not list((tmp_path / "other").iterdir())
+    for other in (tmp_path / "other", root / "other"):
+        path = start()
+        shutil.rmtree(root / home)
+        other.mkdir()
+        (root / home).symlink_to(other)
+        for run in (
+            lambda path=path: list(shared_files.pin_faults(path)),
+            lambda path=path: shared_files.update(path, None, get),
+        ):
+            with pytest.raises(ValueError, match="goes through a link"):
+                run()
+        assert not list(other.iterdir())
+
+    get.files = {k: v for k, v in get.files.items() if home not in k} | {home: b"x"}
+    with pytest.raises(ValueError, match="has no file"):
+        shared_files.update(start(), None, get)
 
 
 def test_an_update_is_judged_by_its_own_checks_and_refused_whole(
