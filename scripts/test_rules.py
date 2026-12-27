@@ -15,9 +15,11 @@
 
 import copy
 import json
+import shutil
 import sys
 from collections.abc import Callable
 from pathlib import Path
+from urllib.parse import unquote
 
 import pytest
 import shared_files
@@ -451,6 +453,8 @@ class Repo:
 
     def __init__(self, files: dict) -> None:
         self.files = copied(files)
+        self.modes: dict[str, str] = {}
+        self.is_cut = False
 
     def compare(self, base: str, head: str) -> dict:
         """Return how two commits stand, as GitHub puts it."""
@@ -470,7 +474,8 @@ class Repo:
         if not api:
             *_, commit, name = url.split("/", 6)
             assert commit in self.ORDER, "a file is read by commit"
-            return self.files[name]
+            assert not set(name) & set(" #?"), "the name is quoted"
+            return self.files[unquote(name)]
         answers = {
             "releases/latest": {"tag_name": "v1.2.3"},
             "git/ref/tags/v1.2.3": {"object": {"type": "tag", "sha": self.TAG}},
@@ -479,6 +484,13 @@ class Repo:
         }
         if path in answers:
             return json.dumps(answers[path]).encode()
+        if path.startswith("git/trees/"):
+            rows = [{"path": "compliance/cases", "type": "tree", "mode": "040000"}]
+            rows += [
+                {"path": name, "type": "blob", "mode": self.modes.get(name, "100644")}
+                for name in self.files
+            ]
+            return json.dumps({"tree": rows, "truncated": self.is_cut}).encode()
         base, head = path.removeprefix("compare/").split("...")
         return json.dumps(self.compare(base, head)).encode()
 
@@ -599,6 +611,104 @@ def test_an_update_takes_the_newest_release_or_a_commit_on_main(tmp_path: Path) 
     for older in (Repo.PINNED, Repo.RELEASE):
         with pytest.raises(ValueError, match="is older than the pin"):
             shared_files.update(ahead, older, get)
+
+
+def test_a_folder_is_copied_whole(tmp_path: Path) -> None:
+    """A file added, changed or gone in the folder is in the copy, and one left out fails."""
+    cases = {f"compliance/cases/{name}.json": name.encode() for name in "abc"}
+    (a, b, c) = cases
+    get = Repo(with_collect())
+    get.files |= {a: b"changed", c: cases[c], "compliance/cases.md": b"beside it"}
+    held = copied(with_collect()) | {a: cases[a], b: cases[b]}
+    hashes = {name: shared_files.digest(body) for name, body in held.items()}
+    path = shared(tmp_path, files=hashes, folders=["compliance/cases"])
+    write = {name: held[name] for name in (a, b)}
+    shared_files.write(tmp_path, write)
+    assert list(shared_files.pin_faults(path)) == []
+    with pytest.raises(ValueError, match="compliance/cases has no file at"):
+        list(shared_files.upstream_faults(path, Repo(with_collect())))
+
+    text = shared_files.update(path, None, get)
+    assert text is not None
+    assert f"- `{a}`\n- `{c}`, which is new\n- `{b}`, which is gone\n" in text
+    pin = shared_files.read_pin(path)
+    assert {a, c} == {name for name in pin["files"] if name.startswith("compliance")}
+    assert not (tmp_path / b).exists()
+    assert list(shared_files.pin_faults(path)) == []
+    assert list(shared_files.upstream_faults(path, get)) == []
+    assert shared_files.update(path, None, get) is None
+
+    get.files[b] = cases[b]
+    (left_out,) = shared_files.upstream_faults(path, get)
+    assert f"only hyperi-io/hyperi-agent has {b}" in left_out
+    for mode in ("120000", "100755"):
+        get.modes[b] = mode
+        with pytest.raises(ValueError, match="not a plain file"):
+            shared_files.update(path, Repo.MAIN, get)
+    get.is_cut = True
+    with pytest.raises(ValueError, match="only part"):
+        shared_files.update(path, Repo.MAIN, get)
+    for bad in ("../x", "./compliance/cases", "compliance//cases", "."):
+        with pytest.raises(ValueError, match="outside"):
+            list(shared_files.pin_faults(shared(tmp_path, folders=[bad])))
+
+
+def test_a_folder_moves_whole_or_not_at_all(tmp_path: Path) -> None:
+    """Names that clash or need quoting arrive, and a failure or a link out changes nothing."""
+    home = "compliance/cases"
+    root = tmp_path / "shared"
+    held = copied(with_collect()) | {f"{home}/x": b"file", f"{home}/d/y": b"y"}
+    hashes = {name: shared_files.digest(body) for name, body in held.items()}
+
+    def start() -> Path:
+        shutil.rmtree(root, ignore_errors=True)
+        path = shared(root, files=hashes, folders=[home])
+        for name in (f"{home}/x", f"{home}/d/y"):
+            (root / name).parent.mkdir(parents=True, exist_ok=True)
+            (root / name).write_bytes(held[name])
+        return path
+
+    get = Repo(with_collect())
+    names = ("x/y", "d", "a", "a.new", "a b#c?d")
+    get.files |= {f"{home}/{name}": name.encode() for name in names}
+    path = start()
+    assert shared_files.update(path, None, get)
+    found = {p.relative_to(root / home).as_posix() for p in (root / home).rglob("*")}
+    assert found == {*names, "x"}, "x is a folder now, and d a file"
+    assert list(shared_files.pin_faults(path)) == []
+    assert list(shared_files.upstream_faults(path, get)) == []
+    (root / home / "note.md").write_bytes(b"")
+    (root / "linked").symlink_to(tmp_path)
+    (note, link) = shared_files.pin_faults(path)
+    assert "note.md isn't in" in note
+    assert "linked isn't in" in link
+
+    path = start()
+    (root / home / "d/ours").write_bytes(b"in the way of the new d")
+    were = {p: p.is_file() and p.read_bytes() for p in root.rglob("*")}
+    with pytest.raises(OSError, match="directory"):
+        shared_files.update(path, None, get)
+    assert were == {p: p.is_file() and p.read_bytes() for p in root.rglob("*")}
+    assert [p.name for p in tmp_path.iterdir()] == ["shared"], (
+        "nothing is left beside it"
+    )
+
+    for other in (tmp_path / "other", root / "other"):
+        path = start()
+        shutil.rmtree(root / home)
+        other.mkdir()
+        (root / home).symlink_to(other)
+        for run in (
+            lambda path=path: list(shared_files.pin_faults(path)),
+            lambda path=path: shared_files.update(path, None, get),
+        ):
+            with pytest.raises(ValueError, match="goes through a link"):
+                run()
+        assert not list(other.iterdir())
+
+    get.files = {k: v for k, v in get.files.items() if home not in k} | {home: b"x"}
+    with pytest.raises(ValueError, match="has no file"):
+        shared_files.update(start(), None, get)
 
 
 def test_an_update_is_judged_by_its_own_checks_and_refused_whole(

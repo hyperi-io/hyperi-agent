@@ -15,7 +15,8 @@
 """Check files copied from another repo against their pin, and move them to a new commit.
 
 A pin is a JSON file beside the copies: the repo and commit they come from, and each one's hash by
-its path, which is the same in both repos. `update` takes the newest release, or a commit on main.
+its path, which is the same in both repos. A folder in `folders` is copied whole. `update` takes the
+newest release, or a commit on main.
 """
 
 import argparse
@@ -28,9 +29,10 @@ import subprocess
 import sys
 import tempfile
 import urllib.request
-from collections.abc import Callable, Iterator, Mapping
+from collections.abc import Callable, Iterable, Iterator, Mapping
 from pathlib import Path, PurePosixPath
 from typing import Any
+from urllib.parse import quote
 
 # A compiled module beside the copies would be a file no pin lists.
 sys.dont_write_bytecode = True
@@ -46,6 +48,8 @@ TAG = re.compile(r"v[0-9]+\.[0-9]+\.[0-9]+")
 # A release, or a commit that many past one.
 VERSION = re.compile(r"(v[0-9]+(?:\.[0-9]+)+)(?:\+([1-9][0-9]*))?")
 KEYS = {"from", "version", "commit", "hold", "files"}
+# What git calls a file that is no link and no program.
+PLAIN = "100644"
 
 type Pin = dict[str, Any]
 type Fetch = Callable[[str], bytes]
@@ -69,37 +73,85 @@ def digest(body: bytes) -> str:
 def read_pin(path: Path) -> Pin:
     """Return a pin, or raise when it names another repo or a path outside its folder."""
     pin = rules.parse(path.read_text(encoding="utf-8"))
-    if set(pin) != KEYS:
+    if set(pin) - {"folders"} != KEYS:
         raise ValueError(
-            f"{path}: a pin has {', '.join(sorted(KEYS))} and nothing else"
+            f"{path}: a pin has {', '.join(sorted(KEYS))}, maybe folders, and no more"
         )
     if pin["from"] not in HOMES:
         raise ValueError(f"{path}: the pin's `from` is not one of {', '.join(HOMES)}")
     for key, form in (("version", VERSION), ("commit", COMMIT)):
         if not form.fullmatch(pin[key]):
             raise ValueError(f"{path}: the pin's `{key}` is malformed")
-    for name in pin["files"]:
-        parts = PurePosixPath(name).parts
-        if not parts or parts[0] == "/" or ".." in parts or "\\" in name:
+    pin.setdefault("folders", [])
+    for name in [*pin["files"], *pin["folders"]]:
+        if not is_inside(name):
             raise ValueError(f"{path}: {name!r} is outside the pin's folder")
     return pin
+
+
+def is_inside(name: str) -> bool:
+    """Return True for a path that stays in the folder it is joined to."""
+    path = PurePosixPath(name)
+    is_plain = path.as_posix() == name and "\\" not in name
+    return is_plain and name != "." and path.parts[0] != "/" and ".." not in path.parts
+
+
+def place(folder: Path, name: str) -> Path:
+    """Return where a copy goes, or raise when it is a link or is reached by one."""
+    copy = folder / name
+    if copy.resolve() != folder.resolve() / name:
+        raise ValueError(
+            f"{copy} goes through a link, and may be outside the pin's folder"
+        )
+    return copy
+
+
+def is_in_folders(pin: Pin, name: str) -> bool:
+    """Return True for a file in a folder the pin copies whole."""
+    return any(is_under(name, one) for one in pin["folders"])
+
+
+def is_under(name: str, folder: str) -> bool:
+    """Return True for a file somewhere below a folder."""
+    return PurePosixPath(folder) in PurePosixPath(name).parents
+
+
+def listed(pin: Pin, commit: str, get: Fetch) -> set[str]:
+    """Return every file the pin copies at a commit: those it names, and all in its folders."""
+    named = {name for name in pin["files"] if not is_in_folders(pin, name)}
+    if not pin["folders"]:
+        return named
+    url = f"https://api.github.com/repos/{pin['from']}/git/trees/{commit}?recursive=1"
+    tree = json.loads(get(url))
+    if tree["truncated"]:
+        raise ValueError(f"GitHub lists only part of {commit}")
+    there = {row["path"]: row["mode"] for row in tree["tree"] if row["type"] != "tree"}
+    there = {name: mode for name, mode in there.items() if is_in_folders(pin, name)}
+    for name, mode in there.items():
+        if mode != PLAIN or not is_inside(name):
+            raise ValueError(f"{name!r} at {commit} is not a plain file")
+    for one in pin["folders"]:
+        if not any(is_under(name, one) for name in there):
+            raise ValueError(f"{one} has no file at {commit}")
+    return named | there.keys()
 
 
 def pin_faults(path: Path) -> Iterator[str]:
     """Yield each copy that differs from its pin or isn't in it, and each held id no drop can have."""
     pin, folder = read_pin(path), path.parent
     for name, want in pin["files"].items():
-        copy = folder / name
+        copy = place(folder, name)
         if not copy.exists():
             yield f"{copy} is missing"
         elif digest(copy.read_bytes()) != want:
             yield f"{copy} differs from {pin['from']} {pin['version']}: change it there"
     for copy in sorted(folder.rglob("*")):
         name = copy.relative_to(folder).as_posix()
-        if copy.is_dir() or copy == path or name in pin["files"]:
+        is_folder = copy.is_dir() and not copy.is_symlink()
+        if is_folder or copy == path or name in pin["files"]:
             continue
         # A page about the files is read by nobody's build.
-        if copy.suffix != ".md":
+        if copy.suffix != ".md" or is_in_folders(pin, name):
             yield f"{copy} isn't in {path}, so nothing holds it to {pin['from']}"
     collected = rules.rules_of(rules.load(folder), "collect")
     for one in pin["hold"]:
@@ -123,6 +175,11 @@ def upstream_faults(path: Path, get: Fetch) -> Iterator[str]:
     ):
         yield f"{path}: {commit} is not {ahead} past {tag} on {pin['from']}'s main"
         return
+    if apart := sorted(listed(pin, commit, get) ^ pin["files"].keys()):
+        for name in apart:
+            holder = "the pin" if name in pin["files"] else pin["from"]
+            yield f"{path}: only {holder} has {name}, in a folder copied whole"
+        return
     for name, want in pin["files"].items():
         if digest(get(raw_url(pin, commit, name))) != want:
             yield f"{path}: {name} is not the file {pin['from']} has at {commit}"
@@ -130,7 +187,7 @@ def upstream_faults(path: Path, get: Fetch) -> Iterator[str]:
 
 def raw_url(pin: Pin, commit: str, name: str) -> str:
     """Return where a file of the other repo is read."""
-    return f"https://raw.githubusercontent.com/{pin['from']}/{commit}/{name}"
+    return f"https://raw.githubusercontent.com/{pin['from']}/{commit}/{quote(name)}"
 
 
 def compare(pin: Pin, base: str, head: str, get: Fetch) -> tuple[str, int]:
@@ -193,26 +250,34 @@ def checked(tree: Path, before: Path) -> str:
     return report.read_text(encoding="utf-8")
 
 
-def write(folder: Path, bodies: Mapping[str, bytes]) -> None:
-    """Write each file, or leave every one as it was when one can't be written."""
-    staged: dict[Path, Path] = {}
-    try:
+def write(folder: Path, bodies: Mapping[str, bytes], gone: Iterable[str] = ()) -> None:
+    """Write each file and take out the gone ones, or leave all as it was when one fails."""
+    for name in [*gone, *bodies]:
+        place(folder, name)
+    beside = folder.resolve().parent
+    with tempfile.TemporaryDirectory(dir=beside, prefix=".update-") as made:
+        new, old = Path(made, "new"), Path(made, "old")
+        shutil.copytree(folder, new, symlinks=True)
+        for name in gone:
+            (new / name).unlink(missing_ok=True)
+            clear(new, (new / name).parent)
         for name, body in bodies.items():
-            path = folder / name
-            if path.is_dir():
-                raise IsADirectoryError(f"{path} is a directory")
-            path.parent.mkdir(parents=True, exist_ok=True)
-            new = path.with_name(f"{path.name}.new")
-            staged[new] = path
-            new.write_bytes(body)
-            if path.exists():
-                shutil.copymode(path, new)
-        # A rename takes no more of the disk, so a full one has stopped this already.
-        for new, path in staged.items():
-            new.replace(path)
-    finally:
-        for new in staged:
-            new.unlink(missing_ok=True)
+            (new / name).parent.mkdir(parents=True, exist_ok=True)
+            (new / name).write_bytes(body)
+        # The two renames are all that touches the copy, and neither takes more of the disk.
+        folder.rename(old)
+        try:
+            new.rename(folder)
+        except OSError:
+            old.rename(folder)
+            raise
+
+
+def clear(folder: Path, emptied: Path) -> None:
+    """Remove each folder inside folder that a file taken out has left empty."""
+    while emptied != folder and emptied.is_dir() and not any(emptied.iterdir()):
+        emptied.rmdir()
+        emptied = emptied.parent
 
 
 def update(path: Path, commit: str | None, get: Fetch) -> str | None:
@@ -222,9 +287,13 @@ def update(path: Path, commit: str | None, get: Fetch) -> str | None:
     if found is None:
         return None
     version, sha = found
-    bodies = {name: get(raw_url(pin, sha, name)) for name in pin["files"]}
+    names, was = sorted(listed(pin, sha, get)), pin["files"]
+    bodies = {name: get(raw_url(pin, sha, name)) for name in names}
     files = {name: digest(body) for name, body in bodies.items()}
-    moved = [name for name in files if files[name] != pin["files"][name]]
+    moved = [f"`{name}`" for name in names if name in was and files[name] != was[name]]
+    moved += [f"`{name}`, which is new" for name in names if name not in was]
+    gone = sorted(was.keys() - files.keys())
+    moved += [f"`{name}`, which is gone" for name in gone]
     if not moved:
         return None
     with tempfile.TemporaryDirectory() as made:
@@ -234,12 +303,12 @@ def update(path: Path, commit: str | None, get: Fetch) -> str | None:
         drops = rules.rules_of(rules.load(tree), "noise")
     new = pin | {"version": version, "commit": sha, "files": files}
     bodies[path.name] = (json.dumps(new, indent=2) + "\n").encode()
-    write(folder, bodies)
+    write(folder, bodies, gone)
     where = f"https://github.com/{pin['from']}/compare/{pin['commit']}...{sha}"
     parts = [
         f"{pin['from']} {pin['version']} to {version}: {where}",
         text.rstrip(),
-        "## Files\n\n" + "\n".join(f"- `{name}`" for name in moved),
+        "## Files\n\n" + "\n".join(f"- {one}" for one in moved),
     ]
     if pin["hold"]:
         held = [
@@ -272,6 +341,8 @@ def main() -> int:
             found = list(upstream_faults(args.pin, fetch))
         print("\n".join(found or ["every copy matches its pin"]))
         return 1 if found else 0
+    if not args.report.parent.is_dir():
+        parser.error(f"{args.report.parent} is not a folder to write the report in")
     text = update(args.pin, args.commit or None, fetch)
     if text is None:
         print(f"{args.pin} has nothing newer to take")

@@ -149,7 +149,8 @@ jobs:
           # Only a fix is released, and what checks the rules reaches no host.
           type=chore
           if ! git diff --cached --quiet -- . ':!shared/pin.json' ':!shared/scripts' ':!shared/rules/schema.json' \
-            ':!shared/rules/samples' ':!shared/rules/workflow' ':!*.md'; then
+            ':!shared/rules/samples' ':!shared/rules/workflow' ':!shared/compliance/cases' \
+            ':!shared/compliance/config-cases' ':!shared/compliance/examples' ':!*.md'; then
             type=fix
             printf '\nMerging this releases the repo. Run its review for a release first.\n' >> "$RUNNER_TEMP/body.md"
           fi

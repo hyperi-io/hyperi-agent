@@ -209,8 +209,9 @@
     <Select Path="Security">*[System[(EventID=4657)]] and ((*[EventData[Data[@Name="OperationType"] = "%%1904"]]) or (*[EventData[Data[@Name="OperationType"] = "%%1905"]]) or (*[EventData[Data[@Name="OperationType"] = "%%1906"]]))</Select>
   </Query>
   <Query Id="50" Path="Microsoft-Windows-PowerShell/Operational">
-    <!-- win-powershell: PowerShell execute block activity (4103), Script Block Logging (4104), Start Command(4105), Stop Command(4106). -->
-    <Select Path="Microsoft-Windows-PowerShell/Operational">*[System[(EventID=4103 or EventID=4104 or EventID=4105 or EventID=4106)]]</Select>
+    <!-- win-powershell: PowerShell commands run (4103), script blocks (4104), started (4105) and ended (4106). Query 100 has the script blocks PowerShell warns of. -->
+    <Select Path="Microsoft-Windows-PowerShell/Operational">*[System[(EventID=4103 or EventID=4105 or EventID=4106)]]</Select>
+    <Select Path="Microsoft-Windows-PowerShell/Operational">*[System[(EventID=4104 and Level!=3)]]</Select>
   </Query>
   <Query Id="51" Path="Microsoft-Windows-DriverFrameworks-UserMode/Operational">
     <!-- win-user-mode-drivers: User-mode drivers loaded (2004), which can show a BadUSB device. -->
@@ -249,8 +250,8 @@
     <Select Path="Microsoft-Windows-Bits-Client/Operational">*[System[(EventID=3 or EventID=59 or EventID=60)]]</Select>
   </Query>
   <Query Id="66" Path="Security">
-    <!-- win-certificate-service-changed: Certificate Services changes: pending request denied (4868), certificate revoked (4870), CA permissions (4882), audit filter (4885), certificate manager settings (4890), CA property (4892), role separation (4897). Query 42 has database rows deleted (4896). -->
-    <Select Path="Security">*[System[(EventID=4868 or EventID=4870 or EventID=4882 or EventID=4885 or EventID=4890 or EventID=4892 or EventID=4897)]]</Select>
+    <!-- win-certificate-service-changed: Certificate Services changes: pending request denied (4868), certificate revoked (4870), CA permissions (4882), audit filter (4885), certificate manager settings (4890), CA property (4892), role separation (4897), certificate template (4899) or its permissions (4900). Query 42 has database rows deleted (4896). -->
+    <Select Path="Security">*[System[(EventID=4868 or EventID=4870 or EventID=4882 or EventID=4885 or EventID=4890 or EventID=4892 or EventID=4897 or EventID=4899 or EventID=4900)]]</Select>
   </Query>
   <Query Id="67" Path="Security">
     <!-- win-ad-fs: AD FS security audits: token issued and failed (1200/1201), credentials validated and failed (1202/1203), password changes and sign-outs. Needs AD FS success and failure audits on. -->
@@ -277,8 +278,8 @@
     <Select Path="Security">*[System[(EventID=4704 or EventID=4705 or EventID=4717 or EventID=4718)]]</Select>
   </Query>
   <Query Id="80" Path="Security">
-    <!-- win-audit-settings-changed: Monitored event pattern (4618), replay attack (4649), audit permissions changed (4715), CrashOnAuditFail changed (4906), special groups changed (4908), audit policy of one user changed (4912), logon by a special group (4964). -->
-    <Select Path="Security">*[System[(EventID=4618 or EventID=4649 or EventID=4715 or EventID=4906 or EventID=4908 or EventID=4912 or EventID=4964)]]</Select>
+    <!-- win-audit-settings-changed: Monitored event pattern (4618), replay attack (4649), audit permissions changed (4715), CrashOnAuditFail changed (4906), audit policy of one user changed (4912), logon by a special group (4964). -->
+    <Select Path="Security">*[System[(EventID=4618 or EventID=4649 or EventID=4715 or EventID=4906 or EventID=4912 or EventID=4964)]]</Select>
   </Query>
   <Query Id="81" Path="Security">
     <!-- win-ocsp-responder-changed: OCSP responder: configuration changed (5122, 5123), security setting changed (5124). -->
@@ -313,8 +314,8 @@
     <Select Path="Security">*[System[(EventID=5025 or EventID=5027 or EventID=5028 or EventID=5029 or EventID=5030 or EventID=5035 or EventID=5037)]]</Select>
   </Query>
   <Query Id="89" Path="Security">
-    <!-- win-integrity-failures: Recovered from CrashOnAuditFail (4621), RPC integrity violation (4816), file (5038) or page (6281) hash not valid, security policy in a GPO failed (6145). -->
-    <Select Path="Security">*[System[(EventID=4621 or EventID=4816 or EventID=5038 or EventID=6145 or EventID=6281)]]</Select>
+    <!-- win-integrity-failures: Recovered from CrashOnAuditFail (4621), RPC integrity violation (4816), special groups at each start or changed (4908), file (5038) or page (6281) hash not valid, security policy in a GPO failed (6145). -->
+    <Select Path="Security">*[System[(EventID=4621 or EventID=4816 or EventID=4908 or EventID=5038 or EventID=6145 or EventID=6281)]]</Select>
   </Query>
   <Query Id="90" Path="Microsoft-Windows-Windows Defender/Operational">
     <!-- win-defender-settings-changed: Defender setting changed, an exclusion added among them (5007). -->
@@ -331,5 +332,13 @@
   <Query Id="98" Path="System">
     <!-- win-filter-driver-unloaded: File system driver unloaded (1), such as Sysmon's or an antivirus's, which stops it recording with its service still running. -->
     <Select Path="System">*[System[Provider[@Name='Microsoft-Windows-FilterManager'] and (EventID=1)]]</Select>
+  </Query>
+  <Query Id="99" Path="Microsoft-Windows-WMI-Activity/Operational">
+    <!-- win-wmi-consumer: WMI event consumer registered to run something by itself (5861). -->
+    <Select Path="Microsoft-Windows-WMI-Activity/Operational">*[System[(EventID=5861)]]</Select>
+  </Query>
+  <Query Id="100" Path="Microsoft-Windows-PowerShell/Operational">
+    <!-- win-powershell-warning: Script block PowerShell itself finds suspicious (4104 at the warning level), written with script block logging off too. -->
+    <Select Path="Microsoft-Windows-PowerShell/Operational">*[System[(EventID=4104) and (Level=3)]]</Select>
   </Query>
 </QueryList>

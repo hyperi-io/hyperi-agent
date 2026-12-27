@@ -15,7 +15,7 @@
   {"id": "win-label-rdp-authenticated", "source": "windows-event", "channel": "Microsoft-Windows-TerminalServices-RemoteConnectionManager/Operational", "event_ids": [1149], "label": ["T1021.001"]},
   {"id": "win-label-firewall-rule-changed", "source": "windows-event", "channel": "Microsoft-Windows-Windows Firewall With Advanced Security/Firewall", "event_ids": [2004, 2005, 2006, 2033, 2052, 2097, 2099], "label": ["T1686.003"]},
   {"id": "win-label-audit-stopped", "source": "windows-event", "channel": "Security", "provider": "Microsoft-Windows-Eventlog", "event_ids": [1100], "label": ["T1685.001"]},
-  {"id": "win-label-audit-changed", "source": "windows-event", "channel": "Security", "provider": "Microsoft-Windows-Security-Auditing", "event_ids": [4715, 4719, 4885, 4906, 4908, 4912], "label": ["T1685.001"]},
+  {"id": "win-label-audit-changed", "source": "windows-event", "channel": "Security", "provider": "Microsoft-Windows-Security-Auditing", "event_ids": [4715, 4719, 4885, 4906, 4912], "label": ["T1685.001"]},
   {"id": "win-label-security-log-cleared", "source": "windows-event", "channel": "Security", "provider": "Microsoft-Windows-Eventlog", "event_ids": [1102], "label": ["T1685.005"]},
   {"id": "win-label-logon-failed", "source": "windows-event", "channel": "Security", "provider": "Microsoft-Windows-Security-Auditing", "event_ids": [4625, 4740, 4771], "label": ["T1110"]},
   {"id": "win-label-service-installed-security", "source": "windows-event", "channel": "Security", "provider": "Microsoft-Windows-Security-Auditing", "event_ids": [4697], "label": ["T1543.003"]},
@@ -23,7 +23,7 @@
   {"id": "win-label-account-changed", "source": "windows-event", "channel": "Security", "provider": "Microsoft-Windows-Security-Auditing", "event_ids": [4704, 4717, 4722, 4723, 4724, 4738, 4794], "label": ["T1098"]},
   {"id": "win-label-account-removed", "source": "windows-event", "channel": "Security", "provider": "Microsoft-Windows-Security-Auditing", "event_ids": [4725, 4726, 4729, 4733, 4757], "label": ["T1531"]},
   {"id": "win-label-group-member-added", "source": "windows-event", "channel": "Security", "provider": "Microsoft-Windows-Security-Auditing", "event_ids": [4728, 4732, 4756], "label": ["T1098.007"]},
-  {"id": "win-label-certificate-services", "source": "windows-event", "channel": "Security", "provider": "Microsoft-Windows-Security-Auditing", "event_ids": [4876, 4886, 4887], "label": ["T1649"]},
+  {"id": "win-label-certificate-services", "source": "windows-event", "channel": "Security", "provider": "Microsoft-Windows-Security-Auditing", "event_ids": [4876, 4886, 4887, 4899, 4900], "label": ["T1649"]},
   {"id": "win-label-event-log-cleared", "source": "windows-event", "channel": "System", "provider": "Microsoft-Windows-Eventlog", "event_ids": [104], "label": ["T1685.005"]},
   {"id": "win-label-task-registered-system", "source": "windows-event", "channel": "System", "provider": "Microsoft-Windows-TaskScheduler", "event_ids": [106], "label": ["T1053.005"]},
   {"id": "win-label-task-deleted-system", "source": "windows-event", "channel": "System", "provider": "Microsoft-Windows-TaskScheduler", "event_ids": [141], "label": ["T1070.009"]},
@@ -45,5 +45,6 @@
   {"id": "win-label-rdp-refused", "source": "windows-event", "channel": "Security", "provider": "Microsoft-Windows-Security-Auditing", "event_ids": [4825], "label": ["T1021.001"]},
   {"id": "win-label-dns-plugin", "source": "windows-event", "channel": "DNS Server", "provider": "Microsoft-Windows-DNS-Server-Service", "event_ids": [150, 770, 771], "label": ["T1574.001"]},
   {"id": "win-label-certificate-mapping", "source": "windows-event", "channel": "System", "provider": "Microsoft-Windows-Kerberos-Key-Distribution-Center", "event_ids": [39, 40, 41], "label": ["T1649"]},
-  {"id": "win-label-filter-driver-unloaded", "source": "windows-event", "channel": "System", "provider": "Microsoft-Windows-FilterManager", "event_ids": [1], "label": ["T1685"]}
+  {"id": "win-label-filter-driver-unloaded", "source": "windows-event", "channel": "System", "provider": "Microsoft-Windows-FilterManager", "event_ids": [1], "label": ["T1685"]},
+  {"id": "win-label-wmi-consumer", "source": "windows-event", "channel": "Microsoft-Windows-WMI-Activity/Operational", "event_ids": [5861], "label": ["T1546.003"]}
 ]}

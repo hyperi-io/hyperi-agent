@@ -28,6 +28,7 @@
     "Microsoft-Windows-TerminalServices-RemoteConnectionManager/Operational": "windows.rdp_connections",
     "Microsoft-Windows-Windows Defender/Operational": "windows.defender",
     "Microsoft-Windows-Windows Firewall With Advanced Security/Firewall": "windows.firewall",
+    "Microsoft-Windows-WMI-Activity/Operational": "windows.wmi_activity",
     "Security": "windows.security",
     "System": "windows.system",
     "Windows PowerShell": "windows.powershell_classic"

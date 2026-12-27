@@ -100,8 +100,8 @@
     <Select Path="Security">*[System[(EventID=4704 or EventID=4705 or EventID=4717 or EventID=4718)]]</Select>
   </Query>
   <Query Id="80" Path="Security">
-    <!-- win-audit-settings-changed: Monitored event pattern (4618), replay attack (4649), audit permissions changed (4715), CrashOnAuditFail changed (4906), special groups changed (4908), audit policy of one user changed (4912), logon by a special group (4964). -->
-    <Select Path="Security">*[System[(EventID=4618 or EventID=4649 or EventID=4715 or EventID=4906 or EventID=4908 or EventID=4912 or EventID=4964)]]</Select>
+    <!-- win-audit-settings-changed: Monitored event pattern (4618), replay attack (4649), audit permissions changed (4715), CrashOnAuditFail changed (4906), audit policy of one user changed (4912), logon by a special group (4964). -->
+    <Select Path="Security">*[System[(EventID=4618 or EventID=4649 or EventID=4715 or EventID=4906 or EventID=4912 or EventID=4964)]]</Select>
   </Query>
   <Query Id="81" Path="Security">
     <!-- win-ocsp-responder-changed: OCSP responder: configuration changed (5122, 5123), security setting changed (5124). -->
@@ -122,5 +122,13 @@
   <Query Id="98" Path="System">
     <!-- win-filter-driver-unloaded: File system driver unloaded (1), such as Sysmon's or an antivirus's, which stops it recording with its service still running. -->
     <Select Path="System">*[System[Provider[@Name='Microsoft-Windows-FilterManager'] and (EventID=1)]]</Select>
+  </Query>
+  <Query Id="99" Path="Microsoft-Windows-WMI-Activity/Operational">
+    <!-- win-wmi-consumer: WMI event consumer registered to run something by itself (5861). -->
+    <Select Path="Microsoft-Windows-WMI-Activity/Operational">*[System[(EventID=5861)]]</Select>
+  </Query>
+  <Query Id="100" Path="Microsoft-Windows-PowerShell/Operational">
+    <!-- win-powershell-warning: Script block PowerShell itself finds suspicious (4104 at the warning level), written with script block logging off too. -->
+    <Select Path="Microsoft-Windows-PowerShell/Operational">*[System[(EventID=4104) and (Level=3)]]</Select>
   </Query>
 </QueryList>
