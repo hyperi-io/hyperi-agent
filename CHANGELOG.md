@@ -3,6 +3,16 @@
 Rendered by CI and committed back at the end of a release -- do not edit by
 hand. Release notes also appear on the GitHub Releases page, one per tag.
 
+## [0.4.0](https://github.com/hyperi-io/hyperi-agent/compare/v0.3.13...v0.4.0) (2026-12-27)
+
+### Features
+
+* check a host's TLS settings against a profile ([c681b0e](https://github.com/hyperi-io/hyperi-agent/commit/c681b0e26e05d91a3c40cebe230f3ee9b06999c7))
+
+### Bug Fixes
+
+* find more service logs and finish renamed files ([eabc53e](https://github.com/hyperi-io/hyperi-agent/commit/eabc53e28e7201dbb83924b4918551912da1e824))
+
 ## [0.3.13](https://github.com/hyperi-io/hyperi-agent/compare/v0.3.12...v0.3.13) (2026-12-27)
 
 ### Bug Fixes
