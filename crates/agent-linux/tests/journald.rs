@@ -113,6 +113,7 @@ fn config(matches: &[String], start: StartSection) -> JournaldConfig {
         matches: matches.to_vec(),
         start,
         takes_over: Vec::new(),
+        dataset: None,
         program: "journalctl".into(),
         host: Host {
             id: None,

@@ -823,6 +823,14 @@
       "description": "A log: one source template.\n\nIt reads either each value `each` selects, through `rules` or `file`, or the fixed `file`,\n`journal` or `eventlog` it names.",
       "type": "object",
       "properties": {
+        "dataset": {
+          "description": "In a site's own definition: what kind of log it is, sent as `_tags.hyperi.dataset`. Up to\n32 lower case letters, digits, `.`, `_` and `-`, not starting `hyperi.`. Left out, it is\n`custom.file`.",
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null
+        },
         "date_order": {
           "description": "With a `windows-dns-debug` format: a template that renders to the order of the date, or\nto a date pattern such as `d/MM/yyyy` whose d, M and y letters give it.",
           "type": [

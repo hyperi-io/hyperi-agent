@@ -38,6 +38,7 @@ pub use read::{open_for_check, read_config, read_for_check, read_public, read_wh
 use crate::config::{AgentConfig, Checker, ConfigError, FormatSection};
 use crate::discover::{Installed, Logs, Service, escape_glob};
 use crate::secret::{Readers, file_text, read_trusted_file};
+use crate::tags::{self, check_site_dataset};
 use definition::{
     ConfigFormat, ConfigLookup, Copies, Log, Lookup, OneOrMany, Os, Rule, Scalar, Selector, Skip,
 };
@@ -375,7 +376,11 @@ impl Catalogue {
                 key: String::new(),
                 message: "not UTF-8, or UTF-16 with a byte order mark".into(),
             })?;
-            let definition = parse(&text, &shown)?;
+            let mut definition = parse(&text, &shown)?;
+            for log in (definition.logs.iter_mut()).filter(|log| log.eventlog.is_none()) {
+                let custom = || tags::sources().custom_file.as_str().to_owned();
+                log.dataset.get_or_insert_with(custom);
+            }
             catalogue.add(definition, Origin::Site(path), Arc::from(text))?;
         }
         Ok(catalogue)
@@ -655,6 +660,21 @@ fn check(def: &Definition) -> Result<(), (String, String)> {
         for (name, rules) in &log.profiles {
             crate::filter::RecordFilter::check(rules, true)
                 .map_err(|(j, m)| (format!("logs[{i}].profiles.{name}[{j}]"), m))?;
+        }
+        if let Some(dataset) = &log.dataset {
+            let checked = check_site_dataset(dataset).and_then(|()| {
+                let by_channel = "an Event Log record has its channel's own name";
+                let is_free = log.eventlog.is_none();
+                is_free.then_some(()).ok_or_else(|| by_channel.to_owned())
+            });
+            checked.map_err(|m| (format!("logs[{i}].dataset"), m))?;
+        }
+        let custom = tags::sources().custom_file.as_str();
+        let named = |log: &Log| log.dataset.clone().unwrap_or_else(|| custom.to_owned());
+        let one_part = |other: &&Log| other.part == log.part && named(other) != named(log);
+        if def.logs[..i].iter().any(|other| one_part(&other)) {
+            let why = format!("part `{}` has two datasets: name each its own", log.part);
+            return Err((format!("logs[{i}].dataset"), why));
         }
         if let Some(template) = &log.date_order {
             let mut with_value = known.clone();

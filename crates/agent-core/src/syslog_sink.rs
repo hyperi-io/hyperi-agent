@@ -29,12 +29,13 @@ use crate::http_sink::TlsSettings;
 use crate::record::Record;
 use crate::route::Proven;
 use crate::sink::{Delivery, DeliveryFuture, Sink};
+use crate::tags::Dataset;
 
 /// The record header each message's HOSTNAME is read from.
 const HOSTNAME_HEADER: &str = "host.name";
 
 /// The record header each message's MSGID is read from.
-const MSG_ID_HEADER: &str = "source.kind";
+const MSG_ID_HEADER: &str = "dataset";
 
 /// More than an RFC 5424 header takes, its longest fields adding up to about 520 bytes.
 const MAX_HEADER_BYTES: usize = 1024;
@@ -158,6 +159,12 @@ impl SyslogSink {
     }
 }
 
+/// The dataset, or the source's type for a record sent without one.
+fn msg_id_of(record: &Record) -> &str {
+    let dataset = record.tags.dataset.as_deref();
+    dataset.map_or(record.stamp.source.kind.as_str(), Dataset::as_str)
+}
+
 /// `record` as scalo sends it: the whole record as the message, and the header fields beside it.
 fn wire(record: &Record, payload: Bytes) -> WireRecord {
     static NAMES: LazyLock<[Arc<str>; 3]> =
@@ -171,7 +178,7 @@ fn wire(record: &Record, payload: Bytes) -> WireRecord {
         ),
         (
             Arc::clone(msg_id),
-            Bytes::copy_from_slice(record.stamp.source.kind.as_bytes()),
+            Bytes::copy_from_slice(msg_id_of(record).as_bytes()),
         ),
     ];
     if let Ok(nanos) = u64::try_from(when.unix_timestamp_nanos()) {

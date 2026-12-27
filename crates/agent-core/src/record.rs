@@ -18,6 +18,8 @@ use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use sha2::{Digest, Sha256};
 use time::OffsetDateTime;
 
+use crate::tags::{Dataset, Tags};
+
 /// One collected event in the agent's own envelope.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Record {
@@ -35,11 +37,23 @@ pub struct Record {
     /// Site tags and fields from the config, at the top level of the record.
     #[serde(flatten, default)]
     pub labels: Interned<Labels>,
+    /// What a receiver routes on, written as `_tags`.
+    #[serde(rename = "_tags", default, skip_serializing_if = "Tags::is_empty")]
+    pub tags: Tags,
     /// Where the record sits in its stream, stamped by the pipeline just before delivery.
     #[serde(flatten, default)]
     pub sequence: Option<Sequence>,
     /// The event in the source's own shape.
     pub event: serde_json::Value,
+}
+
+impl Record {
+    /// This record as one of `dataset`.
+    #[must_use]
+    pub fn tagged(mut self, dataset: Interned<Dataset>) -> Self {
+        self.tags = dataset.into();
+        self
+    }
 }
 
 /// A value kept for the life of the process: a copy is a pointer copy, and equal values share
@@ -283,6 +297,7 @@ pub fn gap_record(
         collected: now,
         stamp,
         labels: Interned::default(),
+        tags: Tags::default(),
         sequence: None,
         event,
     }
@@ -320,6 +335,7 @@ pub(crate) mod tests_support {
             collected: time::OffsetDateTime::UNIX_EPOCH,
             stamp: stamp(),
             labels: Interned::default(),
+            tags: crate::tags::Tags::default(),
             sequence: None,
             event: serde_json::json!({ "message": message }),
         }

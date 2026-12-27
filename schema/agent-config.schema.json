@@ -9,7 +9,9 @@
       "$ref": "#/$defs/AgentSection",
       "default": {
         "fields": {},
+        "host_detail": false,
         "id": null,
+        "routing_tags": true,
         "tags": []
       }
     },
@@ -236,12 +238,23 @@
           "additionalProperties": true,
           "default": {}
         },
+        "host_detail": {
+          "description": "Add the OS version, the architecture, and the addresses and MACs of the interfaces the default routes use to `_tags.hyperi`. They are the machine's the agent runs on, for a forwarded event too.",
+          "type": "boolean",
+          "default": false
+        },
         "id": {
           "description": "Stamped on every record. Defaults to the host's machine id, else its name.",
           "type": [
             "string",
             "null"
-          ]
+          ],
+          "default": null
+        },
+        "routing_tags": {
+          "description": "Send `_tags.hyperi` with each record: `product`, and `dataset`, the kind of log it is, for a receiver to route on. It is also the syslog MSGID.",
+          "type": "boolean",
+          "default": true
         },
         "tags": {
           "description": "Stamped on every record as `tags`, such as a site or a role.",
@@ -1770,6 +1783,14 @@
           ],
           "default": null
         },
+        "dataset": {
+          "description": "What kind of log it is, sent as `_tags.hyperi.dataset` for a receiver to route on. Up to 32\nlower case letters, digits, `.`, `_` and `-`, not starting `hyperi.`. Left out, each log\nhas the name its definition gives it, and `paths` the one a file source of them has. An\nEvent Log record has its channel's name whatever this says.",
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null
+        },
         "filters": {
           "description": "Filter rules for every source the service has, in place of its definition's. `[]`\nturns the definition's rules off.",
           "type": [
@@ -1929,11 +1950,11 @@
               }
             },
             "max_message_bytes": {
-              "description": "A longer message is rejected rather than cut. At least 480.",
+              "description": "A longer message is rejected rather than cut. At least 2048.",
               "type": "integer",
               "format": "uint",
               "default": 65536,
-              "minimum": 480
+              "minimum": 2048
             },
             "tls": {
               "description": "Trust and identity, for `tls`.",
@@ -2166,6 +2187,14 @@
               "format": "uint64",
               "default": 259200,
               "minimum": 0
+            },
+            "dataset": {
+              "description": "What kind of log it is, sent as `_tags.hyperi.dataset` for a receiver to route on. Up to 32\nlower case letters, digits, `.`, `_` and `-`, not starting `hyperi.`. Left out, it is\n`custom.file`, or the name of a log the agent reads by default when `paths` is that file.",
+              "type": [
+                "string",
+                "null"
+              ],
+              "default": null
             },
             "encoding": {
               "description": "How file contents are decoded.",

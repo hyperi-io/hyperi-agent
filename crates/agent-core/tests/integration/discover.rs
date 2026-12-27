@@ -218,6 +218,19 @@ fn an_override_replaces_the_config_step_or_the_logs_step() {
     let filters = report.found[0].section.filters();
     assert_eq!(filters.len(), 1, "the override's filters go with its paths");
 
+    for (section, unnamed) in [(&config_only, Some("custom.file")), (&fixed, None)] {
+        for (named, want) in [(None, unnamed), (Some("acme.app"), Some("acme.app"))] {
+            let mut section = section.clone();
+            let over = section.overrides.get_mut("testsvc").unwrap();
+            over.dataset = named.map(str::to_owned);
+            let report = discover(&catalogue(), &services, &section, &HashSet::new());
+            let SourceSection::File(file) = &report.found[0].section else {
+                panic!("a file source");
+            };
+            assert_eq!(file.dataset.as_deref(), want, "{named:?}");
+        }
+    }
+
     fs::write(root.join("installed"), "a\nb\n").unwrap();
     let report = discover(&catalogue(), &services, &fixed, &HashSet::new());
     assert_eq!(
@@ -645,7 +658,8 @@ fn a_site_definition_beside_the_config_or_listed_is_read_and_replaces_a_built_in
     fs::create_dir_all(root.join("extra")).unwrap();
     fs::write(root.join("services.d/nginx.yaml"), site(root, "nginx")).unwrap();
     fs::write(root.join("services.d/notes.txt"), "not a definition").unwrap();
-    fs::write(root.join("extra/acme.yaml"), site(root, "acme-billing")).unwrap();
+    let acme = site(root, "acme-billing") + "    dataset: acme.billing\n";
+    fs::write(root.join("extra/acme.yaml"), acme).unwrap();
     fs::write(root.join("marker"), "").unwrap();
     let config = format!(
         "sink: {{ type: file, path: '{}' }}\nsources: [{{ type: file, name: a, paths: ['/x/*.log'] }}]\n\
@@ -679,9 +693,18 @@ fn a_site_definition_beside_the_config_or_listed_is_read_and_replaces_a_built_in
         .collect();
     let services = catalogue.services("linux", &probe, &handlers).unwrap();
     let report = discover(catalogue, &services, &loaded.discover, &HashSet::new());
-    let mut found = names(&report);
-    found.sort();
-    assert_eq!(found, ["acme-billing-app", "nginx-app"]);
+    let mut found: Vec<(&str, Option<&str>)> = (report.found.iter())
+        .map(|one| match &one.section {
+            SourceSection::File(file) => (file.name.as_str(), file.dataset.as_deref()),
+            other => (other.name(), None),
+        })
+        .collect();
+    found.sort_unstable();
+    let want = [
+        ("acme-billing-app", Some("acme.billing")),
+        ("nginx-app", Some("custom.file")),
+    ];
+    assert_eq!(found, want);
     assert_eq!(
         report.defined,
         [
@@ -712,7 +735,7 @@ fn a_site_definition_that_fails_a_check_stops_the_load_naming_the_file_and_the_k
     let (cfg, more) = (config.display(), root.join("more"));
     let listed = |pattern: &str| vec![pattern.to_owned()];
     // (file written to services.d, its text, discover.definitions, the whole error)
-    let cases: [(&str, String, Vec<String>, String); 5] = [
+    let cases: [(&str, String, Vec<String>, String); 9] = [
         (
             "a.yaml",
             "id: a\n".to_owned(),
@@ -744,6 +767,43 @@ fn a_site_definition_that_fails_a_check_stops_the_load_naming_the_file_and_the_k
                 "{}: id: `nginx` is defined in {} too",
                 more.join("nginx.yaml").display(),
                 defs.join("c.yaml").display()
+            ),
+        ),
+        (
+            "d.yaml",
+            site(root, "d") + "  - { part: app, file: /x/b.log, dataset: acme.b }\n",
+            Vec::new(),
+            format!(
+                "{}: logs[1].dataset: part `app` has two datasets: name each its own",
+                defs.join("d.yaml").display()
+            ),
+        ),
+        (
+            "d.yaml",
+            site(root, "d")
+                + "    dataset: custom.file\n  - { part: app, file: /x/b.log }\n  - { part: app, file: /x/c.log, dataset: acme.c }\n",
+            Vec::new(),
+            format!(
+                "{}: logs[2].dataset: part `app` has two datasets: name each its own",
+                defs.join("d.yaml").display()
+            ),
+        ),
+        (
+            "d.yaml",
+            "id: d\nname: D\nos: windows\ninstalled:\n  - service: d\nlogs:\n  - { part: ev, eventlog: { channel: Acme/Admin }, dataset: acme.ev }\n".to_owned(),
+            Vec::new(),
+            format!(
+                "{}: logs[0].dataset: an Event Log record has its channel's own name",
+                defs.join("d.yaml").display()
+            ),
+        ),
+        (
+            "d.yaml",
+            site(root, "d") + "    dataset: hyperi.d\n",
+            Vec::new(),
+            format!(
+                "{}: logs[0].dataset: `hyperi.d` starts with `hyperi.`, which the agent keeps for its own records",
+                defs.join("d.yaml").display()
             ),
         ),
         (

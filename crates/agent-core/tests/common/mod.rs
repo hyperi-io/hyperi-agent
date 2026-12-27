@@ -111,6 +111,7 @@ impl Fixture {
             encoding: Encoding::Auto,
             // Auto is a fingerprint on Windows, which waits for 1024 bytes the short test files never reach.
             identity: Identity::Native,
+            dataset: agent_core::tags::sources().custom_file,
             host: host(),
             agent: agent(),
         }
@@ -385,6 +386,7 @@ fn start_record() -> Record {
             },
         }),
         labels: agent_core::record::Interned::default(),
+        tags: agent_core::tags::Tags::default(),
         sequence: None,
         event: serde_json::json!({ "message": "agent started" }),
     }

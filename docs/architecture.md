@@ -71,6 +71,7 @@ Each Linux, macOS and Windows release artefact has a CycloneDX 1.6 SBOM of the c
 ## What's next
 
 - For receivers, retries, TLS, routes and DNS, read [delivery](delivery.md).
+- For the field a receiver routes on, read [routing tags](routing-tags.md).
 - For what the agent reads by default and the load budget, read [collection](collection.md).
 - For the checks of the host's settings, read [checks](checks.md) and [your own checks](site-checks.md).
 - For the tap, the file trust checks and links, read [security](security.md).

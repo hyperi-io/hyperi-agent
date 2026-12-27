@@ -48,6 +48,7 @@ use agent_core::platform::{
 };
 use agent_core::record::{AgentInfo, Host};
 use agent_core::source::Source;
+use agent_core::tags;
 
 use crate::journald::{JournaldConfig, JournaldSource};
 use crate::quiet::{Quiet, QuietSource, is_log};
@@ -322,6 +323,7 @@ fn system_journal(level: Level, audit_log: bool) -> JournaldSection {
         filters,
         in_place_of: None,
         takes_over: Vec::new(),
+        dataset: None,
     }
 }
 
@@ -393,12 +395,29 @@ fn auth_journal(name: &str, facilities: &[&str], in_place_of: Option<PathBuf>) -
             "auth" => vec!["auth-journal".into(), "auth-journal-secure".into()],
             _ => Vec::new(),
         },
+        dataset: Some(tags::sources().journal_auth),
     })
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn every_default_file_has_a_dataset_of_its_own() {
+        let cases: [(&[&str], &str); 4] = [
+            (AUTH_LOGS, "linux.auth"),
+            (SYSLOG_LOGS, "linux.system"),
+            (&[AUDIT_LOG], "linux.auditd"),
+            (PACKAGE_LOGS, "linux.packages"),
+        ];
+        for (paths, want) in cases {
+            for path in paths {
+                let named = tags::files(&[(*path).to_owned()]);
+                assert_eq!(named.as_str(), want, "{path}");
+            }
+        }
+    }
 
     #[test]
     fn auth_is_the_first_existing_log_by_exact_name() {

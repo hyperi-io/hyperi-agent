@@ -31,7 +31,7 @@ logs:
 
 - `installed`: any one check that holds. `file`, `dir`, `unit` and, on Windows, `service`, `registry_key` and `registry_value`.
 - Each log becomes a source named `<id>-<part>`, here `acme-billing-app` and `acme-billing-service`. The name stays the same across restarts, so the source picks up from its stored position.
-- `journal: true` reads the service's systemd units from the journal.
+- `journal: true` reads the service's systemd units from the journal. The entries the `system` source reads too go out from both ([collection](collection.md)).
 - `include`, `exclude` and `multiline` work as they do on a `file` source, and `fields` takes what a file source's `format` takes.
 
 When the service's own config says where it logs, read it from there, so a moved log is still found:
@@ -112,6 +112,8 @@ icacls "$env:SystemDrive\inetpub\logs\LogFiles" /grant "${agent}:(OI)(CI)(RX)" /
 `validate --explain` runs with your rights, not the service's. Look for a log the service can't open in `agent.log`.
 
 ## Profiles
+
+`dataset` on a log part names the kind of log it is, for a receiver to route on ([routing tags](routing-tags.md)). Left out, it is `custom.file`. Logs under one part have the same one. An Event Log part takes none, as its records have the channel's own name.
 
 A log part can offer named sets of filter rules in `profiles`, and the definition names the one used by default in `default_profile`. `discover.overrides.<id>.profile` picks another, and an unknown name is a config error that lists the ones the service has. `discover.overrides.<id>.filters` replaces whichever set applies.
 

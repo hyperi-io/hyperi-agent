@@ -38,6 +38,7 @@ use tracing_subscriber::layer::Context;
 use crate::cursor::{Cursor, StreamId};
 use crate::record::{AgentInfo, Host, Interned, Record, SourceInfo, Stamp, derive_id, id_scope};
 use crate::source::{Envelope, Source, SourceCtx, SourceError};
+use crate::tags;
 
 /// The tracing field that names an event's [`Kind`]: `tracing::warn!(agent_event = "gap", ...)`.
 pub const KIND_FIELD: &str = "agent_event";
@@ -562,6 +563,7 @@ impl OwnEventsSource {
             collected: OffsetDateTime::now_utc(),
             stamp: self.stamp,
             labels: Interned::default(),
+            tags: tags::sources().agent_log.into(),
             sequence: None,
             event,
         }

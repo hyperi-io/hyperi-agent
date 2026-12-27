@@ -30,6 +30,7 @@ use scalo::transport::{
     TransportSender,
 };
 use serde_json::Value;
+use time::format_description::well_known::Rfc3339;
 use tokio::time::Instant;
 
 use crate::http_sink::{ProxySetting, TlsSettings, without_userinfo};
@@ -292,6 +293,14 @@ pub(crate) fn log_entry(record: &Record, own: &Host) -> LogEntry {
         put(&names.severity, &level);
     }
     put(&names.uid, &record.id);
+    if let Ok(collected) = record.collected.format(&Rfc3339) {
+        put(&names.collected, &collected);
+    }
+    // A record queued before an upgrade was written by another version than the resource names.
+    let version = &record.stamp.agent.version;
+    if version != crate::VERSION {
+        put(&names.agent_version, version);
+    }
     put(&names.source_type, &record.stamp.source.kind);
     put(&names.source_name, &record.stamp.source.name);
     if let Some(sequence) = &record.sequence {
@@ -300,6 +309,23 @@ pub(crate) fn log_entry(record: &Record, own: &Host) -> LogEntry {
     }
     if !record.labels.tags.is_empty() {
         put(&names.tags, &record.labels.tags.join(","));
+    }
+    if let Some(dataset) = &record.tags.dataset {
+        put(&names.product, crate::product::NAME);
+        put(&names.dataset, dataset.as_str());
+    }
+    if let Some(detail) = &record.tags.detail {
+        let [ip, mac] = [&detail.ip, &detail.mac].map(|all| Some(all.join(",")));
+        for (name, value) in [
+            (&names.os_version, &detail.os_version),
+            (&names.arch, &detail.arch),
+            (&names.ip, &ip),
+            (&names.mac, &mac),
+        ] {
+            if let Some(value) = value.as_deref().filter(|value| !value.is_empty()) {
+                put(name, value);
+            }
+        }
     }
     if record.stamp.host != *own {
         put(&names.host_name, &record.stamp.host.name);
@@ -404,11 +430,19 @@ fn flatten(name: &str, value: &Value, depth: usize, out: &mut Vec<Header>) {
 struct Names {
     severity: Arc<str>,
     uid: Arc<str>,
+    collected: Arc<str>,
+    agent_version: Arc<str>,
     source_type: Arc<str>,
     source_name: Arc<str>,
     stream: Arc<str>,
     seq: Arc<str>,
     tags: Arc<str>,
+    product: Arc<str>,
+    dataset: Arc<str>,
+    os_version: Arc<str>,
+    arch: Arc<str>,
+    ip: Arc<str>,
+    mac: Arc<str>,
     host_name: Arc<str>,
     host_id: Arc<str>,
     os_type: Arc<str>,
@@ -419,11 +453,19 @@ struct Names {
 static NAMES: LazyLock<Names> = LazyLock::new(|| Names {
     severity: scalo::transport::otlp::SEVERITY_HEADER.into(),
     uid: "log.record.uid".into(),
+    collected: "hyperi.collected".into(),
+    agent_version: "hyperi.agent.version".into(),
     source_type: "hyperi.source.type".into(),
     source_name: "hyperi.source.name".into(),
     stream: "hyperi.stream".into(),
     seq: "hyperi.seq".into(),
     tags: "hyperi.tags".into(),
+    product: "hyperi_product".into(),
+    dataset: "hyperi_dataset".into(),
+    os_version: "hyperi_os_version".into(),
+    arch: "hyperi_arch".into(),
+    ip: "hyperi_ip".into(),
+    mac: "hyperi_mac".into(),
     host_name: "host.name".into(),
     host_id: "host.id".into(),
     os_type: "os.type".into(),
@@ -441,6 +483,7 @@ mod tests {
 
     use super::*;
     use crate::record::{Interned, Labels, Sequence, SourceInfo, tests_support};
+    use crate::tags;
 
     fn config(endpoint: &str, protocol: OtlpProtocol) -> OtlpSinkConfig {
         OtlpSinkConfig {
@@ -474,6 +517,7 @@ mod tests {
         let mut record = tests_support::record("session closed");
         record.id = "abc".into();
         record.time = Some(OffsetDateTime::from_unix_timestamp(1_700_000_000).unwrap());
+        record.collected = OffsetDateTime::from_unix_timestamp(1_700_000_060).unwrap();
         record.stamp = record.stamp.with(|s| {
             s.host = own();
             s.source = SourceInfo {
@@ -489,6 +533,15 @@ mod tests {
             tags: vec!["site-a".into(), "soc".into()],
             fields: BTreeMap::from([("team".to_owned(), json!("data"))]),
         });
+        record.tags = tags::Tags {
+            dataset: tags::service("nginx", "access"),
+            detail: Some(Interned::new(tags::HostDetail {
+                os_version: Some("24.04".into()),
+                arch: None,
+                ip: vec!["192.0.2.7".into(), "2001:db8::7".into()],
+                mac: Vec::new(),
+            })),
+        };
         record.event = json!({
             "message": "session closed",
             "level": "WARN",
@@ -507,11 +560,17 @@ mod tests {
         let mut want = [
             ("severity", "warn"),
             ("log.record.uid", "abc"),
+            ("hyperi.collected", "2023-11-14T22:14:20Z"),
+            ("hyperi.agent.version", "0.0.0"),
             ("hyperi.source.type", "file"),
             ("hyperi.source.name", "logs"),
             ("hyperi.stream", "file:logs:1-3"),
             ("hyperi.seq", "7"),
             ("hyperi.tags", "site-a,soc"),
+            ("hyperi_product", "hyperi-agent"),
+            ("hyperi_dataset", "nginx.access"),
+            ("hyperi_os_version", "24.04"),
+            ("hyperi_ip", "192.0.2.7,2001:db8::7"),
             ("fields.team", "data"),
             ("event.fields.ok", "false"),
             ("event.fields.status", "500"),
@@ -615,6 +674,12 @@ mod tests {
                 .timestamp_ms,
             Some(10_000)
         );
+        // The resource has this version already.
+        record.stamp = record
+            .stamp
+            .with(|s| s.agent.version = crate::VERSION.into());
+        let entry = log_entry(&record, &own());
+        assert_eq!(attribute(&entry, "hyperi.agent.version"), None);
         record.time = Some(OffsetDateTime::from_unix_timestamp(-5).unwrap());
         assert_eq!(
             log_entry(&record, &record.stamp.host.clone())

@@ -60,6 +60,7 @@ impl Tail {
             encoding: Encoding::Auto,
             // Auto is a fingerprint on Windows, which waits for 1024 bytes these files never reach.
             identity: Identity::Native,
+            dataset: agent_core::tags::sources().custom_file,
             host: Host {
                 id: None,
                 name: "test-host".into(),

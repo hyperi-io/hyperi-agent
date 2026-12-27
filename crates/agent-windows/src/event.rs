@@ -12,6 +12,7 @@ use std::collections::HashMap;
 use std::sync::{Mutex, PoisonError};
 
 use agent_core::record::{self, AgentInfo, Host, Interned, Record, SourceInfo, Stamp, derive_id};
+use agent_core::tags;
 use roxmltree::Node;
 use serde_json::{Map, Value, json};
 use time::OffsetDateTime;
@@ -329,6 +330,7 @@ pub fn to_record(event: Event, subscribed: &str, stamps: &mut Stamps) -> Record 
         collected: OffsetDateTime::now_utc(),
         stamp,
         labels: Interned::default(),
+        tags: tags::channel(channel).into(),
         sequence: None,
         event: event.body,
     }
@@ -348,6 +350,7 @@ pub fn unparsed_record(xml: &str, error: &str, subscribed: &str, local: Interned
         collected: now,
         stamp: local,
         labels: Interned::default(),
+        tags: tags::channel(subscribed).into(),
         sequence: None,
         event: json!({ "xml": xml, "parse_error": error, "channel": subscribed }),
     }
@@ -370,6 +373,7 @@ pub fn gap_record(channel: &str, reason: &str, lost: &str, local: Interned<Stamp
         reason,
         json!({ "channel": channel, "lost_bookmark": lost }),
     )
+    .tagged(tags::channel(channel))
 }
 
 /// A record for an event the Event Log would not render, named by its bookmark.
@@ -391,6 +395,7 @@ pub fn unrendered_record(
         collected: now,
         stamp: local,
         labels: Interned::default(),
+        tags: tags::channel(channel).into(),
         sequence: None,
         event: json!({
             "message": format!("an event in {channel} could not be rendered: {error}"),
@@ -494,6 +499,7 @@ fn element(node: Node<'_, '_>, depth: usize) -> Value {
 #[cfg(test)]
 mod tests {
     use agent_core::record::{AgentInfo, Host, Interned, Stamp};
+    use agent_core::tags;
     use serde_json::json;
 
     use super::{FORWARDED, Stamps, gap_record, parse, stamp, to_record, unrendered_record};
@@ -691,6 +697,10 @@ mod tests {
         assert_eq!(forwarded.stamp.host.name, "dc1.corp.example");
         assert_eq!(forwarded.stamp.host.via.as_deref(), Some("wec1"));
         assert_eq!(forwarded.stamp.host.id, None);
+        for record in [&local, &forwarded] {
+            let dataset = record.tags.dataset.unwrap();
+            assert_eq!(dataset.as_str(), "windows.security", "its own channel's");
+        }
         let again = to_record(parse(LOGON).unwrap(), FORWARDED, &mut stamps);
         assert_eq!(again.stamp, forwarded.stamp, "a host's stamp is built once");
         assert_eq!(
@@ -705,6 +715,7 @@ mod tests {
         let gap = gap_record("Security", "log cleared", lost, local());
         assert_eq!(gap.event["gap"], true);
         assert_eq!(gap.event["channel"], "Security");
+        assert_eq!(gap.tags, tags::channel("Security").into());
         assert_eq!(gap.event["lost_bookmark"], lost);
         assert_eq!(
             gap.event["message"],
@@ -721,6 +732,7 @@ mod tests {
         let bookmark = "<BookmarkList><Bookmark Channel='System' RecordId='9'/></BookmarkList>";
         let record = unrendered_record(bookmark, "error 15027", "System", local());
         assert_eq!(record.event["bookmark"], bookmark);
+        assert_eq!(record.tags, tags::channel("System").into());
         assert_eq!(record.event["render_error"], "error 15027");
         let again = unrendered_record(bookmark, "error 15027", "System", local());
         assert_eq!(again.id, record.id);

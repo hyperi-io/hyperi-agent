@@ -19,6 +19,7 @@ use super::conf::Passed;
 use super::probe::Probe;
 use crate::config::{FileSection, JournaldSection, SourceSection, StartSection};
 use crate::discover::{LogSource, Logs, escape_glob};
+use crate::tags::Dataset;
 
 /// The logs found in one config, and what was passed over.
 #[derive(Default)]
@@ -104,8 +105,20 @@ impl Found {
                 filters: Vec::new(),
                 in_place_of: None,
                 takes_over: Vec::new(),
+                dataset: None,
             }),
         );
+    }
+
+    /// Gives the journal labelled `part` the dataset of the log that was sent there. Entries of
+    /// several logs can't be told apart, so the first one's name is kept.
+    pub(super) fn name_journal(&mut self, part: &str, dataset: Option<&str>) {
+        for log in self.logs.iter_mut().filter(|log| log.part == part) {
+            if let SourceSection::Journald(journal) = &mut log.section {
+                let named = || dataset.map(Dataset::named);
+                journal.dataset = journal.dataset.or_else(named);
+            }
+        }
     }
 
     /// The journal of `units`, labelled `journal`.

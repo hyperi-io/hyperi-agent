@@ -301,6 +301,7 @@ fn record(i: usize) -> Record {
             tags: vec!["site-a".into()],
             fields: BTreeMap::from([("team".to_owned(), serde_json::json!("soc"))]),
         }),
+        tags: agent_core::tags::Tags::default(),
         sequence: Some(Sequence {
             stream: "file:logs".into(),
             seq: u64::try_from(i).unwrap() + 1,

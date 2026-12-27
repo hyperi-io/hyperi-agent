@@ -14,6 +14,7 @@ The agent reads one YAML file, and a key it doesn't know is an error naming the 
 - `sink.tls.extra_ca`: CAs added to the ones the host trusts, or the only ones trusted when `tls.exclusive` is set.
 - `spool.enabled`: queue batches on disk under `state_dir/spool` while the sink fails, so sources keep reading. Off by default. More in [delivery](delivery.md).
 - `scrub`: secrets and personal data are replaced with tokens in every record a source reads. On by default, and `scrub.mode: observe` counts without changing anything. More in [scrubbing](filters.md#scrubbing).
+- `agent.routing_tags`: each record says what kind of log it is, as `_tags.hyperi.dataset`, for a receiver to route on. On by default. `dataset` on a file source names your own logs, and `agent.host_detail` adds the host's version and addresses. More in [routing tags](routing-tags.md).
 - `state_dir`: where positions are kept. Defaults per OS.
 
 On Unix the config, CA bundles, client key, `password_file`, `token_file` and `scrub.hash_key_file` must be owned by root or the agent's user and writable by nobody else. The same goes for every folder above those files. The key and credential files must be readable by them alone too. A group named like the agent's user, with the agent a member, counts as that user. On Windows the same rule reads the ACLs, trusting SYSTEM, Administrators, TrustedInstaller and the agent's account. More in [security](security.md).

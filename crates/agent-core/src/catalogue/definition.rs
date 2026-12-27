@@ -431,6 +431,11 @@ pub struct Log {
     pub multiline: Option<MultilineSection>,
     /// With a file: how a record is split into fields.
     pub fields: Option<FormatSection>,
+    /// In a site's own definition: what kind of log it is, sent as `_tags.hyperi.dataset`. Up to
+    /// 32 lower case letters, digits, `.`, `_` and `-`, not starting `hyperi.`. Left out, it is
+    /// `custom.file`.
+    #[serde(default)]
+    pub dataset: Option<String>,
     /// With a file: its character encoding, where it is not UTF-8.
     pub encoding: Option<EncodingSection>,
     /// With a `windows-dns-debug` format: a template that renders to the order of the date, or

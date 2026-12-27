@@ -34,7 +34,7 @@ use crate::platform::Platform;
 use crate::record::{AgentInfo, Host, Interned, Record, SourceInfo, Stamp, derive_id, id_scope};
 use crate::secret::{Distrust, Untrusted};
 use crate::source::{Envelope, Source, SourceCtx, SourceError};
-use crate::{hashes, product};
+use crate::{hashes, product, tags};
 
 const NAME: &str = "checks";
 /// The least time between two scans, a restart included. It is over a second, so a clock being
@@ -537,6 +537,7 @@ impl Runner {
             collected: OffsetDateTime::now_utc(),
             stamp: self.source.stamp,
             labels: Interned::default(),
+            tags: tags::sources().agent_checks.into(),
             sequence: None,
             event,
         }
