@@ -165,34 +165,40 @@ jobs:
           overwrite: true
           if-no-files-found: error
 
+  # The images to test on, from the one list of supported distros.
+  distros:
+    runs-on: ${{ fromJSON(vars.HYPERCI_RUNNERS || '{}')[(github.event.pull_request.head.repo.fork || github.event.repository.visibility == 'public') && 'public' || 'private']['linux-x64'].light }}
+    timeout-minutes: 5
+    outputs:
+      matrix: ${{ steps.list.outputs.matrix }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          ref: ${{ inputs.release-version && format('v{0}', inputs.release-version) || '' }}
+
+      - name: Install uv
+        # nosemgrep: yaml.github-actions.security.github-actions-mutable-action-tag.github-actions-mutable-action-tag
+        uses: hyperi-io/hyperi-ci/.github/actions/setup-uv@main # zizmor: ignore[unpinned-uses] hyperi-ci tracks main behind an interface gate
+
+      - name: List the images
+        id: list
+        run: |
+          uv run scripts/distros.py docs --check
+          matrix=$(uv run scripts/distros.py matrix)
+          echo "matrix=$matrix" >>"$GITHUB_OUTPUT"
+
   # Installs through install.sh in a container booted with its distro's service manager, then
   # kills the agent, upgrades and removes the package, and installs and removes the tarball. The
   # container holds CAP_DAC_READ_SEARCH for the unit to grant, and SYS_ADMIN to remount its own
-  # cgroup for systemd. OpenRC needs --init to reap.
+  # cgroup for systemd.
   test:
-    needs: package
+    needs: [package, distros]
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - image: ubuntu:26.04
-            # The Azure mirror GitHub runners use, as archive.ubuntu.com can take past 10 min from them.
-            boot: mount -o remount,rw /sys/fs/cgroup && sed -i -e 's|http://archive.ubuntu.com|http://azure.archive.ubuntu.com|' -e 's|http://security.ubuntu.com|http://azure.archive.ubuntu.com|' /etc/apt/sources.list.d/ubuntu.sources && apt-get update -qq && DEBIAN_FRONTEND=noninteractive apt-get install -y -qq systemd procps curl gpg gpgv >/dev/null && exec /usr/lib/systemd/systemd
-            # degraded still means boot finished, as containers often have one failed unit.
-            ready: systemctl is-system-running --wait | grep -qx -e running -e degraded
-          - image: rockylinux/rockylinux:10
-            boot: mount -o remount,rw /sys/fs/cgroup && dnf install -y -q systemd procps-ng curl gnupg2 >/dev/null && exec /usr/lib/systemd/systemd
-            # degraded still means boot finished, as containers often have one failed unit.
-            ready: systemctl is-system-running --wait | grep -qx -e running -e degraded
-          - image: rockylinux/rockylinux:10
-            runner: linux-arm64
-            boot: mount -o remount,rw /sys/fs/cgroup && dnf install -y -q systemd procps-ng curl gnupg2 >/dev/null && exec /usr/lib/systemd/systemd
-            ready: systemctl is-system-running --wait | grep -qx -e running -e degraded
-          - image: alpine:3.24
-            boot: apk add -q openrc coreutils curl gnupg gpgv && mkdir -p /run/openrc && touch /run/openrc/softlevel && openrc -q default; touch /ready && exec sleep infinity
-            ready: test -f /ready
-            init: --init
-    runs-on: ${{ inputs.test-runner || fromJSON(vars.HYPERCI_RUNNERS || '{}')[(github.event.pull_request.head.repo.fork || github.event.repository.visibility == 'public') && 'public' || 'private'][matrix.runner || 'linux-x64'].light }}
+        include: ${{ fromJSON(needs.distros.outputs.matrix) }}
+    runs-on: ${{ inputs.test-runner || fromJSON(vars.HYPERCI_RUNNERS || '{}')[(github.event.pull_request.head.repo.fork || github.event.repository.visibility == 'public') && 'public' || 'private'][matrix.runner].light }}
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -213,19 +219,21 @@ jobs:
       - name: Install, kill, upgrade and remove
         env:
           IMAGE: ${{ matrix.image }}
-          BOOT: ${{ matrix.boot }}
-          READY: ${{ matrix.ready }}
-          INIT: ${{ matrix.init }}
+          DOCKER: ${{ matrix.docker }}
+          # The mirror GitHub's runners use, as archive.ubuntu.com can take past 10 minutes from them.
+          UBUNTU_MIRROR: http://azure.archive.ubuntu.com
+          # degraded still means boot finished, as containers often have one failed unit.
+          READY: "test -f /ready && { command -v rc-update || systemctl is-system-running | grep -qx -e running -e degraded; }"
         run: |
-          # shellcheck disable=SC2086 # INIT is empty or one flag.
-          docker run -d -t $INIT --name host --cap-add SYS_ADMIN --cap-add DAC_READ_SEARCH \
-            --security-opt apparmor=unconfined --cgroupns=private --tmpfs /run --tmpfs /run/lock \
-            -v "$PWD/dist:/pkgs:ro" -v "$PWD/next:/next:ro" -v "$PWD:/src:ro" "$IMAGE" sh -c "$BOOT"
-          # Ubuntu's boot installs systemd from the mirror, which takes 3 minutes or more than 5.
+          # shellcheck disable=SC2086 # DOCKER is empty or one flag.
+          docker run -d -t --cgroupns=private $DOCKER --name host --cap-add SYS_ADMIN --cap-add DAC_READ_SEARCH \
+            --security-opt apparmor=unconfined --tmpfs /run --tmpfs /run/lock -e UBUNTU_MIRROR \
+            -v "$PWD/dist:/pkgs:ro" -v "$PWD/next:/next:ro" -v "$PWD:/src:ro" "$IMAGE" sh /src/installer/linux/test-boot.sh
+          # The boot installs systemd from the distro's mirror, which can take over 5 minutes.
           for _ in $(seq 120); do
             docker exec host sh -c "$READY" >/dev/null 2>&1 && break
             sleep 5
           done
           # The loop ends after 10 minutes whether or not the host is ready, and a host still booting fails the install on a package manager lock.
-          docker exec host sh -c "$READY" >/dev/null 2>&1 || { echo "the host was not ready after 10 minutes"; docker top host; exit 1; }
+          docker exec host sh -c "$READY" >/dev/null 2>&1 || { echo "the host was not ready after 10 minutes"; docker logs host | tail -n 30; docker top host; exit 1; }
           docker exec host sh /src/installer/linux/test-package.sh /pkgs /next

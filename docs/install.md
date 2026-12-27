@@ -66,9 +66,9 @@ curl -fsSLO https://downloads.hyperi.io/hyperi-agent/linux/latest/install.sh
 sudo sh install.sh
 ```
 
-The package starts the service when the config is there at install, else start it once you place one. Each build is a static binary needing no system libraries.
+The package starts the service when the config is there at install, else start it once you place one. Each build is a static binary needing no system libraries. [Supported distros](supported-distros.md) lists where CI tests it.
 
-- Where no package fits, or rpm is older than 4.16 (EL8, SLES 15), `install.sh` installs the tarball after checking it against the release's signed `SHA384SUMS`.
+- Where no package fits, or rpm is older than 4.16 (RHEL 7 and 8, Amazon Linux 2, SLES 15), `install.sh` installs the tarball after checking it against the release's signed `SHA384SUMS`.
 - Upgrade with the distro's package manager, or run `install.sh` again. Both keep the config and state. An upgrade restarts a running service and leaves one you stopped, disabled or masked as it is.
 - Removing the package keeps the config, the state and the user, and so does `sudo sh install.sh --uninstall` for a tarball install.
 - A first install, from a deb, an rpm or the tarball, stops when the filesystem holding `/var/lib/hyperi-agent` has under 200 MB free. apk runs its scripts after it unpacks, so Alpine isn't checked.

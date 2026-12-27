@@ -1,0 +1,74 @@
+# Project:   hyperi-agent
+# File:      installer/linux/distros.yaml
+# Purpose:   The Linux distros the agent supports, each with the image its install test runs on
+#
+# License:   Apache-2.0 - HYPERI PTY LIMITED
+# Copyright: (c) 2026 HYPERI PTY LIMITED
+
+# linux-packages.yml tests every image here, and scripts/distros.py writes docs/supported-distros.md
+# from it. An image is x86_64 unless its `arches` say otherwise. `docker` has the options its
+# container needs: --init for OpenRC, which doesn't reap, and the host's cgroup namespace for a systemd
+# too old for cgroup v2.
+distros:
+  - name: Ubuntu
+    versions:
+      - version: "26.04"
+        images: [ubuntu:26.04]
+      - version: "24.04"
+        images: [ubuntu:24.04]
+      - version: "22.04"
+        images: [ubuntu:22.04]
+      - version: "20.04"
+        images: [ubuntu:20.04]
+      - version: "18.04"
+        images: [ubuntu:18.04]
+  - name: Debian
+    versions:
+      - version: "13"
+        images: [debian:13]
+      - version: "12"
+        images: [debian:12]
+  - name: Red Hat Enterprise Linux, Rocky Linux, AlmaLinux and Oracle Linux
+    versions:
+      - version: "10"
+        images: [rockylinux/rockylinux:10]
+        arches: [x86_64, aarch64]
+      - version: "9"
+        images: [rockylinux/rockylinux:9, almalinux:9]
+      - version: "8"
+        images: [almalinux:8]
+      - version: "7"
+        images: [oraclelinux:7]
+        docker: --cgroupns=host
+  - name: SUSE Linux Enterprise Server
+    versions:
+      - version: "16.1"
+        images: [registry.suse.com/bci/bci-base:16.1]
+      - version: "16.0"
+        images: [registry.suse.com/bci/bci-base:16.0]
+      - version: "15 SP7"
+        images: [registry.suse.com/bci/bci-base:15.7]
+  - name: openSUSE Leap
+    versions:
+      - version: "16.1"
+        images: [opensuse/leap:16.1]
+      - version: "15.6"
+        images: [opensuse/leap:15.6]
+  - name: Amazon Linux
+    versions:
+      - version: 2027 (preview)
+        images: [amazonlinux:2027]
+      - version: "2023"
+        images: [amazonlinux:2023]
+      - version: "2"
+        images: [amazonlinux:2]
+        docker: --cgroupns=host
+  - name: Azure Linux
+    versions:
+      - version: "4"
+        images: [mcr.microsoft.com/azurelinux/core:4]
+  - name: Alpine Linux
+    versions:
+      - version: "3.24"
+        images: [alpine:3.24]
+        docker: --init

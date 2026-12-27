@@ -151,11 +151,21 @@ jobs:
       R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
       R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
 
+  linux-sign:
+    needs: [ci, linux-packages-release]
+    if: needs.ci.outputs.will-release == 'true'
+    uses: ./.github/workflows/sign-sums.yml # zizmor: ignore[self-repository] actionlint 1.7.12 rejects the $/ form
+    with:
+      release-version: ${{ needs.ci.outputs.next-version }}
+      artifact: linux-packages-${{ needs.ci.outputs.next-version }}
+    secrets:
+      UPDATE_SIGNING_KEY: ${{ secrets.UPDATE_SIGNING_KEY }}
+
   # Uploads to R2 what the packages job tested: install.sh, the tarballs, the SBOMs, SHA384SUMS and
-  # SHA256SUMS, with the packages beside them, and the .asc linux-repo signed for each listing.
-  # install.sh checks the tarball against SHA384SUMS and its signature.
+  # SHA256SUMS, with the packages beside them, and the .asc linux-repo and the .sig linux-sign made
+  # for each listing. install.sh checks the tarball against SHA384SUMS and one of its signatures.
   linux-publish:
-    needs: [ci, linux-packages-release, linux-repo]
+    needs: [ci, linux-packages-release, linux-repo, linux-sign]
     if: needs.ci.outputs.will-release == 'true'
     # GitHub gives a fork's pull request no variables, so the default names its runner.
     runs-on: ${{ fromJSON(vars.HYPERCI_RUNNERS || '{"public":{"linux-x64":{"light":"ubuntu-24.04"} } }')[(github.event.pull_request.head.repo.fork || github.event.repository.visibility == 'public') && 'public' || 'private']['linux-x64'].light }}
@@ -171,6 +181,11 @@ jobs:
           name: linux-packages-${{ needs.ci.outputs.next-version }}-sums-sig
           path: dist
 
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: linux-packages-${{ needs.ci.outputs.next-version }}-sums-rsa
+          path: dist
+
       - name: Publish to R2
         env:
           AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
@@ -183,6 +198,7 @@ jobs:
         run: |
           test -s dist/SHA384SUMS.asc
           test -s dist/SHA256SUMS.asc
+          test -s dist/SHA384SUMS.sig
           prefix=hyperi-agent/linux
           [ "$CHANNEL" = release ] || prefix="hyperi-agent/$CHANNEL/linux"
           # A failed publish run again must not move latest/ back from a newer release.

@@ -1,0 +1,74 @@
+# Project:   hyperi-agent
+# File:      .github/workflows/sign-sums.yml
+# Purpose:   Signs a release's checksum lists with the update key
+#
+# License:   Apache-2.0 - HYPERI PTY LIMITED
+# Copyright: (c) 2026 HYPERI PTY LIMITED
+
+name: Sign checksums
+
+"on":
+  workflow_call:
+    inputs:
+      release-version:
+        type: string
+        required: true
+        description: "The released version, whose tag has the install.sh with the public key."
+      artifact:
+        type: string
+        required: true
+        description: "The artifact holding SHA384SUMS and SHA256SUMS. The signatures go in one named with -sums-rsa after it."
+    secrets:
+      UPDATE_SIGNING_KEY:
+        required: true
+        description: "The PEM private key."
+
+permissions:
+  contents: read
+
+jobs:
+  # Holds the update key and runs nothing but the signing, as RSA PKCS#1 v1.5 the way msi.yml
+  # signs feed.json. macOS and a Linux with GnuPG 2.0 check it. install.sh reads SHA384SUMS, and
+  # macOS copies saved from v0.3.8 or before read SHA256SUMS. Each signature is checked against the
+  # key install.sh has.
+  sign:
+    runs-on: ${{ fromJSON(vars.HYPERCI_RUNNERS || '{}')[(github.event.pull_request.head.repo.fork || github.event.repository.visibility == 'public') && 'public' || 'private']['linux-x64'].light }}
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          ref: v${{ inputs.release-version }}
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: ${{ inputs.artifact }}
+          path: dist
+
+      - name: Sign the checksums
+        env:
+          UPDATE_SIGNING_KEY: ${{ secrets.UPDATE_SIGNING_KEY }}
+        run: |
+          if [ -z "$UPDATE_SIGNING_KEY" ]; then
+            echo "::error::UPDATE_SIGNING_KEY is not set, and install.sh refuses unsigned checksums."
+            exit 1
+          fi
+          umask 077
+          sign=$(mktemp -d)
+          printf '%s\n' "$UPDATE_SIGNING_KEY" >"$sign/key"
+          for bits in 384 256; do
+            openssl dgst "-sha$bits" -sign "$sign/key" "dist/SHA${bits}SUMS" | openssl base64 -A >"SHA${bits}SUMS.sig"
+          done
+          rm -rf "$sign"
+          sed -n 's/^update_key=//p' installer/linux/install.sh | openssl base64 -d -A >update-key.der
+          for bits in 384 256; do
+            openssl base64 -d -A -in "SHA${bits}SUMS.sig" -out sums.bin
+            openssl dgst "-sha$bits" -verify update-key.der -keyform DER -signature sums.bin "dist/SHA${bits}SUMS"
+          done
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ${{ inputs.artifact }}-sums-rsa
+          path: SHA*SUMS.sig
+          overwrite: true
+          if-no-files-found: error

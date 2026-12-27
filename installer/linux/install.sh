@@ -64,16 +64,36 @@ ehK8JJRDfW/s//tSyjCyYQsjBQD+MgJP9gKKp3A4Z4gILdibq33sN+8kokkngRsm
 =i6r3
 -----END PGP PUBLIC KEY BLOCK-----"
 
-# Checks the tarball against the signed SHA384SUMS beside it, and stops the install on any failure.
-verify_tarball() {
-	command -v gpgv >/dev/null || die "needs gpgv to check the tarball's signature"
-	command -v sha384sum >/dev/null || die "needs sha384sum to check the tarball"
-	fetch SHA384SUMS "${work}/SHA384SUMS"
+# Checks SHA384SUMS against its RSA signature by HyperI's update key, with the openssl $1.
+verify_rsa() {
+	fetch SHA384SUMS.sig "${work}/SHA384SUMS.sig"
+	printf '%s' "${update_key}" | "$1" base64 -d -A -out "${work}/update-key.der"
+	"$1" base64 -d -A -in "${work}/SHA384SUMS.sig" -out "${work}/SHA384SUMS.bin"
+	"$1" dgst -sha384 -verify "${work}/update-key.der" -keyform DER -signature "${work}/SHA384SUMS.bin" "${work}/SHA384SUMS" >/dev/null 2>&1 ||
+		die "SHA384SUMS has no good signature from HyperI's update key"
+}
+
+# Checks SHA384SUMS against its signature by HyperI's packaging key.
+verify_gpg() {
 	fetch SHA384SUMS.asc "${work}/SHA384SUMS.asc"
 	# gpgv takes a binary keyring, so the armor comes off.
 	printf '%s\n' "${packaging_key}" | sed -e '/^[-=]/d' | base64 -d >"${work}/packaging.gpg"
 	env GNUPGHOME="${work}" gpgv --keyring "${work}/packaging.gpg" "${work}/SHA384SUMS.asc" "${work}/SHA384SUMS" 2>/dev/null ||
 		die "SHA384SUMS has no good signature from HyperI's packaging key"
+}
+
+# Checks the tarball against the signed SHA384SUMS beside it, and stops the install on any failure.
+verify_tarball() {
+	command -v sha384sum >/dev/null || die "needs sha384sum to check the tarball"
+	fetch SHA384SUMS "${work}/SHA384SUMS"
+	# The packaging key is Ed25519, which GnuPG before 2.1 can't check, as on RHEL 7 and Amazon Linux 2.
+	case "$(gpgv --version 2>/dev/null | sed -n '1s/.* //p')" in
+	'' | 1.* | 2.0.*)
+		command -v openssl >/dev/null || die "needs gpgv 2.1 or openssl to check the tarball's signature"
+		verify_rsa openssl
+		;;
+	*) verify_gpg ;;
+	esac
 	sum=$(grep " hyperi-agent-linux-${arch}.tar.gz\$" "${work}/SHA384SUMS" | cut -d' ' -f1)
 	[ -n "${sum}" ] || die "SHA384SUMS doesn't list hyperi-agent-linux-${arch}.tar.gz"
 	echo "${sum}  ${work}/hyperi-agent.tar.gz" | sha384sum -c - >/dev/null 2>&1 ||
@@ -120,7 +140,8 @@ tarball() {
 	if [ ! -d /run/systemd/system ] && command -v openrc-run >/dev/null; then
 		install -m 0755 "${work}/hyperi-agent.openrc" /etc/init.d/hyperi-agent
 	elif command -v systemctl >/dev/null; then
-		install -m 0644 "${work}/hyperi-agent.service" /usr/lib/systemd/system/hyperi-agent.service
+		# Ubuntu 18.04 has its units in /lib and not this folder.
+		install -D -m 0644 "${work}/hyperi-agent.service" /usr/lib/systemd/system/hyperi-agent.service
 	fi
 	sh "${work}/postinstall.sh" "${kind}"
 }
@@ -143,6 +164,8 @@ tarball_uninstall() {
 	elif command -v systemctl >/dev/null; then
 		systemctl disable hyperi-agent.service || true
 	fi
+	rm -f /usr/lib/systemd/system/hyperi-agent.service.d/old-systemd.conf
+	rmdir /usr/lib/systemd/system/hyperi-agent.service.d 2>/dev/null || true
 	rm -f /usr/bin/hyperi-agent /usr/lib/systemd/system/hyperi-agent.service /etc/init.d/hyperi-agent "${licences}/LICENSE" "${licences}/THIRD-PARTY-NOTICES"
 	rmdir "${licences}" 2>/dev/null || true
 	if [ -d /run/systemd/system ]; then systemctl daemon-reload; fi
@@ -180,11 +203,7 @@ update_key=MIICIjANBgkqhkiG9w0BAQEFAAOCAg8AMIICCgKCAgEAo3NlI7vxhYq1r7vtNgrYNRgBm
 # the install on any failure. /usr/bin/openssl is the system's LibreSSL, which SIP keeps unchanged.
 verify_macos() {
 	fetch SHA384SUMS "${work}/SHA384SUMS"
-	fetch SHA384SUMS.sig "${work}/SHA384SUMS.sig"
-	printf '%s' "${update_key}" | /usr/bin/openssl base64 -d -A -out "${work}/update-key.der"
-	/usr/bin/openssl base64 -d -A -in "${work}/SHA384SUMS.sig" -out "${work}/SHA384SUMS.bin"
-	/usr/bin/openssl dgst -sha384 -verify "${work}/update-key.der" -keyform DER -signature "${work}/SHA384SUMS.bin" "${work}/SHA384SUMS" >/dev/null 2>&1 ||
-		die "SHA384SUMS has no good signature from HyperI's update key"
+	verify_rsa /usr/bin/openssl
 	sum=$(grep " ${name}\$" "${work}/SHA384SUMS" | cut -d' ' -f1)
 	[ -n "${sum}" ] || die "SHA384SUMS doesn't list ${name}"
 	[ "$(shasum -a 384 "${work}/hyperi-agent.tar.gz" | cut -d' ' -f1)" = "${sum}" ] ||

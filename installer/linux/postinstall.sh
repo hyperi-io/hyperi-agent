@@ -46,6 +46,35 @@ warn() {
 	echo "hyperi-agent: the package is installed, but the service did not $1. Look in $2." >&2
 }
 
+# systemd before 239 has no @system-service, and its filter would then stop the agent at its first
+# call. Before 235 it also makes no state or log folder, passes no capability to a program that
+# isn't root's, and has no strict ProtectSystem.
+old_systemd=/usr/lib/systemd/system/hyperi-agent.service.d/old-systemd.conf
+if command -v systemctl >/dev/null; then
+	version=$(systemctl --version | sed -n '1s/^systemd \([0-9]*\).*/\1/p')
+	if [ "${version:-999}" -ge 239 ]; then
+		rm -f "${old_systemd}"
+		rmdir "${old_systemd%/*}" 2>/dev/null || true
+	else
+		mkdir -p "${old_systemd%/*}"
+		{
+			echo "[Service]"
+			echo "SystemCallFilter="
+			echo "SystemCallFilter=~@clock @cpu-emulation @debug @module @mount @obsolete @raw-io @reboot @swap"
+		} >"${old_systemd}"
+	fi
+	if [ "${version:-999}" -lt 235 ]; then
+		# A program's own capability is lost under NoNewPrivileges.
+		printf 'NoNewPrivileges=no\nProtectSystem=full\n' >>"${old_systemd}"
+		install -d -m 0700 -o "${user}" -g "${user}" /var/lib/hyperi-agent
+		install -d -m 0750 -o "${user}" -g "${user}" /var/log/hyperi-agent
+		# Whoever runs the program can then read every file, so that is root and the agent alone.
+		chgrp "${user}" /usr/bin/hyperi-agent
+		chmod 0750 /usr/bin/hyperi-agent
+		setcap cap_dac_read_search+ep /usr/bin/hyperi-agent || warn "get leave to read every log" "setcap's message above"
+	fi
+fi
+
 # The agent refuses a config others can write, as one made under umask 000 would be.
 if [ -d /etc/hyperi-agent ]; then chmod -R go-w /etc/hyperi-agent; fi
 # An upgrade restarts a running service and changes nothing about one the site stopped, disabled or masked.

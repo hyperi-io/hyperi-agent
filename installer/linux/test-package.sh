@@ -7,7 +7,7 @@
 # Copyright: (c) 2026 HYPERI PTY LIMITED
 
 # POSIX sh, as Alpine has no bash. Runs as root in a privileged container with systemd as PID 1, or
-# OpenRC installed, and with curl, gpg, gpgv and sha384sum for the tarball. $1 is the folder holding install.sh
+# OpenRC installed, and with curl, gpg, gpgv, openssl and sha384sum for the tarball. $1 is the folder holding install.sh
 # and the packages, and $2 one holding the same binary packed as the next version.
 set -eu
 # A host's usual umask. Some runners hand containers 000, and the agent refuses a world-writable config.
@@ -48,7 +48,8 @@ wait_for() {
 
 agent_pid() {
 	if [ -d /run/systemd/system ]; then
-		systemctl show -p MainPID --value hyperi-agent
+		# --value needs systemd 230.
+		systemctl show -p MainPID hyperi-agent | cut -d= -f2
 	else
 		pidof hyperi-agent || echo 0
 	fi
@@ -115,7 +116,10 @@ modes="$(stat -c %a /etc/hyperi-agent) $(stat -c %a /etc/hyperi-agent/agent.yaml
 echo "ok: the install took group and world write off the site's config"
 pid=$(agent_pid)
 grep -q '^Uid:.*[[:space:]]0[[:space:]]' "/proc/${pid}/status" && fail "the agent runs as root"
-grep -q '^CapAmb:[[:space:]]*0000000000000004$' "/proc/${pid}/status" || fail "the agent lacks CAP_DAC_READ_SEARCH alone"
+# systemd before 235 can't pass it on, so there the program has it.
+capability=CapAmb
+[ ! -f /usr/lib/systemd/system/hyperi-agent.service.d/old-systemd.conf ] || capability=CapEff
+grep -q "^${capability}:[[:space:]]*0000000000000004\$" "/proc/${pid}/status" || fail "the agent lacks CAP_DAC_READ_SEARCH alone"
 echo "ok: the agent runs as $(stat -c %U "/proc/${pid}") with CAP_DAC_READ_SEARCH alone"
 wait_for "grep -q 'only root reads this' ${out}" "the agent reads a root-only log"
 
@@ -245,15 +249,22 @@ cp "${pkgs}/${name}" "${signed}/"
 (cd "${signed}" && sha384sum "${name}" >SHA384SUMS)
 for who in good bad; do
 	mkdir -m 0700 "${work}/${who}"
-	gpg --homedir "${work}/${who}" --batch --quiet --passphrase '' --quick-gen-key "${who}" ed25519 sign never
+	# The parameter form, as GnuPG 2.0 has no --quick-gen-key.
+	printf 'Key-Type: RSA\nKey-Length: 2048\nKey-Usage: sign\nName-Real: %s\nExpire-Date: 0\n%%no-protection\n%%commit\n' "${who}" |
+		gpg --homedir "${work}/${who}" --batch --quiet --gen-key
+	openssl genrsa -out "${work}/${who}/rsa" 2048 2>/dev/null
 done
 sign() {
 	rm -f "${signed}/SHA384SUMS.asc"
 	gpg --homedir "${work}/$1" --batch --quiet --armor --detach-sign -o "${signed}/SHA384SUMS.asc" "${signed}/SHA384SUMS"
+	openssl dgst -sha384 -sign "${work}/$1/rsa" "${signed}/SHA384SUMS" | openssl base64 -A >"${signed}/SHA384SUMS.sig"
 }
 key=$(gpg --homedir "${work}/good" --batch --export | base64 | tr -d '\n')
-awk -v key="${key}" '/^packaging_key="/ { print "packaging_key=" key; skip = 1; next } skip { if (/"$/) skip = 0; next } { print }' \
+# With no awk, as some hosts have none and the install has to do without.
+sed -e "/^packaging_key=\"/,/\"\$/c\\
+packaging_key=${key}" -e "s|^update_key=.*|update_key=$(openssl rsa -in "${work}/good/rsa" -pubout -outform DER 2>/dev/null | openssl base64 -A)|" \
 	"${pkgs}/install.sh" >"${work}/install.sh"
+grep -q "^packaging_key=${key}\$" "${work}/install.sh" || fail "the test key isn't in its install.sh"
 
 # Runs install.sh on download base $2, and passes when it stops with the message $1.
 refuses() {
@@ -297,7 +308,7 @@ wait_for "${running}" "the service runs after a tarball upgrade"
 [ ! -e /usr/bin/hyperi-agent.new ] || fail "the tarball's upgrade left its copy"
 echo "ok: a tarball upgrade restarts the service and leaves the config folder's mode"
 sh "${work}/install.sh" --uninstall || fail "the tarball's removal failed"
-for file in /usr/bin/hyperi-agent /usr/lib/systemd/system/hyperi-agent.service /etc/init.d/hyperi-agent /usr/share/doc/hyperi-agent; do
+for file in /usr/bin/hyperi-agent /usr/lib/systemd/system/hyperi-agent.service /usr/lib/systemd/system/hyperi-agent.service.d /etc/init.d/hyperi-agent /usr/share/doc/hyperi-agent; do
 	[ ! -e "${file}" ] || fail "the tarball's removal left ${file}"
 done
 pidof hyperi-agent >/dev/null && fail "the tarball's removal left the agent running"
