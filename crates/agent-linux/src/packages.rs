@@ -300,7 +300,8 @@ fn rpm_rows(path: &Path, names: &[&str], is_whole: bool) -> Result<Vec<[String; 
                     // The index has a package the table hasn't.
                     return Err(Unreadable::Error);
                 }
-                ValueRef::Null => return Err(Unreadable::TooLarge),
+                // `TooLarge` is for the whole file, unless this is the one name asked for.
+                ValueRef::Null if names.len() == 1 => return Err(Unreadable::TooLarge),
                 _ => return Err(Unreadable::Error),
             }
         }
@@ -647,6 +648,8 @@ mod tests {
         huge.resize(MAX_HEADER as usize + 1, 0);
         drop(sqlite(&path, &[("nginx", huge)]));
         assert_eq!(read(root.path(), &["nginx"]), Err(Unreadable::TooLarge));
+        let both = read(root.path(), &["httpd", "nginx"]);
+        assert_eq!(both, Err(Unreadable::Error));
         assert_eq!(read(root.path(), &["httpd"]), Ok(held(&[])));
     }
 

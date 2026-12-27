@@ -9,7 +9,7 @@
 //! Reads a service's settings as `compliance/services` describes them.
 //!
 //! The rules are in `compliance/services/README.md`, with each format's in `format-rules.md`, and
-//! `compliance/config-cases` has the facts for each. [`super::conf_tree`] reads the files.
+//! `compliance/config-cases` has the facts for each. `conf_tree` reads the files.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};

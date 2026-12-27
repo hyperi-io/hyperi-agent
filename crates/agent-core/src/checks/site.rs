@@ -175,11 +175,12 @@ pub fn site_facts(checks: &[Check], host: &dyn SiteHost) -> Vec<Fact> {
                 (Method::Registry, registry.default.as_ref(), given)
             }
             Read::Package(package) => {
-                // One package that can't be told leaves the others their answers.
+                // One package that can't be told leaves the others their answers. A file over
+                // its limit is so for each of them.
                 let name = package.name.as_str();
                 let is_damaged = packages
                     .as_ref()
-                    .is_err_and(|why| matches!(why, Unreadable::Error | Unreadable::TooLarge));
+                    .is_err_and(|why| *why == Unreadable::Error);
                 let alone = is_damaged.then(|| host.package_versions(&[name]));
                 let given = alone.as_ref().unwrap_or(&packages).as_ref().map_or_else(
                     |why| Given::unread(*why),

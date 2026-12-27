@@ -9,6 +9,7 @@
 //! What a site's own checks read on Linux. A service is told from systemd's unit folders and
 //! its cgroups, so nothing is started or asked.
 
+use std::cell::Cell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::{OsStr, OsString};
 use std::io::{self, ErrorKind};
@@ -30,6 +31,9 @@ const FIRST_UNIT_DIRS: [&str; 4] = [
     "/run/systemd/transient",
     "/run/systemd/generator.early",
 ];
+
+/// Most entries of unit folders and cgroups one check of a service lists.
+const MAX_ENTRIES: usize = 50_000;
 
 /// The facts on each of a site's `checks`.
 pub fn site_facts(checks: &[Check]) -> Vec<Fact> {
@@ -53,6 +57,7 @@ impl SiteHost for LinuxHost {
         let systemd = Systemd {
             units: &units,
             cgroups: Path::new("/sys/fs/cgroup"),
+            left: MAX_ENTRIES.into(),
         };
         systemd.tell(&service.name, service.property)
     }
@@ -91,6 +96,8 @@ struct Systemd<'a> {
     /// The unit folders, highest precedence first.
     units: &'a [&'a Path],
     cgroups: &'a Path,
+    /// How many more entries may be listed.
+    left: Cell<usize>,
 }
 
 impl Systemd<'_> {
@@ -139,12 +146,12 @@ impl Systemd<'_> {
         let names = BTreeSet::from([unit.as_ref(), own.as_os_str()]);
         let mut seen = BTreeSet::new();
         for dir in self.units {
-            for folder in inside(dir)? {
+            for folder in self.inside(dir)? {
                 let kind = folder.extension().unwrap_or_default();
                 if kind != "wants" && kind != "requires" && kind != "upholds" {
                     continue;
                 }
-                for link in inside(&folder)? {
+                for link in self.inside(&folder)? {
                     let name = link.file_name().unwrap_or_default();
                     // The first link of a name hides those in the folders after it.
                     let place = [folder.file_name().unwrap_or_default(), name];
@@ -193,14 +200,46 @@ impl Systemd<'_> {
         let mut slices = vec![root];
         while let Some(slice) = slices.pop() {
             for name in [unit.as_ref(), own.as_os_str()] {
-                if !name.is_empty() && has_process(&slice.join(name))? {
+                if !name.is_empty() && self.has_process(&slice.join(name))? {
                     return Ok(true);
                 }
             }
             let is_slice = |path: &PathBuf| path.extension().is_some_and(|kind| kind == "slice");
-            slices.extend(inside(&slice)?.into_iter().filter(is_slice));
+            slices.extend(self.inside(&slice)?.into_iter().filter(is_slice));
         }
         file.map(|_| false).ok_or(Unreadable::NotFound)
+    }
+
+    /// Whether the cgroup at `path`, or one below it, has a process.
+    fn has_process(&self, path: &Path) -> Result<bool, Unreadable> {
+        if let Some(events) = there(std::fs::read_to_string(path.join("cgroup.events")))? {
+            return Ok(events.lines().any(|line| line == "populated 1"));
+        }
+        // The older cgroups have no such file, so each is looked at.
+        let own = there(std::fs::read_to_string(path.join("cgroup.procs")))?;
+        if own.is_some_and(|ids| !ids.is_empty()) {
+            return Ok(true);
+        }
+        for entry in self.inside(path)? {
+            if entry.is_dir() && self.has_process(&entry)? {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+
+    /// The path of each entry of the folder `dir`, and none where there is no such folder.
+    fn inside(&self, dir: &Path) -> Result<Vec<PathBuf>, Unreadable> {
+        let Some(entries) = there(dir.read_dir())? else {
+            return Ok(Vec::new());
+        };
+        let mut paths = Vec::new();
+        for entry in entries {
+            let left = self.left.get().checked_sub(1);
+            self.left.set(left.ok_or(Unreadable::TooLarge)?);
+            paths.push(entry?.path());
+        }
+        Ok(paths)
     }
 }
 
@@ -236,38 +275,11 @@ fn there<T>(read: io::Result<T>) -> Result<Option<T>, Unreadable> {
     }
 }
 
-/// The path of each entry of the folder `dir`, and none where there is no such folder.
-fn inside(dir: &Path) -> Result<Vec<PathBuf>, Unreadable> {
-    let Some(entries) = there(dir.read_dir())? else {
-        return Ok(Vec::new());
-    };
-    let paths: io::Result<_> = entries.map(|entry| Ok(entry?.path())).collect();
-    paths.map_err(Unreadable::from)
-}
-
 /// Whether the unit file at `path` is empty or a link to `/dev/null`, which systemd takes as one
 /// that is never to start.
 fn is_masked(path: &Path) -> Result<bool, Unreadable> {
     let about = there(path.metadata())?;
     Ok(about.is_some_and(|about| !about.is_dir() && about.len() == 0))
-}
-
-/// Whether the cgroup at `path`, or one below it, has a process.
-fn has_process(path: &Path) -> Result<bool, Unreadable> {
-    if let Some(events) = there(std::fs::read_to_string(path.join("cgroup.events")))? {
-        return Ok(events.lines().any(|line| line == "populated 1"));
-    }
-    // The older cgroups have no such file, so each is looked at.
-    let own = there(std::fs::read_to_string(path.join("cgroup.procs")))?;
-    if own.is_some_and(|ids| !ids.is_empty()) {
-        return Ok(true);
-    }
-    for entry in inside(path)? {
-        if entry.is_dir() && has_process(&entry)? {
-            return Ok(true);
-        }
-    }
-    Ok(false)
 }
 
 #[cfg(test)]
@@ -429,6 +441,7 @@ mod tests {
             let systemd = Systemd {
                 units: &units,
                 cgroups: &cgroups,
+                left: MAX_ENTRIES.into(),
             };
             assert_eq!(
                 systemd.tell(unit, ServiceAspect::Running),
@@ -445,7 +458,17 @@ mod tests {
         let systemd = Systemd {
             units: &[lib.as_path(), file.as_path()],
             cgroups: &at("cg2"),
+            left: MAX_ENTRIES.into(),
         };
         assert_eq!(systemd.tell("idle", ServiceAspect::Enabled), unknown);
+        for aspect in [ServiceAspect::Enabled, ServiceAspect::Running] {
+            let systemd = Systemd {
+                units: &units,
+                cgroups: &at("cg2"),
+                left: 1.into(),
+            };
+            let given = systemd.tell("idle", aspect);
+            assert_eq!(given, Err(Unreadable::TooLarge), "{aspect:?}");
+        }
     }
 }
