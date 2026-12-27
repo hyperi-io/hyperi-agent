@@ -12,10 +12,13 @@
 //! must have, so this reads only what a query or a lookup needs.
 
 use std::collections::BTreeSet;
+use std::fmt;
+use std::marker::PhantomData;
 use std::sync::Arc;
 
-use serde::Deserialize;
-use serde::de::DeserializeOwned;
+use serde::de::value::MapAccessDeserializer;
+use serde::de::{DeserializeOwned, MapAccess, Visitor};
+use serde::{Deserialize, Deserializer};
 
 /// The `format` of a rules file this build reads.
 const FORMAT: u32 = 1;
@@ -29,7 +32,30 @@ const NOISE: [&str; 2] = [
 #[serde(deny_unknown_fields)]
 struct File<T> {
     format: u32,
-    rules: Vec<T>,
+    rules: Vec<Object<T>>,
+}
+
+/// A `T` written as a JSON object. serde reads a struct from a list of its values too.
+struct Object<T>(T);
+
+impl<'de, T: Deserialize<'de>> Deserialize<'de> for Object<T> {
+    fn deserialize<D: Deserializer<'de>>(from: D) -> Result<Self, D::Error> {
+        struct Read<T>(PhantomData<T>);
+
+        impl<'de, T: Deserialize<'de>> Visitor<'de> for Read<T> {
+            type Value = Object<T>;
+
+            fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+                f.write_str("an object")
+            }
+
+            fn visit_map<A: MapAccess<'de>>(self, map: A) -> Result<Object<T>, A::Error> {
+                T::deserialize(MapAccessDeserializer::new(map)).map(Object)
+            }
+        }
+
+        from.deserialize_map(Read(PhantomData))
+    }
 }
 
 /// The rules of a file's `text`.
@@ -38,14 +64,14 @@ struct File<T> {
 ///
 /// Text that isn't JSON, another format, or a rule `T` can't hold.
 pub fn parse<T: DeserializeOwned>(text: &str) -> Result<Vec<T>, String> {
-    let file: File<T> = serde_json::from_str(text).map_err(|e| e.to_string())?;
+    let Object(file): Object<File<T>> = serde_json::from_str(text).map_err(|e| e.to_string())?;
     if file.format != FORMAT {
         return Err(format!(
             "format {} is not {FORMAT}, the one this build reads",
             file.format
         ));
     }
-    Ok(file.rules)
+    Ok(file.rules.into_iter().map(|Object(rule)| rule).collect())
 }
 
 /// How a line compares its field.
@@ -63,7 +89,7 @@ pub enum Op {
 
 /// One line of a rule's `match`: a field and the values any of which it may have.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
-#[serde(try_from = "RawLine")]
+#[serde(try_from = "Object<RawLine>")]
 pub struct Line {
     /// A field of `rules/fields.json`.
     pub field: String,
@@ -94,10 +120,10 @@ enum Values {
     Many(Vec<String>),
 }
 
-impl TryFrom<RawLine> for Line {
+impl TryFrom<Object<RawLine>> for Line {
     type Error = String;
 
-    fn try_from(raw: RawLine) -> Result<Self, String> {
+    fn try_from(Object(raw): Object<RawLine>) -> Result<Self, String> {
         let mut found = [
             (Op::Equals, raw.equals),
             (Op::Prefix, raw.prefix),
@@ -265,6 +291,9 @@ mod tests {
             (drop(r#"{"field": "f", "prefix": ""}"#), "empty value"),
             (drop(r#"{"field": "f", "equals": []}"#), "empty value"),
             (drop(r#"{"field": "f", "regex": "a"}"#), "unknown field"),
+            ("[1, []]".to_owned(), "an object"),
+            (r#"{"format": 1, "rules": [["a"]]}"#.to_owned(), "an object"),
+            (drop(r#"["f", "a"]"#), "an object"),
         ] {
             let why = NoiseFilter::from_text(&text).unwrap_err();
             assert!(why.contains(want), "{text}: {why}");

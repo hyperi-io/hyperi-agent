@@ -228,8 +228,7 @@ struct KeyRule {
     key: String,
     label: Vec<String>,
     /// For the products that write an id in front of a key.
-    #[serde(default, rename = "literal")]
-    _literal: bool,
+    literal: Option<bool>,
     #[serde(rename = "why")]
     _why: Option<String>,
 }
@@ -456,12 +455,18 @@ impl Tables {
                     rule.id
                 ));
             }
+            if rule.literal == Some(false) {
+                return Err(format!("`{}`: `literal` is true or left out", rule.id));
+            }
             if rule.label.len() > MAX_IDS {
                 return Err(format!("`{}` has over {MAX_IDS} techniques", rule.id));
             }
-            for id in &rule.label {
+            for (n, id) in rule.label.iter().enumerate() {
                 if leading_id(id) != Some(id) {
                     return Err(format!("`{}`: `{id}` is no technique id", rule.id));
+                }
+                if rule.label.iter().take(n).any(|earlier| earlier == id) {
+                    return Err(format!("`{}`: `{id}` comes twice", rule.id));
                 }
                 if DATA.status(id) == Status::Unknown {
                     unknown.insert(id.clone());
@@ -524,7 +529,10 @@ impl Labeller {
             "journald" => self.journal_entry(event, found),
             "file" => {
                 if let Some(line) = text(event, "message") {
-                    self.line(line, found);
+                    // A cut line's last word can be the start of a longer key.
+                    let is_cut = event.get("truncated").and_then(Value::as_bool) == Some(true);
+                    let whole = line.rsplit_once(' ').filter(|_| is_cut);
+                    self.line(whole.map_or(line, |(whole, _)| whole), found);
                 }
             }
             "hyperi_audit" => {
@@ -766,7 +774,8 @@ fn audit_key(line: &str) -> Option<&str> {
     // auditd adds its own reading of the fields after this byte.
     let raw = line.split('\x1d').next()?;
     let at = memchr::memmem::find(raw.as_bytes(), b"msg=audit(")?;
-    if !raw.get(..at)?.ends_with("type=SYSCALL ") {
+    let before = raw.get(..at)?.strip_suffix("type=SYSCALL ")?;
+    if !(before.is_empty() || before.ends_with(' ')) {
         return None;
     }
     let (_, value) = raw.rsplit_once(" key=")?;
@@ -935,9 +944,21 @@ mod tests {
                 "bad `id` or `key`",
             ),
             (file(&good.replace("T1059", "T1059_x")), "no technique id"),
+            (
+                file(&rule("made-up", "made_up", r#""T1059", "T1059""#)),
+                "comes twice",
+            ),
+            (
+                file(&good.replace("\"label\"", "\"literal\": false, \"label\"")),
+                "`literal` is true",
+            ),
             (file(&format!("{good},{good}")), "another has"),
             (
                 file(&good.replace("made_up", "T1053.003_cron")),
+                "starts with a technique",
+            ),
+            (
+                file(&good.replace("made_up", "T1053-cron")),
                 "starts with a technique",
             ),
             (file(&good.replace("made_up", "syslog")), "no audit rule's"),
@@ -1025,6 +1046,10 @@ mod tests {
             ),
             (audit("SYSCALL", ""), none),
             (inside, none),
+            (
+                audit("SYSCALL", "\"sniff\"").replacen("type", "mytype", 1),
+                none,
+            ),
             // Records a multiline source joined, each with its own type and key.
             (
                 audit("SYSCALL", "\"sniff\"") + "\n" + &audit("CWD", "\"T1078_x\""),
@@ -1040,6 +1065,11 @@ mod tests {
         ] {
             let record = from("file", json!({ "message": line }));
             assert_eq!(ids(&labeller, &record), want, "{line}");
+        }
+        // Cut inside `T1059.001_x`, and inside `sniffer`.
+        for key in ["\"T1059", "\"sniff", "7375"] {
+            let cut = json!({ "message": audit("SYSCALL", key), "truncated": true });
+            assert_eq!(ids(&labeller, &from("file", cut)), none, "{key}");
         }
         for (kind, want) in [("SYSCALL", &["T1078"][..]), ("CONFIG_CHANGE", none)] {
             let entry = json!({ "_AUDIT_TYPE_NAME": kind, "_AUDIT_FIELD_KEY": "\"T1078_mount\"" });

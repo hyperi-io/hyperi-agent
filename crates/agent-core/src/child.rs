@@ -47,7 +47,7 @@ impl Running {
     ///
     /// # Errors
     ///
-    /// Why the child didn't start, or that it gave no output pipe.
+    /// Why the child or a thread for it didn't start, or that it gave no output pipe.
     pub fn spawn(
         command: &mut Command,
         shutdown: &CancellationToken,
@@ -59,18 +59,21 @@ impl Running {
             .stderr(Stdio::piped())
             .spawn()?;
         let (Some(stdout), Some(stderr)) = (child.stdout.take(), child.stderr.take()) else {
-            let _ = child.kill();
-            let _ = child.wait();
-            return Err(io::Error::other("the child gave no output pipe"));
+            return Err(end(
+                &mut child,
+                io::Error::other("the child gave no output pipe"),
+            ));
         };
-        let diagnostics = thread::spawn(move || keep_stderr(stderr));
+        let diagnostics = thread::Builder::new()
+            .spawn(move || keep_stderr(stderr))
+            .map_err(|e| end(&mut child, e))?;
         let child = Arc::new(Mutex::new(child));
         // A thread of its own, not a runtime task: a runtime that is shutting down drops its
         // tasks, and the child must still be killed so its reader can end.
         let (done, mut finished) = tokio::sync::oneshot::channel::<()>();
         let watcher = {
             let (child, shutdown, handle) = (Arc::clone(&child), shutdown.clone(), handle.clone());
-            thread::spawn(move || {
+            thread::Builder::new().spawn(move || {
                 handle.block_on(async move {
                     let ended = tokio::select! {
                         () = shutdown.cancelled() => {
@@ -87,6 +90,8 @@ impl Running {
                 });
             })
         };
+        let watcher = watcher
+            .map_err(|e| end(&mut child.lock().unwrap_or_else(PoisonError::into_inner), e))?;
         let running = Self {
             child,
             diagnostics,
@@ -139,6 +144,13 @@ impl Running {
             text,
         }
     }
+}
+
+/// Kills and collects a child that can't be used because of `why`.
+fn end(child: &mut Child, why: io::Error) -> io::Error {
+    let _ = child.kill();
+    let _ = child.wait();
+    why
 }
 
 fn kill(child: &Mutex<Child>) {

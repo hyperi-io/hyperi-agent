@@ -54,7 +54,8 @@ MAX_DROPS_TEXT = 500_000
 MAX_LABELS_BYTES = 1 << 20
 # The kernel's limit on an audit rule's keys.
 MAX_KEY_BYTES = 256
-LEADING_ID = re.compile(r"T[0-9]{4}(\.[0-9]{3})?(_|$)")
+# As the agent finds an id in front of a key.
+LEADING_ID = re.compile(r"T[0-9]{4}(\.[0-9]{3})?(?![A-Za-z0-9.])")
 FOLDERS = {"collect": "collect", "noise": "drop", "labels": "label"}
 # The sources each platform's drops and labels may have.
 SOURCES = {
@@ -102,7 +103,14 @@ def parse(text: str) -> Any:
     def refuse(name: str) -> None:
         raise ValueError(f"{name} is not JSON")
 
-    return json.loads(text, object_pairs_hook=once, parse_constant=refuse)
+    def whole(digits: str) -> int:
+        if digits == "-0":
+            raise ValueError("-0 is not JSON the agent takes for an integer")
+        return int(digits)
+
+    return json.loads(
+        text, object_pairs_hook=once, parse_constant=refuse, parse_int=whole
+    )
 
 
 def load(root: Path) -> Files:
@@ -270,6 +278,8 @@ def label_faults(rule: Rule, attack: Rule, fields: Mapping[str, Rule]) -> Iterat
         yield "a line tests a field its source doesn't have"
     if LEADING_ID.match(rule.get("key", "")):
         yield "its key starts with a technique, which `label` says"
+    if rule["source"] == "macos-key" and rule["key"] == "syslog":
+        yield "`syslog` is the key of a unified log record, which no audit rule made"
     if len("_".join([*rule["label"], rule.get("key", "")])) > MAX_KEY_BYTES:
         yield f"its techniques and key pass the kernel's {MAX_KEY_BYTES} bytes"
 
@@ -301,9 +311,13 @@ def sample_faults(files: Files, platform: str) -> Iterator[str]:
 def field_faults(fields: Mapping[str, Mapping[str, Rule]]) -> Iterator[str]:
     """Yield each Windows field whose place in an event a query can't be made from."""
     for name, field in fields["windows-event"].items():
-        in_place = field["element"] in ("System", "EventData")
-        if not in_place or field["test"].count("{}") != 1:
-            yield f"rules/fields.json: {name} needs an element, and one {{}} in its test"
+        # A test of another field would have Windows drop what the checks here keep.
+        tests = {
+            "System": (f"Security[@{name}{{}}]", f"{name}{{}}"),
+            "EventData": (f'Data[@Name="{name}"]{{}}',),
+        }
+        if field["test"] not in tests.get(field["element"], ()):
+            yield f"rules/fields.json: {name} needs an element, and a test of itself with one {{}}"
 
 
 def size_faults(rules: Sequence[Rule], fields: Mapping[str, Rule]) -> Iterator[str]:

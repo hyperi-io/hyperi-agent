@@ -298,11 +298,12 @@ fn event_path(field: &str) -> Result<Vec<String>, String> {
         .strip_prefix("event.")
         .filter(|rest| !rest.is_empty())
         .ok_or_else(|| format!("`{field}` is not under `event.`"))?;
-    Ok(rest
-        .split('.')
-        .filter(|part| !part.is_empty())
-        .map(str::to_owned)
-        .collect())
+    let parts = rest.split('.').filter(|part| !part.is_empty());
+    let path: Vec<String> = parts.map(str::to_owned).collect();
+    if path.is_empty() {
+        return Err(format!("`{field}` names no field"));
+    }
+    Ok(path)
 }
 
 fn keep(rule: &FilterSection, allow_complex: bool) -> Result<Keep, String> {
@@ -698,6 +699,8 @@ impl RecordFilter {
     fn run(&self, record: &mut Record) -> bool {
         let mut buffers = self.buffers.lock().unwrap_or_else(PoisonError::into_inner);
         let Buffers { json, labels, work } = &mut *buffers;
+        // A panic on another thread can leave its record here.
+        json.clear();
         if let Some(labeller) = &self.labeller {
             record.threat = labeller.label(record, labels, json);
             if record.threat.is_some() {
@@ -2215,6 +2218,14 @@ mod tests {
                     ..rule("true")
                 },
                 "is not under `event.`",
+            ),
+            (
+                FilterSection {
+                    action: FilterActionSection::Keep,
+                    fields: vec!["event.a".into(), "event..".into()],
+                    ..rule("true")
+                },
+                "names no field",
             ),
         ];
         for (rule, needle) in refused {

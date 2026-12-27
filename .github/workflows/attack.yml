@@ -139,7 +139,7 @@ jobs:
           gh auth setup-git
           # A run that failed before it opened the pull request leaves its branch, and no other is ours to take.
           if git fetch origin "refs/heads/$branch" 2> /dev/null; then
-            git diff --exit-code --stat FETCH_HEAD HEAD
+            git diff --exit-code --stat FETCH_HEAD HEAD -- attack
           else
             git push origin "$branch"
           fi

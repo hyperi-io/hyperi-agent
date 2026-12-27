@@ -248,6 +248,11 @@ pub fn filtered_query_list(
                     "query {query_id}: a select names no channel"
                 )));
             };
+            if part.children().any(|child| child.is_element()) {
+                return Err(QueryError(format!(
+                    "query {query_id}: the select for {channel} holds an element, not an XPath"
+                )));
+            }
             // A comment splits the text, and the first piece alone could suppress far more.
             let pieces = part.children().filter(roxmltree::Node::is_text);
             let xpath: String = pieces.filter_map(|piece| piece.text()).collect();
@@ -623,17 +628,17 @@ mod tests {
             (
                 "low",
                 include_str!("../assets/hyperi-wef-low.xml"),
-                "cadd2c41511503056c0dcc9abfdb4ed8",
+                "3dc5649960aee8a5f06a31585e60bba6",
             ),
             (
                 "medium",
                 include_str!("../assets/hyperi-wef-medium.xml"),
-                "a79a2ba81c2bd079d8c3cc720b9108c1",
+                "a05a9dfd9e8ec2e6074c6f7c3340c562",
             ),
             (
                 "high",
                 include_str!("../assets/hyperi-wef-high.xml"),
-                "eca68b87a90b5f2ee23815b954a75aaa",
+                "00c540dc14a297727be1f88910c35ee0",
             ),
             (
                 "dc",
@@ -667,6 +672,10 @@ mod tests {
         assert!(from_query_list("<QueryList><Query").is_err());
         for (text, wanted) in [
             ("<Queries/>", "not QueryList"),
+            (
+                "<QueryList><Query Id=\"7\"><Suppress Path=\"System\">*<X>a</X></Suppress></Query></QueryList>",
+                "query 7: the select for System holds an element",
+            ),
             (
                 "<QueryList><Query Id=\"7\"><Select>*</Select></Query></QueryList>",
                 "query 7: a select names no channel",

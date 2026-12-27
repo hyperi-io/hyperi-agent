@@ -247,17 +247,19 @@ def test_a_file_the_agent_would_refuse_or_never_read_fails() -> None:
     """The checks take no form of JSON the agent's reader doesn't, and no file it doesn't open."""
     collect, fields = "rules/collect/macos.json", "rules/fields.json"
     no_place = {"windows-event": {"X": {"element": "System", "test": "X"}}}
+    other = {"element": "EventData", "test": 'Data[@Name="Y"]{}'}
     for name, change, want in (
         (collect, {"rules": []}, "it collects nothing"),
         (collect, {"format": 1.0}, "format"),
         (collect, {"format": True}, "format"),
-        (fields, FILES[fields] | no_place, "one {} in its test"),
+        (fields, FILES[fields] | no_place, "a test of itself"),
+        (fields, FILES[fields] | {"windows-event": {"X": other}}, "a test of itself"),
         ("rules/noise/linux.json", {"format": 1, "rules": []}, "nothing reads"),
         ("rules/collect/extra.json", FILES[collect], "nothing reads"),
     ):
         found = rules.faults(FILES | {name: FILES.get(name, {}) | change})
         assert any(want in fault for fault in found), (name, change, found)
-    for text in ('{"a": 1, "a": 2}', '{"a": NaN}'):
+    for text in ('{"a": 1, "a": 2}', '{"a": NaN}', '{"a": -0}'):
         with pytest.raises(ValueError, match=r"twice|not JSON"):
             rules.parse(text)
 
@@ -318,6 +320,9 @@ def test_another_repos_labels_file_is_checked_beside_these() -> None:
         {"format": 1, "rules": [WINDOWS]},
         {"format": 1, "rules": [made | {"key": "made_up\n"}]},
         {"format": 1, "rules": [made | {"key": "T1053.003_x"}]},
+        {"format": 1, "rules": [made | {"key": "T1053-x"}]},
+        {"format": 1, "rules": [made | {"key": "syslog"}]},
+        {"format": 1, "rules": [made | {"literal": False}]},
         {"format": 1, "rules": [made | {"source": "audit-key"}]},
     ):
         assert rules.faults(FILES, {"x.json": file}), file

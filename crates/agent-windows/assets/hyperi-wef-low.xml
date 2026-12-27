@@ -48,7 +48,7 @@
   </Query>
   <Query Id="28" Path="Security">
     <!-- win-administrators-member-removed: User removed from local Administrators group. -->
-    <Select Path="Security">*[System[(EventID=4733)]] and (*[EventData[Data[@Name="TargetUserName"]="Administrators"]])</Select>
+    <Select Path="Security">*[System[(EventID=4733)]] and (*[EventData[Data[@Name="TargetSid"]="S-1-5-32-544"]])</Select>
   </Query>
   <Query Id="31" Path="Security">
     <!-- win-accounts-changed: New User Account Created(4720), User Account Enabled (4722), User Account Disabled (4725), User Account Deleted (4726). -->

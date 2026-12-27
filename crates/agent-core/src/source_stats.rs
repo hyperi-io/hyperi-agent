@@ -111,15 +111,16 @@ impl SourceStats {
         envelope: Envelope,
     ) -> Result<(), PipelineClosed> {
         let is_gap = envelope.record.as_ref().map(|r| r.event["gap"] == true);
-        if let Some(gap) = is_gap {
+        if is_gap.is_some() {
             self.queued.fetch_add(1, Ordering::Relaxed);
-            if gap {
-                self.note_gap();
-            }
         }
         let sent = out.blocking_send(envelope);
-        if sent.is_err() && is_gap.is_some() {
-            self.queued.fetch_sub(1, Ordering::Relaxed);
+        match (&sent, is_gap) {
+            (Err(_), Some(_)) => {
+                self.queued.fetch_sub(1, Ordering::Relaxed);
+            }
+            (Ok(()), Some(true)) => self.note_gap(),
+            _ => {}
         }
         sent.map_err(|_| PipelineClosed)
     }
@@ -152,12 +153,12 @@ const fn is_zero(n: &u64) -> bool {
     *n == 0
 }
 
-/// `text`, cut to [`MAX_ERROR_BYTES`] on a character boundary, with `...` marking a cut.
+/// `text` in [`MAX_ERROR_BYTES`] at most, cut on a character boundary and ended with `...`.
 fn bounded(text: &str) -> String {
     if text.len() <= MAX_ERROR_BYTES {
         return text.to_owned();
     }
-    let mut end = MAX_ERROR_BYTES;
+    let mut end = MAX_ERROR_BYTES - "...".len();
     while !text.is_char_boundary(end) {
         end -= 1;
     }
@@ -252,10 +253,13 @@ impl SourceRegistry {
         Backoff::new(min, max)
     }
 
-    /// Counts a restart of the source `name`, which stopped because of `why`.
+    /// Counts a restart of the source `name`, which stopped because of `why`. Until it starts
+    /// again the OS runs no noise drop for it.
     pub(crate) fn note_restart(&self, name: &str, why: &str) {
         self.restarts.fetch_add(1, Ordering::Relaxed);
-        self.source(name).note_error(why);
+        let stats = self.source(name);
+        stats.set_noise_drops(Vec::new());
+        stats.note_error(why);
     }
 
     /// The restarts [`SourceRegistry::note_restart`] counted.
@@ -422,10 +426,10 @@ mod tests {
         );
 
         // A multi-byte character straddling the limit is dropped whole.
-        let long = format!("{}{}", "a".repeat(MAX_ERROR_BYTES - 1), "\u{e9}tail");
+        let long = format!("{}{}", "a".repeat(MAX_ERROR_BYTES - 4), "\u{e9}tail");
         stats.note_error(&long);
         let kept = stats.snapshot("n").last_error.unwrap();
-        assert_eq!(kept, format!("{}...", "a".repeat(MAX_ERROR_BYTES - 1)));
+        assert_eq!(kept, format!("{}...", "a".repeat(MAX_ERROR_BYTES - 4)));
         let exact = "b".repeat(MAX_ERROR_BYTES);
         stats.note_error(&exact);
         assert_eq!(stats.snapshot("n").last_error.unwrap(), exact, "not cut");
@@ -452,19 +456,25 @@ mod tests {
         assert_eq!(stats.snapshot("n").depth, 0);
 
         drop(rx);
-        assert!(
-            stats
-                .send_blocking(&tx, envelope(Some(record("b"))))
-                .is_err()
-        );
+        assert!(stats.send_blocking(&tx, envelope(Some(gap()))).is_err());
+        let snap = stats.snapshot("n");
         assert_eq!(
-            stats.snapshot("n").depth,
-            0,
-            "a rejected send is not queued"
+            (snap.depth, snap.gaps),
+            (0, 1),
+            "a rejected send counts nowhere"
         );
 
         stats.note_left_channel();
         assert_eq!(stats.snapshot("n").depth, 0, "never negative");
+    }
+
+    #[test]
+    fn a_source_that_stopped_has_no_noise_drop_until_it_starts_again() {
+        let registry = SourceRegistry::default();
+        registry.source("a").set_noise_drops(vec!["one".into()]);
+        registry.source("b").set_noise_drops(vec!["two".into()]);
+        registry.note_restart("a", "ended");
+        assert!(registry.noise_drops().iter().eq(["two"]));
     }
 
     #[test]

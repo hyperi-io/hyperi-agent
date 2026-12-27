@@ -275,7 +275,7 @@ fn has_log(path: &str) -> bool {
     log_file(Path::new(path))
         .inspect_err(|e| {
             if e.kind() == ErrorKind::Other {
-                tracing::warn!(path, "a log is left out of the default sources: {e}");
+                tracing::warn!(path, "a default log can't be read: {e}");
             }
         })
         .is_ok()
@@ -286,8 +286,9 @@ fn has_log(path: &str) -> bool {
 fn default_sources(layout: &Layout<'_>, level: Level, why: &str) -> Vec<Detected> {
     let journald = Path::new(layout.journald);
     let mut found = detect_auth(layout.auth, journald);
+    // The source keeps trying a log it can't read, and the journal's copy is sent until it can.
     let audit = has_log(layout.audit);
-    if audit {
+    if Path::new(layout.audit).exists() {
         found.push(Detected {
             section: SourceSection::File(FileSection::new("audit", vec![layout.audit.to_owned()])),
             reason: format!("{} exists", layout.audit),
@@ -352,7 +353,7 @@ fn system_journal(level: Level, audit_log: bool) -> JournaldSection {
     }
 }
 
-/// The first of `candidates` that exists, as the `auth` source, else the journal's auth
+/// The first of `candidates` that can be read, as the `auth` source, else the journal's auth
 /// facilities while `journald` exists. The journal is read too in place of a link, which the file
 /// source passes over. Rotated copies are left out, as `auth.log.2.gz` is not text.
 ///
@@ -360,7 +361,8 @@ fn system_journal(level: Level, audit_log: bool) -> JournaldSection {
 /// nothing writes, which a removed syslog daemon leaves behind.
 fn detect_auth(candidates: &[&str], journald: &Path) -> Vec<Detected> {
     let there = candidates.iter().find(|p| Path::new(p).exists());
-    let path = there.filter(|p| has_log(p) || !journald.exists());
+    let readable = candidates.iter().find(|p| has_log(p));
+    let path = readable.or_else(|| there.filter(|_| !journald.exists()));
     let mut found = Vec::new();
     if let Some(p) = path {
         let file = FileSection::new("auth", vec![(*p).to_owned()]);
@@ -376,7 +378,7 @@ fn detect_auth(candidates: &[&str], journald: &Path) -> Vec<Detected> {
     let Some(p) = path else {
         let without = there.map_or_else(
             || format!("no {}", candidates.join(" or ")),
-            |p| format!("{p} is a link"),
+            |p| format!("{p} can't be read"),
         );
         found.push(Detected {
             section: auth_journal("auth", AUTH_FACILITIES, None),
@@ -517,7 +519,8 @@ mod tests {
         // The file source refuses each of these, so the journal is read and keeps its audit records.
         #[cfg(unix)]
         {
-            let (linked, pipe) = (path("linked"), path("pipe"));
+            let (linked, pipe, plain) = (path("linked"), path("pipe"), path("plain"));
+            std::fs::write(&plain, "").unwrap();
             std::fs::hard_link(&other, &linked).unwrap();
             let made = std::process::Command::new("mkfifo").arg(&pipe).status();
             assert!(made.unwrap().success());
@@ -527,6 +530,8 @@ mod tests {
                     matches!(&found[..], [Detected { section: SourceSection::Journald(j), .. }] if j.name == "auth"),
                     "{found:?}"
                 );
+                let found = detect_auth(&[refused, &plain], Path::new("/no/such/journal"));
+                assert_eq!(found[0].reason, format!("{plain} exists"));
                 let journal = dir.display().to_string();
                 let layout = Layout {
                     auth: &[],
@@ -536,7 +541,7 @@ mod tests {
                     journald: &journal,
                 };
                 let found = default_sources(&layout, Level::High, "test");
-                assert_eq!(picked(&found).0, ["auth", "system"]);
+                assert_eq!(picked(&found).0, ["auth", "audit", "system"]);
                 assert!(!format!("{found:?}").contains("_TRANSPORT"), "{found:?}");
             }
         }

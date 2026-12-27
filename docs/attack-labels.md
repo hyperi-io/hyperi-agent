@@ -21,7 +21,7 @@ attack_labels: true
 }
 ```
 
-The fields are ECS's. An id is in its list once, its name is at the same place in the list beside it, and an event has at most 16 techniques with the parents of the sub-techniques among them. The OTLP sink sends each list as one attribute, joined by commas.
+The fields are ECS's. An id is in its list once, its name is at the same place in the list beside it, and an event has at most 16 ids, not counting the parents added for its sub-techniques. The OTLP sink sends each list as one attribute, joined by commas.
 
 ## What is labelled
 

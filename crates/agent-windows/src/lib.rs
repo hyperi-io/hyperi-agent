@@ -359,17 +359,13 @@ struct Chosen {
     is_shipped: bool,
 }
 
-/// The list at `path`, or the one shipped in its place where the file can't be used. `None` where
-/// there is no file.
+/// The list at `path`, or the one shipped in its place where the file is gone or can't be used.
+/// `None` where nothing is shipped there.
 fn choose_list(path: &Path, dir: &Path) -> Option<Chosen> {
-    // A file that can't be looked at is read, for the reason.
-    if !path.try_exists().unwrap_or(true) {
-        return None;
-    }
     let built_in = shipped(path, dir)?;
     let read = read_query_list(path).and_then(|text| {
-        // On its own, so one that doesn't parse leaves the rest of the selection.
-        let whole = query::from_query_list(&text);
+        // On its own and as it is merged, so one that can't be leaves the rest of the selection.
+        let whole = query::merge(&[&text]).and_then(|(xml, _)| query::from_query_list(&xml));
         whole
             .map(|_| text)
             .map_err(|e| format!("{}: {e}", path.display()))
@@ -396,8 +392,7 @@ fn choose_list(path: &Path, dir: &Path) -> Option<Chosen> {
 const CORE_CHANNELS: [&str; 3] = ["Security", "System", "Application"];
 
 /// The Event Log source over `level`'s selection plus each overlay's, merged from the files the
-/// MSI installs in `dir`, when the level's file is there. An overlay with no file is skipped, and a
-/// file that can't be used gives way to the list built in.
+/// MSI installs in `dir`. A file that is gone or can't be used gives way to the list built in.
 fn default_event_log(
     dir: &Path,
     level: Level,
@@ -405,23 +400,14 @@ fn default_event_log(
     overlays: &[(Overlay, &str)],
     filters: Vec<FilterSection>,
 ) -> Option<Detected> {
-    let level_file = dir.join(format!("hyperi-wef-{level}.xml"));
-    let Some(chosen) = choose_list(&level_file, dir) else {
-        tracing::warn!(
-            path = %level_file.display(),
-            "no default Event Log selection, as its file isn't there"
-        );
-        return None;
-    };
-    let mut lists = vec![chosen];
+    let mut lists = vec![choose_list(
+        &dir.join(format!("hyperi-wef-{level}.xml")),
+        dir,
+    )?];
     let mut on = Vec::new();
     for &(overlay, reason) in overlays {
         let path = dir.join(format!("hyperi-wef-overlay-{overlay}.xml"));
-        let Some(chosen) = choose_list(&path, dir) else {
-            tracing::debug!(%overlay, path = %path.display(), "overlay skipped: no file");
-            continue;
-        };
-        lists.push(chosen);
+        lists.push(choose_list(&path, dir)?);
         on.push(format!("{overlay} ({reason})"));
     }
     let is_shipped = lists.iter().all(|list| list.is_shipped);
@@ -536,6 +522,8 @@ mod tests {
     #[derive(Clone, Copy)]
     enum Change {
         Broken,
+        /// It parses alone, and its prefix has no meaning once it is merged.
+        Prefixed,
         #[cfg(unix)]
         Untrusted,
         Missing,
@@ -554,6 +542,10 @@ mod tests {
             let text = match change.map(|(_, change)| change) {
                 Some(Change::Missing) => continue,
                 Some(Change::Broken) => "<QueryList><Query".to_owned(),
+                Some(Change::Prefixed) => {
+                    r#"<QueryList xmlns:q="x"><q:Query Path="Security"><q:Select>*</q:Select></q:Query></QueryList>"#
+                        .to_owned()
+                }
                 Some(Change::Edited) => text.replace("</QueryList>", site),
                 Some(Change::LineEndings) => {
                     text.replace("\r\n", "\n").replace('\n', "\r\n") + "<!-- ours -->"
@@ -601,7 +593,7 @@ mod tests {
     }
 
     #[test]
-    fn the_default_selection_is_the_level_plus_the_overlays_that_have_a_file() {
+    fn the_default_selection_is_the_level_plus_the_overlays() {
         const LOW: &str = "hyperi-wef-low.xml";
         const DC: &str = "hyperi-wef-overlay-dc.xml";
         const ON_DC: &str = "dc (this host is a domain controller)";
@@ -679,12 +671,20 @@ mod tests {
                 Some((55, ON_DC, true)),
             ),
             row(
+                "an overlay file with a prefix",
+                Level::Medium,
+                "{}",
+                true,
+                Some((DC, Change::Prefixed)),
+                Some((55, ON_DC, true)),
+            ),
+            row(
                 "a missing overlay file",
                 Level::Medium,
                 "{}",
                 true,
                 Some((DC, Change::Missing)),
-                Some((49, "overlays none", true)),
+                Some((55, ON_DC, true)),
             ),
             row(
                 "an edited overlay file",
@@ -708,7 +708,7 @@ mod tests {
                 "{}",
                 false,
                 Some((LOW, Change::Missing)),
-                None,
+                Some((19, "overlays none", true)),
             ),
             row(
                 "an edited level file",
@@ -792,9 +792,7 @@ mod tests {
         }
         let empty =
             std::env::temp_dir().join(format!("agent-windows-empty-{}", std::process::id()));
-        assert!(
-            default_event_log(&empty, Level::Medium, "test", &[], Vec::new()).is_none(),
-            "no file, no source"
-        );
+        let found = default_event_log(&empty, Level::Medium, "test", &[], Vec::new());
+        assert!(found.unwrap().reason.contains("49 queries"), "no files");
     }
 }

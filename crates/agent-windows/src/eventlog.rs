@@ -817,9 +817,11 @@ impl Subscriber {
     ) -> Result<EvtHandle, Code> {
         match ffi::subscribe(signal, &query.xml, start) {
             Err(code) if code.may_be_the_query() && query.without_noise() => {
+                // Refused both ways, it wasn't the drops.
+                let opened = ffi::subscribe(signal, &query.xml, start)?;
                 unfiltered(&self.source, &query.channel, code);
                 self.refused().insert(query.channel.clone());
-                ffi::subscribe(signal, &query.xml, start)
+                Ok(opened)
             }
             opened => opened,
         }

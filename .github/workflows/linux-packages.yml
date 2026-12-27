@@ -229,11 +229,11 @@ jobs:
           # degraded still means boot finished, as containers often have one failed unit.
           READY: "test -f /ready && { command -v rc-update || systemctl is-system-running | grep -qx -e running -e degraded; }"
         run: |
-          trap 'docker rm -f host > /dev/null' EXIT
           # shellcheck disable=SC2086 # DOCKER is empty or one flag.
           docker run -d -t --cgroupns=private $DOCKER --name host --cap-add SYS_ADMIN --cap-add DAC_READ_SEARCH \
             --security-opt apparmor=unconfined --tmpfs /run --tmpfs /run/lock -e UBUNTU_MIRROR \
             -v "$PWD/dist:/pkgs:ro" -v "$PWD/next:/next:ro" -v "$PWD:/src:ro" "$IMAGE" sh /src/installer/linux/test-boot.sh
+          trap 'docker rm -f host > /dev/null' EXIT
           # The boot installs systemd from the distro's mirror, which can take over 5 minutes.
           for _ in $(seq 120); do
             docker exec host sh -c "$READY" >/dev/null 2>&1 && break

@@ -18,7 +18,7 @@ This guide covers this repository, which is licensed Apache-2.0.
 6. Don't add a dependency unless the issue asked for one.
 7. Run the repository's own checks before you push. Repositories with a `.hyperi-ci.yaml` use `hyperi-ci check`. Read the workflow files too, as some repos add their own steps.
 
-In repositories that use hyperi-ci, pull requests from forks skip CI and every check reads as passed. A maintainer runs the full checks before merging.
+In repositories that use hyperi-ci, pull requests from forks skip its checks, which then read as passed. A repo's own workflows still run on them. A maintainer runs the full checks before merging.
 
 ## Tests
 
