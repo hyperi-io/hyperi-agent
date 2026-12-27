@@ -55,16 +55,17 @@ A copy is a folder, `shared/`, with the same paths inside and a pin beside them:
   "version": "v1.2.3",
   "commit": "<40 hex>",
   "hold": [],
+  "folders": ["compliance/cases"],
   "files": { "rules/noise/windows.json": "<sha256>" }
 }
 ```
 
 1. Copy `scripts/rules.py`, `scripts/shared_files.py` and `scripts/web.py` to `shared/scripts/`.
-2. Write `shared/pin.json` with the version and commit to start from, and under `files` an empty hash for each file to copy: those three, `rules/schema.json`, `rules/fields.json`, `rules/workflow/shared-files.yml`, `attack/attack.json`, `attack/LICENSE-MITRE.txt`, the `rules/` files the repo uses, `rules/samples/` with any `noise/` file, and any `compliance/` file.
+2. Write `shared/pin.json` with the version and commit to start from, and under `files` an empty hash for each file to copy: those three, `rules/schema.json`, `rules/fields.json`, `rules/workflow/shared-files.yml`, `attack/attack.json`, `attack/LICENSE-MITRE.txt`, the `rules/` files the repo uses, `rules/samples/` with any `noise/` file, and any `compliance/` file. A folder in `folders` is copied whole, so a file added or removed there comes with an update. Its files need no line in `files`.
 3. Fetch them all with `uv run shared/scripts/shared_files.py update shared/pin.json --commit <sha> --report report.md`.
 4. Copy `shared/rules/workflow/shared-files.yml` to `.github/workflows/`, and again when a pull request changes it.
 
-On a pull request the workflow holds every copy to its hash, and reads the pin's commit and files in this repo to prove them: the commit has to be the one the release tag points at, or that many past it on main. A file in `shared/` that no pin lists fails, pages apart.
+On a pull request the workflow holds every copy to its hash, and reads the pin's commit and files in this repo to prove them: the commit has to be the one the release tag points at, or that many past it on main. A file in `shared/` that no pin lists fails, pages apart, and so does one missing from a folder copied whole.
 
 Each week it takes the newest release and opens a pull request that says what changes on a host. The new files have to pass the checks that come with them, or nothing changes. Run by hand it takes any commit on main since that release. `scripts/regenerate-shared.sh`, where the repo has one, writes the files made from the copy. The pull request is a `fix(rules):`, unless only the checks changed.
 

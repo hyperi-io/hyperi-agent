@@ -15,7 +15,8 @@
 """Check files copied from another repo against their pin, and move them to a new commit.
 
 A pin is a JSON file beside the copies: the repo and commit they come from, and each one's hash by
-its path, which is the same in both repos. `update` takes the newest release, or a commit on main.
+its path, which is the same in both repos. A folder in `folders` is copied whole. `update` takes the
+newest release, or a commit on main.
 """
 
 import argparse
@@ -46,6 +47,7 @@ TAG = re.compile(r"v[0-9]+\.[0-9]+\.[0-9]+")
 # A release, or a commit that many past one.
 VERSION = re.compile(r"(v[0-9]+(?:\.[0-9]+)+)(?:\+([1-9][0-9]*))?")
 KEYS = {"from", "version", "commit", "hold", "files"}
+FILE_MODES = ("100644", "100755")
 
 type Pin = dict[str, Any]
 type Fetch = Callable[[str], bytes]
@@ -69,20 +71,51 @@ def digest(body: bytes) -> str:
 def read_pin(path: Path) -> Pin:
     """Return a pin, or raise when it names another repo or a path outside its folder."""
     pin = rules.parse(path.read_text(encoding="utf-8"))
-    if set(pin) != KEYS:
+    if set(pin) - {"folders"} != KEYS:
         raise ValueError(
-            f"{path}: a pin has {', '.join(sorted(KEYS))} and nothing else"
+            f"{path}: a pin has {', '.join(sorted(KEYS))}, maybe folders, and no more"
         )
     if pin["from"] not in HOMES:
         raise ValueError(f"{path}: the pin's `from` is not one of {', '.join(HOMES)}")
     for key, form in (("version", VERSION), ("commit", COMMIT)):
         if not form.fullmatch(pin[key]):
             raise ValueError(f"{path}: the pin's `{key}` is malformed")
-    for name in pin["files"]:
-        parts = PurePosixPath(name).parts
-        if not parts or parts[0] == "/" or ".." in parts or "\\" in name:
+    pin.setdefault("folders", [])
+    for name in [*pin["files"], *pin["folders"]]:
+        if not is_inside(name):
             raise ValueError(f"{path}: {name!r} is outside the pin's folder")
     return pin
+
+
+def is_inside(name: str) -> bool:
+    """Return True for a path that stays in the folder it is joined to."""
+    parts = PurePosixPath(name).parts
+    return bool(parts) and parts[0] != "/" and ".." not in parts and "\\" not in name
+
+
+def is_in_folders(pin: Pin, name: str) -> bool:
+    """Return True for a file in a folder the pin copies whole."""
+    return any(PurePosixPath(name).is_relative_to(one) for one in pin["folders"])
+
+
+def listed(pin: Pin, commit: str, get: Fetch) -> set[str]:
+    """Return every file the pin copies at a commit: those it names, and all in its folders."""
+    named = {name for name in pin["files"] if not is_in_folders(pin, name)}
+    if not pin["folders"]:
+        return named
+    url = f"https://api.github.com/repos/{pin['from']}/git/trees/{commit}?recursive=1"
+    tree = json.loads(get(url))
+    if tree["truncated"]:
+        raise ValueError(f"GitHub lists only part of {commit}")
+    there = {row["path"]: row["mode"] for row in tree["tree"] if row["type"] != "tree"}
+    there = {name: mode for name, mode in there.items() if is_in_folders(pin, name)}
+    for name, mode in there.items():
+        if mode not in FILE_MODES or not is_inside(name):
+            raise ValueError(f"{name!r} at {commit} is not a plain file")
+    for one in pin["folders"]:
+        if not any(PurePosixPath(name).is_relative_to(one) for name in there):
+            raise ValueError(f"{one} has no file at {commit}")
+    return named | there.keys()
 
 
 def pin_faults(path: Path) -> Iterator[str]:
@@ -122,6 +155,11 @@ def upstream_faults(path: Path, get: Fetch) -> Iterator[str]:
         or not is_on_main(pin, commit, get)
     ):
         yield f"{path}: {commit} is not {ahead} past {tag} on {pin['from']}'s main"
+        return
+    if apart := sorted(listed(pin, commit, get) ^ pin["files"].keys()):
+        for name in apart:
+            holder = "the pin" if name in pin["files"] else pin["from"]
+            yield f"{path}: only {holder} has {name}, in a folder copied whole"
         return
     for name, want in pin["files"].items():
         if digest(get(raw_url(pin, commit, name))) != want:
@@ -222,9 +260,13 @@ def update(path: Path, commit: str | None, get: Fetch) -> str | None:
     if found is None:
         return None
     version, sha = found
-    bodies = {name: get(raw_url(pin, sha, name)) for name in pin["files"]}
+    names, was = sorted(listed(pin, sha, get)), pin["files"]
+    bodies = {name: get(raw_url(pin, sha, name)) for name in names}
     files = {name: digest(body) for name, body in bodies.items()}
-    moved = [name for name in files if files[name] != pin["files"][name]]
+    moved = [f"`{name}`" for name in names if name in was and files[name] != was[name]]
+    moved += [f"`{name}`, which is new" for name in names if name not in was]
+    gone = sorted(was.keys() - files.keys())
+    moved += [f"`{name}`, which is gone" for name in gone]
     if not moved:
         return None
     with tempfile.TemporaryDirectory() as made:
@@ -235,11 +277,13 @@ def update(path: Path, commit: str | None, get: Fetch) -> str | None:
     new = pin | {"version": version, "commit": sha, "files": files}
     bodies[path.name] = (json.dumps(new, indent=2) + "\n").encode()
     write(folder, bodies)
+    for name in gone:
+        (folder / name).unlink(missing_ok=True)
     where = f"https://github.com/{pin['from']}/compare/{pin['commit']}...{sha}"
     parts = [
         f"{pin['from']} {pin['version']} to {version}: {where}",
         text.rstrip(),
-        "## Files\n\n" + "\n".join(f"- `{name}`" for name in moved),
+        "## Files\n\n" + "\n".join(f"- {one}" for one in moved),
     ]
     if pin["hold"]:
         held = [

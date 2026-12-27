@@ -451,6 +451,8 @@ class Repo:
 
     def __init__(self, files: dict) -> None:
         self.files = copied(files)
+        self.modes: dict[str, str] = {}
+        self.is_cut = False
 
     def compare(self, base: str, head: str) -> dict:
         """Return how two commits stand, as GitHub puts it."""
@@ -479,6 +481,13 @@ class Repo:
         }
         if path in answers:
             return json.dumps(answers[path]).encode()
+        if path.startswith("git/trees/"):
+            rows = [{"path": "compliance/cases", "type": "tree", "mode": "040000"}]
+            rows += [
+                {"path": name, "type": "blob", "mode": self.modes.get(name, "100644")}
+                for name in self.files
+            ]
+            return json.dumps({"tree": rows, "truncated": self.is_cut}).encode()
         base, head = path.removeprefix("compare/").split("...")
         return json.dumps(self.compare(base, head)).encode()
 
@@ -599,6 +608,44 @@ def test_an_update_takes_the_newest_release_or_a_commit_on_main(tmp_path: Path) 
     for older in (Repo.PINNED, Repo.RELEASE):
         with pytest.raises(ValueError, match="is older than the pin"):
             shared_files.update(ahead, older, get)
+
+
+def test_a_folder_is_copied_whole(tmp_path: Path) -> None:
+    """A file added, changed or gone in the folder is in the copy, and one left out fails."""
+    cases = {f"compliance/cases/{name}.json": name.encode() for name in "abc"}
+    (a, b, c) = cases
+    get = Repo(with_collect())
+    get.files |= {a: b"changed", c: cases[c], "compliance/cases.md": b"beside it"}
+    held = copied(with_collect()) | {a: cases[a], b: cases[b]}
+    hashes = {name: shared_files.digest(body) for name, body in held.items()}
+    path = shared(tmp_path, files=hashes, folders=["compliance/cases"])
+    write = {name: held[name] for name in (a, b)}
+    shared_files.write(tmp_path, write)
+    assert list(shared_files.pin_faults(path)) == []
+    with pytest.raises(ValueError, match="compliance/cases has no file at"):
+        list(shared_files.upstream_faults(path, Repo(with_collect())))
+
+    text = shared_files.update(path, None, get)
+    assert text is not None
+    assert f"- `{a}`\n- `{c}`, which is new\n- `{b}`, which is gone\n" in text
+    pin = shared_files.read_pin(path)
+    assert {a, c} == {name for name in pin["files"] if name.startswith("compliance")}
+    assert not (tmp_path / b).exists()
+    assert list(shared_files.pin_faults(path)) == []
+    assert list(shared_files.upstream_faults(path, get)) == []
+    assert shared_files.update(path, None, get) is None
+
+    get.files[b] = cases[b]
+    (left_out,) = shared_files.upstream_faults(path, get)
+    assert f"only hyperi-io/hyperi-agent has {b}" in left_out
+    get.modes[b] = "120000"
+    with pytest.raises(ValueError, match="not a plain file"):
+        shared_files.update(path, Repo.MAIN, get)
+    get.is_cut = True
+    with pytest.raises(ValueError, match="only part"):
+        shared_files.update(path, Repo.MAIN, get)
+    with pytest.raises(ValueError, match="outside"):
+        list(shared_files.pin_faults(shared(tmp_path, folders=["../x"])))
 
 
 def test_an_update_is_judged_by_its_own_checks_and_refused_whole(
