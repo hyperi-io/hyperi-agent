@@ -147,6 +147,7 @@
   {"id": "linux-key-socket-bpf", "source": "audit-key", "key": "socket_bpf", "label": ["T1040"]},
   {"id": "linux-key-specialfiles", "source": "audit-key", "key": "specialfiles", "label": ["T1546"]},
   {"id": "linux-key-ssh", "source": "audit-key", "key": "ssh", "label": ["T1021.004"]},
+  {"id": "linux-key-ssh-keys", "source": "audit-key", "key": "ssh_keys", "label": ["T1098.004"]},
   {"id": "linux-key-sshd", "source": "audit-key", "key": "sshd", "label": ["T1098.004"]},
   {"id": "linux-key-stage", "source": "audit-key", "key": "stage", "label": ["T1074"]},
   {"id": "linux-key-steg", "source": "audit-key", "key": "steg", "label": ["T1027.003"]},

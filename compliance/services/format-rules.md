@@ -25,8 +25,8 @@ These come on top of [the rules for settings, lists and includes](README.md).
 - A value in any `If` block but those below, or in a block for a folder, a path or a file, counts beside the one it would replace.
 - What stands outside every host is a host too where `SSLEngine` or `Protocol https` turns TLS on there. A certificate there with neither may be for the hosts alone, so it doesn't count.
 - A host with no `SSLProtocol`, and none outside the hosts, has that of the first host at its address, and the default only where that one has none. So one that may not hold counts beside the outer one, else beside the first host's.
-- Before 2.4.42, or with an OpenSSL before 1.1.1, it has the first host's whatever it sets. Where neither is known to be that old and one of the two isn't known, both count.
-- An address is `*` as `0.0.0.0`, `[::]` or `_default_` too, and an IPv6 one is the same in any spelling. A host's name is never looked up, so it's an address of its own. Where the first host may not hold, the next may be the first as well. Past 100,000 of those in all, each check is `too_large` beside what was read.
+- Before 2.4.42, or with an OpenSSL before 1.1.1, every host at the address has the first one's `SSLProtocol` whatever it sets. Where neither is known to be that old and one of the two isn't known, both count.
+- An address is `*` as `0.0.0.0`, `[::]` or `_default_` too, and an IPv6 one is the same in any spelling. A host's name is never looked up, so it's an address of its own. Where the first host may not hold, the next may be the first as well. Each first host a host may take counts once for each address, and past 100,000 in all each check is `too_large` beside what was read.
 - A host's first `SSLCertificateFile` replaces the first of the server round it, and so do its second and third. The server's fourth stays.
 - `curve_in`: the first certificate file of a host sets its one group where it holds `EC PARAMETERS`. With no other setting for groups, the check is `error`.
 - No `.htaccess` is read.

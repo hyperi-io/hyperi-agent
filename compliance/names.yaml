@@ -10,7 +10,8 @@
 
 # An RSA certificate key is written RSA-<bits> and has no row.
 # `tls12` is the first OpenSSL that uses the group or signature before TLS 1.3, or `never`. `tls13`
-# is the first that leaves it out of TLS 1.3, or `never` for one TLS 1.3 never had.
+# is the first that leaves it out of TLS 1.3, or `never` for one TLS 1.3 never had. Both are read from
+# OpenSSL's providers/common/capabilities.c and ssl/t1_lib.c. One with neither counts for every version.
 
 schema: 1
 versions:

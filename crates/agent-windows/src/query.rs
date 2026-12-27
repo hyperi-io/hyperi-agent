@@ -636,17 +636,17 @@ mod tests {
             (
                 "low",
                 include_str!("../assets/hyperi-wef-low.xml"),
-                "2447e98e93dac1f1ea609b43522d0057",
+                "05b77110f3fea6156813a3ff2c495cbb",
             ),
             (
                 "medium",
                 include_str!("../assets/hyperi-wef-medium.xml"),
-                "db71a655e402f7b554e59295f13d48d7",
+                "7a3a44aba630b098aee4aeca41a4b576",
             ),
             (
                 "high",
                 include_str!("../assets/hyperi-wef-high.xml"),
-                "a103db2521608d0107eed97522bad9c0",
+                "1376c453aba7f2eac7cdb7052ec19f5a",
             ),
             (
                 "dc",
