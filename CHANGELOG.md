@@ -3,6 +3,18 @@
 Rendered by CI and committed back at the end of a release -- do not edit by
 hand. Release notes also appear on the GitHub Releases page, one per tag.
 
+## [0.5.0](https://github.com/hyperi-io/hyperi-agent/compare/v0.4.2...v0.5.0) (2026-12-27)
+
+### Features
+
+* label events with ATT&CK techniques ([f1f5284](https://github.com/hyperi-io/hyperi-agent/commit/f1f5284b3c73fc2178f4d9d8b785a8db39b2e8c5))
+
+### Bug Fixes
+
+* collect WMI event consumers and keep drops on a failed query ([dac52df](https://github.com/hyperi-io/hyperi-agent/commit/dac52dfea5d238c69589b5554e60bc45b66ee284))
+* enforce compliance summary counts and names ([26e61b0](https://github.com/hyperi-io/hyperi-agent/commit/26e61b01a738455e48f7c2b64d3e7d8d1f8ff20e))
+* read discovered services' journals once and keep their log masks ([90a4169](https://github.com/hyperi-io/hyperi-agent/commit/90a4169b2d54fb97d1ec7c98458e2e779a087bcb))
+
 ## [0.4.2](https://github.com/hyperi-io/hyperi-agent/compare/v0.4.1...v0.4.2) (2026-12-27)
 
 ### Bug Fixes
