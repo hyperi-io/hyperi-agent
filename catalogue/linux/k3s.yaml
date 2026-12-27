@@ -15,6 +15,7 @@ os: linux
 installed:
   - unit: k3s.service
   - unit: k3s-agent.service
+# The drop-ins of config.yaml.d are read over config.yaml, as k3s does.
 config:
   - unit_arg: { unit: &units [k3s.service, k3s-agent.service], flag: [--config, -c] }
   - optional_file: /etc/rancher/k3s/config.yaml

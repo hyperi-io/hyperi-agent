@@ -61,8 +61,8 @@ jobs:
         with:
           name: ${{ inputs.artifact }}
 
-      # The three test steps take about 8 minutes. The watcher ends one that hangs, which a step's
-      # limit doesn't. A runner that stops loses the log of the step it was in, so each stage has one.
+      # The watcher ends a test step that hangs, which a step's limit doesn't.
+      # A runner that stops loses the log of the step it was in, so each stage has one.
       - name: Watch for a hang
         shell: powershell
         run: Start-Process powershell.exe -WindowStyle Hidden -ArgumentList '-NoProfile -ExecutionPolicy Bypass -File installer\test-watch.ps1 -Minutes 18'

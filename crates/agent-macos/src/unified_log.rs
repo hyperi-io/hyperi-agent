@@ -103,8 +103,8 @@ const REOPEN_MAX: Duration = Duration::from_secs(60);
 /// How the log is read just after a boot.
 #[derive(Debug, Clone, Copy)]
 struct Boot {
-    /// How long the Mac has been up once `log stream` is trusted. On macOS 27.3.1 it left records
-    /// out for the first 17 s.
+    /// How long the Mac has been up once `log stream` is trusted. It leaves records out for a
+    /// time after a boot.
     settled: Duration,
     /// The wait between one `log show` and the next until then.
     every: Duration,
