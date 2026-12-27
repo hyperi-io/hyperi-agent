@@ -26,17 +26,26 @@ if ($LASTEXITCODE) {
 }
 Remove-Item -LiteralPath $tar, $PSCommandPath -Force
 Set-Location $src
+# sshd leaves a dropped session's processes running, so each step ends once its sshd is gone.
+$up = Get-CimInstance Win32_Process -Filter "ProcessId=$PID"
+while ($up -and $up.Name -notlike 'sshd*') { $up = Get-CimInstance Win32_Process -Filter "ProcessId=$($up.ParentProcessId)" }
+$sshd = if ($up) { Get-Process -Id $up.ProcessId }
+# One run at a time, as another's build would replace the binaries this one tests.
+$turn = New-Object System.Threading.Mutex($false, 'Global\hyperi-agent-check')
+try {
+    while (-not $turn.WaitOne(1000)) {
+        if ($sshd -and $sshd.HasExited) { exit 1 }
+    }
+}
+catch [System.Threading.AbandonedMutexException] {
+    'the last run ended without giving up its turn'
+}
 # A build of every target takes about 10 GB, and old ones stay in the target dir until cleaned.
 $free = (Get-PSDrive (Split-Path $Work -Qualifier).TrimEnd(':')).Free / 1GB
 if ($free -lt 40) {
     "{0:n0} GB free, so the old builds go" -f $free
     cargo clean --profile dev
 }
-
-# sshd leaves a dropped session's processes running, so each step ends once its sshd is gone.
-$up = Get-CimInstance Win32_Process -Filter "ProcessId=$PID"
-while ($up -and $up.Name -notlike 'sshd*') { $up = Get-CimInstance Win32_Process -Filter "ProcessId=$($up.ParentProcessId)" }
-$sshd = if ($up) { Get-Process -Id $up.ProcessId }
 $failed = @()
 function Step([string] $Name, [string] $Arguments) {
     $step = Start-Process cargo -ArgumentList $Arguments -NoNewWindow -PassThru

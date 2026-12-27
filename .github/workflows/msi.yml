@@ -214,9 +214,22 @@ jobs:
       second: ${{ needs.msi.outputs.second }}
       logs: msi-logs-again${{ inputs.release-version && format('-{0}', inputs.release-version) || '' }}
 
-  tested:
+  # About 3 hosts in 10 stop, so two in a row do in 1 run of 12.
+  test-third:
     needs: [msi, test, test-again]
-    if: "!cancelled()"
+    if: "!cancelled() && needs.msi.result == 'success' && needs.test.outputs.result == '' && needs.test-again.outputs.result == ''"
+    uses: ./.github/workflows/msi-test.yml # zizmor: ignore[self-repository] actionlint 1.7.12 rejects the $/ form
+    with:
+      runner: ${{ inputs.runner || fromJSON(vars.HYPERCI_RUNNERS || '{}')[(github.event.pull_request.head.repo.fork || github.event.repository.visibility == 'public') && 'public' || 'private']['windows-x64'].large }}
+      ref: ${{ inputs.release-version && format('v{0}', inputs.release-version) || '' }}
+      artifact: msi${{ inputs.release-version && format('-{0}', inputs.release-version) || '' }}
+      first: ${{ needs.msi.outputs.first }}
+      second: ${{ needs.msi.outputs.second }}
+      logs: msi-logs-third${{ inputs.release-version && format('-{0}', inputs.release-version) || '' }}
+
+  tested:
+    needs: [msi, test, test-again, test-third]
+    if: "!cancelled() && needs.msi.result == 'success'"
     runs-on: ${{ fromJSON(vars.HYPERCI_RUNNERS || '{}')[(github.event.pull_request.head.repo.fork || github.event.repository.visibility == 'public') && 'public' || 'private']['linux-x64'].light }}
     timeout-minutes: 5
     steps:
@@ -224,10 +237,13 @@ jobs:
         env:
           FIRST_HOST: ${{ needs.test.outputs.result }}
           SECOND_HOST: ${{ needs.test-again.outputs.result }}
+          THIRD_HOST: ${{ needs.test-third.outputs.result }}
         run: |
-          echo "first host: ${FIRST_HOST:-stopped before the tests ended}"
-          [ -n "$FIRST_HOST" ] || echo "second host: ${SECOND_HOST:-stopped before the tests ended}"
-          [ "${FIRST_HOST:-$SECOND_HOST}" = success ]
+          echo "first host: ${FIRST_HOST:-stopped before a test ended}"
+          [ -n "$FIRST_HOST" ] || echo "second host: ${SECOND_HOST:-stopped before a test ended}"
+          [ -n "$FIRST_HOST$SECOND_HOST" ] || echo "third host: ${THIRD_HOST:-stopped before a test ended}"
+          result=${FIRST_HOST:-$SECOND_HOST}
+          [ "${result:-$THIRD_HOST}" = success ]
 
   # Signs the tested MSI and the agent inside it through SignPath, once the repo has a SignPath
   # project (vars.SIGNPATH_ORGANIZATION_ID set). The signed MSI replaces the unsigned one in the

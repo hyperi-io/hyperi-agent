@@ -27,7 +27,7 @@ from pathlib import Path
 REPO = "mitre-attack/attack-stix-data"
 FOLDER = Path(__file__).resolve().parent.parent / "attack"
 DATA = "attack.json"
-# The bundle is 56 MB, so one several times that size is not a release.
+# Several times the size of a release, so a larger body is not one.
 MAX_BYTES = 256 * 1024 * 1024
 # `\d` takes digits of every script.
 TECHNIQUE = re.compile(r"T[0-9]{4}(?:\.[0-9]{3})?")

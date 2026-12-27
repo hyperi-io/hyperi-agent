@@ -61,13 +61,14 @@ jobs:
         with:
           name: ${{ inputs.artifact }}
 
-      # The three test steps take about 8 minutes. The watcher ends one that hangs, which a step's
-      # limit doesn't. A runner that stops loses the log of the step it was in, so each stage has one.
+      # The watcher ends a test step that hangs, which a step's limit doesn't.
+      # A runner that stops loses the log of the step it was in, so each stage has one.
       - name: Watch for a hang
         shell: powershell
         run: Start-Process powershell.exe -WindowStyle Hidden -ArgumentList '-NoProfile -ExecutionPolicy Bypass -File installer\test-watch.ps1 -Minutes 18'
 
       - name: Install, upgrade and uninstall
+        id: first
         shell: powershell
         timeout-minutes: 15
         env:
@@ -101,13 +102,14 @@ jobs:
           overwrite: true
           if-no-files-found: ignore
 
-      # A stage that failed skips the last one, so the tests passed only when that did.
+      # A stage that failed skips the last one, so the tests passed only when that did. With the
+      # first one skipped no test ran, and no result has the caller use another host.
       - name: Say how the tests ended
         id: end
-        if: always()
-        shell: bash
+        if: always() && steps.first.outcome != 'skipped'
+        shell: powershell
         env:
           LAST: ${{ steps.last.outcome }}
         run: |
-          if [ "$LAST" = success ]; then result=success; else result=failure; fi
-          echo "result=$result" >>"$GITHUB_OUTPUT"
+          $result = if ($env:LAST -eq 'success') { 'success' } else { 'failure' }
+          "result=$result" | Out-File -Append -Encoding ascii $env:GITHUB_OUTPUT
