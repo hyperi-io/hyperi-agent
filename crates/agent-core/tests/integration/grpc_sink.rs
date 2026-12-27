@@ -18,7 +18,7 @@ use scalo::transport::vector_compat::proto::vector::{
 };
 use tokio::time::Instant;
 
-use crate::common::{WAIT, agent, host};
+use crate::common::{agent, host};
 
 /// What a receiver does with every push.
 #[derive(Debug, Clone, Copy)]
@@ -135,7 +135,9 @@ async fn a_receiver_that_never_answers_is_a_retry_at_the_deadline() {
     let (url, _) = receiver(Answer::Hang).await;
     let deadline = Instant::now() + Duration::from_millis(300);
     let (sink, batch) = (sink(&url), records(1));
-    let answer = tokio::time::timeout(WAIT, sink.deliver(&batch, deadline)).await;
+    // Far under the other tests' 90 s wait, which an attempt could pass long after its deadline.
+    let bound = Duration::from_secs(5);
+    let answer = tokio::time::timeout(bound, sink.deliver(&batch, deadline)).await;
     let answer = answer.expect("the attempt outlived its deadline");
     assert!(matches!(answer, Delivery::Retry { .. }), "{answer:?}");
 }

@@ -42,13 +42,21 @@ NAMES = {
     "windows/hyperi-agent-1.2.3.cdx.json": "hyperi-agent-1.2.3-windows-x86_64.cdx.json",
 }
 
+# Written out, as a file missing from the script's own list has to fail here.
+POLICY_FILES = [
+    "admx/hyperi-agent.admx",
+    "admx/en-US/hyperi-agent.adml",
+    "jamf/io.hyperi.agent.json",
+    "jamf/io.hyperi.agent.example.mobileconfig",
+]
+
 
 @pytest.fixture
 def built(tmp_path: Path) -> Path:
     """Return a built dir where each file holds its own path."""
     root = tmp_path / "built"
     names = [*NAMES]
-    names += [f"policy/{name}" for name in release_assets.POLICY_FILES]
+    names += [f"policy/{name}" for name in POLICY_FILES]
     # A file of the MSI artifact that no release carries.
     names.append("windows/hyperi-agent-1.2.4.msi")
     for name in names:
@@ -90,7 +98,7 @@ def test_the_policy_templates_unpack_as_files_anyone_may_read(
     path = tmp_path / "out" / release_assets.templates_name(VERSION)
     with zipfile.ZipFile(path) as archive:
         modes = {i.filename: i.external_attr >> 16 & 0o777 for i in archive.infolist()}
-    assert modes == dict.fromkeys(release_assets.POLICY_FILES, 0o644)
+    assert modes == dict.fromkeys(POLICY_FILES, 0o644)
 
 
 @pytest.mark.parametrize(
