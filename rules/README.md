@@ -33,7 +33,7 @@ A label needs a match no other event of its source meets, so it starts at the fr
 The script checks these:
 
 - 1% or more of the records or bytes of one selection, measured on a named kind of host.
-- A line on something the person being watched can't choose, by exact value: a SID Windows fills in, or a program path only macOS writes.
+- A line on something the person being watched can't choose, by exact value: a SID Windows fills in (other than for a caller who hasn't signed in) or the path of a macOS daemon.
 - A line on another field that narrows it to one kind of message. An account's name or a second SID doesn't, and no field is tested twice the same way. Message text is only ever a `prefix`, ending before the first part that varies.
 - No program on a Windows event, as it could be one that runs others.
 - Records in `samples/`: one it drops and a close one it keeps. It takes none of the attack records there, and a platform with none gets no drop.

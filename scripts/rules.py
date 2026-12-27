@@ -178,6 +178,9 @@ def is_fixed(rule: Rule, line: Rule, fields: Mapping[str, Rule]) -> bool:
     channel = rule.get("channel", "").lower()
     if not any(fnmatchcase(channel, one) for one in field.get("fixed_in", ())):
         return False
+    # Windows fills these in for a caller who has not signed in.
+    if {v.upper() for v in values(line)} & set(field.get("of_anyone", ())):
+        return False
     return set(rule["event_ids"]) <= set(field.get("fixed_on", rule["event_ids"]))
 
 
@@ -237,6 +240,8 @@ def drop_faults(rule: Rule, fields: Mapping[str, Rule]) -> Iterator[str]:
             yield f"{line['field']}: end the prefix before the first %, which varies"
     if rule["source"] == "windows-event":
         yield from windows_faults(rule, fields)
+    elif not any(fields[line["field"]]["type"] == "message" for line in lines):
+        yield "no line tests the message"
 
 
 def windows_faults(rule: Rule, fields: Mapping[str, Rule]) -> Iterator[str]:

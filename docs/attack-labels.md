@@ -28,7 +28,7 @@ The fields are ECS's. An id is in its list once, its name is at the same place i
 The built-in rules are in [rules/labels/](../rules/README.md):
 
 - The Linux audit log, by file or journal: the rule's key, by the ids it starts with, such as `-k T1059.004_shell`, or as one of edge-integration-linux's, such as `-k root_tmp`. A rule of your own with one of those keys gets the same label. An event whose rule has two keys gets both labels. Only the `SYSCALL` record is labelled.
-- The Linux journal, `auth.log` and `secure`: the program and what it said. The rules cover logins, `sudo`, accounts, groups, passwords and crontabs.
+- The Linux journal and any syslog file: the program and what it said. The rules cover logins, `sudo`, `su`, `pkexec`, accounts, groups, passwords, crontabs and unverified kernel modules.
 - The Windows Event Log: the channel, provider and event id.
 - Sysmon's own events, forwarded ones included: `technique_id=` in the rule's name.
 - The macOS endpoint integration: the ids its rule's key starts with, and the keys in its labels file.

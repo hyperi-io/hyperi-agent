@@ -179,6 +179,19 @@ def test_the_rules_here_are_whole_and_the_query_lists_are_theirs() -> None:
         (service(equals="x", **{"not": True}), "nothing narrows it"),
         (match(FIXED | {"not": True}, *WINDOWS["match"][1:]), "can't choose"),
         ({"channel": "Application"}, "can't choose"),
+        (
+            match(FIXED | {"equals": "s-1-0-0"}, {"field": "IpAddress", "equals": "-"})
+            | {"event_ids": [4625]},
+            "can't choose",
+        ),
+        (
+            match(
+                {"field": "TargetUserSid", "equals": ["S-1-5-18", "S-1-5-7"]},
+                {"field": "IpAddress", "equals": "-"},
+            )
+            | {"event_ids": [4624]},
+            "can't choose",
+        ),
         ({"channel": "Microsoft-Windows-Sysmon/Operational"}, "Sysmon's own config"),
         (service(prefix="x"), "`equals` alone"),
         (service(equals='a"b'), "double quote"),
@@ -211,6 +224,11 @@ def test_a_windows_drop_that_lacks_something_fails(change: dict, want: str) -> N
         ),
         (match(PATH | {"field": "senderImagePath"}, WORDS), "can't choose"),
         (match(WORDS), "can't choose"),
+        (match(PATH | {"equals": "/usr/bin/security"}, WORDS), "can't choose"),
+        (
+            match(PATH, {"field": "subsystem", "equals": "com.apple.securityd"}),
+            "no line tests the message",
+        ),
     ],
 )
 def test_a_macos_drop_that_lacks_something_fails(change: dict, want: str) -> None:
