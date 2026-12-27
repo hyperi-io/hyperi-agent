@@ -57,7 +57,9 @@ jobs:
         timeout-minutes: 60
         run: |
           failed=""
-          for target in $(cargo fuzz list); do
+          targets=$(cargo fuzz list)
+          if [ -z "$targets" ]; then echo "::error::cargo fuzz lists no targets"; exit 1; fi
+          for target in $targets; do
             mkdir -p "fuzz/corpus/$target"
             seeds=("fuzz/seeds/$target")
             if [ "$target" = definition ]; then seeds+=(catalogue/linux catalogue/windows); fi

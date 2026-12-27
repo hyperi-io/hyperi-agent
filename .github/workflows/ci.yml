@@ -360,6 +360,9 @@ jobs:
       - name: Test the release script
         run: uv run scripts/test_release_assets.py
 
+      - name: Test the fetch the WEF sync uses
+        run: uv run scripts/test_web.py
+
       - name: Check the repo keys install.sh carries
         run: sh installer/linux/test-keys.sh
 
@@ -369,7 +372,28 @@ jobs:
       - name: Test the lab's helper
         run: sh tests/macos-lab/test-helper.sh
 
-  # Nightly: hyperi-ci builds no fuzz target, so one that stops compiling shows here.
+  # hyperi-ci builds neither, so a change that stops one compiling shows here.
+  compiles:
+    if: github.event_name == 'pull_request'
+    runs-on: ${{ fromJSON(vars.HYPERCI_RUNNERS || '{"public":{"linux-x64":{"large":"ubuntu-24.04"} } }')[(github.event.pull_request.head.repo.fork || github.event.repository.visibility == 'public') && 'public' || 'private']['linux-x64'].large }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # scalo's gRPC build needs protoc.
+      - name: Install protoc
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq protobuf-compiler
+
+      - name: Check the fuzz targets
+        run: cargo check --locked --manifest-path fuzz/Cargo.toml --bins
+
+      - name: Check the instruction bench
+        run: cargo check --locked --bench instr --features bench-internals,jemalloc
+
   fuzz:
     if: github.event_name == 'schedule'
     uses: ./.github/workflows/fuzz.yml # zizmor: ignore[self-repository] actionlint 1.7.12 rejects the $/ form

@@ -106,3 +106,4 @@ jobs:
           timeout 10 "${{ matrix.exe }}" run --config agent.yaml > start.log 2>&1 || true
           cat start.log
           grep -q 'crypto: FIPS 140-3 module' start.log
+          grep -q hello out.ndjson
