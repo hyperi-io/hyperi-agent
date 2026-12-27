@@ -56,7 +56,7 @@ MACOS = {
     "process": "exampled",
     "match": [
         {"field": "processImagePath", "equals": "/usr/libexec/exampled"},
-        {"field": "formatString", "prefix": "Checked "},
+        {"field": "formatString", "equals": "Checked %s for %d"},
     ],
 }
 IN_WINDOWS = {
@@ -69,7 +69,7 @@ TAKEN = IN_WINDOWS | {"ObjectName": "x"}
 IN_MACOS = {
     "process": "exampled",
     "processImagePath": "/usr/libexec/exampled",
-    "formatString": "Checked %s",
+    "formatString": "Checked %s for %d",
 }
 FIXED = WINDOWS["match"][0]
 PATH, WORDS = MACOS["match"]
@@ -223,7 +223,34 @@ def test_a_windows_drop_that_lacks_something_fails(change: dict, want: str) -> N
             ),
             "no line tests the message",
         ),
-        (match(PATH, WORDS | {"prefix": "%{public}s"}), "before the first %"),
+        (
+            match(PATH, {"field": "eventMessage", "prefix": "a %s"}),
+            "before the first %",
+        ),
+        (match(PATH, {"field": "formatString", "prefix": "a"}), "`equals` alone"),
+        (
+            match(PATH, {"field": "eventMessage", "suffix": "not found"}),
+            "`prefix` alone",
+        ),
+        (match(PATH, WORDS | {"equals": "%{public}s %-10.3ld"}), "no words of its own"),
+        (match(PATH, WORDS | {"equals": "Checked %s"}), "no words of its own"),
+        (
+            match(PATH, WORDS | {"equals": "%1${public}s %2${private}@"}),
+            "no words of its own",
+        ),
+        (
+            match(PATH, WORDS | {"equals": "%'llu %'llu 100%%done"}),
+            "no words of its own",
+        ),
+        (match(PATH, WORDS | {"equals": "ab%@c de%@f"}), "no words of its own"),
+        (
+            match(PATH, WORDS | {"equals": "%luh%lum%lus %luMB%luKB"}),
+            "no words of its own",
+        ),
+        (
+            match(PATH, WORDS | {"equals": ["Checked %s for %d", "%s"]}),
+            "no words of its own",
+        ),
         (match(PATH | {"equals": "/usr/local/bin/x"}, WORDS), "can't choose"),
         (match(PATH | {"equals": "/usr/libexec/../local/x"}, WORDS), "can't choose"),
         (match(PATH | {"equals": "/System/Volumes/Data/x"}, WORDS), "can't choose"),
@@ -231,7 +258,9 @@ def test_a_windows_drop_that_lacks_something_fails(change: dict, want: str) -> N
         (match(PATH, PATH), "nothing narrows it"),
         (match(PATH, WORDS, WORDS), "two lines test formatString"),
         (
-            match(PATH, WORDS | {"prefix": [f"{n} {'x' * 1000}" for n in range(500)]}),
+            match(
+                PATH, WORDS | {"equals": [f"{n} a {'xyz ' * 250}" for n in range(500)]}
+            ),
             "a query of over",
         ),
         (match(PATH | {"field": "senderImagePath"}, WORDS), "can't choose"),
