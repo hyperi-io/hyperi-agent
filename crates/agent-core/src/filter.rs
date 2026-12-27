@@ -776,13 +776,27 @@ impl RecordFilter {
 pub struct FilteredSource {
     inner: Arc<dyn Source>,
     filter: Arc<RecordFilter>,
+    /// Whether a record under another source name passes untouched.
+    own_alone: bool,
 }
 
 impl FilteredSource {
     /// `inner` with `filter` in front of the pipeline.
     #[must_use]
     pub fn new(inner: Arc<dyn Source>, filter: Arc<RecordFilter>) -> Self {
-        Self { inner, filter }
+        Self {
+            inner,
+            filter,
+            own_alone: false,
+        }
+    }
+
+    /// Filters the records under `inner`'s own name alone. It has put each one under another
+    /// name through all the rules and the scrub of that source itself.
+    #[must_use]
+    pub const fn own_alone(mut self) -> Self {
+        self.own_alone = true;
+        self
     }
 }
 
@@ -801,10 +815,14 @@ impl Source for FilteredSource {
         let filter = Arc::clone(&self.filter);
         let registry = Arc::clone(&ctx.registry);
         let name = self.inner.name().to_owned();
+        let own_alone = self.own_alone;
+        let passes = move |record: &mut Record, name: &str| {
+            (own_alone && record.stamp.source.name != name) || filter.apply(record)
+        };
         let forward = tokio::spawn(async move {
             let mut stats = None;
             while let Some(mut envelope) = rx.recv().await {
-                if envelope.record.as_mut().is_some_and(|r| !filter.apply(r)) {
+                if envelope.record.as_mut().is_some_and(|r| !passes(r, &name)) {
                     envelope.record = None;
                     // The pipeline counts only envelopes with a record out of the source's depth.
                     if stats.is_none() {
@@ -2749,6 +2767,37 @@ mod tests {
                 }
                 Ok(())
             })
+        }
+    }
+
+    #[tokio::test]
+    async fn a_source_that_filters_its_own_records_alone_leaves_the_ones_under_another_name() {
+        for (own_alone, kept) in [(false, [false, false]), (true, [false, true])] {
+            let envelope = |name: &str| Envelope {
+                stream: StreamId("s".into()),
+                record: Some(record(name, &json!({"message": "drop"}))),
+                cursor: Cursor(Bytes::from_static(b"1")),
+                start_no: 1,
+            };
+            let inner = Arc::new(Fixed(vec![envelope("fixed"), envelope("other")]));
+            let rules = [rule(r#"event.message == "drop""#)];
+            let filter = RecordFilter::new(&rules, false, Arc::new(|| {}));
+            let mut source = FilteredSource::new(inner, filter.unwrap().unwrap());
+            if own_alone {
+                source = source.own_alone();
+            }
+            let (out, mut rx) = mpsc::channel(8);
+            let ctx = SourceCtx {
+                cursors: Cursors::new(),
+                stored: crate::cursor::StoredCursors::default(),
+                out,
+                shutdown: tokio_util::sync::CancellationToken::new(),
+                start_no: 1,
+                registry: Arc::default(),
+            };
+            source.spawn(ctx).await.unwrap().unwrap();
+            let got = [rx.recv().await, rx.recv().await].map(|e| e.unwrap().record.is_some());
+            assert_eq!(got, kept, "{own_alone}");
         }
     }
 

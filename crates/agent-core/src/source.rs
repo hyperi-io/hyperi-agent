@@ -114,6 +114,8 @@ pub struct Emitter {
     pub stream: StreamId,
     /// What the source reports to the heartbeat.
     pub stats: Arc<SourceStats>,
+    /// The stream its record ids are made from.
+    ids: StreamId,
     stamp: Interned<Stamp>,
     dataset: Interned<Dataset>,
     out: mpsc::Sender<Envelope>,
@@ -133,6 +135,7 @@ impl Emitter {
         ctx: &SourceCtx,
     ) -> Self {
         Self {
+            ids: stream.clone(),
             stream,
             stats: ctx.registry.source(name),
             stamp: Interned::new(Stamp {
@@ -149,12 +152,19 @@ impl Emitter {
         }
     }
 
+    /// Gives a record the id it has in `stream`, where another source reads the same entries.
+    #[must_use]
+    pub fn with_ids_of(mut self, stream: StreamId) -> Self {
+        self.ids = stream;
+        self
+    }
+
     /// The id of what `parts` place in this stream, the same each time it is read.
     #[must_use]
     pub fn id(&self, parts: &[&[u8]]) -> String {
         let head = [
             record::id_scope(&self.stamp.host).as_bytes(),
-            self.stream.0.as_bytes(),
+            self.ids.0.as_bytes(),
         ];
         derive_id_from(head.into_iter().chain(parts.iter().copied()))
     }

@@ -29,7 +29,7 @@ use agent_core::config::{
     AgentConfig, FilterSection, LogLevel, MetricsSection, Origin, SinkSection, SourceSection,
 };
 use agent_core::cursor::{CursorStore, replace_private_file};
-use agent_core::discover::{self, BuildSource, ServicesSource};
+use agent_core::discover::{self, BuildFilter, BuildSource, ServicesSource};
 use agent_core::file_sink::{FileSink, NdjsonFile, Rotation};
 use agent_core::file_tail::FileTailSource;
 use agent_core::filter::{FilteredSink, FilteredSource, RecordFilter, Scrubbing};
@@ -54,6 +54,7 @@ use agent_core::source::Source;
 use agent_core::syslog_sink::SyslogSink;
 use agent_core::tags::{self, HostDetail};
 use agent_core::tap::{Request, Stage};
+use agent_core::unit_journals::UnitJournals;
 use anyhow::{Context, Result, bail};
 use clap::{Parser, Subcommand};
 use tokio::time::Instant;
@@ -407,9 +408,29 @@ fn build_source(
             .build_source(other, host, agent, &filtering.noise)
             .map_err(|e| e.to_string())?,
     };
-    let registry = Arc::clone(&filtering.stats.sources);
-    let name = section.name().to_owned();
-    let on_drop: agent_core::filter::OnDrop = Arc::new(move || {
+    let Some(filter) = build_filter(section, filtering)? else {
+        return Ok(source);
+    };
+    let filtered = FilteredSource::new(source, filter);
+    let reads_units = matches!(section, SourceSection::Journald(j) if j.unit_journals.is_some());
+    Ok(Arc::new(if reads_units {
+        filtered.own_alone()
+    } else {
+        filtered
+    }))
+}
+
+/// The filter for `section`'s rules and those of every source, with the default scrub. Its drops
+/// count against the section's name.
+fn build_filter(
+    section: &SourceSection,
+    filtering: &Filtering,
+) -> Result<Option<Arc<RecordFilter>>, String> {
+    let (registry, name) = (
+        Arc::clone(&filtering.stats.sources),
+        section.name().to_owned(),
+    );
+    let on_drop = Arc::new(move || {
         if let Some(stats) = registry.find(&name) {
             stats.note_dropped();
         }
@@ -418,17 +439,12 @@ fn build_source(
         scrubbers: Arc::clone(&filtering.scrubbers),
         fallback: Some(filtering.scrubbers.mode()),
     };
-    Ok(
-        match RecordFilter::with_labels(
-            &[section.filters(), &filtering.everywhere].concat(),
-            filtering.allow_complex,
-            on_drop,
-            Some(scrubbing),
-            filtering.tables.as_ref(),
-        )? {
-            Some(filter) => Arc::new(FilteredSource::new(source, filter)),
-            None => source,
-        },
+    RecordFilter::with_labels(
+        &[section.filters(), &filtering.everywhere].concat(),
+        filtering.allow_complex,
+        on_drop,
+        Some(scrubbing),
+        filtering.tables.as_ref(),
     )
 }
 
@@ -452,6 +468,8 @@ struct Setup {
     host: Host,
     agent: AgentInfo,
     chosen: Vec<(SourceSection, String)>,
+    /// The discovered services whose journals the source of the whole journal reads.
+    unit_journals: UnitJournals,
 }
 
 impl Setup {
@@ -494,7 +512,7 @@ impl Setup {
             version: agent_core::VERSION.into(),
             id,
         };
-        let chosen = config.sources.as_ref().map_or_else(
+        let mut chosen: Vec<(SourceSection, String)> = config.sources.as_ref().map_or_else(
             || {
                 platform
                     .detect_sources(&facts, &config.collection)
@@ -509,6 +527,8 @@ impl Setup {
                     .collect()
             },
         );
+        let unit_journals = UnitJournals::default();
+        unit_journals.share(chosen.iter_mut().map(|(section, _)| section));
         Ok(Self {
             path,
             read_from,
@@ -518,6 +538,7 @@ impl Setup {
             host,
             agent,
             chosen,
+            unit_journals,
         })
     }
 
@@ -608,20 +629,18 @@ impl Setup {
             self.agent.clone(),
         );
         let collection = self.config.collection.clone();
-        let filtering = filtering.clone();
+        let (filtering, unit_journals) = (filtering.clone(), self.unit_journals.clone());
         let build: BuildLevel = Arc::new(move |level| {
-            platform
-                .detect_sources(&facts, &collection.at(level))
+            let mut found = platform.detect_sources(&facts, &collection.at(level));
+            unit_journals.share(found.iter_mut().map(|d| &mut d.section));
+            found
                 .iter()
                 .map(|d| build_source(platform.as_ref(), &d.section, &host, &agent, &filtering))
                 .collect()
         });
         let start = std::mem::take(sources);
-        sources.push(Arc::new(LeveledSource::new(
-            Arc::clone(&control),
-            build,
-            start,
-        )));
+        let leveled = LeveledSource::new(Arc::clone(&control), build, start);
+        sources.push(Arc::new(leveled.telling(self.unit_journals.clone())));
         Some(control)
     }
 
@@ -639,25 +658,31 @@ impl Setup {
         platform: &Arc<dyn Platform>,
         filtering: &Filtering,
     ) -> Result<Option<Arc<dyn Source>>> {
-        if !self.config.discover.is_on() {
-            return Ok(None);
-        }
-        let services = platform.services(&self.config.catalogue)?;
+        let services = if self.config.discover.is_on() {
+            platform.services(&self.config.catalogue)?
+        } else {
+            Vec::new()
+        };
         if services.is_empty() {
+            self.unit_journals.set_none();
             return Ok(None);
         }
         let (platform, host, agent) = (Arc::clone(platform), self.host.clone(), self.agent.clone());
-        let filtering = filtering.clone();
+        let (filtering, rules) = (filtering.clone(), filtering.clone());
         let build: BuildSource = Arc::new(move |section: &SourceSection| {
             build_source(platform.as_ref(), section, &host, &agent, &filtering)
         });
-        Ok(Some(Arc::new(ServicesSource::new(
+        let filter: BuildFilter = Arc::new(move |section| build_filter(section, &rules));
+        let source = ServicesSource::new(
             services,
             self.config.discover.clone(),
             Duration::from_secs(self.config.discover.rescan_secs),
             build,
             self.taken(),
-        ))))
+        );
+        Ok(Some(Arc::new(
+            source.leaving_journals_to(self.unit_journals.clone(), filter),
+        )))
     }
 }
 

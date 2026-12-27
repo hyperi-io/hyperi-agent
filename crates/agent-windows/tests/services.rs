@@ -1109,15 +1109,13 @@ fn each_dns_profile_keeps_the_legs_it_names() {
         (Some("standard"), [false, true, false, false]),
         (Some("full"), [true, true, true, true]),
     ];
-    let default_rules = || {
-        let copy = service.installed().unwrap().remove(0);
-        let config = service.config_of(&copy).unwrap();
-        let found = service.logs_from(&copy, &config).unwrap().sources;
-        found[0].section.filters().to_vec()
-    };
+    let copy = service.installed().unwrap().remove(0);
+    let config = service.config_of(&copy).unwrap();
+    let found = service.logs_from(&copy, &config).unwrap().sources;
+    let default_rules = || found[0].section.filters().to_vec();
     for (profile, kept) in cases {
         let rules = profile.map_or_else(default_rules, |name| {
-            service.filters_for("debug", name).unwrap()
+            service.filters_for(&found[0], name).unwrap()
         });
         let filter = RecordFilter::new(&rules, false, Arc::new(|| {})).unwrap();
         for ((direction, kind), want) in legs.into_iter().zip(kept) {

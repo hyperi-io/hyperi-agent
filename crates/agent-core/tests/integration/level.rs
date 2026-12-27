@@ -9,7 +9,7 @@
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use agent_core::config::{CollectionSection, Level};
+use agent_core::config::{CollectionSection, JournaldSection, Level, SourceSection};
 use agent_core::cursor::{Cursor, Cursors, StreamId};
 use agent_core::level::{
     BuildLevel, LevelControl, LeveledSource, STEP_DOWN_AFTER, STEP_UP_AFTER, Selection, WINDOW,
@@ -17,6 +17,7 @@ use agent_core::level::{
 use agent_core::record::{AgentInfo, Host, Record, SourceInfo};
 use agent_core::source::{Envelope, Source, SourceCtx, SourceError};
 use agent_core::source_stats::SourceRegistry;
+use agent_core::unit_journals::{UnitJournals, WHOLE_JOURNAL};
 use bytes::Bytes;
 use tokio::sync::mpsc;
 use tokio::task::JoinHandle;
@@ -29,12 +30,13 @@ const STREAM: &str = "fake:default";
 
 /// One record every `every`, each cursor the record's number, resuming after its cursor.
 struct Fake {
+    name: &'static str,
     every: Duration,
 }
 
 impl Source for Fake {
     fn name(&self) -> &'static str {
-        "default"
+        self.name
     }
 
     fn owns(&self, stream: &StreamId) -> bool {
@@ -100,13 +102,14 @@ fn record(n: u64) -> Record {
     }
 }
 
-/// 20 events per second at `medium`, 2 at `low`, against a budget of 10.
+/// 20 events per second at `medium`, 2 at `low`, against a budget of 10. `low` leaves the whole
+/// journal out.
 fn fake_at(level: Level) -> Arc<dyn Source> {
-    let every = match level {
-        Level::Low => Duration::from_millis(500),
-        Level::Medium | Level::High => Duration::from_millis(50),
+    let (name, every) = match level {
+        Level::Low => ("default", Duration::from_millis(500)),
+        Level::Medium | Level::High => (WHOLE_JOURNAL, Duration::from_millis(50)),
     };
-    Arc::new(Fake { every })
+    Arc::new(Fake { name, every })
 }
 
 #[tokio::test(start_paused = true)]
@@ -115,7 +118,15 @@ async fn a_host_over_budget_steps_to_low_and_back_without_losing_a_record() {
         serde_json::from_value(serde_json::json!({ "budget": { "eps": 10 } })).unwrap();
     let control = LevelControl::new(&collection, Selection::ByLevel);
     let build: BuildLevel = Arc::new(|level| Ok(vec![fake_at(level)]));
-    let source = LeveledSource::new(Arc::clone(&control), build, vec![fake_at(Level::Medium)]);
+    let mut whole: JournaldSection =
+        serde_json::from_value(serde_json::json!({ "name": WHOLE_JOURNAL })).unwrap();
+    whole.unit_journals = Some(UnitJournals::default());
+    let journals = UnitJournals::default();
+    journals.share([&mut SourceSection::Journald(whole)]);
+    let mut reader = journals.reader();
+    let source = LeveledSource::new(Arc::clone(&control), build, vec![fake_at(Level::Medium)])
+        .telling(journals);
+    assert!(*reader.borrow_and_update(), "read from the start");
     let shutdown = CancellationToken::new();
     let (tx, mut rx) = mpsc::channel::<Envelope>(1024);
     let received = tokio::spawn(async move {
@@ -142,6 +153,8 @@ async fn a_host_over_budget_steps_to_low_and_back_without_losing_a_record() {
     levels.changed().await.unwrap();
     let down = start.elapsed();
     assert_eq!(*levels.borrow_and_update(), Level::Low);
+    reader.changed().await.unwrap();
+    assert!(!*reader.borrow_and_update(), "no reader at low");
     assert!(
         down >= STEP_DOWN_AFTER && down <= STEP_DOWN_AFTER + Duration::from_secs(30),
         "stepped down after {down:?}"
@@ -158,6 +171,8 @@ async fn a_host_over_budget_steps_to_low_and_back_without_losing_a_record() {
     levels.changed().await.unwrap();
     let up = start.elapsed().saturating_sub(down);
     assert_eq!(*levels.borrow_and_update(), Level::Medium);
+    reader.changed().await.unwrap();
+    assert!(*reader.borrow_and_update(), "read at a level run before");
     assert!(
         up >= STEP_UP_AFTER && up <= STEP_UP_AFTER + WINDOW + Duration::from_secs(30),
         "stepped up {up:?} after stepping down"

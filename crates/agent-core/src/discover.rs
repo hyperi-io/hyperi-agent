@@ -11,7 +11,7 @@
 //! A service is found in three steps, and no log path is assumed: is it installed, where is
 //! its config, and which logs does that config name. An override replaces step 2 or step 3.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
@@ -20,13 +20,18 @@ use tokio::task::JoinHandle;
 use tokio_util::sync::CancellationToken;
 
 use crate::catalogue::{Catalogue, Origin};
-use crate::config::{DiscoverSection, FileSection, FilterSection, ServiceOverride, SourceSection};
+use crate::config::{
+    DiscoverSection, FileSection, FilterActionSection, FilterSection, ServiceOverride,
+    SourceSection,
+};
 use crate::cursor::StreamId;
+use crate::filter::RecordFilter;
 use crate::pipeline::{Supervisor, supervise};
 use crate::platform::Detected;
 use crate::record::Interned;
 use crate::source::{Source, SourceCtx, SourceError};
 use crate::tags::{self, Dataset};
+use crate::unit_journals::{Entries, UnitJournal, UnitJournals, WHOLE_JOURNAL};
 
 /// What follows a service's id in the line that says the host does not have it.
 const NOT_INSTALLED: &str = ": not installed";
@@ -47,6 +52,9 @@ pub struct LogSource {
     pub part: String,
     /// What reads it. Discovery sets its name.
     pub section: SourceSection,
+    /// The places in the definition of the logs it holds, whose rules it takes. Empty for the one
+    /// labelled `part`.
+    pub logs: Vec<usize>,
 }
 
 /// What step 3 read out of one copy's config.
@@ -114,9 +122,9 @@ pub trait Service: Send + Sync {
         tags::service_or_custom(self.id(), part)
     }
 
-    /// The filter rules of the log labelled `part` under the named profile, or `None` when the
-    /// service has no profiles.
-    fn filters_for(&self, _part: &str, _profile: &str) -> Option<Vec<FilterSection>> {
+    /// The filter rules of `log` under the named profile, or `None` when the service has no
+    /// profiles.
+    fn filters_for(&self, _log: &LogSource, _profile: &str) -> Option<Vec<FilterSection>> {
         None
     }
 }
@@ -278,7 +286,7 @@ fn find(
                     .skipped
                     .extend(logs.refused.iter().map(|line| format!("{base}: {line}")));
                 for log in logs.sources {
-                    let mut section = log.section;
+                    let mut section = log.section.clone();
                     let name = format!("{base}-{}", log.part);
                     if taken.contains(&name) {
                         continue;
@@ -292,7 +300,7 @@ fn find(
                     if let Some(filters) = &filters {
                         section.set_filters(filters.clone());
                     } else if let Some(profile) = profile
-                        && let Some(rules) = service.filters_for(&log.part, profile)
+                        && let Some(rules) = service.filters_for(&log, profile)
                     {
                         section.set_filters(rules);
                     }
@@ -359,6 +367,18 @@ fn read_before(section: &mut SourceSection, earlier: &[Detected]) -> Option<Stri
     None
 }
 
+/// Whether the source of the whole journal can read what `section` names.
+const fn is_unit_journal(section: &SourceSection) -> bool {
+    let SourceSection::Journald(journal) = section else {
+        return false;
+    };
+    journal.matches.is_empty() && !journal.units.is_empty()
+}
+
+/// Builds the whole filter for a discovered section, its scrub included.
+pub type BuildFilter =
+    Arc<dyn Fn(&SourceSection) -> Result<Option<Arc<RecordFilter>>, String> + Send + Sync>;
+
 /// Builds a source for a discovered section: the core's own types, or the platform's.
 pub type BuildSource = Arc<dyn Fn(&SourceSection) -> Result<Arc<dyn Source>, String> + Send + Sync>;
 
@@ -377,6 +397,8 @@ pub struct ServicesSource {
     prefixes: Vec<String>,
     /// The lines of the last report that name a log not read, so each is said once.
     said: Arc<Mutex<HashSet<String>>>,
+    journals: UnitJournals,
+    filter: BuildFilter,
 }
 
 impl ServicesSource {
@@ -402,6 +424,92 @@ impl ServicesSource {
             taken: Arc::new(taken),
             prefixes,
             said: Arc::default(),
+            journals: UnitJournals::default(),
+            filter: Arc::new(|_| Ok(None)),
+        }
+    }
+
+    /// Leaves the services' journals to the source of the whole journal while one runs, each
+    /// behind the filter `filter` builds.
+    #[must_use]
+    pub fn leaving_journals_to(mut self, journals: UnitJournals, filter: BuildFilter) -> Self {
+        (self.journals, self.filter) = (journals, filter);
+        self
+    }
+}
+
+/// The journals to leave to the source of the whole journal: those `found` now, and each one of
+/// `kept` a look missed, as a config broken for a moment would lose what its service logs then.
+/// A source of its own in `wanted` takes its journal's place.
+fn keep_journals(
+    kept: &mut BTreeMap<String, Detected>,
+    found: Vec<(String, Detected)>,
+    wanted: &HashMap<String, Detected>,
+) -> Vec<(String, Detected)> {
+    kept.extend(found);
+    kept.retain(|name, _| !wanted.contains_key(name));
+    let kept = kept.iter();
+    kept.map(|(name, found)| (name.clone(), found.clone()))
+        .collect()
+}
+
+/// Leaves the journals in `found` to the source of the whole journal. Where services share a unit
+/// its entries go out under the first one's name, with the masks of each.
+fn leave_journals(found: Vec<(String, Detected)>, journals: &UnitJournals, filter: &BuildFilter) {
+    let (mut shapes, mut left) = (Vec::new(), Vec::<UnitJournal>::new());
+    let mut shared = Vec::new();
+    let masks_of = |section: &SourceSection| {
+        let masks = section.filters().iter();
+        masks
+            .filter(|rule| rule.action == FilterActionSection::Mask)
+            .cloned()
+            .collect::<Vec<FilterSection>>()
+    };
+    let masks: Vec<(String, Vec<String>, Vec<FilterSection>)> = found
+        .iter()
+        .filter_map(|(name, found)| match &found.section {
+            SourceSection::Journald(journal) => {
+                Some((name.clone(), journal.unit_names(), masks_of(&found.section)))
+            }
+            _ => None,
+        })
+        .collect();
+    for (name, mut found) in found {
+        let SourceSection::Journald(section) = &mut found.section else {
+            continue;
+        };
+        let (units, dataset) = (section.unit_names(), section.dataset);
+        for (_, _, theirs) in masks.iter().filter(|(other, others, _)| {
+            *other != name && others.iter().any(|unit| units.contains(unit))
+        }) {
+            section.filters.extend_from_slice(theirs);
+        }
+        section.filters.extend_from_slice(journals.rules());
+        let entries = match filter(&found.section) {
+            Ok(filter) => Entries::Filtered(filter),
+            Err(why) => {
+                tracing::warn!(source = %name, %why, "a discovered service's journal is not read, as its rules cannot run");
+                Entries::Held
+            }
+        };
+        for before in &left {
+            if let Some(unit) = units.iter().find(|unit| before.units.contains(unit)) {
+                shared.push((unit.clone(), before.name.clone(), name.clone()));
+            }
+        }
+        shapes.push(shape(&found.section));
+        left.push(UnitJournal {
+            name,
+            units,
+            dataset,
+            entries,
+        });
+    }
+    let names: Vec<String> = left.iter().map(|journal| journal.name.clone()).collect();
+    if journals.set(shapes, left) && !names.is_empty() {
+        tracing::info!(services = ?names, "the `{WHOLE_JOURNAL}` source reads the journals of discovered services");
+        for (unit, first, second) in shared {
+            tracing::warn!(%unit, "two discovered services share a systemd unit, so its entries go out as `{first}` and never as `{second}`");
         }
     }
 }
@@ -432,8 +540,12 @@ fn say_skipped(skipped: Vec<String>, said: &Mutex<HashSet<String>>, ctx: &Source
 fn shape(section: &SourceSection) -> serde_json::Value {
     let mut shape = serde_json::to_value(section).unwrap_or_default();
     // Left out of the config, so out of its data too.
-    if let SourceSection::File(file) = section {
-        shape["owners"] = file.owners.clone().into();
+    match section {
+        SourceSection::File(file) => shape["owners"] = file.owners.clone().into(),
+        SourceSection::Journald(journal) => {
+            shape["dataset"] = journal.dataset.map(|name| name.as_str().to_owned()).into();
+        }
+        _ => {}
     }
     shape
 }
@@ -458,15 +570,18 @@ impl Source for ServicesSource {
         let taken = Arc::clone(&self.taken);
         let said = Arc::clone(&self.said);
         let rescan = self.rescan;
+        let (journals, filter) = (self.journals.clone(), Arc::clone(&self.filter));
+        let mut whole = journals.reader();
         tokio::spawn(async move {
             let mut children: HashMap<String, Child> = HashMap::new();
+            let mut kept = BTreeMap::new();
             loop {
                 let (services, section) = (Arc::clone(&services), Arc::clone(&section));
                 let listed = Arc::clone(&taken);
                 let look = move || find_all(&services, &section, &listed);
                 let report = tokio::task::spawn_blocking(look).await;
                 // `None` when looking failed, which says nothing of the services found before.
-                let wanted: Option<HashMap<String, Detected>> = match report {
+                let mut wanted: Option<HashMap<String, Detected>> = match report {
                     Ok(report) => {
                         say_skipped(report.skipped, &said, &ctx);
                         let named = report.found.into_iter();
@@ -480,6 +595,16 @@ impl Source for ServicesSource {
                         None
                     }
                 };
+                // Seen even where looking failed, or its change would start the next look at once.
+                let has_reader = *whole.borrow_and_update();
+                let left = wanted.as_mut().map(|wanted| {
+                    let is_left = |_: &String, found: &mut Detected| {
+                        has_reader && is_unit_journal(&found.section)
+                    };
+                    wanted
+                        .extract_if(is_left)
+                        .collect::<Vec<(String, Detected)>>()
+                });
                 let ended: Vec<String> = children
                     .iter()
                     .filter(|(name, child)| {
@@ -493,8 +618,13 @@ impl Source for ServicesSource {
                     .collect();
                 for name in ended {
                     if let Some(child) = children.remove(&name) {
+                        let is_left = |left: &Vec<(String, Detected)>| {
+                            left.iter().any(|(journal, _)| *journal == name)
+                        };
                         let why = if wanted.as_ref().is_some_and(|w| w.contains_key(&name)) {
                             "its logs changed"
+                        } else if left.as_ref().is_some_and(is_left) {
+                            "the source of the whole journal reads it"
                         } else {
                             "its service is gone"
                         };
@@ -503,9 +633,19 @@ impl Source for ServicesSource {
                         let _ = child.task.await;
                     }
                 }
-                for (name, found) in wanted.into_iter().flatten() {
+                if let Some(left) = left
+                    && has_reader
+                    && let Some(wanted) = &wanted
+                {
+                    let left = keep_journals(&mut kept, left, wanted);
+                    leave_journals(left, &journals, &filter);
+                }
+                for (name, mut found) in wanted.into_iter().flatten() {
                     if children.contains_key(&name) {
                         continue;
+                    }
+                    if let SourceSection::Journald(journal) = &mut found.section {
+                        journal.takes_over = vec![WHOLE_JOURNAL.to_owned()];
                     }
                     match build(&found.section) {
                         Ok(source) => {
@@ -528,6 +668,7 @@ impl Source for ServicesSource {
                 tokio::select! {
                     biased;
                     () = ctx.shutdown.cancelled() => break,
+                    Ok(()) = whole.changed() => {}
                     () = tokio::time::sleep(rescan) => {}
                 }
             }
@@ -541,7 +682,258 @@ impl Source for ServicesSource {
 
 #[cfg(test)]
 mod tests {
+    use tokio::sync::watch;
+
     use super::*;
+    use crate::cursor::StoredCursors;
+
+    /// One service whose journal is all it has.
+    struct OnlyJournal;
+
+    impl Service for OnlyJournal {
+        fn id(&self) -> &'static str {
+            "web"
+        }
+
+        fn installed(&self) -> Result<Vec<Installed>, String> {
+            Ok(vec![Installed {
+                instance: None,
+                detail: "always".into(),
+            }])
+        }
+
+        fn config_of(&self, _: &Installed) -> Result<PathBuf, String> {
+            Ok(PathBuf::from("/etc/web.conf"))
+        }
+
+        fn logs_from(&self, _: &Installed, _: &Path) -> Result<Logs, String> {
+            let section = serde_json::json!({ "name": "", "units": ["web"] });
+            Ok(vec![LogSource {
+                part: "journal".into(),
+                section: SourceSection::Journald(serde_json::from_value(section).unwrap()),
+                logs: Vec::new(),
+            }]
+            .into())
+        }
+    }
+
+    /// Counts its starts and ends, and reads nothing.
+    struct Idle(watch::Sender<(u32, Vec<String>)>, Vec<String>);
+
+    /// The source of the whole journal, by name alone.
+    struct Whole;
+
+    impl Source for Whole {
+        fn name(&self) -> &'static str {
+            WHOLE_JOURNAL
+        }
+
+        fn owns(&self, _: &StreamId) -> bool {
+            false
+        }
+
+        fn spawn(&self, _: SourceCtx) -> JoinHandle<Result<(), SourceError>> {
+            tokio::spawn(async { Ok(()) })
+        }
+    }
+
+    impl Source for Idle {
+        fn name(&self) -> &'static str {
+            "web-journal"
+        }
+
+        fn owns(&self, _: &StreamId) -> bool {
+            false
+        }
+
+        fn spawn(&self, ctx: SourceCtx) -> JoinHandle<Result<(), SourceError>> {
+            let (running, after) = (self.0.clone(), self.1.clone());
+            tokio::spawn(async move {
+                running.send_modify(|r| *r = (r.0 + 1, after));
+                ctx.shutdown.cancelled().await;
+                running.send_modify(|r| r.0 -= 1);
+                Ok(())
+            })
+        }
+    }
+
+    #[tokio::test]
+    async fn a_services_journal_has_one_reader_as_the_source_of_the_whole_journal_comes_and_goes() {
+        let running = watch::Sender::new((0, Vec::new()));
+        let counter = running.clone();
+        let build: BuildSource = Arc::new(move |section| {
+            let SourceSection::Journald(journal) = section else {
+                return Err("not a journal".into());
+            };
+            let child: Arc<dyn Source> =
+                Arc::new(Idle(counter.clone(), journal.takes_over.clone()));
+            Ok(child)
+        });
+        let section = serde_json::from_value(serde_json::json!({ "services": "all" })).unwrap();
+        let (journals, mut whole) = (UnitJournals::default(), whole_journal());
+        let source = ServicesSource::new(
+            vec![Arc::new(OnlyJournal)],
+            section,
+            Duration::from_secs(600),
+            build,
+            HashSet::new(),
+        )
+        .leaving_journals_to(
+            journals.clone(),
+            Arc::new(|section| {
+                let rules = section.filters().iter().map(|rule| &*rule.expression);
+                assert_eq!(rules.collect::<Vec<_>>(), ["event.system"]);
+                Ok(None)
+            }),
+        );
+
+        let (out, _sent) = tokio::sync::mpsc::channel(4);
+        let shutdown = CancellationToken::new();
+        let _stop = shutdown.clone().drop_guard();
+        journals.share([&mut whole]);
+        let whole: Arc<dyn Source> = Arc::new(Whole);
+        journals.running(&[Arc::clone(&whole)]);
+        let mut follower = journals.follow();
+        let _task = source.spawn(SourceCtx {
+            cursors: HashMap::new(),
+            stored: StoredCursors::default(),
+            out,
+            shutdown,
+            start_no: 1,
+            registry: Arc::default(),
+        });
+        follower.looked().await;
+        let left = follower.now();
+        assert_eq!(left[0].name, "web-journal");
+        assert_eq!(left[0].units, ["web.service"]);
+        assert_eq!(
+            running.borrow().0,
+            0,
+            "no source of its own beside that one"
+        );
+
+        // At level `low` no source reads the whole journal.
+        journals.running(&[]);
+        let mut starts = running.subscribe();
+        let alone = starts.wait_for(|r| r.0 == 1).await.unwrap().1.clone();
+        assert_eq!(alone, [WHOLE_JOURNAL], "it goes on from there");
+
+        journals.running(&[whole]);
+        // A reader that starts now would miss the service's rules on what came before.
+        let mut starting = journals.follow();
+        starting.looked().await;
+        assert_eq!(starting.now().len(), 1, "it waits for a look of its own");
+        assert_eq!(running.borrow().0, 0, "its own source has ended first");
+    }
+
+    #[test]
+    fn a_reader_that_comes_back_waits_for_no_look_where_nothing_looks() {
+        let (journals, mut whole) = (UnitJournals::default(), whole_journal());
+        journals.share([&mut whole]);
+        journals.set_none();
+        for sources in [vec![], vec![Arc::new(Whole) as Arc<dyn Source>]] {
+            journals.running(&sources);
+        }
+        let mut follower = journals.follow();
+        let looked = std::pin::pin!(follower.looked());
+        let mut context = std::task::Context::from_waker(std::task::Waker::noop());
+        assert!(looked.poll(&mut context).is_ready());
+    }
+
+    #[test]
+    fn services_that_share_a_unit_share_their_masks_and_no_drop() {
+        let found = [("a", "one"), ("b", "one"), ("c", "two")].map(|(name, unit)| {
+            let journal = serde_json::json!({
+                "name": name,
+                "units": [unit],
+                "filters": [
+                    { "action": "mask", "expression": name, "field": "event.x", "pattern": "x" },
+                    { "action": "drop", "expression": name },
+                ],
+            });
+            let section = SourceSection::Journald(serde_json::from_value(journal).unwrap());
+            let reason = String::new();
+            (name.to_owned(), Detected { section, reason })
+        });
+        let built = Arc::new(Mutex::new(Vec::new()));
+        let given = Arc::clone(&built);
+        let filter: BuildFilter = Arc::new(move |section| {
+            let rules = section.filters().iter();
+            let rules = rules.map(|rule| (rule.expression.clone(), rule.action));
+            given.lock().unwrap().push(rules.collect::<Vec<_>>());
+            Ok(None)
+        });
+        leave_journals(found.into(), &UnitJournals::default(), &filter);
+        let (mask, drop) = (FilterActionSection::Mask, FilterActionSection::Drop);
+        let want = [
+            vec![("a", mask), ("a", drop), ("b", mask)],
+            vec![("b", mask), ("b", drop), ("a", mask)],
+            vec![("c", mask), ("c", drop)],
+        ];
+        let want = want.map(|rules| {
+            let owned = rules
+                .into_iter()
+                .map(|(name, action)| (name.to_owned(), action));
+            owned.collect::<Vec<_>>()
+        });
+        assert_eq!(*built.lock().unwrap(), want);
+
+        // Sent as the whole journal's own, they would miss the mask that can't run.
+        let refuse: BuildFilter = Arc::new(|_| Err("a complex rule".into()));
+        let journals = UnitJournals::default();
+        let web = Detected {
+            section: whole_journal(),
+            reason: String::new(),
+        };
+        let SourceSection::Journald(mut section) = web.section else {
+            unreachable!("it is one");
+        };
+        section.units = vec!["web".into()];
+        let web = Detected {
+            section: SourceSection::Journald(section),
+            reason: web.reason,
+        };
+        leave_journals(vec![("web".into(), web)], &journals, &refuse);
+        let left = journals.follow().now();
+        let record = crate::record::tests_support::record("m");
+        assert!(left[0].entries.kept(record).is_none());
+    }
+
+    #[test]
+    fn a_journal_a_look_misses_is_kept_until_its_service_reads_it_alone() {
+        let (mut kept, mut wanted) = (BTreeMap::new(), HashMap::new());
+        let web = || Detected {
+            section: whole_journal(),
+            reason: String::new(),
+        };
+        let mut names = |found: Vec<&str>, wanted: &HashMap<String, Detected>| {
+            let found = found.into_iter().map(|name| (name.to_owned(), web()));
+            let left = keep_journals(&mut kept, found.collect(), wanted);
+            left.into_iter().map(|(name, _)| name).collect::<Vec<_>>()
+        };
+        assert_eq!(names(vec!["b", "a"], &wanted), ["a", "b"]);
+        assert_eq!(names(vec!["a"], &wanted), ["a", "b"], "one look missed b");
+        wanted.insert("b".to_owned(), web());
+        assert_eq!(names(vec!["a"], &wanted), ["a"]);
+    }
+
+    #[test]
+    fn a_journal_with_another_dataset_is_another_section() {
+        let mut journal = whole_journal();
+        let shapes = ["acme.access", "acme.error"].map(|name| {
+            journal.set_dataset(Dataset::named(name));
+            shape(&journal)
+        });
+        assert_ne!(shapes[0], shapes[1]);
+    }
+
+    fn whole_journal() -> SourceSection {
+        let mut section: crate::config::JournaldSection =
+            serde_json::from_value(serde_json::json!({ "name": WHOLE_JOURNAL })).unwrap();
+        section.unit_journals = Some(UnitJournals::default());
+        section.filters = vec![FilterSection::drop("event.system")];
+        SourceSection::Journald(section)
+    }
 
     #[test]
     fn a_number_is_never_the_name_of_another_source() {

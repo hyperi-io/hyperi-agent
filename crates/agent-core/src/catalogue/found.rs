@@ -21,15 +21,25 @@ use crate::config::{FileSection, JournaldSection, SourceSection, StartSection};
 use crate::discover::{LogSource, Logs, escape_glob};
 use crate::tags::Dataset;
 
+/// The label of the journal a config sends a log to.
+const SENT: &str = "journal";
+
 /// The logs found in one config, and what was passed over.
 #[derive(Default)]
 pub struct Found {
     logs: Vec<LogSource>,
+    /// The place in the definition of the log being read, where one is.
+    place: Option<usize>,
     passed: Vec<String>,
     off: Vec<String>,
 }
 
 impl Found {
+    /// Has each log found from here on take the rules of the definition's log at `place`.
+    pub(super) const fn reading(&mut self, place: usize) {
+        self.place = Some(place);
+    }
+
     /// A file log: `pattern` joins the log source labelled `part`.
     pub fn file(&mut self, part: &str, pattern: String) {
         self.tuned(part, pattern, |_| {});
@@ -44,6 +54,7 @@ impl Found {
                 if !file.paths.contains(&pattern) {
                     file.paths.push(pattern);
                 }
+                hold(&mut log.logs, self.place);
                 return;
             }
         }
@@ -57,6 +68,7 @@ impl Found {
         self.logs.push(LogSource {
             part: part.to_owned(),
             section,
+            logs: self.place.into_iter().collect(),
         });
     }
 
@@ -83,9 +95,19 @@ impl Found {
         self.logs.iter().any(|log| log.part == part)
     }
 
-    /// The journal of `units`, labelled `part`. With no unit to match, it passes over the
-    /// journal instead of reading the whole of it.
+    /// The journal of `units`, once however many logs go there. It is labelled `part`, or by the
+    /// log that is always the journal, so its name stays as the config changes. With no unit to
+    /// match, it passes over the journal instead of reading the whole of it.
     pub fn journal_as(&mut self, part: &str, units: &[String], reason: &str) {
+        for log in &mut self.logs {
+            if matches!(&log.section, SourceSection::Journald(journal) if journal.units == units) {
+                hold(&mut log.logs, self.place);
+                if log.part == SENT {
+                    part.clone_into(&mut log.part);
+                }
+                return;
+            }
+        }
         if self.has(part) {
             return;
         }
@@ -106,14 +128,15 @@ impl Found {
                 in_place_of: None,
                 takes_over: Vec::new(),
                 dataset: None,
+                unit_journals: None,
             }),
         );
     }
 
-    /// Gives the journal labelled `part` the dataset of the log that was sent there. Entries of
-    /// several logs can't be told apart, so the first one's name is kept.
-    pub(super) fn name_journal(&mut self, part: &str, dataset: Option<&str>) {
-        for log in self.logs.iter_mut().filter(|log| log.part == part) {
+    /// Gives the journal the dataset of the log that was sent there. Entries of several logs can't
+    /// be told apart, so the first one's name is kept.
+    pub(super) fn name_journal(&mut self, dataset: Option<&str>) {
+        for log in &mut self.logs {
             if let SourceSection::Journald(journal) = &mut log.section {
                 let named = || dataset.map(Dataset::named);
                 journal.dataset = journal.dataset.or_else(named);
@@ -123,7 +146,7 @@ impl Found {
 
     /// The journal of `units`, labelled `journal`.
     pub fn journal(&mut self, units: &[String], reason: &str) {
-        self.journal_as("journal", units, reason);
+        self.journal_as(SENT, units, reason);
     }
 
     /// The logs whose folders pass the log folder check, or the reasons there are none.
@@ -171,6 +194,15 @@ impl Found {
             sources: self.logs,
             refused: named,
         })
+    }
+}
+
+/// Adds `place` to the places in `logs`, once.
+fn hold(logs: &mut Vec<usize>, place: Option<usize>) {
+    if let Some(place) = place
+        && !logs.contains(&place)
+    {
+        logs.push(place);
     }
 }
 

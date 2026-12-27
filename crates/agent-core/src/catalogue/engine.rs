@@ -29,7 +29,7 @@ use crate::config::{
     DateOrderSection, FilterSection, FormatSection, SourceSection, StartSection,
     WindowsEventLogSection,
 };
-use crate::discover::{Installed, Logs, Service, escape_glob};
+use crate::discover::{Installed, LogSource, Logs, Service, escape_glob};
 use crate::record::Interned;
 use crate::tags::{self, Dataset};
 
@@ -152,12 +152,33 @@ impl DefinedService {
             .map(|(_, copy, _)| copy)
     }
 
-    /// The filter rules of the log labelled `part` under `profile`, else under the definition's
-    /// default profile. `None` when no log has that label.
-    fn resolve_filters(&self, part: &str, profile: Option<&str>) -> Option<Vec<FilterSection>> {
-        let log = self.definition.logs.iter().find(|l| l.part == part)?;
+    /// The filter rules of every log `source` holds under `profile`, else under the definition's
+    /// default profile. `None` when it holds no log of the definition.
+    fn resolve_filters(
+        &self,
+        source: &LogSource,
+        profile: Option<&str>,
+    ) -> Option<Vec<FilterSection>> {
+        let logs = &self.definition.logs;
+        let held: Vec<&Log> = if source.logs.is_empty() {
+            logs.iter()
+                .find(|l| l.part == source.part)
+                .into_iter()
+                .collect()
+        } else {
+            source.logs.iter().filter_map(|i| logs.get(*i)).collect()
+        };
+        if held.is_empty() {
+            return None;
+        }
         let chosen = profile.or(self.definition.default_profile.as_deref());
-        Some(log.rules(chosen).to_vec())
+        let mut rules: Vec<FilterSection> = Vec::new();
+        for rule in held.iter().flat_map(|log| log.rules(chosen)) {
+            if !rules.contains(rule) {
+                rules.push(rule.clone());
+            }
+        }
+        Some(rules)
     }
 
     /// One step 2 lookup: found, missed so the next is tried, or a stop naming what is wrong.
@@ -488,8 +509,8 @@ impl Service for DefinedService {
         named.map_or_else(|| tags::service_or_custom(self.id(), part), Dataset::named)
     }
 
-    fn filters_for(&self, part: &str, profile: &str) -> Option<Vec<FilterSection>> {
-        self.resolve_filters(part, Some(profile))
+    fn filters_for(&self, log: &LogSource, profile: &str) -> Option<Vec<FilterSection>> {
+        self.resolve_filters(log, Some(profile))
     }
 
     /// A file a config names is held to the accounts any of its configs were read by trusting,
@@ -566,6 +587,7 @@ impl DefinedService {
         }
         work.sort_by_key(|(at, i, _)| (*at, *i));
         for (_, i, value) in work {
+            found.reading(i);
             scope.emit(&mut found, &self.definition.logs[i], value, &units);
         }
         for (part, why) in unread {
@@ -576,7 +598,7 @@ impl DefinedService {
         }
         let mut logs = found.done(probe, passed)?;
         for source in &mut logs.sources {
-            if let Some(filters) = self.resolve_filters(&source.part, None)
+            if let Some(filters) = self.resolve_filters(source, None)
                 && !filters.is_empty()
             {
                 source.section.set_filters(filters);
@@ -1196,7 +1218,7 @@ impl Scope<'_> {
                     units,
                     &format!("the {} log is the journal", log.part),
                 );
-                found.name_journal(&log.part, log.dataset.as_deref());
+                found.name_journal(log.dataset.as_deref());
             }
             if let Some(channel) = &log.eventlog {
                 found.log(&log.part, eventlog(channel));
@@ -1252,7 +1274,7 @@ impl Scope<'_> {
             self.file(found, log, template, Some(&read));
         } else if rule.journal {
             found.journal(units, &format!("{shown} goes to the journal"));
-            found.name_journal("journal", log.dataset.as_deref());
+            found.name_journal(log.dataset.as_deref());
         } else if let Some(Skip::Reason(why)) = &rule.skip {
             found.pass(format!("{shown} {why}"));
         } else if let Some(why) = &rule.quiet_skip {

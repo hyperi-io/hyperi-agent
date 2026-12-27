@@ -2962,6 +2962,85 @@ fn logs_that_share_a_part_name_are_each_read() {
     assert!(report.skipped.iter().any(unread), "{:?}", report.skipped);
 }
 
+/// What a log's own rules cover stays covered wherever the service's config sends the log.
+#[test]
+fn a_log_keeps_its_rules_when_the_config_sends_it_to_the_journal() {
+    let text = r#"
+id: site
+name: Site
+os: linux
+installed: [unit: site.service]
+config: [file: /etc/site.conf]
+format: keyvalue
+logs:
+  - part: service
+    journal: true
+    filters: [{ action: drop, expression: event.service }]
+  - part: access
+    each: { setting: access_log }
+    rules: [{ match: stderr, journal: true }, { file: "{value}" }]
+    filters: [{ action: drop, expression: event.access }]
+    profiles: { lean: [{ action: drop, expression: event.lean }] }
+  - part: access
+    file: /srv/extra.log
+    filters: [{ action: drop, expression: event.access }, { action: drop, expression: event.extra }]
+"#;
+    let definition = agent_core::catalogue::parse(text, "site.yaml").unwrap();
+    let definition = Arc::new(definition);
+    let cases = [
+        (
+            "stderr",
+            None,
+            [
+                ("site-service", vec!["event.access", "event.service"]),
+                ("site-access", vec!["event.access", "event.extra"]),
+            ],
+        ),
+        (
+            "stderr",
+            Some("lean"),
+            [
+                ("site-service", vec!["event.lean", "event.service"]),
+                ("site-access", vec!["event.access", "event.extra"]),
+            ],
+        ),
+        (
+            "/srv/access.log",
+            None,
+            [
+                ("site-access", vec!["event.access", "event.extra"]),
+                ("site-service", vec!["event.service"]),
+            ],
+        ),
+    ];
+    for (target, profile, want) in cases {
+        let host = Fs::default()
+            .unit("site.service", "")
+            .file("/etc/site.conf", &format!("access_log = {target}\n"))
+            .host();
+        let service = agent_core::catalogue::DefinedService::new(definition.clone(), host, None);
+        let section: DiscoverSection = serde_json::from_value(serde_json::json!({
+            "services": "all",
+            "overrides": { "site": { "profile": profile } },
+        }))
+        .unwrap();
+        let service: Arc<dyn Service> = Arc::new(service);
+        let report = discover(&Catalogue::default(), &[service], &section, &HashSet::new());
+        let got: Vec<(&str, Vec<&str>)> = report
+            .found
+            .iter()
+            .map(|d| {
+                let rules = d.section.filters().iter();
+                (
+                    d.section.name(),
+                    rules.map(|r| r.expression.as_str()).collect(),
+                )
+            })
+            .collect();
+        assert_eq!(got, want, "{target} {profile:?} {:?}", report.skipped);
+    }
+}
+
 #[test]
 fn a_config_file_is_held_to_its_mode_its_owner_and_its_size() {
     let modes = [
