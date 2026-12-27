@@ -140,6 +140,10 @@ Copy-Item -LiteralPath (Join-Path $Data 'agent.yaml') $configKeep
 Remove-Item -LiteralPath (Join-Path $Data 'agent.yaml')
 $p = Invoke-Bounded msiexec.exe @('/i', "`"$Second`"", '/qn', '/l*v', 'upgrade-fails-registered.log', 'UPDATERING=7', 'ENDPOINT=http://intake.example/ingest') 600 'msiexec /i (upgrade-fails-registered.log)'
 Check ($p.ExitCode -eq 1603) "an upgrade that fails after its registration exits 1603 (exit $($p.ExitCode))"
+# The config write runs only once the registration has succeeded.
+foreach ($done in 'CustomActionSchedule(Action=RegisterUpdateTask', 'must be an https URL') {
+    Check (Select-String -Path 'upgrade-fails-registered.log' -SimpleMatch -Pattern $done -Quiet) "the upgrade got as far as '$done'"
+}
 Check ((Get-Content -Raw $SettingsFile) -eq $settingsBefore) 'the failed upgrade put back the update settings'
 Check ([bool](Get-ScheduledTask -TaskPath '\HyperI\' -TaskName 'Agent update' -ErrorAction SilentlyContinue)) 'the failed upgrade kept the update task'
 Check (-not (Test-Path "$SettingsFile.replaced")) 'no copy of the settings is left'

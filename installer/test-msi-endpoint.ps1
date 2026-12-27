@@ -32,7 +32,25 @@ $listener = New-Object Net.HttpListener
 $listener.Prefixes.Add("http://127.0.0.1:$port/")
 $listener.Start()
 
-Msiexec 'i' $First 'install-endpoint.log' @("ENDPOINT=$intake", "TOKENFILE=`"$tokenFile`"")
+# IIS opens its config and logs to administrators alone, and IISACCESS=1 lets the agent's account in.
+$iisConfig = Join-Path $env:SystemRoot 'System32\inetsrv\config'
+$iisHost = Join-Path $iisConfig 'applicationHost.config'
+if (-not (Test-Path -LiteralPath $iisHost)) {
+    Enable-WindowsOptionalFeature -Online -FeatureName IIS-WebServer -All -NoRestart | Out-Null
+}
+$iisLogs = Join-Path $env:SystemDrive 'inetpub\logs\LogFiles'
+New-Item -ItemType Directory -Force $iisLogs | Out-Null
+function IisEntries {
+    $given = @($iisConfig, $iisHost, $iisLogs | Where-Object {
+            (Get-Acl -LiteralPath $_).GetAccessRules($true, $false, [Security.Principal.SecurityIdentifier]) |
+                Where-Object { $_.IdentityReference.Value -eq $ServiceSid }
+        })
+    return $given.Count
+}
+Check ((IisEntries) -eq 0) 'the agent has no access to IIS before the install'
+
+Msiexec 'i' $First 'install-endpoint.log' @("ENDPOINT=$intake", "TOKENFILE=`"$tokenFile`"", 'IISACCESS=1')
+Check ((IisEntries) -eq 3) "IISACCESS=1 lets the agent read IIS's config folder, its config and its logs (found $(IisEntries) of 3)"
 Check (Test-Path $Config) 'ENDPOINT wrote a config'
 $aside = @(Get-ChildItem $Data -Filter 'agent.yaml.*.untrusted')
 Check ($aside.Count -eq 1) "the config a user owned was set aside (found $($aside.Count))"
@@ -58,12 +76,17 @@ $before = (Get-FileHash -LiteralPath $Config).Hash
 Msiexec 'i' $Second 'upgrade-endpoint.log' @('ENDPOINT=https://other.example/ingest')
 Check ((Get-FileHash -LiteralPath $Config).Hash -eq $before) 'an upgrade with ENDPOINT kept the config'
 WaitFor { (Get-Service $Service).Status -eq 'Running' } 60 'the service runs after that upgrade'
+Check ((IisEntries) -eq 3) "an upgrade without IISACCESS keeps the access (found $(IisEntries) of 3)"
 Msiexec 'x' $Second 'uninstall-endpoint.log'
+Check ((IisEntries) -eq 0) "the uninstall takes the access back (found $(IisEntries))"
 Check (Test-Path $Config) 'the uninstall left the written config'
 
-# ENDPOINT alone writes a config with no credentials, which the agent's own check accepts.
+# ENDPOINT alone writes a config with no credentials, which the agent's own check accepts. The
+# update task goes in beside the agent in one install.
 Remove-Item -LiteralPath $Config
-Msiexec 'i' $First 'install-endpoint-only.log' @("ENDPOINT=$intake")
+Msiexec 'i' $First 'install-endpoint-only.log' @('ADDLOCAL=Agent,UpdateTask', "UPDATEKEY=$modulus", "ENDPOINT=$intake")
+Check ([bool](Get-ScheduledTask -TaskPath '\HyperI\' -TaskName 'Agent update' -ErrorAction SilentlyContinue)) 'one install registers the update task with the agent'
+Check ((IisEntries) -eq 0) 'an install without IISACCESS gives no access to IIS'
 Check (-not (Get-Content -Raw $Config).Contains('auth:')) 'ENDPOINT alone writes no credentials'
 $ErrorActionPreference = 'Continue'
 & $Bin validate --config $Config 2>&1 | ForEach-Object { Write-Host "validate: $_" }
@@ -72,13 +95,16 @@ $ErrorActionPreference = 'Stop'
 Check ($validated -eq 0) 'hyperi-agent validate accepts the written config'
 WaitFor { (Get-Service $Service).Status -eq 'Running' } 60 'the service runs with ENDPOINT alone'
 Msiexec 'x' $First 'uninstall-endpoint-only.log'
+Check (-not (Get-ScheduledTask -TaskPath '\HyperI\' -TaskName 'Agent update' -ErrorAction SilentlyContinue)) 'the uninstall removed the update task'
 $listener.Stop()
 
 # An endpoint the agent would refuse fails the install and leaves no config behind.
 Remove-Item -LiteralPath $Config
-$p = Invoke-Bounded msiexec.exe @('/i', "`"$First`"", '/qn', '/l*v', 'install-bad-endpoint.log', 'ADDLOCAL=Agent,UpdateTask', "UPDATEKEY=$modulus", 'ENDPOINT=http://intake.example/ingest') 600 'msiexec /i (install-bad-endpoint.log)'
+$p = Invoke-Bounded msiexec.exe @('/i', "`"$First`"", '/qn', '/l*v', 'install-bad-endpoint.log', 'ADDLOCAL=Agent,UpdateTask', "UPDATEKEY=$modulus", 'IISACCESS=1', 'ENDPOINT=http://intake.example/ingest') 600 'msiexec /i (install-bad-endpoint.log)'
 Check ($p.ExitCode -eq 1603) "a plain http ENDPOINT fails the install (exit $($p.ExitCode))"
 Check (-not (Test-Path $Config)) 'the failed install wrote no config'
+Check (Select-String -Path 'install-bad-endpoint.log' -SimpleMatch -Pattern 'granted read on' -Quiet) 'the failed install had let the agent read IIS'
+Check ((IisEntries) -eq 0) "the failed install took that access back (found $(IisEntries))"
 Check (-not (Get-Service $Service -ErrorAction SilentlyContinue)) 'the failed install left no service'
 Check (-not (Get-ScheduledTask -TaskPath '\HyperI\' -TaskName 'Agent update' -ErrorAction SilentlyContinue)) 'the failed install left no update task'
 $members = Get-LocalGroupMember -SID $EventLogReaders | ForEach-Object { $_.SID.Value }

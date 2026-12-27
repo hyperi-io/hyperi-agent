@@ -239,9 +239,12 @@ jobs:
           SECOND_HOST: ${{ needs.test-again.outputs.result }}
           THIRD_HOST: ${{ needs.test-third.outputs.result }}
         run: |
-          echo "first host: ${FIRST_HOST:-stopped before a test ended}"
-          [ -n "$FIRST_HOST" ] || echo "second host: ${SECOND_HOST:-stopped before a test ended}"
-          [ -n "$FIRST_HOST$SECOND_HOST" ] || echo "third host: ${THIRD_HOST:-stopped before a test ended}"
+          host() {
+            if [ -n "$2" ]; then echo "$1 host: $2"; else echo "::warning::the $1 host stopped before its test ended"; fi
+          }
+          host first "$FIRST_HOST"
+          [ -n "$FIRST_HOST" ] || host second "$SECOND_HOST"
+          [ -n "$FIRST_HOST$SECOND_HOST" ] || host third "$THIRD_HOST"
           result=${FIRST_HOST:-$SECOND_HOST}
           [ "${result:-$THIRD_HOST}" = success ]
 
