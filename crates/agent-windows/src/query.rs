@@ -46,6 +46,13 @@ pub struct ChannelQuery {
 }
 
 impl ChannelQuery {
+    /// This query without its noise drops, when it has any.
+    #[must_use]
+    pub fn plain(&self) -> Option<Self> {
+        let mut plain = self.clone();
+        plain.without_noise().then_some(plain)
+    }
+
     /// Takes the noise drops out. False when there are none.
     pub fn without_noise(&mut self) -> bool {
         let Some(plain) = self.plain.take() else {

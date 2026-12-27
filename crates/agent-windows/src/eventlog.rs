@@ -150,10 +150,13 @@ pub fn build(
         let mut probed = ffi::probe(&q.xml);
         if let Err(code) = probed
             && code.may_be_the_query()
-            && q.without_noise()
+            && let Some(plain) = q.plain()
         {
-            unfiltered(&section.name, &q.channel, code);
-            probed = ffi::probe(&q.xml);
+            probed = ffi::probe(&plain.xml);
+            if probed.is_ok() {
+                unfiltered(&section.name, &q.channel, code);
+                *q = plain;
+            }
         }
         match probed {
             Ok(()) => {}
@@ -820,16 +823,21 @@ impl Subscriber {
         query: &mut ChannelQuery,
         start: StartAt<'_>,
     ) -> Result<EvtHandle, Code> {
-        match ffi::subscribe(signal, &query.xml, start) {
-            Err(code) if code.may_be_the_query() && query.without_noise() => {
-                // Refused both ways, it wasn't the drops.
-                let opened = ffi::subscribe(signal, &query.xml, start)?;
+        let opened = ffi::subscribe(signal, &query.xml, start);
+        if let Err(code) = opened
+            && code.may_be_the_query()
+            && let Some(plain) = query.plain()
+        {
+            let opened = ffi::subscribe(signal, &plain.xml, start);
+            // A gap comes only after the query is taken. Refused both ways, it wasn't the drops.
+            if opened.as_ref().map_or_else(|code| code.is_gap(), |_| true) {
                 unfiltered(&self.source, &query.channel, code);
                 self.refused().insert(query.channel.clone());
-                Ok(opened)
+                *query = plain;
             }
-            opened => opened,
+            return opened;
         }
+        opened
     }
 
     fn oldest(&self, signal: &Signal, query: &mut ChannelQuery) -> Opened {
@@ -1054,10 +1062,15 @@ mod tests {
             sids.join(", ")
         ))
         .unwrap();
-        let list = "<QueryList><Query Path=\"System\"><Select>*</Select></Query></QueryList>";
-        let mut queries = query::filtered_query_list(list, &noise).unwrap();
-        let refused = queries.remove(0);
-        assert_eq!(refused.drops, ["test-drop"]);
+        let with_drops = |xpath: &str| {
+            let list = format!(
+                "<QueryList><Query Path=\"System\"><Select>{xpath}</Select></Query></QueryList>"
+            );
+            let query = query::filtered_query_list(&list, &noise).unwrap().remove(0);
+            assert_eq!(query.drops, ["test-drop"]);
+            query
+        };
+        let refused = with_drops("*");
         let lone = |reader: &Reader| {
             assert!(reader.streams[0].query.drops.is_empty(), "drops still held");
             assert!(reader.subscriber.refused().contains("System"));
@@ -1086,5 +1099,22 @@ mod tests {
         assert!(reader.restart_at_oldest(0, Code(4317)).is_ok());
         lone(&reader);
         assert_eq!(take(&mut reader).1, first, "after a gap");
+
+        let subscriber = |refused: &Arc<Mutex<HashSet<String>>>| Subscriber {
+            source: "test".into(),
+            refused: Arc::clone(refused),
+        };
+        let gone = "<BookmarkList><Bookmark Channel='System' RecordId='999999999999' IsCurrent='true'/></BookmarkList>";
+        let told = Arc::default();
+        let mut query = with_drops("*");
+        let (opened, gap) = subscriber(&told).resume(&signal, &mut query, gone);
+        assert!(opened.is_ok() && gap.is_some(), "{gap:?}");
+        assert!(query.drops.is_empty() && told.lock().unwrap().contains("System"));
+
+        let told = Arc::default();
+        let mut query = with_drops("*[");
+        assert!(subscriber(&told).oldest(&signal, &mut query).is_err());
+        assert_eq!(query.drops, ["test-drop"], "refused both ways");
+        assert!(told.lock().unwrap().is_empty());
     }
 }

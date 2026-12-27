@@ -101,7 +101,7 @@ impl Running {
         Ok((running, BufReader::with_capacity(64 << 10, stdout)))
     }
 
-    /// Says how a child that has closed its output ended. A shutdown, or [`EXIT_WAIT`], stops it.
+    /// Says how a child that has closed its output ended. A shutdown or `EXIT_WAIT` stops it.
     #[must_use]
     pub fn ended(self) -> Ended {
         let until = Instant::now() + EXIT_WAIT;
