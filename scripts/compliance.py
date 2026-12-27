@@ -1095,6 +1095,29 @@ def check_examples() -> list[str]:
     ]
 
 
+def patched(doc: Doc, patch: Doc) -> Doc:
+    """Return doc with patch merged in, where null takes a field out (RFC 7396)."""
+    out = doc | {key: value for key, value in patch.items() if value is not None}
+    for key, value in patch.items():
+        if value is None:
+            out.pop(key, None)
+        elif isinstance(value, dict):
+            out[key] = patched(doc.get(key, {}), value)
+    return out
+
+
+def check_rejected() -> list[str]:
+    """Return each record the schema has to reject and takes."""
+    path = ROOT / "examples" / "rejected.json"
+    judged, problems = rule("record"), []
+    for row in json.loads(path.read_text(encoding="utf-8")):
+        case = json.loads((ROOT / "cases" / row["case"]).read_text(encoding="utf-8"))
+        record = case["records"][row["record"]]
+        if judged.is_valid(patched(record, row["patch"])):
+            problems.append(f"examples/{path.name}: the schema takes {row['why']}")
+    return problems
+
+
 TLS = {"tls12", "tls13"}
 # What a row can say of each. TLS 1.3 names no signature that a later OpenSSL drops.
 SINCE = {
@@ -1216,7 +1239,7 @@ def main() -> int:
         TWIN.write_text(pretty(shared), encoding="utf-8", newline="\n")
     elif not TWIN.is_file() or TWIN.read_text(encoding="utf-8") != pretty(shared):
         problems.append("compliance.json is not what --write renders")
-    problems += check_examples()
+    problems += check_examples() + check_rejected()
     cases = sorted((ROOT / "cases").glob("*.json"))
     for path in cases:
         problems += check_case(path, shared, write)
