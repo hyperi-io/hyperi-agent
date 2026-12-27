@@ -67,16 +67,6 @@
       ]
     },
     {
-      "check": "tls.versions",
-      "method": "config",
-      "values": [
-        "TLSv1",
-        "TLSv1.1",
-        "TLSv1.2",
-        "TLSv1.3"
-      ]
-    },
-    {
       "check": "tls.certificate",
       "method": "config",
       "values": [

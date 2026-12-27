@@ -19,8 +19,9 @@ These come on top of [the rules for settings, lists and includes](README.md).
 - An include of a folder takes every file under it, one that starts with a dot too.
 - A line that ends in a backslash goes on in the next, a comment as well.
 - `${NAME}` is a variable. `$NAME` with no braces stays as it is.
-- A `Use` puts a macro's text there, which isn't read, so it adds `error` to each check.
-- A value in any `If` block but those below, or in a block for a folder, a path, a file or a macro, counts beside the one it would replace.
+- The lines of a `Macro` block are text, so nothing in one is a setting. A `Use` puts them in the config and may fill in names, so each check has an `error`. One in a block that never holds adds none.
+- A directive's name with a quote in front is `error`.
+- A value in any `If` block but those below, or in a block for a folder, a path or a file, counts beside the one it would replace.
 - What stands outside every host is a host too where `SSLEngine` or `Protocol https` turns TLS on there. A certificate there with neither may be for the hosts alone, so it doesn't count.
 - A host's first `SSLCertificateFile` replaces the first of the server round it, and so do its second and third. The server's fourth stays.
 - `curve_in`: the first certificate file of a host sets its one group where it holds `EC PARAMETERS`. With no other setting for groups, the check is `error`.

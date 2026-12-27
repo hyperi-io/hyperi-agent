@@ -32,8 +32,8 @@ pub trait Files {
     ///
     /// # Errors
     ///
-    /// `NotFound` for none there, `PermissionDenied` for one the agent can't open, `Untrusted` for one others
-    /// can change, `TooLarge` past the limit, and `Error` for any other.
+    /// `NotFound` for none there, `PermissionDenied` for one the agent or none of `owners` can read,
+    /// `Untrusted` for one others can change, `TooLarge` past the limit, and `Error` for any other.
     fn text(&self, path: &Path, owners: &[String]) -> Result<String, Unreadable>;
 
     /// A certificate file, whoever owns it.
@@ -685,6 +685,8 @@ impl Reader<'_> {
         // `unloaded` and `loaded`.
         let mut open: Vec<(Node, [usize; 4])> = Vec::new();
         let mut out = Vec::new();
+        // How many `Macro` blocks are open. Apache stores the lines of one as text.
+        let mut macros = 0_usize;
         let last = text.strip_suffix('\n').unwrap_or(text);
         if last.strip_suffix('\r').unwrap_or(last).ends_with('\\') {
             // The last line goes on in one that isn't there.
@@ -694,6 +696,17 @@ impl Reader<'_> {
         let text = text.replace("\\\r\n", "").replace("\\\n", "");
         let lines = text.lines().map(str::trim);
         for line in lines.filter(|line| !line.is_empty() && !line.starts_with('#')) {
+            let tag = line.strip_prefix('<').unwrap_or_default();
+            let named = tag.split([' ', '\t', '>']).next().unwrap_or_default();
+            if named.eq_ignore_ascii_case("macro") {
+                macros += 1;
+            } else if macros > 0 && named.eq_ignore_ascii_case("/macro") {
+                macros -= 1;
+                continue;
+            }
+            if macros > 0 {
+                continue;
+            }
             let mut done = if let Some(tag) = line.strip_prefix("</") {
                 let name = tag.trim_end_matches('>').trim();
                 let is_it = |one: &(Node, _)| one.0.name.eq_ignore_ascii_case(name);
@@ -733,7 +746,8 @@ impl Reader<'_> {
             let round = open.last_mut().map(|(block, ..)| &mut block.children);
             round.unwrap_or(&mut out).append(&mut done);
         }
-        open.is_empty().then_some(out).ok_or(Unreadable::Error)
+        let is_closed = open.is_empty() && macros == 0;
+        is_closed.then_some(out).ok_or(Unreadable::Error)
     }
 
     /// What one line says, its name a variable's too. The text its variables add counts with the
@@ -752,7 +766,7 @@ impl Reader<'_> {
         }
         let filled = filled.trim();
         let (name, rest) = (filled.split_once(char::is_whitespace)).unwrap_or((filled, ""));
-        if name.contains("${") {
+        if name.contains("${") || name.starts_with(['"', '\'']) {
             // It could be any setting.
             self.fault(Unreadable::Error);
         }
@@ -794,7 +808,7 @@ impl Reader<'_> {
             // One without it reads these, and a site's own check can ask about such a host.
             "define" | "undefine" | "serverroot" if has_no_module => self.fault(Unreadable::Error),
             // A macro's text can hold any setting, block or include.
-            "use" => self.fault(Unreadable::Error),
+            "use" if self.idle == self.unloaded => self.fault(Unreadable::Error),
             _ if self.idle > 0 => {}
             "loadmodule" if is_mod_ssl(first) => {
                 if self.mod_ssl == ModSsl::Asked {

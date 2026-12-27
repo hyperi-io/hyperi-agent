@@ -43,7 +43,7 @@ Groups and signatures:
 ## Files
 
 - A config, each file it includes and each folder above them belong to root or to an account in `owners`, and nobody else can write to them. A certificate is read whoever owns it.
-- Where the service has `owners`, that account has to be able to read a file it includes, through its groups or as anyone can. A file root and the agent alone can read is `untrusted`.
+- Where the service has `owners`, that account has to be able to read a file it includes, through its groups or as anyone can. A file root and the agent alone can read is `permission_denied`.
 - A certificate file counts for its first certificate, labelled `CERTIFICATE`, `X509 CERTIFICATE` or `TRUSTED CERTIFICATE`. Where that one can't be read it is `error`, whatever follows it.
 ### Includes
 
