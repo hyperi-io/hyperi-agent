@@ -1023,10 +1023,10 @@ fn is_bare(value: &str) -> bool {
     if !number.starts_with(|c: char| c.is_ascii_digit() || c == '.') {
         return false;
     }
-    let hex = number.strip_prefix("0x").unwrap_or("-");
-    let unit = number.trim_start_matches(|c: char| c.is_ascii_digit());
-    hex.chars().all(|c| c.is_ascii_alphanumeric())
-        || unit.chars().all(|c| c.is_ascii_alphabetic())
+    let is_unit = |text: &str| text.chars().all(|c| c.is_ascii_alphabetic());
+    let hex = number.strip_prefix("0x");
+    hex.is_some_and(|hex| is_unit(hex.trim_start_matches(|c: char| c.is_ascii_hexdigit())))
+        || is_unit(number.trim_start_matches(|c: char| c.is_ascii_digit()))
         || number.contains('.') && number.parse::<f64>().is_ok()
 }
 
@@ -1143,6 +1143,20 @@ mod tests {
             }
             self.listed.update(|listed| listed + 1);
             Ok(Some((0..self.names).map(|n| format!("n{n}")).collect()))
+        }
+    }
+
+    #[test]
+    fn a_bare_value_is_a_word_or_one_whole_number() {
+        for good in [
+            "on", "TLSv1", "-1", "128MB", "0x1f", "0xFFkB", "1.1", ".5", "1.5e-3",
+        ] {
+            assert!(is_bare(good), "{good}");
+        }
+        for bad in [
+            "", "a.b", "1e0", "1MB2", "0x1g2", "1.5MB", "1-2", "/tmp", "50%",
+        ] {
+            assert!(!is_bare(bad), "{bad}");
         }
     }
 

@@ -268,7 +268,8 @@ pub fn shell_setting(text: &str, name: &str) -> Result<Option<String>, Unsure> {
         let words = words(&line);
         let exported = words.strip_prefix(["export".to_owned()].as_slice());
         let is_name = |text: &str| {
-            !text.starts_with(|c: char| c.is_ascii_digit())
+            !text.is_empty()
+                && !text.starts_with(|c: char| c.is_ascii_digit())
                 && text.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
         };
         for word in exported.unwrap_or(&words) {
@@ -279,7 +280,8 @@ pub fn shell_setting(text: &str, name: &str) -> Result<Option<String>, Unsure> {
                 }
                 return Err(Unsure);
             };
-            if !is_name(named) && named.strip_suffix('+').is_none_or(|own| own == name) {
+            let is_added = |own: &str| own != name && is_name(own);
+            if !is_name(named) && !named.strip_suffix('+').is_some_and(is_added) {
                 return Err(Unsure);
             }
             if named == name {
@@ -1673,6 +1675,9 @@ mod tests {
             ("A=\"a\\b\"\n", Err(Unsure)),
             ("A=\"a\\\"b\"\n", Ok(Some("a\"b"))),
             ("A=1\n1B=2\n", Err(Unsure)),
+            ("A=1\n1B+=2\n", Err(Unsure)),
+            ("A=1 =2\n", Err(Unsure)),
+            ("A=1 +=2\n", Err(Unsure)),
         ] {
             let set = shell_setting(text, "A");
             assert_eq!(

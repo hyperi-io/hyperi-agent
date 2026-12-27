@@ -57,7 +57,7 @@ Groups and signatures:
 | Reason | When |
 |---|---|
 | `not_found` | The config, a file it includes or a certificate isn't there |
-| `permission_denied` | The reader may not open it, or list its folder |
+| `permission_denied` | The reader or the service's `owners` may not read it |
 | `untrusted` | Someone else owns it or can write to it |
 | `too_large` | It's past a limit on size, number or depth |
 | `timeout` | The scan had read services for 45 seconds |

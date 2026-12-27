@@ -8,6 +8,7 @@
 
 //! Reads a service's config after the file trust check.
 
+use std::cell::Cell;
 use std::fs::{File, OpenOptions};
 use std::io::{ErrorKind, Read};
 use std::path::Path;
@@ -49,7 +50,8 @@ pub fn read_config(path: &Path, owner: Option<&str>) -> Result<Vec<u8>, Unread> 
 ///
 /// Why the file was not read, as a record has it.
 pub fn read_for_check(path: &Path, owners: &[String]) -> Result<Vec<u8>, Unreadable> {
-    read_where(path, |path| {
+    let is_barred = Cell::new(false);
+    let read = read_where(path, |path| {
         let as_root = check_trusted_path_owned_by(path, "root");
         let by_one = |owner: &String| check_trusted_path_owned_by(path, owner).is_ok();
         as_root.or_else(|e| {
@@ -57,10 +59,17 @@ pub fn read_for_check(path: &Path, owners: &[String]) -> Result<Vec<u8>, Unreada
             is_trusted.then_some(()).ok_or_else(|| e.to_string())
         })?;
         #[cfg(unix)]
-        if !owners.is_empty() {
-            return shared(path, ROOT, &gids_of(owners));
+        if !owners.is_empty() && !shared(path, ROOT, &gids_of(owners))? {
+            is_barred.set(true);
+            return Err("can't be read by the service's own account".to_owned());
         }
         Ok(())
+    });
+    read.map_err(|why| {
+        if is_barred.get() {
+            return Unreadable::PermissionDenied;
+        }
+        why
     })
 }
 
@@ -94,7 +103,7 @@ fn gids_of(names: &[String]) -> Vec<u32> {
 /// folder above it, those `owner` doesn't own aside. A service's own config can name any file,
 /// and the agent can read ones the service can't.
 #[cfg(unix)]
-fn shared(path: &Path, owner: u32, gids: &[u32]) -> Trust {
+fn shared(path: &Path, owner: u32, gids: &[u32]) -> Result<bool, String> {
     use std::os::unix::fs::MetadataExt;
 
     let real = path.canonicalize().map_err(|e| e.to_string())?;
@@ -107,10 +116,10 @@ fn shared(path: &Path, owner: u32, gids: &[u32]) -> Trust {
         let is_group_barred = about.mode() & group == 0 && gids.contains(&about.gid());
         let is_barred = is_group_barred || about.mode() & others == 0;
         if about.uid() == owner && is_barred && !by_group() {
-            return Err("can't be read by the service's own account".to_owned());
+            return Ok(false);
         }
     }
-    Ok(())
+    Ok(true)
 }
 
 /// Whether an ACL names more accounts that can read the file at `path`, which its mode shows as
@@ -430,11 +439,11 @@ mod tests {
             fs::set_permissions(dir.path(), fs::Permissions::from_mode(folder)).unwrap();
             fs::set_permissions(&file, fs::Permissions::from_mode(mode)).unwrap();
             for (gids, is_shared) in [(&[][..], by_all), (&[group], by_group)] {
-                let is_so = shared(&file, owner, gids).is_ok();
+                let is_so = shared(&file, owner, gids).unwrap();
                 assert_eq!(is_so, is_shared, "{folder:o} {mode:o} {gids:?}");
             }
             // Another account's file is one the service can have.
-            shared(&file, u32::MAX, &[]).unwrap();
+            assert!(shared(&file, u32::MAX, &[]).unwrap());
         }
 
         // One account given the right to read shows as the group's.
