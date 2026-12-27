@@ -1,6 +1,6 @@
 # What a profile may hold
 
-A profile says what passes on each of `versions`, `ciphers`, `groups`, `signatures` and `certificates`:
+A profile says what passes on each of `versions`, `ciphers`, `groups`, `signatures` and `certificates`. A reader that sees no certificate gives no result for `certificates`.
 
 ```yaml
 schema: 1

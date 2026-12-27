@@ -24,7 +24,7 @@ In hyperi-agent, `uv run scripts/compliance.py` runs every file in `cases/` thro
 
 Only facts pass between the two.
 
-- The reader finds the settings and gives each value as the TLS stack spells it. It says why when it can't read one. It never guesses a default it has no source for.
+- The reader finds the settings and gives each value as the TLS stack spells it, or a code point where it reads a ClientHello. It says why when it can't read one. It never guesses a default it has no source for.
 - The judge takes facts, a profile, the time and the last state. It gives records and the next state.
 
 A judge passes when each case gives the same `records` and `state_after`, whatever the key order and white space. The records follow the first fact of each target and check, then the checks that went away in the order of `target/check`, then the summary.
@@ -41,7 +41,7 @@ A record has one status, `compliance.status_id`, and one `status_code`.
 | 0 Unknown | Couldn't be told | `not_set`, `unrecognized`, `error` and more |
 | 99 Other | Nothing to check | `tls_off`, `not_in_profile`, `removed` |
 
-The summary's code is the worst its checks gave: `fail`, `unknown`, `warn` or `met`, and `none_apply` with nothing to check.
+The summary's code is the worst its checks gave: `fail`, `unknown`, `warn` or `met`, and `none_apply` with nothing to check. Where nothing could be judged it says why: `untrusted`, `error`, `profile_error` or `checks_error`.
 
 `expired` is a failure that passed until its date, and `live_differs` one that only the live test saw. `version_limit` is a failure no setting of the installed version can fix. An unknown is never counted as a pass. One that the last scan could still tell has the severity of a failure, unless it is `not_set`. The summary has the highest severity of its checks. Every code is in [the record schema](schema/record.schema.json).
 
@@ -67,9 +67,9 @@ The live test asks a running service what it takes, on loopback or the host's ow
 
 ## When records go
 
-- The check runs at start and every hour, or at a site's interval of 5 minutes to a day. A scan waits out the second the last one ran in, over a restart too. So no two records of one check share a `time`.
+- The check runs at start and every hour, or in hyperi-agent at a site's interval of 5 minutes to a day. A scan waits out the second the last one ran in, over a restart too. So no two records of one check share a `time`.
 - A summary goes after every scan, one for the TLS checks and one for a site's own.
-- Every check's record goes at the first scan after the host or the agent starts, with no state and once a day. Between those a record goes only for a check whose result changed. A long interval is cut short for the daily one.
+- Every check's record goes at the first scan after the host or the agent starts, with no state and at the first one 24 hours after the last. Between those a record goes only for a check whose result changed. A long interval is cut short for the daily one.
 - A check that goes away sends a last record, `removed`, over a restart too.
 - The state moves on only once the records are handed over. One that breaks its schema or comes from the future counts as none.
 
