@@ -167,11 +167,7 @@ pub fn build(
                 }
             }
             Err(code) if code.is_bad_query() => {
-                return Err(invalid(format!(
-                    "query {} for channel {}: the Event Log refused the XPath ({code})",
-                    q.query_ids.join(", "),
-                    q.channel
-                )));
+                return Err(invalid(refused_by_the_log(q, code)));
             }
             // A channel that refuses the agent is reported at run time, and the others carry on.
             Err(code) if code.is_denied() => {}
@@ -185,6 +181,15 @@ pub fn build(
         optional: section.optional_channels.clone(),
         start: section.start,
     })))
+}
+
+/// Says which query of a list the Event Log refused.
+pub(crate) fn refused_by_the_log(q: &ChannelQuery, code: Code) -> String {
+    format!(
+        "query {} for channel {}: the Event Log refused the XPath ({code})",
+        q.query_ids.join(", "),
+        q.channel
+    )
 }
 
 /// Says that `channel` is read without the noise drops.

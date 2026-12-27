@@ -367,7 +367,14 @@ fn choose_list(path: &Path, dir: &Path) -> Option<Chosen> {
         // On its own and as it is merged, so one that can't be leaves the rest of the selection.
         let whole = query::merge(&[&text]).and_then(|(xml, _)| query::from_query_list(&xml));
         whole
-            .map(|_| text)
+            .map_err(|e| e.to_string())
+            .and_then(|channels| {
+                // Only an edit can have an XPath the Event Log refuses.
+                if !query::same(&text, built_in) {
+                    refused_xpath(&channels)?;
+                }
+                Ok(text)
+            })
             .map_err(|e| format!("{}: {e}", path.display()))
     });
     match read {
@@ -385,6 +392,22 @@ fn choose_list(path: &Path, dir: &Path) -> Option<Chosen> {
             })
         }
     }
+}
+
+/// Says which of `channels` has an XPath the Event Log refuses.
+#[cfg(windows)]
+fn refused_xpath(channels: &[query::ChannelQuery]) -> Result<(), String> {
+    channels.iter().try_for_each(|q| match ffi::probe(&q.xml) {
+        Err(code) if code.is_bad_query() => Err(eventlog::refused_by_the_log(q, code)),
+        _ => Ok(()),
+    })
+}
+
+/// Only Windows can say.
+#[cfg(not(windows))]
+#[expect(clippy::unnecessary_wraps, reason = "it stands in for the Windows one")]
+const fn refused_xpath(_: &[query::ChannelQuery]) -> Result<(), String> {
+    Ok(())
 }
 
 /// Channels every Windows host has. The default's other channels are optional, as a host may
@@ -524,6 +547,9 @@ mod tests {
         Broken,
         /// It parses alone, and its prefix has no meaning once it is merged.
         Prefixed,
+        /// It parses, and the Event Log refuses its XPath.
+        #[cfg(windows)]
+        Refused,
         #[cfg(unix)]
         Untrusted,
         Missing,
@@ -547,6 +573,11 @@ mod tests {
                         .to_owned()
                 }
                 Some(Change::Edited) => text.replace("</QueryList>", site),
+                #[cfg(windows)]
+                Some(Change::Refused) => text.replace(
+                    "</QueryList>",
+                    &site.replace('*', "*[System[(EventID=]]"),
+                ),
                 Some(Change::LineEndings) => {
                     text.replace("\r\n", "\n").replace('\n', "\r\n") + "<!-- ours -->"
                 }
@@ -589,6 +620,21 @@ mod tests {
             dc,
             change,
             wanted,
+        }
+    }
+
+    /// A config's section that names the list at `path`.
+    fn listed(path: PathBuf) -> WindowsEventLogSection {
+        WindowsEventLogSection {
+            name: "x".into(),
+            channel: None,
+            query: None,
+            query_list: Some(path),
+            query_list_text: None,
+            query_list_is_shipped: false,
+            optional_channels: Vec::new(),
+            start: StartSection::Now,
+            filters: Vec::new(),
         }
     }
 
@@ -702,6 +748,15 @@ mod tests {
                 Some((LOW, Change::Broken)),
                 Some((19, "overlays none", true)),
             ),
+            #[cfg(windows)]
+            row(
+                "a level file with an XPath Windows refuses",
+                Level::Low,
+                "{}",
+                false,
+                Some((LOW, Change::Refused)),
+                Some((19, "overlays none", true)),
+            ),
             row(
                 "a missing level file",
                 Level::Low,
@@ -749,22 +804,15 @@ mod tests {
             };
             let overlays = collection.overlays(&roles);
             let found = default_event_log(&dir, r.level, "test", &overlays, Vec::new());
-            let listed = |name: &str| WindowsEventLogSection {
-                name: "x".into(),
-                channel: None,
-                query: None,
-                query_list: Some(dir.join(name)),
-                query_list_text: None,
-                query_list_is_shipped: false,
-                optional_channels: Vec::new(),
-                start: StartSection::Now,
-                filters: Vec::new(),
-            };
             if let Some((name, change)) = r.change {
                 let same = matches!(change, Change::LineEndings);
-                assert_eq!(is_shipped(&listed(name), &dir), same, "{case}: named");
+                assert_eq!(
+                    is_shipped(&listed(dir.join(name)), &dir),
+                    same,
+                    "{case}: named"
+                );
             } else {
-                assert!(is_shipped(&listed(LOW), &dir), "{case}: named");
+                assert!(is_shipped(&listed(dir.join(LOW)), &dir), "{case}: named");
             }
             std::fs::remove_dir_all(&dir).unwrap();
             match (found, r.wanted) {
@@ -790,6 +838,10 @@ mod tests {
                 (found, _) => panic!("{case}: {:?}", found.map(|f| f.reason)),
             }
         }
+    }
+
+    #[test]
+    fn a_host_with_no_list_files_reads_the_built_in_ones() {
         let empty =
             std::env::temp_dir().join(format!("agent-windows-empty-{}", std::process::id()));
         let found = default_event_log(&empty, Level::Medium, "test", &[], Vec::new());

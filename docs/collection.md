@@ -54,7 +54,7 @@ Both sources drop the records of a root process named `hyperi-agent`, the agent'
 
 The MSI installs one query list per level: `low`, `medium` and `high`, each holding the level below. An overlay adds the rules for a role the host has: `dc` on a domain controller, `webserver` where IIS is installed, and `sql` where a SQL Server instance is. They're merged into one, and every channel but Security, System and Application is optional.
 
-You can edit a list, and the agent then reads what yours selects with no [known noise](filters.md#known-noise) left out. A list that is gone, doesn't parse, or that others can change, is replaced whole by the one built into the agent, with a warning that names the file.
+You can edit a list, and the agent then reads what yours selects with no [known noise](filters.md#known-noise) left out. A list that is gone, that the Event Log refuses or that others can change is replaced by the one built into the agent, with a warning.
 
 The lists are written from [rules/collect/windows.json](../rules/README.md), which edge-integration-windows builds its WEF subscriptions from too. Windows ships CAPI2, DriverFrameworks-UserMode, LSA and TaskScheduler Operational off, and that repo's WEF client GPO turns the first three on. The MSI enables all four and a full uninstall disables the ones it enabled.
 
