@@ -43,6 +43,7 @@ OPERATORS: dict[str, Callable[[str, str], bool]] = {
 }
 # A drop has to leave out this share of a selection to be worth its place.
 MIN_SHARE = 0.01
+WORD = re.compile(r"[A-Za-z]{3,}")
 # The Event Log takes 21 comparisons on event data, or 23 event ids, in one XPath.
 MAX_COMPARISONS = 20
 # The most Suppress elements one Query takes, and the most Query elements one list does.
@@ -236,6 +237,8 @@ def drop_faults(rule: Rule, fields: Mapping[str, Rule]) -> Iterator[str]:
             continue
         if operator(line) != "prefix":
             yield f"{line['field']} takes `prefix` alone"
+        if not all(WORD.search(value) for value in values(line)):
+            yield f"{line['field']}: a prefix with no whole word fits too many messages"
         if any("%" in value for value in values(line)):
             yield f"{line['field']}: end the prefix before the first %, which varies"
     if rule["source"] == "windows-event":
@@ -294,6 +297,18 @@ def sample_faults(files: Files, platform: str) -> Iterator[str]:
     name = f"rules/samples/{platform}.json"
     stored = files.get(name, {"attacks": [], "tests": []})
     rules = files.get(f"rules/noise/{platform}.json", {"rules": []})["rules"]
+    fields = files["rules/fields.json"]
+    known = {"channel", "provider", "event_id", "process"}
+    known = known.union(*(fields.get(source, ()) for source in SOURCES[platform]))
+    for one in (*stored["attacks"], *stored["tests"]):
+        record = one["record"]
+        # A record no rule could read would prove a drop safe.
+        if unknown := sorted(set(record) - known):
+            yield f"{name}: rules/fields.json has no {', '.join(unknown)}"
+        if not {"channel", "process"} & set(record):
+            yield f"{name}: a record names no channel or process: {record}"
+        if not isinstance(record.get("event_id", 0), int):
+            yield f"{name}: an event_id is a number: {record}"
     if rules and not stored["attacks"]:
         yield f"{name} has no attack record, so no drop ships on {platform}"
     for rule in rules:

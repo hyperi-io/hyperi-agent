@@ -3,6 +3,7 @@
     "UserID": {"type": "sid", "ignore_case": true, "fixed_in": ["*/*"], "of_anyone": ["S-1-0-0", "S-1-5-7"], "element": "System", "test": "Security[@UserID{}]"},
     "SubjectUserSid": {"type": "sid", "ignore_case": true, "fixed_in": ["security"], "of_anyone": ["S-1-0-0", "S-1-5-7"], "element": "EventData", "test": "Data[@Name=\"SubjectUserSid\"]{}"},
     "TargetUserSid": {"type": "sid", "ignore_case": true, "fixed_in": ["security"], "fixed_on": [4624, 4634, 4647], "of_anyone": ["S-1-0-0", "S-1-5-7"], "element": "EventData", "test": "Data[@Name=\"TargetUserSid\"]{}"},
+    "TargetSid": {"type": "sid", "ignore_case": true, "element": "EventData", "test": "Data[@Name=\"TargetSid\"]{}"},
     "SubjectUserName": {"type": "account", "ignore_case": true, "element": "EventData", "test": "Data[@Name=\"SubjectUserName\"]{}"},
     "TargetUserName": {"type": "account", "ignore_case": true, "element": "EventData", "test": "Data[@Name=\"TargetUserName\"]{}"},
     "TargetServerName": {"type": "text", "ignore_case": true, "element": "EventData", "test": "Data[@Name=\"TargetServerName\"]{}"},

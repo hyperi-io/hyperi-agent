@@ -39,7 +39,8 @@ import web  # noqa: E402
 
 import rules  # noqa: E402
 
-REPO = re.compile(r"[A-Za-z0-9-]+/[A-Za-z0-9_-][A-Za-z0-9._-]*")
+# The one repo the files come from, as `update` runs the scripts it fetches.
+HOME = "hyperi-io/hyperi-agent"
 COMMIT = re.compile(r"[0-9a-f]{40}")
 TAG = re.compile(r"v[0-9]+\.[0-9]+\.[0-9]+")
 # A release, or a commit that many past one.
@@ -66,13 +67,15 @@ def digest(body: bytes) -> str:
 
 
 def read_pin(path: Path) -> Pin:
-    """Return a pin, or raise when it could name another repo or a path outside its folder."""
+    """Return a pin, or raise when it names another repo or a path outside its folder."""
     pin = rules.parse(path.read_text(encoding="utf-8"))
     if set(pin) != KEYS:
         raise ValueError(
             f"{path}: a pin has {', '.join(sorted(KEYS))} and nothing else"
         )
-    for key, form in (("from", REPO), ("version", VERSION), ("commit", COMMIT)):
+    if pin["from"] != HOME:
+        raise ValueError(f"{path}: the pin's `from` is not {HOME}")
+    for key, form in (("version", VERSION), ("commit", COMMIT)):
         if not form.fullmatch(pin[key]):
             raise ValueError(f"{path}: the pin's `{key}` is malformed")
     for name in pin["files"]:
@@ -158,6 +161,8 @@ def target(pin: Pin, commit: str | None, get: Fetch) -> tuple[str, str] | None:
         raise ValueError(f"{commit!r} is not a whole commit id")
     if not is_on_main(pin, commit, get):
         raise ValueError(f"{commit} is not on {pin['from']}'s main")
+    if compare(pin, pin["commit"], commit, get)[0] == "behind":
+        raise ValueError(f"{commit} is older than the pin, which only moves forward")
     if commit == released:
         return tag, commit
     status, ahead = compare(pin, released, commit, get)
@@ -170,13 +175,17 @@ def checked(tree: Path, before: Path) -> str:
     """Return the report of the rules in tree, or raise when they fail the checks beside them."""
     report = tree / "report.md"
     script = tree / "scripts" / "rules.py"
+    # Under uv the script gets the packages its own header names, which can differ from this one's.
+    uv = os.environ.get("UV")
+    run = [uv, "run", "--script"] if uv else [sys.executable]
+    env = {key: value for key, value in os.environ.items() if key != "GH_TOKEN"}
     done = subprocess.run(  # noqa: S603
-        [sys.executable, "-B", script, "--before", before, "--report", report],
+        [*run, script, "--before", before, "--report", report],
         check=False,
         capture_output=True,
         encoding="utf-8",
         errors="replace",
-        env={key: value for key, value in os.environ.items() if key != "GH_TOKEN"},
+        env=env | {"PYTHONDONTWRITEBYTECODE": "1"},
         timeout=300,
     )
     if done.returncode:

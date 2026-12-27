@@ -211,6 +211,7 @@ def test_a_windows_drop_that_lacks_something_fails(change: dict, want: str) -> N
     ("change", "want"),
     [
         (match(PATH, {"field": "eventMessage", "contains": "x"}), "`prefix` alone"),
+        (match(PATH, {"field": "eventMessage", "prefix": "a "}), "no whole word"),
         (match(PATH, WORDS | {"prefix": "%{public}s"}), "before the first %"),
         (match(PATH | {"equals": "/usr/local/bin/x"}, WORDS), "can't choose"),
         (match(PATH | {"equals": "/usr/bin/../local/x"}, WORDS), "can't choose"),
@@ -264,6 +265,26 @@ def test_a_drop_is_proven_on_stored_records_and_takes_no_attack() -> None:
     fields = FILES["rules/fields.json"]["windows-event"]
     stored = [one["record"] for one in FILES[windows]["attacks"]]
     assert [rules.holds(published, one, fields) for one in stored].count(True) == 1
+
+
+@pytest.mark.parametrize(
+    ("change", "want"),
+    [
+        ({"event_id": "4625"}, "is a number"),
+        ({"SubjectUserSID": SID}, "has no SubjectUserSID"),
+        ({"channel": None}, "no channel or process"),
+    ],
+)
+def test_a_stored_record_no_rule_could_read_fails(change: dict, want: str) -> None:
+    """An attack record with a slip would match no drop, and prove each one safe."""
+    files = copy.deepcopy(FILES)
+    record = files[SAMPLES["windows"]]["attacks"][0]["record"]
+    record |= change
+    if record["channel"] is None:
+        del record["channel"]
+    found = rules.faults(files)
+    assert len(found) == 1, found
+    assert want in found[0]
 
 
 def test_a_file_the_agent_would_refuse_or_never_read_fails() -> None:
@@ -432,7 +453,9 @@ class Repo:
 
     def __call__(self, url: str) -> bytes:
         """Return the answer to a URL."""
-        _, api, path = url.partition("https://api.github.com/repos/own/repo/")
+        _, api, path = url.partition(
+            "https://api.github.com/repos/hyperi-io/hyperi-agent/"
+        )
         if not api:
             *_, commit, name = url.split("/", 6)
             assert commit in self.ORDER, "a file is read by commit"
@@ -466,7 +489,7 @@ def shared(folder: Path, **pin: object) -> Path:
         (folder / name).write_bytes(body)
     path = folder / "pin.json"
     held = {
-        "from": "own/repo",
+        "from": "hyperi-io/hyperi-agent",
         "version": "v1.2.2",
         "commit": Repo.PINNED,
         "hold": [],
@@ -482,7 +505,9 @@ def test_a_copy_is_held_to_its_pin(tmp_path: Path) -> None:
     assert list(shared_files.pin_faults(path)) == []
     copied = tmp_path / NOISE["windows"]
     copied.write_bytes(copied.read_bytes() + b"\n")
-    assert "differs from own/repo v1.2.2" in next(shared_files.pin_faults(path))
+    assert "differs from hyperi-io/hyperi-agent v1.2.2" in next(
+        shared_files.pin_faults(path)
+    )
     copied.unlink()
     assert "is missing" in next(shared_files.pin_faults(path))
     path = shared(tmp_path, hold=["test-collect", "test-windows"])
@@ -497,7 +522,7 @@ def test_a_copy_is_held_to_its_pin(tmp_path: Path) -> None:
     for bad in (
         {"files": {"../x": ""}},
         {"files": {"/etc/x": ""}},
-        {"from": "own/repo/../other"},
+        {"from": "someone/hyperi-agent"},
         {"commit": "main"},
         {"version": "main"},
         {"more": 1},
@@ -519,7 +544,7 @@ def test_a_pins_commit_is_the_one_its_release_points_at(tmp_path: Path) -> None:
         ({"commit": Repo.RELEASE}, f"v1.2.2 is {Repo.PINNED}"),
         ({"version": "v1.2.3+2", "commit": Repo.MAIN}, "is not 2 past v1.2.3"),
         ({"version": "v1.2.3+1", "commit": Repo.SIDE}, "is not 1 past v1.2.3"),
-        ({"files": hashes}, "is not the file own/repo has"),
+        ({"files": hashes}, "is not the file hyperi-io/hyperi-agent has"),
     ):
         path = shared(tmp_path, **pin)
         found = list(shared_files.upstream_faults(path, get))
@@ -539,7 +564,7 @@ def test_an_update_takes_the_newest_release_or_a_commit_on_main(tmp_path: Path) 
         text = shared_files.update(path, commit, get)
         assert text is not None
         for part in (
-            f"own/repo v1.2.2 to {version}: ",
+            f"hyperi-io/hyperi-agent v1.2.2 to {version}: ",
             "`test-collect` (removed)",
             "says why each one goes",
             "- `test-windows`\n- `long-gone`, which is gone",
@@ -555,12 +580,13 @@ def test_an_update_takes_the_newest_release_or_a_commit_on_main(tmp_path: Path) 
     assert shared_files.update(ahead, None, get) is None, (
         "the release is behind the pin"
     )
-    with pytest.raises(ValueError, match="not on own/repo's main"):
+    with pytest.raises(ValueError, match="not on hyperi-io/hyperi-agent's main"):
         shared_files.update(ahead, Repo.SIDE, get)
     with pytest.raises(ValueError, match="not a whole commit id"):
         shared_files.update(ahead, "main", get)
-    with pytest.raises(ValueError, match="is older than"):
-        shared_files.update(ahead, Repo.PINNED, get)
+    for older in (Repo.PINNED, Repo.RELEASE):
+        with pytest.raises(ValueError, match="is older than the pin"):
+            shared_files.update(ahead, older, get)
 
 
 def test_an_update_is_judged_by_its_own_checks_and_refused_whole(
