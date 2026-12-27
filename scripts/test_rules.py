@@ -212,9 +212,18 @@ def test_a_windows_drop_that_lacks_something_fails(change: dict, want: str) -> N
     [
         (match(PATH, {"field": "eventMessage", "contains": "x"}), "`prefix` alone"),
         (match(PATH, {"field": "eventMessage", "prefix": "a "}), "no whole word"),
+        (match(PATH, {"field": "eventMessage", "prefix": "Err"}), "no whole word"),
+        (
+            match(
+                PATH,
+                {"field": "subsystem", "equals": "com.apple.x"},
+                WORDS | {"not": True},
+            ),
+            "no line tests the message",
+        ),
         (match(PATH, WORDS | {"prefix": "%{public}s"}), "before the first %"),
         (match(PATH | {"equals": "/usr/local/bin/x"}, WORDS), "can't choose"),
-        (match(PATH | {"equals": "/usr/bin/../local/x"}, WORDS), "can't choose"),
+        (match(PATH | {"equals": "/usr/libexec/../local/x"}, WORDS), "can't choose"),
         (match(PATH | {"equals": "/System/Volumes/Data/x"}, WORDS), "can't choose"),
         (match(PATH | {"equals": "/usr/libexec/cups/x"}, WORDS), "can't choose"),
         (match(PATH, PATH), "nothing narrows it"),
@@ -270,9 +279,10 @@ def test_a_drop_is_proven_on_stored_records_and_takes_no_attack() -> None:
 @pytest.mark.parametrize(
     ("change", "want"),
     [
-        ({"event_id": "4625"}, "is a number"),
+        ({"event_id": "4625"}, "a number as its event_id"),
+        ({"event_id": None}, "a number as its event_id"),
+        ({"event_id": True}, "a number as its event_id"),
         ({"SubjectUserSID": SID}, "has no SubjectUserSID"),
-        ({"channel": None}, "no channel or process"),
     ],
 )
 def test_a_stored_record_no_rule_could_read_fails(change: dict, want: str) -> None:
@@ -280,11 +290,12 @@ def test_a_stored_record_no_rule_could_read_fails(change: dict, want: str) -> No
     files = copy.deepcopy(FILES)
     record = files[SAMPLES["windows"]]["attacks"][0]["record"]
     record |= change
-    if record["channel"] is None:
-        del record["channel"]
     found = rules.faults(files)
     assert len(found) == 1, found
     assert want in found[0]
+    record.clear()
+    (found,) = rules.faults(files)
+    assert "no channel or process" in found
 
 
 def test_a_file_the_agent_would_refuse_or_never_read_fails() -> None:

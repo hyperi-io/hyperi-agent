@@ -43,7 +43,8 @@ OPERATORS: dict[str, Callable[[str, str], bool]] = {
 }
 # A drop has to leave out this share of a selection to be worth its place.
 MIN_SHARE = 0.01
-WORD = re.compile(r"[A-Za-z]{3,}")
+# A word that ends inside the text it is in.
+WORD = re.compile(r"[A-Za-z]{3,}(?=[^A-Za-z])")
 # The Event Log takes 21 comparisons on event data, or 23 event ids, in one XPath.
 MAX_COMPARISONS = 20
 # The most Suppress elements one Query takes, and the most Query elements one list does.
@@ -243,7 +244,10 @@ def drop_faults(rule: Rule, fields: Mapping[str, Rule]) -> Iterator[str]:
             yield f"{line['field']}: end the prefix before the first %, which varies"
     if rule["source"] == "windows-event":
         yield from windows_faults(rule, fields)
-    elif not any(fields[line["field"]]["type"] == "message" for line in lines):
+    elif not any(
+        fields[line["field"]]["type"] == "message" and not line.get("not")
+        for line in lines
+    ):
         yield "no line tests the message"
 
 
@@ -305,10 +309,10 @@ def sample_faults(files: Files, platform: str) -> Iterator[str]:
         # A record no rule could read would prove a drop safe.
         if unknown := sorted(set(record) - known):
             yield f"{name}: rules/fields.json has no {', '.join(unknown)}"
-        if not {"channel", "process"} & set(record):
+        if not (record.get("channel") or record.get("process")):
             yield f"{name}: a record names no channel or process: {record}"
-        if not isinstance(record.get("event_id", 0), int):
-            yield f"{name}: an event_id is a number: {record}"
+        if "channel" in record and type(record.get("event_id")) is not int:
+            yield f"{name}: a record with a channel has a number as its event_id: {record}"
     if rules and not stored["attacks"]:
         yield f"{name} has no attack record, so no drop ships on {platform}"
     for rule in rules:
