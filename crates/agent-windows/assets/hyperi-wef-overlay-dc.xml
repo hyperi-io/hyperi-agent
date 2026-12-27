@@ -1,31 +1,47 @@
-<!-- Regenerate from edge-integration-windows wef/hyperi-wef-overlay-dc.xml at v2.7.32 with scripts/sync_wef.py, never edit here. -->
-
+<!-- Written from rules/collect/windows.json by scripts/wef_lists.py. Don't edit it here. -->
 <QueryList>
   <Query Id="53" Path="Security">
-    <!-- Domain controllers: Kerberos TGT requested (4768), pre-authentication failed (4771) -->
+    <!-- win-dc-kerberos-logons: Domain controllers: Kerberos TGT requested (4768), pre-authentication failed (4771). -->
     <Select Path="Security">*[System[(EventID=4768 or EventID=4771)]]</Select>
   </Query>
   <Query Id="54" Path="Security">
-    <!-- Domain controllers: service tickets with RC4 encryption or a failure status (4769), the Kerberoasting shape. Every 4769 is too many to forward -->
+    <!-- win-dc-service-tickets: Domain controllers: service tickets with RC4 encryption or a failure status (4769), which Kerberoasting leaves. Every 4769 is too many to forward. -->
     <Select Path="Security">*[System[(EventID=4769)]] and (*[EventData[Data[@Name="TicketEncryptionType"]="0x17"]] or *[EventData[Data[@Name="Status"]!="0x0"]])</Select>
   </Query>
   <Query Id="55" Path="Security">
-    <!-- urgent -->
-    <!-- Domain controllers: control access on a directory object (4662), which covers DCSync replication requests. Needs a SACL on the domain root -->
+    <!-- win-dc-directory-access: Domain controllers: control access on a directory object (4662), which covers DCSync replication requests. Needs a SACL on the domain root. -->
     <Select Path="Security">*[System[(EventID=4662)]] and *[EventData[Data[@Name="AccessMask"]="0x100"]]</Select>
   </Query>
   <Query Id="56" Path="Security">
-    <!-- Domain controllers: directory object modified (5136), created (5137), undeleted (5138), moved (5139), deleted (5141) -->
+    <!-- win-dc-directory-changed: Domain controllers: directory object modified (5136), created (5137), undeleted (5138), moved (5139), deleted (5141). -->
     <Select Path="Security">*[System[(EventID=5136 or EventID=5137 or EventID=5138 or EventID=5139 or EventID=5141)]]</Select>
   </Query>
   <Query Id="57" Path="Security">
-    <!-- urgent -->
-    <!-- Domain controllers: Directory Services Restore Mode administrator password set (4794) -->
+    <!-- win-dc-restore-mode-password: Domain controllers: Directory Services Restore Mode administrator password set (4794). -->
     <Select Path="Security">*[System[(EventID=4794)]]</Select>
   </Query>
   <Query Id="65" Path="Microsoft-Windows-DNSServer/Audit">
-    <!-- urgent -->
-    <!-- DNS Server Audit: zones and records created, changed and deleted through the DNS server -->
+    <!-- win-dc-dns-server: DNS Server Audit: zones and records created, changed and deleted through the DNS server. -->
     <Select Path="Microsoft-Windows-DNSServer/Audit">*</Select>
+  </Query>
+  <Query Id="92" Path="Security">
+    <!-- win-dc-computer-accounts: Domain controllers: computer account created (4741), changed (4742) or deleted (4743). -->
+    <Select Path="Security">*[System[(EventID=4741 or EventID=4742 or EventID=4743)]]</Select>
+  </Query>
+  <Query Id="93" Path="DNS Server">
+    <!-- win-dc-dns-plugins: Domain controllers: DNS server plug-in loaded (770) or not (150, 771). -->
+    <Select Path="DNS Server">*[System[(EventID=150 or EventID=770 or EventID=771)]]</Select>
+  </Query>
+  <Query Id="94" Path="System">
+    <!-- win-dc-certificate-mapping: Domain controllers: certificate with no strong mapping to the account that signs in (39, 40), or for another account (41). -->
+    <Select Path="System">*[System[Provider[@Name='Microsoft-Windows-Kerberos-Key-Distribution-Center'] and (EventID=39 or EventID=40 or EventID=41)]]</Select>
+  </Query>
+  <Query Id="95" Path="System">
+    <!-- win-dc-netlogon-denied: Domain controllers: vulnerable Netlogon connection denied from a computer (5827) or a trust (5828). -->
+    <Select Path="System">*[System[Provider[@Name='NETLOGON'] and (EventID=5827 or EventID=5828)]]</Select>
+  </Query>
+  <Query Id="96" Path="Application">
+    <!-- win-dc-database-copied: Domain controllers: database location changed (216), created (325) or detached (327), as a copy of the directory made with ntdsutil does. -->
+    <Select Path="Application">*[System[Provider[@Name='ESENT'] and (EventID=216 or EventID=325 or EventID=327)]]</Select>
   </Query>
 </QueryList>

@@ -2810,6 +2810,7 @@ impl Shaper<'_> {
             labels: Interned::default(),
             tags: self.config.dataset.into(),
             sequence: None,
+            threat: None,
             event,
         };
         let upto = line.end.min(tracked.safe());

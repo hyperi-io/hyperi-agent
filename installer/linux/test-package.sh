@@ -106,6 +106,8 @@ if [ -d /run/systemd/system ]; then
 	systemctl disable hyperi-agent
 	# shellcheck disable=SC2016 # the inner shell expands it.
 	unshare -m sh -c 'mount -t tmpfs tmpfs /run && sh "$1" install' - "$(dirname "$0")/postinstall.sh" || fail "the install failed with no systemd running"
+	# That wrote the drop-in of an old systemd again, and nothing reloaded it.
+	systemctl daemon-reload
 	[ "$(systemctl is-enabled hyperi-agent)" = enabled ] || fail "an install with no systemd running left the service disabled"
 else
 	rc-update show default | grep -q hyperi-agent || fail "the install left the service disabled"

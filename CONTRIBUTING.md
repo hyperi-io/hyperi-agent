@@ -18,7 +18,7 @@ This guide covers this repository, which is licensed Apache-2.0.
 6. Don't add a dependency unless the issue asked for one.
 7. Run the repository's own checks before you push. Repositories with a `.hyperi-ci.yaml` use `hyperi-ci check`. Read the workflow files too, as some repos add their own steps.
 
-In repositories that use hyperi-ci, pull requests from forks skip CI and every check reads as passed. A maintainer runs the full checks before merging.
+In repositories that use hyperi-ci, pull requests from forks skip its checks, which then read as passed. A repo's own workflows still run on them. A maintainer runs the full checks before merging.
 
 ## Tests
 
@@ -91,6 +91,6 @@ hyperi-agent collects a host's log files, the Windows Event Log, the journal and
 
 - Depends on scalo-rs, through the `scalo` crate in the version range `Cargo.toml` pins. It provides the logger, shutdown handling, the YAML reader, the config cascade and its policy layer, and the CEL filter engine. The memory guard, the gRPC Vector client and the OTLP transport come from it too.
 - Depends on hyperi-ci. `.github/workflows/` calls its reusable `rust-ci.yml` and `linux-repo.yml` workflows and its `setup-uv` action, configured by `.hyperi-ci.yaml`.
-- Copies the Windows Event Log query lists in `crates/agent-windows/assets/` from edge-integration-windows releases with `scripts/sync_wef.py`, which `.github/workflows/wef-sync.yml` checks daily.
+- Gives the edge integrations `rules/`, the shared event rules, which they copy with `scripts/shared_files.py` ([rules/README.md](rules/README.md)). `scripts/rules.py` checks them. After a change to `rules/collect/windows.json`, `uv run scripts/wef_lists.py` writes the query lists in `crates/agent-windows/assets/` that the MSI installs.
 - Gives the edge integrations `attack/`, the technique ids and names of a MITRE ATT&CK release. `scripts/attack.py` makes it, and `.github/workflows/attack.yml` looks for a new version each week and opens a pull request.
 - Ships records to a receiver over HTTPS, such as EdgeStream Hub's intake, or to a syslog, Vector gRPC or OTLP collector. Nothing depends on this repo, and dfe-infra's `suite.yaml` has no edge to it.

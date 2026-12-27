@@ -1,0 +1,71 @@
+# Event rules
+
+One shared set of rules for hyperi-agent and the Linux, Windows and macOS endpoint integrations: which events to collect, which known noise to drop, and which MITRE ATT&CK technique an event is relevant to. The rules are edited here. Each integration copies the files it uses and builds from its copy.
+
+| File | Holds |
+|---|---|
+| `collect/windows.json`, `collect/macos.json` | Events to pick up, as Event Log queries and `log` predicates |
+| `noise/windows.json`, `noise/macos.json` | Events to leave out of that selection |
+| `labels/windows.json`, `labels/linux.json` | Events that get a technique |
+| `samples/` | Records each drop is tested on |
+| `schema.json`, `fields.json` | The form of a rule, and the fields a rule may test |
+| `workflow/shared-files.yml` | The workflow an integration copies |
+
+The labels of the macOS endpoint integration's audit keys are in its own repo. `../attack/` holds MITRE's own table and `../compliance/` the TLS profiles.
+
+## A rule
+
+Each file is `{"format": 1, "rules": [...]}`, a rule to a line. The schema refuses an action or a key it doesn't know.
+
+- An `id` is for life and no two rules share one. A `query_id` is the Id of a Windows Query element, for life too. New ones start at 75.
+- `collect` is the level a rule is picked up from (`low`, `medium`, `high`), or the role whose hosts pick it up at every level (`dc`, `webserver`, `sql`).
+- `suppress` inside a `collect` is part of what it picks up, and no setting turns it off.
+- `drop: noise` is what `noise_filter` leaves out. Its `rev` goes up when what it matches changes.
+- `label` lists techniques, or none for a key that is known and has none. `literal` marks a key another tool matches whole, so no integration puts an id in front of it.
+- A `match` line compares one field by `equals`, `prefix`, `suffix` or `contains`, with one value or a list. Every line has to hold. With `not`, the field has something in it and none of the values.
+
+A label needs a match no other event of its source meets, so it starts at the front of a message, or names the provider where any program can write to the channel.
+
+`uv run scripts/rules.py` checks all of it, and lists retired techniques and drops on a labelled event. `uv run scripts/wef_lists.py` writes the agent's Windows query lists, which are committed.
+
+## What a drop needs
+
+The script checks these:
+
+- 1% or more of the records or bytes of one selection, measured on a named kind of host.
+- A line on something the person being watched can't choose, by exact value: a SID Windows fills in (other than for a caller who hasn't signed in) or the path of a macOS daemon.
+- A line on another field that narrows it to one kind of message. An account's name or a second SID doesn't, and no field is tested twice the same way. Message text is only ever a `prefix` of at least one whole word, ending before the first part that varies.
+- No program on a Windows event, as it could be one that runs others.
+- Records in `samples/`: one it drops and a close one it keeps. It takes none of the attack records there, and a platform with none gets no drop.
+- `hides`: what an attacker could then do unseen, and the record kept that still shows it.
+
+A person checks that `hides` is true, that the host measured was typical, and that no detection rule reads the dropped record. No rule drops an auditd or Sysmon event, as those are left out where they are made.
+
+## A change
+
+The pull request check says what the change does on a host, lost collection first. A `collect` rule that is removed or picks up less needs a line in the pull request's text: `collect <id>: <reason>`.
+
+## Copying to another repo
+
+A copy is a folder, `shared/`, with the same paths inside and a pin beside them:
+
+```json
+{
+  "from": "hyperi-io/hyperi-agent",
+  "version": "v1.2.3",
+  "commit": "<40 hex>",
+  "hold": [],
+  "files": { "rules/noise/windows.json": "<sha256>" }
+}
+```
+
+1. Copy `scripts/rules.py`, `scripts/shared_files.py` and `scripts/web.py` to `shared/scripts/`.
+2. Write `shared/pin.json` with the version and commit to start from, and under `files` an empty hash for each file to copy: those three, `rules/schema.json`, `rules/fields.json`, `rules/workflow/shared-files.yml`, `attack/attack.json`, `attack/LICENSE-MITRE.txt`, the `rules/` files the repo uses, `rules/samples/` with any `noise/` file, and any `compliance/` file.
+3. Fetch them all with `uv run shared/scripts/shared_files.py update shared/pin.json --commit <sha> --report report.md`.
+4. Copy `shared/rules/workflow/shared-files.yml` to `.github/workflows/`, and again when a pull request changes it.
+
+On a pull request the workflow holds every copy to its hash, and reads the pin's commit and files in this repo to prove them: the commit has to be the one the release tag points at, or that many past it on main. A file in `shared/` that no pin lists fails, pages apart.
+
+Each week it takes the newest release and opens a pull request that says what changes on a host. The new files have to pass the checks that come with them, or nothing changes. Run by hand it takes any commit on main since that release. `scripts/regenerate-shared.sh`, where the repo has one, writes the files made from the copy. The pull request is a `fix(rules):`, unless only the checks changed.
+
+Never edit a copy. To leave a bad drop out, put its id in `hold`, which the repo's own build reads.

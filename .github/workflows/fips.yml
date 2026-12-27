@@ -23,11 +23,11 @@ jobs:
       matrix:
         include:
           - os: linux
-            runner: ${{ fromJSON(vars.HYPERCI_RUNNERS || '{}')[(github.event.pull_request.head.repo.fork || github.event.repository.visibility == 'public') && 'public' || 'private']['linux-x64'].large }}
+            runner: ${{ fromJSON(vars.HYPERCI_RUNNERS || '{"public":{"linux-x64":{"large":"ubuntu-24.04"},"windows-x64":{"large":"windows-2025"} } }')[(github.event.pull_request.head.repo.fork || github.event.repository.visibility == 'public') && 'public' || 'private']['linux-x64'].large }}
             features: jemalloc,fips
             exe: target/release/hyperi-agent
           - os: windows
-            runner: ${{ fromJSON(vars.HYPERCI_RUNNERS || '{}')[(github.event.pull_request.head.repo.fork || github.event.repository.visibility == 'public') && 'public' || 'private']['windows-x64'].large }}
+            runner: ${{ fromJSON(vars.HYPERCI_RUNNERS || '{"public":{"linux-x64":{"large":"ubuntu-24.04"},"windows-x64":{"large":"windows-2025"} } }')[(github.event.pull_request.head.repo.fork || github.event.repository.visibility == 'public') && 'public' || 'private']['windows-x64'].large }}
             features: mimalloc,fips
             exe: target/release/hyperi-agent.exe
     runs-on: ${{ matrix.runner }}

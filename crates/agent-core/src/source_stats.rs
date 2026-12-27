@@ -11,7 +11,7 @@
 //! A source counts with relaxed atomics, so a record costs it one add. The heartbeat reads the
 //! counters as they stand, so two figures can differ by the few records in flight between them.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
@@ -49,6 +49,7 @@ pub struct SourceStats {
     queued: AtomicI64,
     held_deleted_bytes: AtomicU64,
     last_error: Mutex<Option<String>>,
+    noise_drops: Mutex<Vec<String>>,
 }
 
 impl SourceStats {
@@ -93,6 +94,11 @@ impl SourceStats {
         self.held_deleted_bytes.store(bytes, Ordering::Relaxed);
     }
 
+    /// Sets the ids of the noise drops the OS runs for the source now.
+    pub fn set_noise_drops(&self, ids: Vec<String>) {
+        *(self.noise_drops.lock()).unwrap_or_else(PoisonError::into_inner) = ids;
+    }
+
     /// Sends `envelope` to the pipeline from a blocking thread. A record counts toward the
     /// source's channel depth until the pipeline takes it, and a gap record counts as a gap.
     ///
@@ -105,15 +111,16 @@ impl SourceStats {
         envelope: Envelope,
     ) -> Result<(), PipelineClosed> {
         let is_gap = envelope.record.as_ref().map(|r| r.event["gap"] == true);
-        if let Some(gap) = is_gap {
+        if is_gap.is_some() {
             self.queued.fetch_add(1, Ordering::Relaxed);
-            if gap {
-                self.note_gap();
-            }
         }
         let sent = out.blocking_send(envelope);
-        if sent.is_err() && is_gap.is_some() {
-            self.queued.fetch_sub(1, Ordering::Relaxed);
+        match (&sent, is_gap) {
+            (Err(_), Some(_)) => {
+                self.queued.fetch_sub(1, Ordering::Relaxed);
+            }
+            (Ok(()), Some(true)) => self.note_gap(),
+            _ => {}
         }
         sent.map_err(|_| PipelineClosed)
     }
@@ -146,12 +153,12 @@ const fn is_zero(n: &u64) -> bool {
     *n == 0
 }
 
-/// `text`, cut to [`MAX_ERROR_BYTES`] on a character boundary, with `...` marking a cut.
+/// `text` in [`MAX_ERROR_BYTES`] at most, cut on a character boundary and ended with `...`.
 fn bounded(text: &str) -> String {
     if text.len() <= MAX_ERROR_BYTES {
         return text.to_owned();
     }
-    let mut end = MAX_ERROR_BYTES;
+    let mut end = MAX_ERROR_BYTES - "...".len();
     while !text.is_char_boundary(end) {
         end -= 1;
     }
@@ -246,10 +253,13 @@ impl SourceRegistry {
         Backoff::new(min, max)
     }
 
-    /// Counts a restart of the source `name`, which stopped because of `why`.
+    /// Counts a restart of the source `name`, which stopped because of `why`. Until it starts
+    /// again the OS runs no noise drop for it.
     pub(crate) fn note_restart(&self, name: &str, why: &str) {
         self.restarts.fetch_add(1, Ordering::Relaxed);
-        self.source(name).note_error(why);
+        let stats = self.source(name);
+        stats.set_noise_drops(Vec::new());
+        stats.note_error(why);
     }
 
     /// The restarts [`SourceRegistry::note_restart`] counted.
@@ -278,8 +288,8 @@ impl SourceRegistry {
             .map(Arc::clone)
     }
 
-    /// Starts a pipeline: no source is running yet, and nothing is in its channel, whatever a
-    /// stopped pipeline left there. Counts stay, so a source kept across a reload counts on.
+    /// Starts a pipeline: no source is running yet, the OS runs no noise drop for one, and nothing
+    /// is in its channel, whatever a stopped pipeline left there. Counts stay, so a source kept across a reload counts on.
     pub fn begin_run(&self) {
         for stats in self
             .sources
@@ -290,6 +300,7 @@ impl SourceRegistry {
             stats.active.store(false, Ordering::Relaxed);
             stats.queued.store(0, Ordering::Relaxed);
             stats.held_deleted_bytes.store(0, Ordering::Relaxed);
+            stats.set_noise_drops(Vec::new());
         }
     }
 
@@ -303,6 +314,21 @@ impl SourceRegistry {
             .filter(|s| s.active.load(Ordering::Relaxed))
             .map(|s| s.held_deleted_bytes.load(Ordering::Relaxed))
             .sum()
+    }
+
+    /// The ids of the noise drops the OS runs now for any running source, each once.
+    #[must_use]
+    pub fn noise_drops(&self) -> BTreeSet<String> {
+        self.sources
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .values()
+            .filter(|s| s.active.load(Ordering::Relaxed))
+            .flat_map(|s| {
+                let ids = s.noise_drops.lock();
+                ids.unwrap_or_else(PoisonError::into_inner).clone()
+            })
+            .collect()
     }
 
     /// Every running source's counts, in name order.
@@ -400,10 +426,10 @@ mod tests {
         );
 
         // A multi-byte character straddling the limit is dropped whole.
-        let long = format!("{}{}", "a".repeat(MAX_ERROR_BYTES - 1), "\u{e9}tail");
+        let long = format!("{}{}", "a".repeat(MAX_ERROR_BYTES - 4), "\u{e9}tail");
         stats.note_error(&long);
         let kept = stats.snapshot("n").last_error.unwrap();
-        assert_eq!(kept, format!("{}...", "a".repeat(MAX_ERROR_BYTES - 1)));
+        assert_eq!(kept, format!("{}...", "a".repeat(MAX_ERROR_BYTES - 4)));
         let exact = "b".repeat(MAX_ERROR_BYTES);
         stats.note_error(&exact);
         assert_eq!(stats.snapshot("n").last_error.unwrap(), exact, "not cut");
@@ -430,19 +456,25 @@ mod tests {
         assert_eq!(stats.snapshot("n").depth, 0);
 
         drop(rx);
-        assert!(
-            stats
-                .send_blocking(&tx, envelope(Some(record("b"))))
-                .is_err()
-        );
+        assert!(stats.send_blocking(&tx, envelope(Some(gap()))).is_err());
+        let snap = stats.snapshot("n");
         assert_eq!(
-            stats.snapshot("n").depth,
-            0,
-            "a rejected send is not queued"
+            (snap.depth, snap.gaps),
+            (0, 1),
+            "a rejected send counts nowhere"
         );
 
         stats.note_left_channel();
         assert_eq!(stats.snapshot("n").depth, 0, "never negative");
+    }
+
+    #[test]
+    fn a_source_that_stopped_has_no_noise_drop_until_it_starts_again() {
+        let registry = SourceRegistry::default();
+        registry.source("a").set_noise_drops(vec!["one".into()]);
+        registry.source("b").set_noise_drops(vec!["two".into()]);
+        registry.note_restart("a", "ended");
+        assert!(registry.noise_drops().iter().eq(["two"]));
     }
 
     #[test]
@@ -475,12 +507,20 @@ mod tests {
         kept.queued.store(4, Ordering::Relaxed);
         registry.source("removed").set_held_deleted_bytes(5);
         assert_eq!(registry.held_deleted_bytes(), 15);
+        for (source, ids) in [("kept", ["b", "a"]), ("removed", ["c", "b"])] {
+            registry
+                .source(source)
+                .set_noise_drops(ids.map(str::to_owned).into());
+        }
+        assert!(registry.noise_drops().iter().eq(["a", "b", "c"]));
 
         registry.begin_run();
         assert!(registry.report().sources.is_empty(), "none running yet");
         assert_eq!(registry.held_deleted_bytes(), 0);
+        assert!(registry.noise_drops().is_empty());
 
         let again = registry.source("kept");
+        assert!(registry.noise_drops().is_empty(), "it has yet to say");
         assert!(Arc::ptr_eq(&kept, &again));
         let report = registry.report();
         assert_eq!(report.sources.len(), 1);

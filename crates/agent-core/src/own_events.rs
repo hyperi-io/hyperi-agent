@@ -563,6 +563,7 @@ impl OwnEventsSource {
             collected: OffsetDateTime::now_utc(),
             stamp: self.stamp,
             labels: Interned::default(),
+            threat: None,
             tags: tags::sources().agent_log.into(),
             sequence: None,
             event,

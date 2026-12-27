@@ -39,10 +39,10 @@ jobs:
       matrix:
         include:
           - arch: x86_64
-            runner: ${{ fromJSON(vars.HYPERCI_RUNNERS || '{}')[(github.event.pull_request.head.repo.fork || github.event.repository.visibility == 'public') && 'public' || 'private']['linux-x64'].large }}
+            runner: ${{ fromJSON(vars.HYPERCI_RUNNERS || '{"public":{"linux-x64":{"large":"ubuntu-24.04","light":"ubuntu-24.04"},"linux-arm64":{"large":"ubuntu-24.04-arm","light":"ubuntu-24.04-arm"} } }')[(github.event.pull_request.head.repo.fork || github.event.repository.visibility == 'public') && 'public' || 'private']['linux-x64'].large }}
             cdx-sha256: 2e4ef64a53c0a38d4b7d805c593b5f47ecd29821e98d81e484d03abaa0edb95f
           - arch: aarch64
-            runner: ${{ fromJSON(vars.HYPERCI_RUNNERS || '{}')[(github.event.pull_request.head.repo.fork || github.event.repository.visibility == 'public') && 'public' || 'private']['linux-arm64'].large }}
+            runner: ${{ fromJSON(vars.HYPERCI_RUNNERS || '{"public":{"linux-x64":{"large":"ubuntu-24.04","light":"ubuntu-24.04"},"linux-arm64":{"large":"ubuntu-24.04-arm","light":"ubuntu-24.04-arm"} } }')[(github.event.pull_request.head.repo.fork || github.event.repository.visibility == 'public') && 'public' || 'private']['linux-arm64'].large }}
             cdx-sha256: 6931b234914fa9be8686f46bd1ce71358b4be6d4cd3ce6b7082bec2313e59a8e
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 40
@@ -85,10 +85,12 @@ jobs:
           "$bin" --version
           mkdir -p dist && cp "$bin" dist/hyperi-agent-${{ matrix.arch }}
 
-      # The licences of the crates the binaries link, for every target, so one arch writes it for both.
+      # The licences of the crates the binaries link and of MITRE's data in them, for every target, so one arch writes it for both.
       - name: Write the third-party notices
         if: matrix.arch == 'x86_64'
-        run: ${{ env.HYPERCI_INSTALL }} licenses notices -o dist/THIRD-PARTY-NOTICES
+        run: |
+          ${{ env.HYPERCI_INSTALL }} licenses notices -o dist/THIRD-PARTY-NOTICES
+          if [ -e attack/attack.json ]; then cat attack/LICENSE-MITRE.txt >> dist/THIRD-PARTY-NOTICES; fi
 
       # The CycloneDX SBOM of the crates in this binary, installed from the release by its digest.
       - name: Write the SBOM
@@ -112,7 +114,7 @@ jobs:
   # nfpm packs every format and arch from the one spec, on one runner.
   package:
     needs: build
-    runs-on: ${{ fromJSON(vars.HYPERCI_RUNNERS || '{}')[(github.event.pull_request.head.repo.fork || github.event.repository.visibility == 'public') && 'public' || 'private']['linux-x64'].light }}
+    runs-on: ${{ fromJSON(vars.HYPERCI_RUNNERS || '{"public":{"linux-x64":{"large":"ubuntu-24.04","light":"ubuntu-24.04"},"linux-arm64":{"large":"ubuntu-24.04-arm","light":"ubuntu-24.04-arm"} } }')[(github.event.pull_request.head.repo.fork || github.event.repository.visibility == 'public') && 'public' || 'private']['linux-x64'].light }}
     timeout-minutes: 10
     outputs:
       channel: ${{ steps.pack.outputs.channel }}
@@ -167,7 +169,7 @@ jobs:
 
   # The images to test on, from the one list of supported distros.
   distros:
-    runs-on: ${{ fromJSON(vars.HYPERCI_RUNNERS || '{}')[(github.event.pull_request.head.repo.fork || github.event.repository.visibility == 'public') && 'public' || 'private']['linux-x64'].light }}
+    runs-on: ${{ fromJSON(vars.HYPERCI_RUNNERS || '{"public":{"linux-x64":{"large":"ubuntu-24.04","light":"ubuntu-24.04"},"linux-arm64":{"large":"ubuntu-24.04-arm","light":"ubuntu-24.04-arm"} } }')[(github.event.pull_request.head.repo.fork || github.event.repository.visibility == 'public') && 'public' || 'private']['linux-x64'].light }}
     timeout-minutes: 5
     outputs:
       matrix: ${{ steps.list.outputs.matrix }}
@@ -198,7 +200,7 @@ jobs:
         include: ${{ fromJSON(needs.distros.outputs.matrix) }}
     # A preview can break or go away on any day, which is no reason to hold a release.
     continue-on-error: ${{ matrix.preview }}
-    runs-on: ${{ inputs.test-runner || fromJSON(vars.HYPERCI_RUNNERS || '{}')[(github.event.pull_request.head.repo.fork || github.event.repository.visibility == 'public') && 'public' || 'private'][matrix.runner].light }}
+    runs-on: ${{ inputs.test-runner || fromJSON(vars.HYPERCI_RUNNERS || '{"public":{"linux-x64":{"large":"ubuntu-24.04","light":"ubuntu-24.04"},"linux-arm64":{"large":"ubuntu-24.04-arm","light":"ubuntu-24.04-arm"} } }')[(github.event.pull_request.head.repo.fork || github.event.repository.visibility == 'public') && 'public' || 'private'][matrix.runner].light }}
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -231,6 +233,7 @@ jobs:
           docker run -d -t --cgroupns=private $DOCKER --name host --cap-add SYS_ADMIN --cap-add DAC_READ_SEARCH \
             --security-opt apparmor=unconfined --tmpfs /run --tmpfs /run/lock -e UBUNTU_MIRROR \
             -v "$PWD/dist:/pkgs:ro" -v "$PWD/next:/next:ro" -v "$PWD:/src:ro" "$IMAGE" sh /src/installer/linux/test-boot.sh
+          trap 'docker rm -f host > /dev/null' EXIT
           # The boot installs systemd from the distro's mirror, which can take over 5 minutes.
           for _ in $(seq 120); do
             docker exec host sh -c "$READY" >/dev/null 2>&1 && break

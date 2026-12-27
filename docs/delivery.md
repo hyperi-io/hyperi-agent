@@ -2,6 +2,8 @@
 
 The agent sends every record to one receiver at least once, within the limits below. It moves a log's cursor only after the receiver has the record or rejected it. With the [disk queue](#disk-queue) on, it also moves once the queue has synced the record to disk. Rejected records go to a bounded file. Without the queue a log that rotates while the sink is down can lose unread lines.
 
+A record can arrive twice with the same `id`: after a kill, or when a source fails and restarts while its last batch is being sent. Drop the second by `id`.
+
 ## Receivers
 
 `sink.type` picks the receiver.
@@ -61,10 +63,10 @@ The start record goes alone first after every start, so a receiver that rejects 
 
 Without the queue, a failing sink holds the cursors and the sources stop reading. That's safe while the lines wait in their log, but a log rotated away meanwhile takes its unread lines with it. `spool.enabled: true` keeps the sources reading: while the sink fails, batches go to a queue in `spool` under `state_dir`, and drain to the sink oldest first once it answers. A healthy sink never writes to it.
 
-- A batch's cursors move once the sink has it or the queue's sync covers it, every `spool.sync_interval_ms` (500 by default). So a kill or a power cut loses no line its cursor passed. A batch read again after one may be sent twice.
-- The start record goes first. Then batches leave in the order they came, with new ones behind them, so each stream stays in order.
+- A batch's cursors move once the sink has it or the queue's sync covers it, every `spool.sync_interval_ms` (500 by default). So a kill or a power cut loses no line its cursor passed.
+- The start record goes first, then batches in the order they came, so each stream stays in order.
 - At `spool.max_mb` (1024 by default) the queue takes no more. The sources stop and nothing is dropped. It also stops taking batches once its volume is 98% full.
-- Turned off with records in it, the queue is still sent, beside what the sources read now, so those records can arrive after newer ones.
+- Turned off with records in it, the queue is still sent, and those records can arrive after newer ones.
 - A batch the queue could not keep, such as one a failed sync covered, sends every source back to its stored cursors to read it again.
 - A record the receiver rejects on the way out of the queue goes to `rejects.ndjson` under `state_dir`.
 - A queue that won't open, such as one whose folder can't be created, leaves the agent running without it. Cursors hold while the sink fails. The log has one error naming the cause, and the heartbeat's `spool.available` is false.

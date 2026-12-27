@@ -12,8 +12,8 @@
 //! bookmark, and when that event is gone, or the log is cleared or wraps under the reader, it
 //! sends a gap record and starts again at the oldest event the channel holds.
 
-use std::collections::HashMap;
-use std::sync::Arc;
+use std::collections::{HashMap, HashSet};
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 use agent_core::config::{StartSection, WindowsEventLogSection};
@@ -22,6 +22,7 @@ use agent_core::own_events::Kind;
 use agent_core::parse_guard::catch_parse;
 use agent_core::platform::BuildError;
 use agent_core::record::{AgentInfo, Host, Interned, Record, Stamp};
+use agent_core::rules::NoiseFilter;
 use agent_core::source::{Envelope, Source, SourceCtx, SourceError};
 use agent_core::source_stats::SourceStats;
 use bytes::Bytes;
@@ -97,7 +98,9 @@ pub struct EventLogConfig {
     pub start: StartSection,
 }
 
-/// Builds the source for `section`, checking each channel's query against this host first.
+/// Builds the source for `section`, checking each channel's query against this host first. A list's
+/// queries have the drops of `noise`, or none on a channel whose query the Event Log refuses with
+/// them.
 ///
 /// # Errors
 ///
@@ -108,6 +111,7 @@ pub fn build(
     section: &WindowsEventLogSection,
     host: &Host,
     agent: &AgentInfo,
+    noise: &NoiseFilter,
 ) -> Result<Arc<dyn Source>, BuildError> {
     let invalid = |message: String| BuildError::Invalid {
         name: section.name.clone(),
@@ -122,9 +126,9 @@ pub fn build(
                 "query list elements passed over: only Query, Select and Suppress are read"
             );
         }
-        query::from_query_list(text)
+        query::filtered_query_list(text, noise)
     };
-    let channels = if let Some(text) = &section.query_list_text {
+    let mut channels = if let Some(text) = &section.query_list_text {
         parse(text).map_err(|e| invalid(e.to_string()))?
     } else if let Some(path) = &section.query_list {
         let text = crate::read_query_list(path).map_err(|e| invalid(format!("query_list {e}")))?;
@@ -136,14 +140,22 @@ pub fn build(
             "give exactly one of `channel` and `query_list`".into(),
         ));
     };
-    for q in &channels {
+    for q in &mut channels {
         if let Ok(Some(kind)) = ffi::unsubscribable(&q.channel) {
             return Err(invalid(format!(
                 "channel {} is of type {kind}, which the Event Log delivers to no subscriber",
                 q.channel
             )));
         }
-        match ffi::probe(&q.xml) {
+        let mut probed = ffi::probe(&q.xml);
+        if let Err(code) = probed
+            && code.may_be_the_query()
+            && q.without_noise()
+        {
+            unfiltered(&section.name, &q.channel, code);
+            probed = ffi::probe(&q.xml);
+        }
+        match probed {
             Ok(()) => {}
             Err(code) if code.is_missing_channel() => {
                 if !is_optional(&section.optional_channels, &q.channel) {
@@ -155,11 +167,7 @@ pub fn build(
                 }
             }
             Err(code) if code.is_bad_query() => {
-                return Err(invalid(format!(
-                    "query {} for channel {}: the Event Log refused the XPath ({code})",
-                    q.query_ids.join(", "),
-                    q.channel
-                )));
+                return Err(invalid(refused_by_the_log(q, code)));
             }
             // A channel that refuses the agent is reported at run time, and the others carry on.
             Err(code) if code.is_denied() => {}
@@ -175,6 +183,25 @@ pub fn build(
     })))
 }
 
+/// Says which query of a list the Event Log refused.
+pub(crate) fn refused_by_the_log(q: &ChannelQuery, code: Code) -> String {
+    format!(
+        "query {} for channel {}: the Event Log refused the XPath ({code})",
+        q.query_ids.join(", "),
+        q.channel
+    )
+}
+
+/// Says that `channel` is read without the noise drops.
+fn unfiltered(source: &str, channel: &str, code: Code) {
+    tracing::warn!(
+        %source,
+        %channel,
+        error = %code,
+        "the Event Log refused the query with the noise drops in it, so the channel is read without them"
+    );
+}
+
 fn is_optional(optional: &[String], channel: &str) -> bool {
     optional.iter().any(|c| c.eq_ignore_ascii_case(channel))
 }
@@ -184,6 +211,8 @@ fn is_optional(optional: &[String], channel: &str) -> bool {
 pub struct EventLogSource {
     config: Arc<EventLogConfig>,
     prefix: String,
+    /// Channels whose query was refused with its noise drops, so a restart asks without them.
+    refused: Arc<Mutex<HashSet<String>>>,
 }
 
 impl EventLogSource {
@@ -194,6 +223,7 @@ impl EventLogSource {
         Self {
             config: Arc::new(config),
             prefix,
+            refused: Arc::default(),
         }
     }
 }
@@ -210,10 +240,13 @@ impl Source for EventLogSource {
     fn spawn(&self, ctx: SourceCtx) -> JoinHandle<Result<(), SourceError>> {
         let config = Arc::clone(&self.config);
         let prefix = self.prefix.clone();
-        tokio::task::spawn_blocking(move || match Reader::new(config, prefix, ctx).run() {
-            Ok(()) | Err(Stop::Shutdown) => Ok(()),
-            Err(Stop::Failed(e)) => Err(e),
-        })
+        let refused = Arc::clone(&self.refused);
+        tokio::task::spawn_blocking(
+            move || match Reader::new(config, prefix, ctx, refused).run() {
+                Ok(()) | Err(Stop::Shutdown) => Ok(()),
+                Err(Stop::Failed(e)) => Err(e),
+            },
+        )
     }
 }
 
@@ -258,6 +291,7 @@ struct Stream {
 struct Reader {
     config: Arc<EventLogConfig>,
     prefix: String,
+    subscriber: Subscriber,
     /// What the source reports to the heartbeat.
     stats: Arc<SourceStats>,
     ctx: SourceCtx,
@@ -308,8 +342,17 @@ fn open_publisher(provider: &str, locale: u32) -> Option<EvtHandle> {
 }
 
 impl Reader {
-    fn new(config: Arc<EventLogConfig>, prefix: String, ctx: SourceCtx) -> Self {
+    fn new(
+        config: Arc<EventLogConfig>,
+        prefix: String,
+        ctx: SourceCtx,
+        refused: Arc<Mutex<HashSet<String>>>,
+    ) -> Self {
         Self {
+            subscriber: Subscriber {
+                source: config.name.clone(),
+                refused,
+            },
             stats: ctx.registry.source(&config.name),
             stamps: event::Stamps::new(config.stamp),
             config,
@@ -324,7 +367,11 @@ impl Reader {
     }
 
     fn run(mut self) -> Result<(), Stop> {
-        for query in self.config.channels.clone() {
+        self.stats.set_noise_drops(Vec::new());
+        for mut query in self.config.channels.clone() {
+            if self.subscriber.refused().contains(&query.channel) {
+                query.without_noise();
+            }
             self.open(query, None)?;
         }
         loop {
@@ -353,7 +400,7 @@ impl Reader {
 
     /// Subscribes to one channel from its stored cursor. `retried` says why an earlier try
     /// did not read it: a channel that appears later starts at its oldest event.
-    fn open(&mut self, query: ChannelQuery, retried: Option<Waiting>) -> Result<(), Stop> {
+    fn open(&mut self, mut query: ChannelQuery, retried: Option<Waiting>) -> Result<(), Stop> {
         let id = StreamId(format!("{}{}", self.prefix, query.channel));
         let stored: Option<Bytes> = self
             .ctx
@@ -368,20 +415,20 @@ impl Reader {
         let opened = match stored {
             Some(cursor) if cursor.as_ref() != OLDEST => {
                 let xml = String::from_utf8_lossy(&cursor).into_owned();
-                let (opened, reason) = resume(&signal, &query, &xml);
+                let (opened, reason) = self.subscriber.resume(&signal, &mut query, &xml);
                 if let Some(reason) = reason {
                     gap = Some((reason, xml));
                 }
                 opened
             }
-            Some(_) => oldest(&signal, &query),
+            Some(_) => self.subscriber.oldest(&signal, &mut query),
             None if self.config.start == StartSection::Now
                 && !matches!(
                     retried,
                     Some(Waiting::Missing | Waiting::DeniedSinceMissing)
                 ) =>
             {
-                self.after_newest(&signal, &query)
+                self.after_newest(&signal, &mut query)
                     .map(|(subscription, bookmark, cursor)| {
                         marker = Some(cursor);
                         (subscription, bookmark)
@@ -389,7 +436,7 @@ impl Reader {
             }
             None => {
                 marker = Some(Bytes::from_static(OLDEST));
-                oldest(&signal, &query)
+                self.subscriber.oldest(&signal, &mut query)
             }
         };
         let (subscription, bookmark) = match opened {
@@ -423,7 +470,14 @@ impl Reader {
             batch: BATCH,
             warned: false,
         });
+        self.note_drops();
         Ok(())
+    }
+
+    /// Reports the drops the open streams' queries hold.
+    fn note_drops(&self) {
+        let drops = self.streams.iter().flat_map(|s| s.query.drops.clone());
+        self.stats.set_noise_drops(drops.collect());
     }
 
     /// Subscribes after the channel's newest event, returning that event's bookmark as the
@@ -431,18 +485,19 @@ impl Reader {
     fn after_newest(
         &mut self,
         signal: &Signal,
-        query: &ChannelQuery,
+        query: &mut ChannelQuery,
     ) -> Result<(EvtHandle, EvtHandle, Bytes), Code> {
         let Some(bookmark) = ffi::newest_bookmark(&query.channel)? else {
-            let (subscription, bookmark) = oldest(signal, query)?;
+            let (subscription, bookmark) = self.subscriber.oldest(signal, query)?;
             return Ok((subscription, bookmark, Bytes::from_static(OLDEST)));
         };
         let cursor = Bytes::from(ffi::render_bookmark(&bookmark, &mut self.buffer)?);
-        match ffi::subscribe(signal, &query.xml, StartAt::After(&bookmark)) {
+        let start = StartAt::After(&bookmark);
+        match self.subscriber.subscribe(signal, query, start) {
             Ok(subscription) => Ok((subscription, bookmark, cursor)),
             // Cleared between the two calls: nothing older than now is left to skip.
             Err(code) if code.is_gap() => {
-                let (subscription, bookmark) = oldest(signal, query)?;
+                let (subscription, bookmark) = self.subscriber.oldest(signal, query)?;
                 Ok((subscription, bookmark, Bytes::from_static(OLDEST)))
             }
             Err(code) => Err(code),
@@ -570,8 +625,10 @@ impl Reader {
         } else {
             StartAt::Oldest
         };
-        stream.subscription =
-            ffi::subscribe(&stream.signal, &stream.query.xml, start).map_err(|c| {
+        stream.subscription = self
+            .subscriber
+            .subscribe(&stream.signal, &mut stream.query, start)
+            .map_err(|c| {
                 Stop::Failed(error(
                     &self.config.name,
                     &format!("channel {}: resubscribe: {c}", stream.query.channel),
@@ -584,6 +641,7 @@ impl Reader {
         } else {
             tracing::warn!(%source, %channel, batch, error = %code, "events too large for one read; reading fewer at a time");
         }
+        self.note_drops();
         Ok(())
     }
 
@@ -594,7 +652,8 @@ impl Reader {
             return Ok(());
         };
         let lost = ffi::render_bookmark(&stream.bookmark, &mut self.buffer).unwrap_or_default();
-        let (subscription, bookmark) = oldest(&stream.signal, &stream.query).map_err(|c| {
+        let opened = self.subscriber.oldest(&stream.signal, &mut stream.query);
+        let (subscription, bookmark) = opened.map_err(|c| {
             Stop::Failed(error(
                 &self.config.name,
                 &format!("channel {}: {c}", stream.query.channel),
@@ -605,6 +664,7 @@ impl Reader {
         stream.drained = false;
         let id = stream.id.clone();
         let channel = stream.query.channel.clone();
+        self.note_drops();
         let reason = format!("the log was cleared or wrapped while being read ({code})");
         tracing::warn!(
             agent_event = Kind::Gap.name(),
@@ -740,31 +800,69 @@ fn error(source_name: &str, message: &str) -> SourceError {
 
 type Opened = Result<(EvtHandle, EvtHandle), Code>;
 
-/// Subscribes after the stored bookmark `xml`, or from the oldest event with the reason
-/// when that cannot be done.
-fn resume(signal: &Signal, query: &ChannelQuery, xml: &str) -> (Opened, Option<String>) {
-    // The API takes some XML that is not a bookmark, then fails every read after it.
-    let bookmark = xml
-        .contains("<BookmarkList")
-        .then(|| ffi::bookmark(Some(xml)).ok())
-        .flatten();
-    let Some(bookmark) = bookmark else {
-        let reason = "the stored cursor is not a bookmark".to_owned();
-        return (oldest(signal, query), Some(reason));
-    };
-    match ffi::subscribe(signal, &query.xml, StartAt::After(&bookmark)) {
-        Ok(subscription) => (Ok((subscription, bookmark)), None),
-        Err(code) if code.is_gap() => {
-            let reason = format!("the bookmarked event is gone ({code})");
-            (oldest(signal, query), Some(reason))
-        }
-        Err(code) => (Err(code), None),
-    }
+/// Opens a source's subscriptions, each without its noise drops where the Event Log refuses them.
+struct Subscriber {
+    source: String,
+    /// As [`EventLogSource::refused`].
+    refused: Arc<Mutex<HashSet<String>>>,
 }
 
-fn oldest(signal: &Signal, query: &ChannelQuery) -> Opened {
-    let subscription = ffi::subscribe(signal, &query.xml, StartAt::Oldest)?;
-    Ok((subscription, ffi::bookmark(None)?))
+impl Subscriber {
+    fn refused(&self) -> std::sync::MutexGuard<'_, HashSet<String>> {
+        self.refused.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Subscribes from `start`. A query refused with its drops is tried from the same `start`
+    /// without them, so an event written between the two is read.
+    fn subscribe(
+        &self,
+        signal: &Signal,
+        query: &mut ChannelQuery,
+        start: StartAt<'_>,
+    ) -> Result<EvtHandle, Code> {
+        match ffi::subscribe(signal, &query.xml, start) {
+            Err(code) if code.may_be_the_query() && query.without_noise() => {
+                // Refused both ways, it wasn't the drops.
+                let opened = ffi::subscribe(signal, &query.xml, start)?;
+                unfiltered(&self.source, &query.channel, code);
+                self.refused().insert(query.channel.clone());
+                Ok(opened)
+            }
+            opened => opened,
+        }
+    }
+
+    fn oldest(&self, signal: &Signal, query: &mut ChannelQuery) -> Opened {
+        let subscription = self.subscribe(signal, query, StartAt::Oldest)?;
+        Ok((subscription, ffi::bookmark(None)?))
+    }
+
+    /// Subscribes after the stored bookmark `xml`, or from the oldest event with the reason
+    /// when that cannot be done.
+    fn resume(
+        &self,
+        signal: &Signal,
+        query: &mut ChannelQuery,
+        xml: &str,
+    ) -> (Opened, Option<String>) {
+        // The API takes some XML that is not a bookmark, then fails every read after it.
+        let bookmark = xml
+            .contains("<BookmarkList")
+            .then(|| ffi::bookmark(Some(xml)).ok())
+            .flatten();
+        let Some(bookmark) = bookmark else {
+            let reason = "the stored cursor is not a bookmark".to_owned();
+            return (self.oldest(signal, query), Some(reason));
+        };
+        match self.subscribe(signal, query, StartAt::After(&bookmark)) {
+            Ok(subscription) => (Ok((subscription, bookmark)), None),
+            Err(code) if code.is_gap() => {
+                let reason = format!("the bookmarked event is gone ({code})");
+                (self.oldest(signal, query), Some(reason))
+            }
+            Err(code) => (Err(code), None),
+        }
+    }
 }
 
 #[cfg(test)]
@@ -851,9 +949,9 @@ mod tests {
         assert!(known.contains_key("Busy"), "dropped while in use");
     }
 
-    /// A reader of the System log, which always holds events, and no test clears it.
-    fn system_log() -> Reader {
-        let (out, _received) = tokio::sync::mpsc::channel(16);
+    /// A reader of the System log, which always holds events, and which no test clears.
+    fn system_reader(query: ChannelQuery) -> (Reader, tokio::sync::mpsc::Receiver<Envelope>) {
+        let (out, received) = tokio::sync::mpsc::channel(16);
         let host = Host {
             id: None,
             name: "h".into(),
@@ -879,16 +977,18 @@ mod tests {
             start_no: 1,
             registry: Arc::default(),
         };
-        let mut reader = Reader::new(Arc::new(config), "test:".into(), ctx);
-        let opened = reader.open(query::from_xpath("System", None), None);
-        assert!(opened.is_ok(), "the System log did not open");
-        reader
+        let mut reader = Reader::new(Arc::new(config), "test:".into(), ctx, Arc::default());
+        assert!(
+            reader.open(query, None).is_ok(),
+            "the System log did not open"
+        );
+        (reader, received)
     }
 
     /// Server 2025 and Windows 11 24H2 alone give an event another's text from one open provider.
     #[test]
     fn each_event_has_the_text_new_tables_give_it() {
-        let mut reader = system_log();
+        let (mut reader, _received) = system_reader(query::from_xpath("System", None));
         let mut events = Vec::new();
         let mut batch = BATCH;
         while events.len() < 500 {
@@ -921,18 +1021,17 @@ mod tests {
         );
     }
 
-    /// Takes an event off the subscription without keeping it, as a failed read does, then asks
-    /// for fewer.
+    /// The next event of the first stream, taken without keeping it, as a failed read does.
+    fn take(reader: &mut Reader) -> (EvtHandle, String) {
+        let events = ffi::next(&reader.streams[0].subscription, 1).unwrap();
+        let event = events.into_iter().next().expect("the System log is empty");
+        let xml = ffi::render_event(&event, &mut reader.buffer).unwrap();
+        (event, xml)
+    }
+
     #[test]
     fn a_1734_before_the_first_event_or_after_one_passes_nothing_over() {
-        let mut reader = system_log();
-        let take = |reader: &mut Reader| {
-            let events = ffi::next(&reader.streams[0].subscription, 1).unwrap();
-            let event = events.into_iter().next().expect("the System log is empty");
-            let xml = ffi::render_event(&event, &mut reader.buffer).unwrap();
-            (event, xml)
-        };
-
+        let (mut reader, _received) = system_reader(query::from_xpath("System", None));
         let (_, first) = take(&mut reader);
         assert!(reader.read_fewer(0, Code(1734)).is_ok());
         let (event, again) = take(&mut reader);
@@ -944,5 +1043,48 @@ mod tests {
         let (_, again) = take(&mut reader);
         assert_eq!(again, second, "the second event was passed over");
         assert_eq!(reader.streams[0].batch, 7);
+    }
+
+    /// 41 values break the Event Log's limit of 21 comparisons in one `XPath`.
+    #[test]
+    fn a_query_refused_with_its_drops_starts_again_from_the_same_place_without_them() {
+        let sids: Vec<String> = (0..41).map(|n| format!("\"S-1-5-21-1-1-1-{n}\"")).collect();
+        let noise = NoiseFilter::from_text(&format!(
+            r#"{{"format": 1, "rules": [{{"id": "test-drop", "source": "windows-event", "channel": "System", "event_ids": [100], "match": [{{"field": "UserID", "equals": [{}]}}]}}]}}"#,
+            sids.join(", ")
+        ))
+        .unwrap();
+        let list = "<QueryList><Query Path=\"System\"><Select>*</Select></Query></QueryList>";
+        let mut queries = query::filtered_query_list(list, &noise).unwrap();
+        let refused = queries.remove(0);
+        assert_eq!(refused.drops, ["test-drop"]);
+        let lone = |reader: &Reader| {
+            assert!(reader.streams[0].query.drops.is_empty(), "drops still held");
+            assert!(reader.subscriber.refused().contains("System"));
+        };
+
+        let (mut reader, _received) = system_reader(refused.clone());
+        lone(&reader);
+        let (event, first) = take(&mut reader);
+        ffi::update_bookmark(&reader.streams[0].bookmark, &event).unwrap();
+        let (_, second) = take(&mut reader);
+
+        reader.streams[0].query = refused.clone();
+        assert!(reader.read_fewer(0, Code(1734)).is_ok());
+        lone(&reader);
+        assert_eq!(take(&mut reader).1, second, "after an oversized read");
+
+        let cursor = ffi::render_bookmark(&reader.streams[0].bookmark, &mut reader.buffer).unwrap();
+        let mut query = refused.clone();
+        let signal = Signal::new().unwrap();
+        let (opened, gap) = reader.subscriber.resume(&signal, &mut query, &cursor);
+        assert!(query.drops.is_empty() && gap.is_none(), "{gap:?}");
+        reader.streams[0].subscription = opened.unwrap().0;
+        assert_eq!(take(&mut reader).1, second, "after a stored cursor");
+
+        reader.streams[0].query = refused;
+        assert!(reader.restart_at_oldest(0, Code(4317)).is_ok());
+        lone(&reader);
+        assert_eq!(take(&mut reader).1, first, "after a gap");
     }
 }

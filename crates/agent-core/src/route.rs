@@ -60,6 +60,7 @@ pub struct RoutesSection {
     pub metered: MeteredPolicy,
     /// Filter rules every record passes before a route is chosen, each dropping, masking, scrubbing or keeping a matching record.
     #[serde(default)]
+    #[schemars(extend("not" = crate::config::holds_a_label_rule()))]
     pub filters: Vec<crate::config::FilterSection>,
 }
 

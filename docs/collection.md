@@ -6,7 +6,7 @@ With no `sources` in the config, the agent picks what to read from the host. Ser
 - Windows: the Event Log selection for the `collection` level, plus an overlay per detected role.
 - macOS: both streams of the macOS endpoint integration's spool where its install marker is found, else the unified log through `log stream`. The level changes nothing.
 
-A journal read takes every boot the journal holds, so entries from before a restart are sent. It turns journald's `Suppressed N messages` and `Missed N kernel messages`, and the kernel's `audit_lost` total, into gap records sent ahead of the entry that reported them.
+A journal read takes every boot the journal holds. It turns journald's `Suppressed N messages` and `Missed N kernel messages`, and the kernel's `audit_lost` total, into gap records sent ahead of the entry that reported them.
 
 On Linux each `collection.level` holds the one below, and `auto` starts at `medium`.
 
@@ -14,11 +14,14 @@ On Linux each `collection.level` holds the one below, and `auto` starts at `medi
 - `medium`: the `system` source reads the journal at notice and above, else `/var/log/syslog` or `/var/log/messages`. The `packages` source reads `dpkg.log`, `dnf.rpm.log`, `yum.log` or zypper's `history`, whichever the host has.
 - `high`: the `system` source reads the journal down to info.
 
+A log that is a pipe or has a second hard link counts as missing, but the agent keeps trying auditd's.
+
 The defaults drop what another source already sends or nobody reads. The first two hold where `system` reads the journal, not a log file:
 
 - `system` leaves out the auth and authpriv facilities, which `auth` reads, and the agent's lines.
-- Where auditd's log is read, `system` leaves out the journal's copy of the kernel's audit records.
-- `auth` leaves out cron's PAM session lines for root, a pair for every root cron job.
+- `system` leaves out the journal's copy of audit records where auditd's log can be read.
+
+[Known noise](filters.md#known-noise) is left out of the Windows and macOS selections too.
 
 On a host edge-integration-linux set up, set its `hyperi_audit_forward: false` so its rsyslog forwarder stops and each record reaches the receiver once. auditd keeps its rules, and the agent ships `audit.log` and the journal.
 
@@ -33,7 +36,7 @@ Each source reads a spool segment once a later one exists or its minute has pass
 
 The integration's spool cap still deletes the oldest segments when the spool is full. A deleted segment the agent had listed or part read is a gap record. So are the records it deleted while the agent was stopped, with their number, the last segment and the first where it is known. The number can be too high by the part of a segment the agent had read.
 
-The integration never names a segment below an earlier one, so a clock step leaves the order alone. After a step back the writer can append to the newest segment, which is why the cursor file never names it. The agent reads the new lines from where it stopped.
+After the clock steps back the writer can append to the newest segment, which is why the cursor file never names it. The agent reads the new lines from where it stopped.
 
 Set the integration's `outputs` to `hyperi-agent` in its config file, the `io.hyperi.audit` managed preferences, or Ansible's `hyperi_audit_outputs: [hyperi-agent]`. Then restart its forwarder, which reads its settings when it starts: `sudo launchctl kickstart -k system/io.hyperi.audit.forwarder`. It sends nothing from then on, so the agent is the one sender, at least once. The spool is root's alone, so run `sudo hyperi-agent validate --explain` to see this selection.
 
@@ -41,17 +44,19 @@ Set the integration's `outputs` to `hyperi-agent` in its config file, the `io.hy
 
 The `syslog` source runs `log stream` with the integration's predicate. It matches sshd, sudo, su, login and loginwindow, the authorization and directory services, screen sharing, syspolicyd and XProtect. It matches system extensions, installers and software update, the MDM client, TCC, the kernel, managed client and securityd. Each record has `time`, `host` and `key`, and the integration's other fields where the log has them: `process`, `pid`, `uid`, `subsystem`, `category`, `level` and `message`.
 
-After a restart `log show` reads from a second before the last record stored and skips what was sent. The exception is the 50 ms before that record, which can go out twice. A `lossEvent` sends a gap record ahead of it. When the live stream reports one, or more than 8 MB of it waits to be sent, the agent reads on through `log show` from the last record sent. A `unified_log` source's `predicate` replaces the default.
+After a restart `log show` reads from a second before the last record stored and skips what was sent. The 50 ms before that record can go out twice, or 30 seconds in a boot's first 3 minutes. A `lossEvent` sends a gap record ahead of it. When the live stream reports one, or more than 8 MB of it waits to be sent, the agent reads on through `log show` from the last record sent. A `unified_log` source's `predicate` replaces the default.
 
-macOS's `log stream` leaves records out for the first seconds after a boot and reports no loss. So for a Mac's first 3 minutes the agent reads through `log show` every 10 seconds, then opens the stream. A record can take 10 seconds longer to arrive in that time.
+macOS's `log stream` leaves records out for the first seconds after a boot and reports no loss. So for a Mac's first 3 minutes the agent reads through `log show` every 10 seconds, then opens the stream.
 
 Both sources drop the records of a root process named `hyperi-agent`, the agent's TLS checks, which log through securityd.
 
 ## Windows levels, overlays and the load budget
 
-The MSI installs one query list per level: `low`, `medium` and `high`, each holding the level below. An overlay adds the rules for a role the host has: `dc` on a domain controller, `webserver` where IIS is installed, and `sql` where a SQL Server instance is. They're the query lists WEF uses in edge-integration-windows, merged into one, and every channel but Security, System and Application is optional.
+The MSI installs one query list per level: `low`, `medium` and `high`, each holding the level below. An overlay adds the rules for a role the host has: `dc` on a domain controller, `webserver` where IIS is installed, and `sql` where a SQL Server instance is. They're merged into one, and every channel but Security, System and Application is optional.
 
-The query lists are copied from an edge-integration-windows release. A daily check fails when a newer release changes one. Windows ships CAPI2, DriverFrameworks-UserMode, LSA and TaskScheduler Operational off. That repo's WEF client GPO turns the first three on. The MSI enables all four and a full uninstall disables the ones it enabled.
+You can edit a list, and the agent then reads what yours selects with no [known noise](filters.md#known-noise) left out. A list that is gone, that the Event Log refuses or that others can change is replaced by the one built into the agent, with a warning.
+
+The lists are written from [rules/collect/windows.json](../rules/README.md), which edge-integration-windows builds its WEF subscriptions from too. Windows ships CAPI2, DriverFrameworks-UserMode, LSA and TaskScheduler Operational off, and that repo's WEF client GPO turns the first three on. The MSI enables all four and a full uninstall disables the ones it enabled.
 
 Where the agent runs, keep edge-integration-windows' audit policy GPO and Sysmon, and keep its WEF client GPO off those hosts so each record reaches the receiver once. Put those hosts in a group and give that group a Deny "Apply group policy" entry on the WEF client GPO, in GPMC under Delegation, Advanced.
 

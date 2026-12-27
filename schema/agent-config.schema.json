@@ -15,6 +15,11 @@
         "tags": []
       }
     },
+    "attack_labels": {
+      "description": "Labels each record with the MITRE ATT&CK techniques it is relevant to, under `threat`. A label is not a detection. Off by default.",
+      "type": "boolean",
+      "default": false
+    },
     "checks": {
       "description": "Checks of this host's settings, sent as records. Off until `tls.enabled` or `site` turns one on.",
       "$ref": "#/$defs/ChecksSection",
@@ -52,6 +57,14 @@
         "overrides": {},
         "rescan_secs": 300,
         "services": "none"
+      }
+    },
+    "filters": {
+      "description": "Rules that run on every source, joined after the source's own `filters`. Each kind of rule runs across both lists, so a `mask` here comes before a source's own `drop`. A `drop` removes a record before it is sent, `mask` rewrites part of a field, `keep` cuts a record to the fields it names, `scrub` sets how secrets are replaced, and `label` adds ATT&CK techniques when `attack_labels` is on.",
+      "type": "array",
+      "default": [],
+      "items": {
+        "$ref": "#/$defs/FilterSection"
       }
     },
     "log": {
@@ -125,6 +138,19 @@
         },
         "interval_secs": 60,
         "otlp": null
+      }
+    },
+    "noise_filter": {
+      "description": "Leaves out the events the agent's own Windows and macOS selections pick up that are known noise. The Event Log or macOS drops them, so they are never read. A source with a query, channel or predicate of the site's own isn't filtered.",
+      "type": "boolean",
+      "default": true
+    },
+    "noise_filter_except": {
+      "description": "The ids of noise drops to leave out of `noise_filter`, so their events are collected.",
+      "type": "array",
+      "default": [],
+      "items": {
+        "type": "string"
       }
     },
     "pipeline": {
@@ -865,11 +891,16 @@
           "description": "The record is scrubbed in `mode`, and goes on.",
           "type": "string",
           "const": "scrub"
+        },
+        {
+          "description": "The record gets the ATT&CK `techniques` under `threat`, and goes on. On a source or the\ntop-level `filters`, never on a sink, and only with `attack_labels` on.",
+          "type": "string",
+          "const": "label"
         }
       ]
     },
     "FilterSection": {
-      "description": "One filter rule, in [CEL](https://cel.dev/overview/cel-overview), read against the record as it stands where the rule runs, such as\n`event.level == \"debug\"` or `source.name == \"dns\" && event.dns.question.type == \"PTR\"`.\n\nMask rules run first, in order, each on the record the one before left. Then drop rules run\nin order, and the first that matches drops the record. Keep and scrub rules each read a record\nthat is sent as it was before any keep rule cut it. The first scrub rule that matches says how\nit is scrubbed. A rule that fails on a record lets it through unchanged.",
+      "description": "One filter rule, in [CEL](https://cel.dev/overview/cel-overview), read against the record as it stands where the rule runs, such as\n`event.level == \"debug\"` or `source.name == \"dns\" && event.dns.question.type == \"PTR\"`.\n\nLabel rules read the record as its source emits it. Mask rules run next, in order, each on the\nrecord the one before left. Then drop rules run in order, and the first that matches drops the record. Keep and scrub rules each read a record\nthat is sent as it was before any keep rule cut it. The first scrub rule that matches says how\nit is scrubbed. A rule that fails on a record lets it through unchanged.",
       "type": "object",
       "properties": {
         "action": {
@@ -919,12 +950,63 @@
             "string",
             "null"
           ]
+        },
+        "techniques": {
+          "description": "With `label`: technique ids, such as `T1548` or `T1053.003`. One that MITRE replaced is\nsent as its replacement.",
+          "type": "array",
+          "items": {
+            "type": "string",
+            "pattern": "^T[0-9]{4}(\\.[0-9]{3})?$"
+          },
+          "maxItems": 16
         }
       },
       "additionalProperties": false,
+      "else": {
+        "properties": {
+          "techniques": {
+            "maxItems": 0
+          }
+        }
+      },
+      "if": {
+        "properties": {
+          "action": {
+            "const": "label"
+          }
+        },
+        "required": [
+          "action"
+        ]
+      },
       "required": [
         "expression"
-      ]
+      ],
+      "then": {
+        "properties": {
+          "field": {
+            "type": "null"
+          },
+          "fields": {
+            "maxItems": 0
+          },
+          "mode": {
+            "type": "null"
+          },
+          "pattern": {
+            "type": "null"
+          },
+          "replace": {
+            "type": "null"
+          },
+          "techniques": {
+            "minItems": 1
+          }
+        },
+        "required": [
+          "techniques"
+        ]
+      }
     },
     "FormatSection": {
       "description": "How a file's records are split into fields.",
@@ -1370,6 +1452,18 @@
           "default": [],
           "items": {
             "$ref": "#/$defs/FilterSection"
+          },
+          "not": {
+            "contains": {
+              "properties": {
+                "action": {
+                  "const": "label"
+                }
+              },
+              "required": [
+                "action"
+              ]
+            }
           }
         },
         "gzip": {
@@ -1878,6 +1972,18 @@
               "default": [],
               "items": {
                 "$ref": "#/$defs/FilterSection"
+              },
+              "not": {
+                "contains": {
+                  "properties": {
+                    "action": {
+                      "const": "label"
+                    }
+                  },
+                  "required": [
+                    "action"
+                  ]
+                }
               }
             },
             "gzip": {
@@ -1947,6 +2053,18 @@
               "default": [],
               "items": {
                 "$ref": "#/$defs/FilterSection"
+              },
+              "not": {
+                "contains": {
+                  "properties": {
+                    "action": {
+                      "const": "label"
+                    }
+                  },
+                  "required": [
+                    "action"
+                  ]
+                }
               }
             },
             "max_message_bytes": {
@@ -2000,6 +2118,18 @@
               "default": [],
               "items": {
                 "$ref": "#/$defs/FilterSection"
+              },
+              "not": {
+                "contains": {
+                  "properties": {
+                    "action": {
+                      "const": "label"
+                    }
+                  },
+                  "required": [
+                    "action"
+                  ]
+                }
               }
             },
             "tls": {
@@ -2042,6 +2172,18 @@
               "default": [],
               "items": {
                 "$ref": "#/$defs/FilterSection"
+              },
+              "not": {
+                "contains": {
+                  "properties": {
+                    "action": {
+                      "const": "label"
+                    }
+                  },
+                  "required": [
+                    "action"
+                  ]
+                }
               }
             },
             "gzip": {
@@ -2106,6 +2248,18 @@
               "default": [],
               "items": {
                 "$ref": "#/$defs/FilterSection"
+              },
+              "not": {
+                "contains": {
+                  "properties": {
+                    "action": {
+                      "const": "label"
+                    }
+                  },
+                  "required": [
+                    "action"
+                  ]
+                }
               }
             },
             "keep": {
@@ -2147,6 +2301,18 @@
               "default": [],
               "items": {
                 "$ref": "#/$defs/FilterSection"
+              },
+              "not": {
+                "contains": {
+                  "properties": {
+                    "action": {
+                      "const": "label"
+                    }
+                  },
+                  "required": [
+                    "action"
+                  ]
+                }
               }
             },
             "metered": {

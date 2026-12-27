@@ -1,13 +1,11 @@
-<!-- Regenerate from edge-integration-windows wef/hyperi-wef-overlay-sql.xml at v2.7.32 with scripts/sync_wef.py, never edit here. -->
-
+<!-- Written from rules/collect/windows.json by scripts/wef_lists.py. Don't edit it here. -->
 <QueryList>
   <Query Id="72" Path="Application">
-    <!-- urgent -->
-    <!-- SQL Server: login failed (18456), sp_configure option changed such as xp_cmdshell (15457), xp_cmdshell blocked (15281). By id alone: the provider is the instance name -->
+    <!-- win-sql-logins-and-options: SQL Server: login failed (18456), sp_configure option changed such as xp_cmdshell (15457), xp_cmdshell blocked (15281). By id alone: the provider is the instance name. -->
     <Select Path="Application">*[System[(EventID=18456 or EventID=15457 or EventID=15281)]]</Select>
   </Query>
   <Query Id="73" Path="Application">
-    <!-- SQL Server Audit records (33205), written to Application or Security by the audit's target -->
+    <!-- win-sql-audit: SQL Server Audit records (33205), written to Application or Security by the audit's target. -->
     <Select Path="Application">*[System[(EventID=33205)]]</Select>
     <Select Path="Security">*[System[(EventID=33205)]]</Select>
   </Query>

@@ -18,7 +18,7 @@ use scalo::transport::vector_compat::proto::vector::{
 };
 use tokio::time::Instant;
 
-use crate::common::{agent, host};
+use crate::common::{agent, closed_port, host};
 
 /// What a receiver does with every push.
 #[derive(Debug, Clone, Copy)]
@@ -107,6 +107,7 @@ fn records(n: usize) -> Vec<Record> {
             labels: agent_core::record::Interned::default(),
             tags: agent_core::tags::Tags::default(),
             sequence: None,
+            threat: None,
             event: serde_json::json!({ "message": format!("line {i}") }),
         })
         .collect()
@@ -161,10 +162,8 @@ async fn a_refusal_rejects_a_wrong_receiver_holds_and_a_dead_one_retries() {
         assert!(events.lock().unwrap().is_empty());
     }
 
-    let closed = {
-        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-        format!("http://{}", listener.local_addr().unwrap())
-    };
+    let (_closed, address) = closed_port();
+    let closed = format!("http://{address}");
     let answer = sink(&closed).deliver(&records(1), soon()).await;
     assert!(
         matches!(answer, Delivery::Retry { .. }),

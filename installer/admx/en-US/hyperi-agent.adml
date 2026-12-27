@@ -348,6 +348,34 @@ Example: {name=collector, reason="collector on P-256 keys", groups=secp256r1}
 Not configured or Disabled leaves the config file's value.
 
 Registry: HKLM\Software\Policies\HyperI\Agent\metrics\otlp\tls, value exception (REG_SZ). Config key: metrics.otlp.tls.exception.</string>
+      <string id="NoiseFilter">Leave known noise out</string>
+      <string id="NoiseFilter_Help">Leaves out the events the agent's own Windows and macOS selections pick up that are known noise. The Event Log or macOS drops them, so they are never read. A source with a query, channel or predicate of the site's own isn't filtered.
+
+Default: true
+
+Enabled sets it true and Disabled sets it false. Not configured leaves the config file's value.
+
+Registry: HKLM\Software\Policies\HyperI\Agent, value noise_filter (REG_SZ). Config key: noise_filter.</string>
+      <string id="NoiseFilterExcept">Known noise to collect</string>
+      <string id="NoiseFilterExcept_Help">The ids of noise drops to leave out of noise_filter, so their events are collected.
+
+The ids are in rules/noise/ in the hyperi-agent repo.
+
+One per line.
+
+Example: example-rule-id
+
+Not configured or Disabled leaves the config file's value.
+
+Registry: HKLM\Software\Policies\HyperI\Agent, value noise_filter_except (REG_MULTI_SZ). Config key: noise_filter_except.</string>
+      <string id="AttackLabels">Label records with MITRE ATT&amp;CK techniques</string>
+      <string id="AttackLabels_Help">Labels each record with the MITRE ATT&amp;CK techniques it is relevant to, under threat. A label is not a detection. Off by default.
+
+Default: false
+
+Enabled sets it true and Disabled sets it false. Not configured leaves the config file's value.
+
+Registry: HKLM\Software\Policies\HyperI\Agent, value attack_labels (REG_SZ). Config key: attack_labels.</string>
       <string id="TapEnabled">Let administrators watch records live</string>
       <string id="TapEnabled_Help">Lets an administrator watch records live with hyperi-agent tap: root and the agent's own account through a socket in the state folder on Linux and macOS, SYSTEM, Administrators and the agent's account through a local named pipe on Windows. Off, the agent opens neither. A change takes effect at the next restart, not on a config reload.
 
@@ -526,6 +554,9 @@ Registry: HKLM\Software\Policies\HyperI\Agent\checks, value interval_secs (REG_D
       </presentation>
       <presentation id="MetricsOtlpTlsException">
         <textBox refId="MetricsOtlpTlsException"><label>Exception</label></textBox>
+      </presentation>
+      <presentation id="NoiseFilterExcept">
+        <multiTextBox refId="NoiseFilterExcept">Rule ids</multiTextBox>
       </presentation>
       <presentation id="SpoolMaxMb">
         <decimalTextBox refId="SpoolMaxMb" defaultValue="1024">MiB</decimalTextBox>

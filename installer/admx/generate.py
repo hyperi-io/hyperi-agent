@@ -240,6 +240,16 @@ CHOICES = (
         "Exception",
         example='{name=collector, reason="collector on P-256 keys", groups=secp256r1}',
     ),
+    Choice("noise_filter", "Records", "Leave known noise out"),
+    Choice(
+        "noise_filter_except",
+        "Records",
+        "Known noise to collect",
+        "Rule ids",
+        example="example-rule-id",
+        note="The ids are in rules/noise/ in the hyperi-agent repo.",
+    ),
+    Choice("attack_labels", "Records", "Label records with MITRE ATT&CK techniques"),
     Choice("tap.enabled", "Tap", "Let administrators watch records live"),
     Choice("spool.enabled", "Spool", "Queue records on disk while the sink fails"),
     Choice("spool.max_mb", "Spool", "Disk queue size", "MiB"),
@@ -618,7 +628,7 @@ def plain(schema: Schema, node: dict, whole: bool = False) -> dict:
         out["type"] = types[0] if len(types) == 1 else types
     if "const" in node:
         out["enum"] = [node["const"]]
-    for key in ("enum", "default", "minimum", "maximum"):
+    for key in ("enum", "default", "minimum", "maximum", "minItems", "maxItems"):
         # A property list has no null, so a default of null is no default.
         if node.get(key) is not None:
             out[key] = node[key]

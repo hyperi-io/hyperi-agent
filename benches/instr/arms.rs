@@ -15,7 +15,7 @@ use crate::{w1, w2, w3, w4};
 
 /// Row id and iterations of every arm, each about 8 s on a build host so a faster bench host still
 /// passes 4 s. Changing one makes a new baseline for it.
-const SIZES: [(&str, usize); 13] = [
+const SIZES: [(&str, usize); 16] = [
     ("W1/copy_b64", 40_000_000),
     ("W1/split_b64", 400_000),
     ("W1/read_b64", 40_000),
@@ -25,6 +25,9 @@ const SIZES: [(&str, usize); 13] = [
     ("W3/copy_b64", 400_000),
     ("W3/drop_b64", 70_000),
     ("W3/mask_b64", 45_000),
+    ("W3/label_b64", 250_000),
+    ("W3/label_sudo_b64", 150_000),
+    ("W3/label_site_b64", 20_000),
     ("W4/copy_b64", 400_000),
     ("W4/json_b64", 160_000),
     ("W4/http_b64", 120_000),

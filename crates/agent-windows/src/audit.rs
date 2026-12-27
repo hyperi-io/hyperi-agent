@@ -38,9 +38,9 @@ const SWITCHES: [Switch; 2] = [
     },
 ];
 
-/// The subcategories the default selection depends on, with the last four hex digits of their
+/// The subcategories the query lists depend on, with the last four hex digits of their
 /// GUID (`auditpol /list /subcategory:* /v`).
-const SUBCATEGORIES: [(&str, u16); 11] = [
+const SUBCATEGORIES: [(&str, u16); 29] = [
     ("Process Creation", 0x922B),
     ("Logon", 0x9215),
     ("Logoff", 0x9216),
@@ -52,6 +52,24 @@ const SUBCATEGORIES: [(&str, u16); 11] = [
     ("User Account Management", 0x9235),
     ("Audit Policy Change", 0x922F),
     ("Other System Events", 0x9214),
+    ("Account Lockout", 0x9217),
+    ("Other Logon/Logoff Events", 0x921C),
+    ("Network Policy Server", 0x9243),
+    ("Computer Account Management", 0x9236),
+    ("Authentication Policy Change", 0x9230),
+    ("Authorization Policy Change", 0x9231),
+    ("Other Policy Change Events", 0x9234),
+    ("Process Termination", 0x922C),
+    ("Directory Service Access", 0x923B),
+    ("Directory Service Changes", 0x923C),
+    ("Other Object Access Events", 0x9227),
+    ("File Share", 0x9224),
+    ("Registry", 0x921E),
+    ("Certification Services", 0x9221),
+    ("Application Generated", 0x9222),
+    ("Security State Change", 0x9210),
+    ("Security System Extension", 0x9211),
+    ("System Integrity", 0x9212),
 ];
 
 /// The GUID of a subcategory: they all read `{0CCE<id>-69AE-11D9-BED3-505054503030}`.
@@ -334,8 +352,9 @@ mod tests {
     #[test]
     fn explain_prints_each_subcategory_and_both_switches() {
         // 0 is unchanged and 4 is none: both audit nothing
-        let bits = [0, 1, 2, 3, 4, 1, 1, 1, 1, 1, 2];
-        let settings: Vec<Setting> = bits.into_iter().map(Setting::from_bits).collect();
+        let bits = [0, 1, 2, 3, 4].into_iter().chain(std::iter::repeat(2));
+        let bits = bits.take(SUBCATEGORIES.len());
+        let settings: Vec<Setting> = bits.map(Setting::from_bits).collect();
         let lines = explain_lines(&Ok(settings), registry(&[(CMD.0, CMD.1, 1)]));
         assert_eq!(
             &lines[..5],
@@ -350,11 +369,13 @@ mod tests {
         assert_eq!(lines.len(), SUBCATEGORIES.len() + 2);
         assert_eq!(guid(0x922B), 0x0CCE922B_69AE_11D9_BED3_505054503030);
         assert_eq!(
-            lines[10],
-            "audit: Other System Events: success off, failure on"
+            &lines[SUBCATEGORIES.len() - 1..],
+            [
+                "audit: System Integrity: success off, failure on",
+                "audit: command lines in 4688: on",
+                "audit: script blocks in 4104: off",
+            ]
         );
-        assert_eq!(lines[11], "audit: command lines in 4688: on");
-        assert_eq!(lines[12], "audit: script blocks in 4104: off");
     }
 
     #[test]

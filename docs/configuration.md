@@ -22,11 +22,14 @@ On Unix the config, CA bundles, client key, `password_file`, `token_file` and `s
 ## Reporting
 
 - `pipeline.heartbeat_secs`: how often the agent reports its counts, when it last delivered, how old its oldest unsent record is, when the first of its client certificates expires and any clock step. It lists each source's records read, dropped, errors, gaps, last error and queue depth. It also reports the bytes held in deleted files the agent still has open, and the SHA-256 of the config and the binary, which the start record has too. 0 turns it off.
-- On Windows the heartbeat also says whether command lines in event 4688 and script block logging (4104) are on, as `audit`. The agent never changes the audit policy, and `validate --explain` run as an administrator prints the audit subcategories the default selection needs.
+- On Windows the heartbeat also says whether command lines in event 4688 and script block logging (4104) are on, as `audit`. The agent never changes the audit policy, and `validate --explain` run as an administrator prints the audit subcategories the query lists need.
 - `pipeline.sink_failing_secs`: how long the sink may keep failing before the agent warns, in the Windows Application log and as a record once the sink is back. Defaults to 300, 0 turns it off. The event ids are in [events.md](events.md).
 - `metrics.enabled` and `metrics.otlp`: metrics are off until `enabled: true` or a `metrics.otlp` collector turns them on. `enabled: false` always turns them off, and an OTLP sink alone sends none.
 - `metrics.interval_secs` and `metrics.host`: how often the agent measures the host's CPU, memory, filesystems and network, and its record counts, and which filesystems and interfaces count. Every 60 seconds by default, 10 at least. Pseudo filesystems, removable media, the loopback and container interfaces are left out, as [metrics.md](metrics.md) lists with the series.
 - `checks.tls.enabled` and `checks.site`: compare the host's settings with a list. Off by default. Each sends a summary at start and every `checks.interval_secs`. A check's own result goes at start, once a day and when it changes. More in [checks](checks.md) and [your own checks](site-checks.md).
+- `noise_filter`: leaves [known noise](filters.md#known-noise) out of the Windows and macOS default selections. On by default. `noise_filter_except` takes the ids of the drops to turn off.
+- `filters`: rules that run on every source ([filters.md](filters.md)).
+- `attack_labels`: adds the MITRE ATT&CK techniques an event is relevant to. Off by default ([attack-labels.md](attack-labels.md)).
 - `tap.enabled`: whether `hyperi-agent tap` can watch the running agent. On by default, as only an administrator can open it. A change takes effect at the next restart.
 
 ## Resources and reloads

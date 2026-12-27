@@ -1,224 +1,281 @@
-<!-- Regenerate from edge-integration-windows wef/hyperi-wef-medium.xml at v2.7.32 with scripts/sync_wef.py, never edit here. -->
-
+<!-- Written from rules/collect/windows.json by scripts/wef_lists.py. Don't edit it here. -->
 <QueryList>
   <Query Id="0" Path="System">
-    <!-- urgent -->
-    <!-- Anti-malware *old* events, but only detect events (cuts down noise) -->
+    <!-- win-antimalware-detections: Microsoft Antimalware detections (1116 to 1119). -->
     <Select Path="System">*[System[Provider[@Name='Microsoft Antimalware'] and (EventID &gt;= 1116 and EventID &lt;= 1119)]]</Select>
   </Query>
   <Query Id="1" Path="Microsoft-Windows-AppLocker/EXE and DLL">
+    <!-- win-applocker-programs: Programs, installers and scripts AppLocker allowed or blocked. -->
     <Select Path="Microsoft-Windows-AppLocker/EXE and DLL">*[UserData[RuleAndFileData[PolicyName="EXE"]]]</Select>
     <Select Path="Microsoft-Windows-AppLocker/MSI and Script">*</Select>
   </Query>
   <Query Id="2" Path="Security">
-    <!-- Wireless Lan 802.1x authentication events with Peer MAC address -->
+    <!-- win-wireless-8021x: Wireless Lan 802.1x authentication events with Peer MAC address. -->
     <Select Path="Security">*[System[(EventID=5632)]]</Select>
   </Query>
   <Query Id="3" Path="Microsoft-Windows-TaskScheduler/Operational">
-    <!-- urgent -->
-    <!-- Task scheduler Task Registered (106),  Task Registration Deleted (141), Task Deleted (142) -->
+    <!-- win-scheduled-tasks: Task scheduler Task Registered (106),  Task Registration Deleted (141), Task Disabled (142). -->
     <Select Path="Microsoft-Windows-TaskScheduler/Operational">*[System[Provider[@Name='Microsoft-Windows-TaskScheduler'] and (EventID=106 or EventID=141 or EventID=142 )]]</Select>
     <Select Path="System">*[System[Provider[@Name='Microsoft-Windows-TaskScheduler'] and (EventID=106 or EventID=141 or EventID=142 )]]</Select>
   </Query>
   <Query Id="4" Path="System">
-    <!-- System startup (12 - includes OS/SP/Version) and shutdown -->
+    <!-- win-startup-shutdown: System startup (12 - includes OS/SP/Version) and shutdown. -->
     <Select Path="System">*[System[Provider[@Name='Microsoft-Windows-Kernel-General'] and (EventID=12 or EventID=13)]]</Select>
   </Query>
   <Query Id="5" Path="System">
-    <!-- urgent -->
-    <!-- Service start failure (7000), service install (7045), new service (4697) -->
+    <!-- win-services-installed: Service failed to start (7000), service installed (7045 and 4697). -->
     <Select Path="System">*[System[Provider[@Name='Service Control Manager'] and (EventID = 7000 or EventID=7045)]]</Select>
     <Select Path="Security">*[System[(EventID=4697)]]</Select>
   </Query>
   <Query Id="6" Path="Security">
-    <!-- TS Session reconnect (4778), TS Session disconnect (4779) -->
+    <!-- win-session-reconnects: TS Session reconnect (4778), TS Session disconnect (4779). -->
     <Select Path="Security">*[System[(EventID=4778 or EventID=4779)]]</Select>
   </Query>
   <Query Id="7" Path="Security">
-    <!-- Network share object access without IPC$ and Netlogon shares -->
+    <!-- win-share-access: Network share object access without IPC$ and Netlogon shares. -->
     <Select Path="Security">*[System[(EventID=5140)]] and (*[EventData[Data[@Name="ShareName"]!="\\*\IPC$"]]) and (*[EventData[Data[@Name="ShareName"]!="\\*\NetLogon"]])</Select>
   </Query>
   <Query Id="8" Path="Security">
-    <!-- urgent -->
-    <!-- System Time Change (4616)  -->
+    <!-- win-system-time-changed: System Time Change (4616). -->
     <Select Path="Security">*[System[(EventID=4616)]]</Select>
   </Query>
   <Query Id="9" Path="System">
-    <!-- Shutdown initiate requests, with user, process and reason (if supplied) -->
+    <!-- win-shutdown-requested: Shutdown initiate requests, with user, process and reason (if supplied). -->
     <Select Path="System">*[System[Provider[@Name='USER32'] and (EventID=1074)]]</Select>
   </Query>
   <Query Id="10" Path="Microsoft-Windows-AppLocker/Packaged app-Execution">
+    <!-- win-applocker-app-execution: Packaged apps AppLocker allowed or blocked from running. -->
     <Select Path="Microsoft-Windows-AppLocker/Packaged app-Execution">*</Select>
   </Query>
   <Query Id="11" Path="Microsoft-Windows-AppLocker/Packaged app-Deployment">
+    <!-- win-applocker-app-deployment: Packaged apps AppLocker allowed or blocked from installing. -->
     <Select Path="Microsoft-Windows-AppLocker/Packaged app-Deployment">*</Select>
   </Query>
   <Query Id="12" Path="Application">
-    <!-- EMET events -->
+    <!-- win-emet: EMET events. -->
     <Select Path="Application">*[System[Provider[@Name='EMET']]]</Select>
   </Query>
   <Query Id="13" Path="System">
-    <!-- urgent -->
-    <!-- Event log service events -->
+    <!-- win-event-log-service: Event log service events. -->
     <Select Path="System">*[System[Provider[@Name='Microsoft-Windows-Eventlog']]]</Select>
   </Query>
   <Query Id="14" Path="Security">
-    <!-- Local logons without network or service events -->
+    <!-- win-local-logons: Local logons without network or service events. -->
     <Select Path="Security">*[System[(EventID=4624)]] and (*[EventData[Data[@Name="LogonType"]!="3"]]) and (*[EventData[Data[@Name="LogonType"]!="5"]])</Select>
   </Query>
   <Query Id="15" Path="Application">
-    <!-- WER events for application crashes only -->
+    <!-- win-application-crash-reports: WER events for application crashes only. -->
     <Select Path="Application">*[System[Provider[@Name='Windows Error Reporting']]] and (*[EventData[Data[3] ="APPCRASH"]])</Select>
   </Query>
   <Query Id="16" Path="Security">
-    <!-- urgent -->
-    <!-- Security Log cleared events (1102), EventLog Service shutdown (1100)-->
+    <!-- win-security-log-cleared: Security Log cleared events (1102), EventLog Service shutdown (1100). -->
     <Select Path="Security">*[System[(EventID=1102 or EventID = 1100)]]</Select>
   </Query>
   <Query Id="17" Path="System">
-    <!-- urgent -->
-    <!-- Other Log cleared events (104)-->
+    <!-- win-log-cleared: Other Log cleared events (104). -->
     <Select Path="System">*[System[(EventID=104)]]</Select>
   </Query>
   <Query Id="18" Path="Security">
-    <!--  user initiated logoff -->
+    <!-- win-user-logoffs: User initiated logoff. -->
     <Select Path="Security">*[System[(EventID=4647)]]</Select>
   </Query>
   <Query Id="19" Path="Security">
-    <!-- user logoff for all non-network logon sessions-->
+    <!-- win-local-logoffs: User logoff for all non-network logon sessions. -->
     <Select Path="Security">*[System[(EventID=4634)]] and (*[EventData[Data[@Name="LogonType"] != "3"]])</Select>
   </Query>
   <Query Id="20" Path="Security">
-    <!-- Service logon events if the user account isn't LocalSystem, NetworkService, LocalService -->
+    <!-- win-service-account-logons: Service logon events if the user account isn't LocalSystem, NetworkService, LocalService. -->
     <Select Path="Security">*[System[(EventID=4624)]] and (*[EventData[Data[@Name="LogonType"]="5"]]) and (*[EventData[Data[@Name="TargetUserSid"] != "S-1-5-18"]]) and (*[EventData[Data[@Name="TargetUserSid"] != "S-1-5-19"]]) and (*[EventData[Data[@Name="TargetUserSid"] != "S-1-5-20"]])</Select>
   </Query>
   <Query Id="21" Path="Security">
-    <!-- Network Share create (5142), Network Share Delete (5144)  -->
-    <Select Path="Security">*[System[(EventID=5142 or EventID=5144)]]</Select>
+    <!-- win-share-created-deleted: Network share created (5142), changed (5143) or deleted (5144). -->
+    <Select Path="Security">*[System[(EventID=5142 or EventID=5143 or EventID=5144)]]</Select>
   </Query>
   <Query Id="22" Path="Security">
-    <!-- Process Create (4688) -->
+    <!-- win-process-started: Process Create (4688). -->
     <Select Path="Security">*[System[EventID=4688]]</Select>
   </Query>
   <Query Id="23" Path="Security">
-    <!-- urgent -->
-    <!-- Event log service events specific to Security channel -->
+    <!-- win-security-event-log-service: Event log service events specific to Security channel. -->
     <Select Path="Security">*[System[Provider[@Name='Microsoft-Windows-Eventlog']]]</Select>
   </Query>
   <Query Id="24" Path="Security">
-    <!-- Special Privileges (Admin-equivalent Access) assigned to new logon, excluding LocalSystem-->
+    <!-- win-special-privileges: Special Privileges (Admin-equivalent Access) assigned to new logon, excluding LocalSystem. -->
     <Select Path="Security">*[System[(EventID=4672)]]</Select>
     <Suppress Path="Security">*[EventData[Data[1]="S-1-5-18"]]</Suppress>
   </Query>
   <Query Id="25" Path="Security">
-    <!-- urgent -->
-    <!-- New user added to local security group-->
+    <!-- win-local-group-member-added: New user added to local security group. -->
     <Select Path="Security">*[System[(EventID=4732)]]</Select>
   </Query>
   <Query Id="26" Path="Security">
-    <!-- urgent -->
-    <!-- New user added to global security group-->
+    <!-- win-global-group-member-added: New user added to global security group. -->
     <Select Path="Security">*[System[(EventID=4728)]]</Select>
   </Query>
   <Query Id="27" Path="Security">
-    <!-- urgent -->
-    <!-- New user added to universal security group-->
+    <!-- win-universal-group-member-added: New user added to universal security group. -->
     <Select Path="Security">*[System[(EventID=4756)]]</Select>
   </Query>
   <Query Id="28" Path="Security">
-    <!-- urgent -->
-    <!-- User removed from local Administrators group-->
-    <Select Path="Security">*[System[(EventID=4733)]] and (*[EventData[Data[@Name="TargetUserName"]="Administrators"]])</Select>
+    <!-- win-administrators-member-removed: User removed from local Administrators group. -->
+    <Select Path="Security">*[System[(EventID=4733)]] and (*[EventData[Data[@Name="TargetSid"]="S-1-5-32-544"]])</Select>
   </Query>
   <Query Id="29" Path="Microsoft-Windows-TerminalServices-RDPClient/Operational">
-    <!-- Log attempted TS connect to remote server -->
+    <!-- win-rdp-client-connect: RDP connections tried from this host to another. -->
     <Select Path="Microsoft-Windows-TerminalServices-RDPClient/Operational">*[System[(EventID=1024)]]</Select>
   </Query>
   <Query Id="30" Path="Security">
-    <!-- Certificate Services operations: requests received, issued, denied and pending (4886-4889), CRLs, backup, restore and key archive. Query 42 has start, stop and template loads. Needs the CA's audit filter on -->
+    <!-- win-certificate-operations: Certificate Services operations: requests received, issued, denied and pending (4886-4889), CRLs, backup, restore and key archive. Query 42 has start, stop and template loads. Needs the CA's audit filter on. -->
     <Select Path="Security">*[System[(EventID=4869 or (EventID &gt;= 4871 and EventID &lt;= 4879) or EventID=4883 or EventID=4884 or (EventID &gt;= 4886 and EventID &lt;= 4889) or EventID=4891 or (EventID &gt;= 4893 and EventID &lt;= 4895))]]</Select>
   </Query>
   <Query Id="31" Path="Security">
-    <!-- urgent -->
-    <!-- New User Account Created(4720), User Account Enabled (4722), User Account Disabled (4725), User Account Deleted (4726) -->
+    <!-- win-accounts-changed: New User Account Created(4720), User Account Enabled (4722), User Account Disabled (4725), User Account Deleted (4726). -->
     <Select Path="Security">*[System[(EventID=4720 or EventID=4722 or EventID=4725 or EventID=4726)]]</Select>
   </Query>
   <Query Id="32" Path="Microsoft-Windows-SmartCard-Audit/Authentication">
-    <!-- Gets all Smart-card Card-Holder Verification (CHV) events (success and failure) performed on the host. -->
+    <!-- win-smart-card: Smart card PIN checks made on the host, good and failed. -->
     <Select Path="Microsoft-Windows-SmartCard-Audit/Authentication">*</Select>
   </Query>
   <Query Id="33" Path="Microsoft-Windows-SMBClient/Operational">
-    <!-- get all UNC/mapped drive successful connection -->
+    <!-- win-smb-client-connect: Connections to network shares and mapped drives. -->
     <Select Path="Microsoft-Windows-SMBClient/Operational">*[System[(EventID=30622 or EventID=30624)]]</Select>
   </Query>
   <Query Id="34" Path="Application">
-    <!-- User logging on with Temporary profile (1511), cannot create profile, using temporary profile (1518)-->
+    <!-- win-temporary-profile: User logging on with Temporary profile (1511), cannot create profile, using temporary profile (1518). -->
     <Select Path="Application">*[System[Provider[@Name='Microsoft-Windows-User Profiles Service'] and (EventID=1511 or EventID=1518)]]</Select>
   </Query>
   <Query Id="35" Path="Microsoft-Windows-Sysmon/Operational">
-    <!-- Modern SysMon event provider-->
+    <!-- win-sysmon: Every Sysmon event. -->
     <Select Path="Microsoft-Windows-Sysmon/Operational">*</Select>
   </Query>
   <Query Id="36" Path="Application">
-    <!-- Application crash/hang events, similar to WER/1001. These include full path to faulting EXE/Module.-->
+    <!-- win-application-crashes: Application crashes and hangs, with the path of the program and module at fault. -->
     <Select Path="Application">*[System[Provider[@Name='Application Error'] and (EventID=1000)]]</Select>
     <Select Path="Application">*[System[Provider[@Name='Application Hang'] and (EventID=1002)]]</Select>
   </Query>
   <Query Id="37" Path="Microsoft-Windows-Windows Defender/Operational">
-    <!-- urgent -->
-    <!-- Modern Windows Defender event provider Detection events (1006-1009) and (1116-1119) -->
+    <!-- win-defender-detections: Windows Defender detections (1006 to 1009 and 1116 to 1119). -->
     <Select Path="Microsoft-Windows-Windows Defender/Operational">*[System[( (EventID &gt;= 1006 and EventID &lt;= 1009) )]]</Select>
     <Select Path="Microsoft-Windows-Windows Defender/Operational">*[System[( (EventID &gt;= 1116 and EventID &lt;= 1119) )]]</Select>
   </Query>
   <Query Id="38" Path="Security">
-    <!-- An account Failed to Log on events -->
-    <Select Path="Security">*[System[(EventID=4625)]] and (*[EventData[Data[@Name="LogonType"]!="2"]]) </Select>
+    <!-- win-failed-logons: An account Failed to Log on events. -->
+    <Select Path="Security">*[System[(EventID=4625)]] and (*[EventData[Data[@Name="LogonType"]!="2"]])</Select>
   </Query>
   <Query Id="42" Path="Security">
-    <!-- urgent -->
-    <!-- CA stop/Start events CA Service Stopped (4880), CA Service Started (4881), CA DB row(s) deleted (4896), CA Template loaded (4898) -->
+    <!-- win-certificate-service: CA stop/Start events CA Service Started (4880), CA Service Stopped (4881), CA DB row(s) deleted (4896), CA Template loaded (4898). -->
     <Select Path="Security">*[System[(EventID=4880 or EventID = 4881 or EventID = 4896 or EventID = 4898)]]</Select>
   </Query>
   <Query Id="49" Path="Security">
-    <!-- urgent -->
-    <!-- Registry modified events for Operations: New Registry Value created (%%1904), Existing Registry Value modified (%%1905), Registry Value Deleted (%%1906) -->
+    <!-- win-registry-changed: Registry modified events for Operations: New Registry Value created (%%1904), Existing Registry Value modified (%%1905), Registry Value Deleted (%%1906). -->
     <Select Path="Security">*[System[(EventID=4657)]] and ((*[EventData[Data[@Name="OperationType"] = "%%1904"]]) or (*[EventData[Data[@Name="OperationType"] = "%%1905"]]) or (*[EventData[Data[@Name="OperationType"] = "%%1906"]]))</Select>
   </Query>
   <Query Id="51" Path="Microsoft-Windows-DriverFrameworks-UserMode/Operational">
-    <!-- urgent -->
-    <!-- Detect User-Mode drivers loaded - for potential BadUSB detection. -->
+    <!-- win-user-mode-drivers: User-mode drivers loaded (2004), which can show a BadUSB device. -->
     <Select Path="Microsoft-Windows-DriverFrameworks-UserMode/Operational">*[System[(EventID=2004)]]</Select>
   </Query>
   <Query Id="58" Path="Application">
-    <!-- urgent -->
-    <!-- WEF flow test: the marker event Test-HyperiWefFlow.ps1 writes on a pilot host -->
+    <!-- win-wef-flow-test: WEF flow test: the marker event Test-HyperiWefFlow.ps1 writes on a pilot host. -->
     <Select Path="Application">*[System[Provider[@Name='HyperI-WEF-Test']]]</Select>
   </Query>
   <Query Id="59" Path="Security">
-    <!-- urgent -->
-    <!-- Audit policy changed (4719) -->
+    <!-- win-audit-policy-changed: Audit policy changed (4719). -->
     <Select Path="Security">*[System[(EventID=4719)]]</Select>
   </Query>
   <Query Id="60" Path="System">
-    <!-- Service start type changed (7040) -->
+    <!-- win-service-start-type: Service start type changed (7040). -->
     <Select Path="System">*[System[Provider[@Name='Service Control Manager'] and (EventID=7040)]]</Select>
   </Query>
   <Query Id="61" Path="Microsoft-Windows-TerminalServices-LocalSessionManager/Operational">
-    <!-- RDP sessions: logon (21), shell start (22), logoff (23), disconnect (24), reconnect (25) -->
+    <!-- win-rdp-sessions: RDP sessions: logon (21), shell start (22), logoff (23), disconnect (24), reconnect (25). -->
     <Select Path="Microsoft-Windows-TerminalServices-LocalSessionManager/Operational">*[System[(EventID=21 or EventID=22 or EventID=23 or EventID=24 or EventID=25)]]</Select>
   </Query>
   <Query Id="62" Path="Microsoft-Windows-TerminalServices-RemoteConnectionManager/Operational">
-    <!-- RDP user authentication succeeded (1149), with the source address -->
+    <!-- win-rdp-authenticated: RDP user authentication succeeded (1149), with the source address. -->
     <Select Path="Microsoft-Windows-TerminalServices-RemoteConnectionManager/Operational">*[System[(EventID=1149)]]</Select>
   </Query>
   <Query Id="63" Path="Microsoft-Windows-Windows Firewall With Advanced Security/Firewall">
-    <!-- urgent -->
-    <!-- Firewall rule added, changed or deleted: 2004-2006 and 2033, and 2097, 2099 and 2052 on Windows 11 and Server 2022 onwards -->
+    <!-- win-firewall-rules: Firewall rule added, changed or deleted: 2004-2006 and 2033, and 2097, 2099 and 2052 on Windows 11 and Server 2022 onwards. -->
     <Select Path="Microsoft-Windows-Windows Firewall With Advanced Security/Firewall">*[System[(EventID=2004 or EventID=2005 or EventID=2006 or EventID=2033 or EventID=2052 or EventID=2097 or EventID=2099)]]</Select>
   </Query>
   <Query Id="66" Path="Security">
-    <!-- urgent -->
-    <!-- Certificate Services changes: pending request denied (4868), certificate revoked (4870), CA permissions (4882), audit filter (4885), certificate manager settings (4890), CA property (4892), role separation (4897). Query 42 has database rows deleted (4896) -->
+    <!-- win-certificate-service-changed: Certificate Services changes: pending request denied (4868), certificate revoked (4870), CA permissions (4882), audit filter (4885), certificate manager settings (4890), CA property (4892), role separation (4897). Query 42 has database rows deleted (4896). -->
     <Select Path="Security">*[System[(EventID=4868 or EventID=4870 or EventID=4882 or EventID=4885 or EventID=4890 or EventID=4892 or EventID=4897)]]</Select>
+  </Query>
+  <Query Id="75" Path="Security">
+    <!-- win-account-credentials-changed: Accounts: password reset (4724), SID history added (4765) or refused (4766), permissions of an administrator account set (4780), account renamed (4781). -->
+    <Select Path="Security">*[System[(EventID=4724 or EventID=4765 or EventID=4766 or EventID=4780 or EventID=4781)]]</Select>
+  </Query>
+  <Query Id="76" Path="Security">
+    <!-- win-domain-trusts-changed: Domain: trust created (4706), removed (4707) or changed (4716), Kerberos policy changed (4713), domain policy changed (4739), forest trust entry added, removed or changed (4865-4867). -->
+    <Select Path="Security">*[System[(EventID=4706 or EventID=4707 or EventID=4713 or EventID=4716 or EventID=4739 or EventID=4865 or EventID=4866 or EventID=4867)]]</Select>
+  </Query>
+  <Query Id="77" Path="Security">
+    <!-- win-group-member-removed: Member removed from a global (4729) or universal (4757) security group. -->
+    <Select Path="Security">*[System[(EventID=4729 or EventID=4757)]]</Select>
+  </Query>
+  <Query Id="78" Path="Security">
+    <!-- win-tasks-created-deleted: Scheduled task created (4698) or deleted (4699), with its full definition. -->
+    <Select Path="Security">*[System[(EventID=4698 or EventID=4699)]]</Select>
+  </Query>
+  <Query Id="79" Path="Security">
+    <!-- win-user-rights-changed: User right assigned (4704) or removed (4705), logon right granted (4717) or removed (4718). -->
+    <Select Path="Security">*[System[(EventID=4704 or EventID=4705 or EventID=4717 or EventID=4718)]]</Select>
+  </Query>
+  <Query Id="80" Path="Security">
+    <!-- win-audit-settings-changed: Monitored event pattern (4618), replay attack (4649), audit permissions changed (4715), CrashOnAuditFail changed (4906), special groups changed (4908), audit policy of one user changed (4912), logon by a special group (4964). -->
+    <Select Path="Security">*[System[(EventID=4618 or EventID=4649 or EventID=4715 or EventID=4906 or EventID=4908 or EventID=4912 or EventID=4964)]]</Select>
+  </Query>
+  <Query Id="81" Path="Security">
+    <!-- win-ocsp-responder-changed: OCSP responder: configuration changed (5122, 5123), security setting changed (5124). -->
+    <Select Path="Security">*[System[(EventID=5122 or EventID=5123 or EventID=5124)]]</Select>
+  </Query>
+  <Query Id="82" Path="Security">
+    <!-- win-credential-manager-backup: Credential Manager backed up (5376) or restored (5377). -->
+    <Select Path="Security">*[System[(EventID=5376 or EventID=5377)]]</Select>
+  </Query>
+  <Query Id="83" Path="Microsoft-Windows-Windows Defender/Operational">
+    <!-- win-defender-turned-off: Defender: real-time protection off (5001), spyware scan off (5010), virus scan off (5012), change stopped by tamper protection (5013). -->
+    <Select Path="Microsoft-Windows-Windows Defender/Operational">*[System[(EventID=5001 or EventID=5010 or EventID=5012 or EventID=5013)]]</Select>
+  </Query>
+  <Query Id="84" Path="Microsoft-Windows-Windows Firewall With Advanced Security/Firewall">
+    <!-- win-firewall-settings-changed: Firewall setting changed, such as a profile turned off: 2002 and 2003, and 2082 and 2083 on newer Windows. -->
+    <Select Path="Microsoft-Windows-Windows Firewall With Advanced Security/Firewall">*[System[(EventID=2002 or EventID=2003 or EventID=2082 or EventID=2083)]]</Select>
+  </Query>
+  <Query Id="85" Path="Security">
+    <!-- win-account-changes: Accounts: password change (4723), account changed (4738), locked out (4740), unlocked (4767). -->
+    <Select Path="Security">*[System[(EventID=4723 or EventID=4738 or EventID=4740 or EventID=4767)]]</Select>
+  </Query>
+  <Query Id="86" Path="Security">
+    <!-- win-security-groups-changed: Security groups created (4727, 4731, 4754), changed (4735, 4737, 4755), deleted (4730, 4734, 4758) or given another type (4764). -->
+    <Select Path="Security">*[System[(EventID=4727 or EventID=4730 or EventID=4731 or EventID=4734 or EventID=4735 or EventID=4737 or EventID=4754 or EventID=4755 or EventID=4758 or EventID=4764)]]</Select>
+  </Query>
+  <Query Id="87" Path="Security">
+    <!-- win-tasks-changed: Scheduled task enabled (4700), disabled (4701) or updated (4702). -->
+    <Select Path="Security">*[System[(EventID=4700 or EventID=4701 or EventID=4702)]]</Select>
+  </Query>
+  <Query Id="88" Path="Security">
+    <!-- win-firewall-service: Firewall service stopped (5025), its policy unreadable (5027, 5028), or its service or driver failed (5029, 5030, 5035, 5037). -->
+    <Select Path="Security">*[System[(EventID=5025 or EventID=5027 or EventID=5028 or EventID=5029 or EventID=5030 or EventID=5035 or EventID=5037)]]</Select>
+  </Query>
+  <Query Id="89" Path="Security">
+    <!-- win-integrity-failures: Recovered from CrashOnAuditFail (4621), RPC integrity violation (4816), file (5038) or page (6281) hash not valid, security policy in a GPO failed (6145). -->
+    <Select Path="Security">*[System[(EventID=4621 or EventID=4816 or EventID=5038 or EventID=6145 or EventID=6281)]]</Select>
+  </Query>
+  <Query Id="90" Path="Microsoft-Windows-Windows Defender/Operational">
+    <!-- win-defender-settings-changed: Defender setting changed, an exclusion added among them (5007). -->
+    <Select Path="Microsoft-Windows-Windows Defender/Operational">*[System[(EventID=5007)]]</Select>
+  </Query>
+  <Query Id="91" Path="Microsoft-Windows-PrintService/Admin">
+    <!-- win-print-plugin-failed: Print spooler plug-in failed to load (808). -->
+    <Select Path="Microsoft-Windows-PrintService/Admin">*[System[(EventID=808)]]</Select>
+  </Query>
+  <Query Id="97" Path="Security">
+    <!-- win-rdp-refused: Remote Desktop refused to an account with no right to it (4825). -->
+    <Select Path="Security">*[System[(EventID=4825)]]</Select>
+  </Query>
+  <Query Id="98" Path="System">
+    <!-- win-filter-driver-unloaded: File system driver unloaded (1), such as Sysmon's or an antivirus's, which stops it recording with its service still running. -->
+    <Select Path="System">*[System[Provider[@Name='Microsoft-Windows-FilterManager'] and (EventID=1)]]</Select>
   </Query>
 </QueryList>
