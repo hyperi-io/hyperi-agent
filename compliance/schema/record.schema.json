@@ -47,7 +47,7 @@
     {
       "not": { "required": ["target"] },
       "properties": {
-        "compliance": { "properties": { "control": { "pattern": "\\.summary$" }, "status_code": { "enum": ["met", "warn", "unknown", "fail", "none_apply", "untrusted", "error", "profile_error", "checks_error"] } } },
+        "compliance": { "properties": { "control": { "pattern": "^[a-z][a-z0-9-]{0,31}\\.summary$" }, "status_code": { "enum": ["met", "warn", "unknown", "fail", "none_apply", "untrusted", "error", "profile_error", "checks_error"] } } },
         "report": { "required": ["interval_secs"] }
       }
     }
