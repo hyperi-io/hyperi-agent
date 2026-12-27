@@ -49,6 +49,9 @@
     <!-- Without it a silent install, upgrade or uninstall restarts Windows by itself when a file
          is held by something Windows Installer can't close. It exits 3010 instead. -->
     <Property Id="REBOOT" Value="ReallySuppress" />
+    <!-- Off, as the package stops the service itself, and an upgrade that rolls back with it on can
+         freeze an Azure VM that runs Hyper-V: actions/runner-images#14938. -->
+    <Property Id="MSIRESTARTMANAGERCONTROL" Value="Disable" />
 
     <!-- Shown in Add or Remove Programs, from graphics.hyperi.io/hyperi-hound/light. -->
     <Icon Id="HyperIHound.ico" SourceFile="installer\assets\hyperi-hound.ico" />
