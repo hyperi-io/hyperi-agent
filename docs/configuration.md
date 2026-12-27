@@ -25,14 +25,24 @@ On Unix the config, CA bundles, client key, `password_file`, `token_file` and `s
 - `pipeline.sink_failing_secs`: how long the sink may keep failing before the agent warns, in the Windows Application log and as a record once the sink is back. Defaults to 300, 0 turns it off. The event ids are in [events.md](events.md).
 - `metrics.enabled` and `metrics.otlp`: metrics are off until `enabled: true` or a `metrics.otlp` collector turns them on. `enabled: false` always turns them off, and an OTLP sink alone sends none.
 - `metrics.interval_secs` and `metrics.host`: how often the agent measures the host's CPU, memory, filesystems and network, and its record counts, and which filesystems and interfaces count. Every 60 seconds by default, 10 at least. Pseudo filesystems, removable media, the loopback and container interfaces are left out, as [metrics.md](metrics.md) lists with the series.
+- `checks.tls.enabled` and `checks.site`: compare the host's settings with a list. Off by default. Each sends a summary at start and every `checks.interval_secs`. A check's own result goes at start, once a day and when it changes. More in [checks](checks.md) and [your own checks](site-checks.md).
 - `tap.enabled`: whether `hyperi-agent tap` can watch the running agent. On by default, as only an administrator can open it. A change takes effect at the next restart.
 
 ## Resources and reloads
 
 `pipeline.cpu_cap_percent` is the share of the host's CPU the Windows service may use. It defaults to 25, 0 turns the cap off, and a change takes effect at the next restart. The service also runs at below-normal priority with low I/O priority. On Linux the service runs at nice 10 with the lowest best-effort I/O priority, and systemd caps it at one core.
 
-A config change applies on a reload: `systemctl reload hyperi-agent` or `kill -HUP` on Linux and macOS, `sc.exe control HyperIAgent paramchange` on Windows. A config the agent rejects leaves it running on the one it has, and the log says why. At start it falls back to the last config that started. A misspelt key in the file is an error, and so is the retired `tls` section.
+A config change applies on a reload: `systemctl reload hyperi-agent` or `kill -HUP` on Linux and macOS, `sc.exe control HyperIAgent paramchange` on Windows. A config the agent rejects leaves it running on the one it has, and the log says why. At start it falls back to the last config that started. A misspelt key in the file is an error, and so is the retired `tls` section or TLS profile (`standard`, `strong`, `commercial`, `prod`, `devtest` or `highsec`).
 
-A start, and `validate`, warn of a setting that loads but can't work, such as a relative source path, a file sink inside its own source, a proxy that isn't a URL or that carries an `http://` endpoint, a route's `pin` its sink isn't held to, a failover endpoint that names no port where its route proved another, a route filter that doesn't compile and, with no config file, a misspelt section set by policy or the environment. Over a file that section is an error. `validate` warns of a `state_dir` below a file, and a start or a reload rejects it.
+A start and `validate` warn of a setting that loads but can't work, such as:
+
+- a relative source path, or a file sink inside its own source
+- a proxy that is blank or has no `://`
+- a `pin` on a route with no beacon, where the sink still trusts the host's CAs
+- a failover endpoint that would use another default port than the one its route proved
+- a route filter that doesn't compile
+- with no config file, a misspelt section set by policy or the environment. Over a file that section is an error.
+
+`validate` warns of a `state_dir` below a file. A start or a reload rejects it.
 
 `log.level` (`error`, `warn`, `info` by default, `debug` or `trace`) applies without a restart. `LOG_LEVEL`, or a `RUST_LOG` that names a level alone, overrides it from the environment.

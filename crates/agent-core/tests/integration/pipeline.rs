@@ -307,8 +307,8 @@ fn set_resident_kib(dir: &std::path::Path, kib: u64) {
     std::fs::write(dir.join("status"), format!("VmRSS:\t{kib} kB\n")).unwrap();
 }
 
-/// A sink whose first delivery, the start record, takes 300 ms: sources have emitted their
-/// start markers by the time it lands, whatever the host's speed.
+/// A sink slow with its first delivery, the start record, so sources have emitted their start
+/// markers by the time it lands.
 #[cfg(target_os = "linux")]
 struct SlowStart {
     inner: agent_core::file_sink::FileSink,

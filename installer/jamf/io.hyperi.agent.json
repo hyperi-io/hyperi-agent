@@ -244,11 +244,11 @@
             },
             "exception": {
               "title": "TLS exception",
-              "description": "What this sink adds to cnsa2 or public-web for a receiver that can't meet it, such as TLS 1.2 for a receiver with no TLS 1.3. Logged at start with its reason. Applies when the sink type is http or syslog or grpc or otlp.",
+              "description": "What this sink adds to cnsa2 or public-web for a receiver that can't meet it, such as TLS 1.2 for a receiver with no TLS 1.3. Logged with its reason when the sink first builds the connection. Applies when the sink type is http or syslog or grpc or otlp.",
               "property_order": 13,
               "anyOf": [
                 {
-                  "description": "The exceptions scalo has by name.",
+                  "description": "The built-in TLS exceptions, by name.",
                   "type": "string",
                   "enum": [
                     "public-rest"
@@ -305,7 +305,7 @@
                       "type": "string"
                     },
                     "reason": {
-                      "description": "Why the receiver can't meet the profile, logged at start.",
+                      "description": "Why the receiver can't meet the profile, logged when the sink first builds the connection.",
                       "type": "string"
                     },
                     "signatures": {
@@ -1377,11 +1377,11 @@
                 },
                 "exception": {
                   "title": "Metrics TLS exception",
-                  "description": "What this sink adds to cnsa2 or public-web for a receiver that can't meet it, such as TLS 1.2 for a receiver with no TLS 1.3. Logged at start with its reason.",
+                  "description": "What this sink adds to cnsa2 or public-web for a receiver that can't meet it, such as TLS 1.2 for a receiver with no TLS 1.3. Logged with its reason when the sink first builds the connection.",
                   "property_order": 29,
                   "anyOf": [
                     {
-                      "description": "The exceptions scalo has by name.",
+                      "description": "The built-in TLS exceptions, by name.",
                       "type": "string",
                       "enum": [
                         "public-rest"
@@ -1438,7 +1438,7 @@
                           "type": "string"
                         },
                         "reason": {
-                          "description": "Why the receiver can't meet the profile, logged at start.",
+                          "description": "Why the receiver can't meet the profile, logged when the sink first builds the connection.",
                           "type": "string"
                         },
                         "signatures": {
@@ -1570,6 +1570,70 @@
           "type": "string",
           "options": {
             "infoText": "Config key: scrub.hash_key_file"
+          }
+        }
+      }
+    },
+    "checks": {
+      "title": "Checks",
+      "type": "object",
+      "properties": {
+        "tls": {
+          "title": "Tls",
+          "type": "object",
+          "properties": {
+            "enabled": {
+              "title": "Check TLS settings",
+              "description": "Checks TLS versions, cipher suites, key exchange groups, signature algorithms and certificate keys. Default: false",
+              "property_order": 36,
+              "type": "boolean",
+              "options": {
+                "infoText": "Config key: checks.tls.enabled"
+              }
+            },
+            "profile": {
+              "title": "TLS reporting profile",
+              "description": "What the settings are compared with: cnsa2, cnsa2-strict or a whole profile, as in compliance/schema/profile.schema.json. It never changes what the agent's own connections accept. A mistake in it stops the TLS checks and is reported. The config still loads. Default: cnsa2",
+              "property_order": 37,
+              "default": "cnsa2",
+              "anyOf": [
+                {
+                  "description": "The name of a built-in profile.",
+                  "type": "string"
+                },
+                {
+                  "description": "A profile of the site's own.",
+                  "type": "object"
+                }
+              ],
+              "options": {
+                "infoText": "Config key: checks.tls.profile"
+              }
+            }
+          }
+        },
+        "site": {
+          "title": "Site checks",
+          "description": "The site's own checks, each with an id that starts with site., a title, what to read and what to want, as in compliance/schema/checks.schema.json. A mistake in one stops them all and is reported. The config still loads. Set here, the list replaces the config file's checks rather than adding to them.",
+          "property_order": 38,
+          "type": "array",
+          "default": [],
+          "items": {
+            "type": "object"
+          },
+          "options": {
+            "infoText": "Config key: checks.site"
+          }
+        },
+        "interval_secs": {
+          "title": "Checks interval",
+          "description": "Seconds between scans. Each sends a summary. A check's own record goes at start, once a day and when its result changes. From 300 to 86400. Default: 3600",
+          "property_order": 39,
+          "type": "integer",
+          "minimum": 300,
+          "maximum": 86400,
+          "options": {
+            "infoText": "Config key: checks.interval_secs"
           }
         }
       }

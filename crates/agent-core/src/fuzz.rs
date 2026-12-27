@@ -21,6 +21,7 @@ use crate::catalogue::conf::{
     logical_lines, name_value, natural_key, parse_blocks, resolve, substitute, unquote, words,
     xml_settings, yaml_settings,
 };
+use crate::checks::live::{Answer, read_answer};
 use crate::config::AgentConfig;
 use crate::cursor::{from_hex, parse_file, to_hex};
 
@@ -36,6 +37,19 @@ pub fn cursor_file(data: &[u8]) {
             assert!(hex.eq_ignore_ascii_case(&to_hex(&cursor.0)));
             assert_eq!(from_hex(hex).as_deref(), Some(&cursor.0[..]));
         }
+    }
+}
+
+/// What a service answers the live test's hello with. The first byte picks where the bytes stop
+/// for a first look, and an answer found there is the answer to all of them.
+pub fn tls_answer(data: &[u8]) {
+    let [pick, rest @ ..] = data else {
+        return;
+    };
+    let whole = read_answer(rest);
+    let part = read_answer(rest.get(..usize::from(*pick)).unwrap_or(rest));
+    if !matches!(part, Ok(Answer::Unfinished)) {
+        assert_eq!(part, whole);
     }
 }
 

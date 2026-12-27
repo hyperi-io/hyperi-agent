@@ -17,15 +17,27 @@ pub mod journald;
 pub mod net;
 #[cfg(target_os = "linux")]
 pub mod notify;
+#[cfg(target_os = "linux")]
+mod packages;
+#[cfg(target_os = "linux")]
+mod processes;
 pub mod quiet;
 pub mod services;
+#[cfg(unix)]
+mod site;
+mod tls;
 
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
-use agent_core::catalogue::Catalogue;
+use agent_core::catalogue::{Catalogue, read_public};
+#[cfg(target_os = "linux")]
+use agent_core::checks::facts::Unreadable;
+use agent_core::checks::facts::{Fact, FactRequest};
+#[cfg(target_os = "linux")]
+use agent_core::checks::service::Packages;
 use agent_core::config::{
     CollectionSection, ConfigError, FileSection, FilterSection, JournaldSection, Level,
     SourceSection, StartSection,
@@ -167,9 +179,42 @@ impl Platform for LinuxPlatform {
         }
     }
 
+    /// The name set in `/etc/hostname`, as DHCP can change the kernel's.
+    fn device_name(&self, name: &str) -> String {
+        named_in(Path::new("/etc/hostname")).unwrap_or_else(|| name.to_owned())
+    }
+
+    fn check_facts(&self, request: &FactRequest<'_>) -> Vec<Fact> {
+        match *request {
+            FactRequest::Tls { shared } => tls::os_facts(shared, tls::Versions::read()),
+            #[cfg(unix)]
+            FactRequest::Site(checks) => site::site_facts(checks),
+            #[cfg(not(unix))]
+            FactRequest::Site(_) => Vec::new(),
+        }
+    }
+
+    #[cfg(target_os = "linux")]
+    fn packages(&self, names: &[&str]) -> Result<Packages, Unreadable> {
+        packages::installed(names)
+    }
+
+    #[cfg(target_os = "linux")]
+    fn is_running(&self, names: &[String], owners: &[String]) -> bool {
+        processes::is_running(names, owners)
+    }
+
     fn services(&self, catalogue: &Catalogue) -> Result<Vec<Arc<dyn Service>>, ConfigError> {
         let host: Arc<dyn services::Host> = Arc::new(services::FsHost);
         services::catalogue(catalogue, &host)
+    }
+
+    fn checked_services(
+        &self,
+        catalogue: &Catalogue,
+    ) -> Result<Vec<Arc<dyn Service>>, ConfigError> {
+        let host: Arc<dyn services::Host> = Arc::new(services::FsHost);
+        services::for_checks(catalogue, &host)
     }
 
     #[cfg(target_os = "linux")]
@@ -186,6 +231,28 @@ impl Platform for LinuxPlatform {
     fn interface_drops(&self) -> Vec<agent_core::platform::InterfaceDrops> {
         host::interface_drops()
     }
+}
+
+/// The name the file at `path` sets. A pipe or a device there is never waited on.
+fn named_in(path: &Path) -> Option<String> {
+    let text = read_public(path).ok()?;
+    set_name(&String::from_utf8_lossy(&text)).map(str::to_owned)
+}
+
+/// The name an `/etc/hostname` of `text` sets, on its first line that is neither blank nor a
+/// comment. `None` for what no host name holds, and for a localhost name, which systemd takes as
+/// none set.
+fn set_name(text: &str) -> Option<&str> {
+    let mut lines = text.lines().map(str::trim);
+    let name = lines.find(|line| !line.is_empty() && !line.starts_with('#'))?;
+    // systemd fills in a `?` itself.
+    let is_name = name.len() <= 253
+        && (name.bytes()).all(|b| b.is_ascii_alphanumeric() || b"-._".contains(&b));
+    let lower = name.to_ascii_lowercase();
+    let is_local = lower == "localhost.localdomain"
+        || lower.rsplit('.').next() == Some("localhost")
+        || lower.ends_with(".localhost.localdomain");
+    (is_name && !is_local).then_some(name)
 }
 
 /// The default sources at `level`: `auth` and `audit` at every level, then from `medium` the
@@ -407,6 +474,36 @@ mod tests {
         );
 
         assert!(detect_auth(&none, Path::new("/no/such/journal")).is_empty());
+    }
+
+    #[test]
+    fn the_name_set_on_the_host_is_the_first_line_of_etc_hostname() {
+        for (text, name) in [
+            ("web01\n", Some("web01")),
+            ("web01.example.net", Some("web01.example.net")),
+            ("# set by cloud-init\n\n  web01  \nweb02\n", Some("web01")),
+            ("", None),
+            ("# none\n\n", None),
+            ("localhost\n", None),
+            ("Localhost.localdomain\n", None),
+            ("web.localhost\n", None),
+            ("localhost-1.example.net\n", Some("localhost-1.example.net")),
+            ("two words\n", None),
+            ("caf\u{e9}\n", None),
+        ] {
+            assert_eq!(set_name(text), name, "{text:?}");
+        }
+        assert_eq!(set_name(&"a".repeat(254)), None);
+        assert_eq!(set_name("web-????"), None);
+
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("hostname");
+        std::fs::write(&file, "web01\n").unwrap();
+        assert_eq!(named_in(&file).as_deref(), Some("web01"));
+        assert_eq!(named_in(&dir.path().join("none")), None);
+        // Reading this one never ends.
+        #[cfg(unix)]
+        assert_eq!(named_in(Path::new("/dev/zero")), None);
     }
 
     /// The names of the sources picked, and the system journal's matches when there is one.

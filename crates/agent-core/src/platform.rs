@@ -11,14 +11,17 @@
 //! Each OS crate implements [`Platform`]. The core never calls an OS API or names an OS path.
 
 use std::collections::BTreeSet;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use crate::catalogue::Catalogue;
+use crate::checks::facts::{Fact, FactRequest, Unreadable};
+use crate::checks::service::Packages;
 use crate::config::{CollectionSection, ConfigError, SourceSection};
 use crate::discover::Service;
 use crate::record::{AgentInfo, Host};
 use crate::route::{Net, NoGateway};
+use crate::secret::{self, Untrusted};
 use crate::source::Source;
 
 /// Facts about this host, read once at start.
@@ -252,6 +255,19 @@ pub trait Platform: Send + Sync {
         Ok(Vec::new())
     }
 
+    /// The services whose settings the checks read. A copy whose logs aren't collected unasked is
+    /// found here alone.
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::services`].
+    fn checked_services(
+        &self,
+        catalogue: &Catalogue,
+    ) -> Result<Vec<Arc<dyn Service>>, ConfigError> {
+        self.services(catalogue)
+    }
+
     /// Whether the host is set to write the events the agent reads, as far as the service
     /// account can tell. The heartbeat carries it as `audit`.
     fn audit(&self) -> Option<serde_json::Value> {
@@ -278,12 +294,62 @@ pub trait Platform: Send + Sync {
     fn interface_drops(&self) -> Vec<InterfaceDrops> {
         Vec::new()
     }
+
+    /// The name set on the host, which a finding's id starts with. `name` is the one the agent
+    /// goes by, and here it is that name.
+    fn device_name(&self, name: &str) -> String {
+        name.to_owned()
+    }
+
+    /// What `request`'s checks find on this host. It runs on a blocking thread, starts no
+    /// process, and keeps to `compliance/reader-rules.md`.
+    fn check_facts(&self, _request: &FactRequest<'_>) -> Vec<Fact> {
+        Vec::new()
+    }
+
+    /// The installed copies of each package in `names`. One that isn't installed isn't in the map.
+    ///
+    /// # Errors
+    ///
+    /// Why the host's package database was not read.
+    fn packages(&self, _names: &[&str]) -> Result<Packages, Unreadable> {
+        Err(Unreadable::Error)
+    }
+
+    /// Whether root or one of `owners` runs a process of one of `names` on the host itself, and
+    /// not in a container.
+    fn is_running(&self, _names: &[String], _owners: &[String]) -> bool {
+        false
+    }
+
+    /// Whether an administrator alone can change `path` and what it hangs from, the agent's own
+    /// account left out. The checks run only while this holds for the config and the program.
+    ///
+    /// # Errors
+    ///
+    /// Why not, and the part of the path that failed.
+    fn check_admin_only(&self, path: &Path) -> Result<(), Untrusted> {
+        secret::check_admin_only(path)
+    }
 }
 
 /// This host's short name, or `unknown` when the OS will not say.
 #[must_use]
 pub fn host_name() -> String {
     system_host_name().unwrap_or_else(|| "unknown".into())
+}
+
+/// A Linux distribution's `ID`, such as `ubuntu`.
+#[must_use]
+pub fn os_id() -> String {
+    sysinfo::System::distribution_id()
+}
+
+/// The OS's version, such as `27.2.1`, or a distribution's `VERSION_ID`. `None` when the OS will
+/// not say.
+#[must_use]
+pub fn os_version() -> Option<String> {
+    sysinfo::System::os_version().ok()
 }
 
 /// The host's name as `gethostname` gives it, or `None` when the call fails.

@@ -15,8 +15,10 @@ use std::assert_matches;
 use std::path::Path;
 use std::process::Command;
 
-use agent_core::secret::{Readers, read_secret_file, set_file_check};
-use agent_windows::acl::check;
+use agent_core::secret::{
+    Distrust, Readers, is_file_at, read_secret_file, set_file_check, set_file_identity,
+};
+use agent_windows::acl::{check, check_admin_only};
 
 const USERS: &str = "*S-1-5-32-545";
 
@@ -200,6 +202,12 @@ fn a_junction_on_the_way_is_refused_when_others_can_repoint_it_or_empty_its_targ
         icacls(at, &args);
     }
     check(&file, Readers::Anyone).unwrap();
+
+    // Refused before anything looks through it, as what it leads to is gone.
+    icacls(&link, &["/grant", &format!("{USERS}:(WD)"), "/L"]);
+    std::fs::remove_dir_all(&open).unwrap();
+    let why = check(&file, Readers::Anyone).unwrap_err();
+    assert!(why.contains("may repoint it"), "{why}");
 }
 
 #[test]
@@ -235,8 +243,46 @@ fn a_service_config_is_read_only_when_the_acl_check_and_the_size_cap_pass() {
 
     std::fs::write(&file, "log = x\n").unwrap();
     icacls(&file, &["/grant", &format!("{USERS}:(W)")]);
-    assert_matches!(
-        RegistryMachine.read_text(&file),
-        Err(Unread::Untrusted(why)) if why.contains("may change it")
-    );
+    // The second time the agent can't read it either.
+    for _ in 0..2 {
+        assert_matches!(
+            RegistryMachine.read_text(&file),
+            Err(Unread::Untrusted(why)) if why.contains("may change it")
+        );
+        icacls(&file, &["/deny", &format!("{}:(RD)", whoami())]);
+    }
+}
+
+#[test]
+fn the_agents_own_account_is_not_an_administrator_to_the_checks() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("agent.yaml");
+    std::fs::write(&file, "sink: {}\n").unwrap();
+    check(&file, Readers::Anyone).unwrap();
+    let user = Command::new("whoami").arg("/user").output().unwrap();
+    let user = String::from_utf8_lossy(&user.stdout).into_owned();
+    let sid = user.split_whitespace().last().unwrap();
+    icacls(&file, &["/grant", &format!("*{sid}:(W)")]);
+    check(&file, Readers::Anyone).unwrap();
+    let failed = check_admin_only(&file).unwrap_err();
+    assert_eq!(failed.why, Distrust::Writable, "{failed:?}");
+    assert!(failed.detail.contains(sid), "{failed:?}");
+    let missing = check_admin_only(&dir.path().join("missing.yaml")).unwrap_err();
+    assert_eq!(missing.why, Distrust::Unread, "{missing:?}");
+
+    let system = std::env::var_os("SystemRoot").unwrap();
+    check_admin_only(&Path::new(&system).join("System32").join("kernel32.dll")).unwrap();
+}
+
+#[test]
+fn a_file_replaced_since_it_was_opened_is_not_the_one_at_its_path() {
+    set_file_identity(agent_windows::file_identity::identity);
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("service.conf");
+    std::fs::write(&path, "first").unwrap();
+    let opened = std::fs::File::open(&path).unwrap();
+    assert!(is_file_at(&opened, &path).unwrap());
+    std::fs::rename(&path, dir.path().join("old.conf")).unwrap();
+    std::fs::write(&path, "second").unwrap();
+    assert!(!is_file_at(&opened, &path).unwrap());
 }

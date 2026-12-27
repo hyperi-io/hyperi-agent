@@ -266,7 +266,9 @@ macos_stop() {
 macos() {
 	if [ "${action}" = uninstall ]; then
 		macos_stop
-		rm -f "${plist}" "${program}" "${command_link}" "${logs}"/agent.log* "${logs}/agent-launchd.log"
+		rm -f "${plist}" "${program}" "${command_link}"
+		# Through a link, it would delete what the link leads to.
+		[ -L "${logs}" ] || rm -f "${logs}"/agent.log* "${logs}/agent-launchd.log"
 		remove_licences "${support}/doc"
 		rmdir "${program%/*}" "${logs}" 2>/dev/null || true
 		echo "hyperi-agent is removed. ${support} keeps its config and state."
@@ -281,8 +283,9 @@ macos() {
 	kind=install
 	if [ -e "${program}" ]; then kind=upgrade; fi
 	sh "${work}/preinstall.sh" "${kind}"
-	mkdir -p /usr/local/bin "${logs}"
-	install -d -o root -g wheel -m 0755 "${support%/*}" "${support}" "${program%/*}"
+	mkdir -p /usr/local/bin
+	[ ! -L "${logs}" ] || die "${logs} is a link, and an uninstall would delete what it leads to"
+	install -d -o root -g wheel -m 0755 "${support%/*}" "${support}" "${program%/*}" "${logs}"
 	put_program "${work}/hyperi-agent" "${program}"
 	put_licences "${support}/doc"
 	macos_stop

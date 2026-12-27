@@ -11,7 +11,8 @@
 //! The config says where a host's logs go and which certificates to trust, so a file another
 //! user can write is a way to redirect them.
 
-use std::path::Path;
+use std::fs::File;
+use std::path::{Component, Path, PathBuf};
 
 /// A file that failed the trust check or could not be read.
 #[derive(Debug, thiserror::Error)]
@@ -131,13 +132,8 @@ pub fn check_trusted_path(path: &Path) -> Result<(), SecretFileError> {
 pub fn check_trusted_path_owned_by(path: &Path, owner: &str) -> Result<(), SecretFileError> {
     #[cfg(unix)]
     {
-        let mistrust = fs_mistrust::Mistrust::builder()
-            .ignore_environment()
-            .trust_user(owner)
-            .trust_no_group_id()
-            .build()
-            .map_err(|e| SecretFileError(format!("account `{owner}`: {e}")))?;
-        mistrust
+        trusting(owner)
+            .map_err(|e| SecretFileError(format!("account `{owner}`: {e}")))?
             .verifier()
             .permit_readable()
             .check(path)
@@ -147,6 +143,149 @@ pub fn check_trusted_path_owned_by(path: &Path, owner: &str) -> Result<(), Secre
     {
         let _ = owner;
         check_trusted_path(path)
+    }
+}
+
+/// Root and the account `owner` trusted, and no group.
+#[cfg(unix)]
+fn trusting(owner: &str) -> Result<fs_mistrust::Mistrust, fs_mistrust::Error> {
+    fs_mistrust::Mistrust::builder()
+        .ignore_environment()
+        .trust_user(owner)
+        .trust_no_group_id()
+        .build()
+}
+
+/// Why a file an administrator alone should control can't be relied on.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Distrust {
+    /// Another account can change it or a folder above it.
+    Writable,
+    /// It is a link.
+    Link,
+    /// Who can change it could not be told.
+    Unread,
+    /// It is not the one this version came with.
+    Mismatch,
+}
+
+/// A file that more than an administrator may control.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Untrusted {
+    /// The reason.
+    pub why: Distrust,
+    /// What failed, for the log.
+    pub detail: String,
+}
+
+/// A look that failed.
+impl From<String> for Untrusted {
+    fn from(detail: String) -> Self {
+        Self {
+            why: Distrust::Unread,
+            detail,
+        }
+    }
+}
+
+/// Most links followed on the way to one file, as Linux has it.
+const MAX_LINKS: usize = 40;
+
+/// Where `path` leads, one link at a time. `check` is given each path on the way before anything
+/// is asked of it, as looking through a link to a share signs in there.
+///
+/// # Errors
+///
+/// What `check` returns, or why a link could not be followed.
+pub fn follow<E: From<std::io::Error>>(
+    path: &Path,
+    mut check: impl FnMut(&Path) -> Result<(), E>,
+) -> Result<PathBuf, E> {
+    let mut at = std::path::absolute(path)?;
+    'link: for _ in 0..MAX_LINKS {
+        check(&at)?;
+        // No link is in here, so a `..` after it is the folder's own parent.
+        let mut there = PathBuf::new();
+        let mut rest = at.components();
+        while let Some(part) = rest.next() {
+            match part {
+                Component::ParentDir => {
+                    there.pop();
+                    continue;
+                }
+                Component::CurDir => continue,
+                part => there.push(part),
+            }
+            // `C:` on its own is the folder a program is in on that drive.
+            if matches!(part, Component::Prefix(_)) {
+                continue;
+            }
+            if std::fs::symlink_metadata(&there)?.file_type().is_symlink() {
+                let target = std::fs::read_link(&there)?;
+                there.pop();
+                there.push(target);
+                there.extend(rest);
+                at = there;
+                continue 'link;
+            }
+        }
+        return Ok(there);
+    }
+    Err(std::io::Error::other("more links than are followed").into())
+}
+
+/// A link that could not be followed.
+impl From<std::io::Error> for Untrusted {
+    fn from(error: std::io::Error) -> Self {
+        error.to_string().into()
+    }
+}
+
+/// Whether root alone can change `path`, a folder above it or a link on the way to it. Other
+/// systems apply the check [`set_file_check`] set.
+///
+/// # Errors
+///
+/// Returns why not, and the part of the path that failed.
+pub fn check_admin_only(path: &Path) -> Result<(), Untrusted> {
+    #[cfg(unix)]
+    {
+        use fs_mistrust::Error::{BadOwner, BadPermission};
+        trusting("root")
+            .and_then(|root| root.verifier().permit_readable().check(path))
+            .map_err(|e| Untrusted {
+                why: match e {
+                    BadOwner(..) | BadPermission(..) => Distrust::Writable,
+                    _ => Distrust::Unread,
+                },
+                detail: e.to_string(),
+            })
+    }
+    #[cfg(not(unix))]
+    {
+        check_trusted_path(path).map_err(|e| e.to_string().into())
+    }
+}
+
+/// Whether `path` names the open `file`, so a check of the path is a check of the file. Without
+/// Unix inodes it takes the identity [`set_file_identity`] set, and holds with none.
+///
+/// # Errors
+///
+/// Returns the error that stopped either being looked at.
+pub fn is_file_at(file: &File, path: &Path) -> std::io::Result<bool> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        let (opened, named) = (file.metadata()?, std::fs::metadata(path)?);
+        Ok((opened.dev(), opened.ino()) == (named.dev(), named.ino()))
+    }
+    #[cfg(not(unix))]
+    {
+        let Some(identity) = FILE_IDENTITY.get() else {
+            return Ok(true);
+        };
+        Ok(identity(file)? == identity(&File::open(path)?)?)
     }
 }
 
@@ -287,6 +426,32 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         fs::set_permissions(dir.path(), fs::Permissions::from_mode(0o700)).unwrap();
         dir
+    }
+
+    #[test]
+    fn a_parent_after_a_link_is_that_of_the_folder_it_leads_to() {
+        let dir = private_dir();
+        let root = dir.path().canonicalize().unwrap();
+        fs::create_dir_all(root.join("releases/5")).unwrap();
+        fs::write(root.join("releases/policy"), "x").unwrap();
+        fs::write(root.join("policy"), "x").unwrap();
+        symlink("releases/5", root.join("current")).unwrap();
+        symlink("./current/../policy", root.join("live")).unwrap();
+        symlink(root.join("live"), root.join("far")).unwrap();
+        symlink("loop", root.join("loop")).unwrap();
+        for name in ["live", "far", "current/../policy", "policy"] {
+            let path = root.join(name);
+            let mut seen = Vec::new();
+            let led = follow(&path, |at| {
+                seen.push(at.to_string_lossy().ends_with('/'));
+                std::io::Result::Ok(())
+            });
+            assert_eq!(led.unwrap(), path.canonicalize().unwrap(), "{name}");
+            assert!(!seen.is_empty() && !seen.contains(&true), "{name}");
+        }
+        for name in ["loop", "none"] {
+            follow(&root.join(name), |_| std::io::Result::Ok(())).unwrap_err();
+        }
     }
 
     #[test]

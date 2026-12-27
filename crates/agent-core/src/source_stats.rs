@@ -195,6 +195,7 @@ pub struct SourceReport {
 #[derive(Debug)]
 pub struct SourceRegistry {
     sources: Mutex<BTreeMap<String, Arc<SourceStats>>>,
+    checking: Arc<tokio::sync::Mutex<()>>,
     /// Starts of any source so far.
     starts: AtomicU32,
     /// Restarts after a failure of the sources another source runs.
@@ -208,6 +209,7 @@ impl Default for SourceRegistry {
         let config = PipelineConfig::default();
         Self {
             sources: Mutex::default(),
+            checking: Arc::default(),
             starts: AtomicU32::default(),
             restarts: AtomicU64::default(),
             waits: Mutex::new((config.backoff_min, config.backoff_max)),
@@ -216,6 +218,13 @@ impl Default for SourceRegistry {
 }
 
 impl SourceRegistry {
+    /// What a scan of the checks holds until its thread ends, so none starts beside one that
+    /// hangs, over a reload too.
+    #[must_use]
+    pub fn checking(&self) -> Arc<tokio::sync::Mutex<()>> {
+        Arc::clone(&self.checking)
+    }
+
     /// The counts of `name`, made on first use. A source calls this as it starts, which marks
     /// it as running.
     pub fn source(&self, name: &str) -> Arc<SourceStats> {

@@ -50,6 +50,7 @@ use time::format_description::well_known::Rfc3339;
 use tokio::runtime::Handle;
 use tokio::task::JoinHandle;
 
+use crate::tls::local_host_name;
 use crate::{Skipped, is_own};
 
 #[doc(hidden)]
@@ -154,20 +155,6 @@ impl UnifiedLogConfig {
             agent: agent.clone(),
         }
     }
-}
-
-/// `scutil --get LocalHostName`, else `name` up to its first dot, as `hostname -s` gives.
-fn local_host_name(name: &str) -> String {
-    Command::new("/usr/sbin/scutil")
-        .args(["--get", "LocalHostName"])
-        .stdin(Stdio::null())
-        .stderr(Stdio::null())
-        .output()
-        .ok()
-        .filter(|out| out.status.success())
-        .map(|out| String::from_utf8_lossy(&out.stdout).trim().to_owned())
-        .filter(|local| !local.is_empty())
-        .unwrap_or_else(|| name.split('.').next().unwrap_or(name).to_owned())
 }
 
 /// Reads the unified log.
@@ -491,7 +478,13 @@ impl Run {
             let now = micros(OffsetDateTime::now_utc());
             if now < before {
                 // The clock stepped back, and what is logged from here sorts before the floor.
-                floor = floor.min(now.saturating_sub(BEHIND_MICROS));
+                let from = now.saturating_sub(BEHIND_MICROS);
+                // With no floor all that was stored has been read by now.
+                floor = if floor == i64::MIN {
+                    from
+                } else {
+                    floor.min(from)
+                };
                 catch_up = Position::After(floor, None);
             }
             before = now;

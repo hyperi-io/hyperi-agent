@@ -176,13 +176,13 @@ mod tests {
         };
         assert_eq!(status, 0, "reading the pipe's DACL");
         assert!(!dacl.is_null(), "a null DACL lets everyone in");
-        let allowed = acl::allowed_entries(dacl).unwrap();
+        let allowed = acl::entries(dacl).unwrap();
         #[allow(unsafe_code)]
         // SAFETY: the descriptor came from GetSecurityInfo, which says to free it so.
         unsafe {
             LocalFree(descriptor);
         }
-        allowed.into_iter().map(|(sid, _)| sid).collect()
+        allowed.into_iter().map(|entry| entry.sid).collect()
     }
 
     #[tokio::test]

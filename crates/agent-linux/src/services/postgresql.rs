@@ -17,12 +17,16 @@
 //! names. `postgresql.auto.conf` in the data directory, which `ALTER SYSTEM` writes, is read last.
 //! A `log_line_prefix` that does not open with a timestamp is not joined across the lines
 //! of one `stderr` record.
+//!
+//! The checks look in two more places. Alpine has a data folder per version under
+//! `/var/lib/postgresql`, with the config in `/etc/postgresql<version>` or `/etc/postgresql`, and
+//! openSUSE's start script has its data folder in `/etc/sysconfig/postgresql`.
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use agent_core::catalogue::Handler;
-use agent_core::catalogue::conf::{Item, Reader, dir_of, resolve};
+use agent_core::catalogue::conf::{Item, Reader, Setting, dir_of, resolve, shell_setting};
 use agent_core::catalogue::unit::Unit;
 use agent_core::config::{FileSection, MultilineSection};
 use agent_core::discover::{Installed, Logs, escape_glob};
@@ -32,6 +36,12 @@ use super::{
 };
 
 const CLUSTERS: &str = "/etc/postgresql";
+/// Where Alpine keeps `<version>/data`.
+const DATA: &str = "/var/lib/postgresql";
+/// What openSUSE's start script reads its data folder from.
+const SUSE_SETTINGS: &str = "/etc/sysconfig/postgresql";
+/// The `postgres` account's home there.
+const SUSE_HOME: &str = "/var/lib/pgsql";
 /// Where Debian's `pg_ctlcluster` writes a cluster's stderr when `logging_collector` is off.
 const DEBIAN_LOGS: &str = "/var/log/postgresql";
 const TEMPLATE_UNIT: &str = "postgresql@.service";
@@ -40,8 +50,12 @@ const DEFAULT_FILENAME: &str = "postgresql-%Y-%m-%d_%H%M%S.log";
 /// A `csvlog` record opens with its `log_time` column, and a quoted field may span lines.
 const CSV_RECORD: &str = r"^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}";
 
-/// PostgreSQL.
-pub struct PostgreSql;
+/// PostgreSQL, by what its copies are looked for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PostgreSql {
+    ForLogs,
+    ForChecks,
+}
 
 /// Each Debian cluster: one config per version and cluster name.
 fn debian_clusters(host: &dyn Host) -> Vec<Installed> {
@@ -59,6 +73,22 @@ fn debian_clusters(host: &dyn Host) -> Vec<Installed> {
         }
     }
     found
+}
+
+/// Each version whose folder of clusters can't be listed, as one cluster with no name.
+fn unlisted_clusters(host: &dyn Host) -> Vec<Installed> {
+    let versions = host.list_dir(Path::new(CLUSTERS)).unwrap_or_default();
+    let versions = versions.into_iter().filter_map(|version| {
+        let folder = Path::new(CLUSTERS).join(&version);
+        // A plain file beside them can't be listed either.
+        let why = host.list_dir(&folder).err()?;
+        let is_version = version.starts_with(|c: char| c.is_ascii_digit());
+        (is_version && host.exists(&folder)).then(|| Installed {
+            detail: format!("{}: {why}", folder.display()),
+            instance: Some(format!("{version}-")),
+        })
+    });
+    versions.collect()
 }
 
 /// Why the clusters' folder can't be listed, when it's there and can't be.
@@ -91,6 +121,74 @@ fn unit_copies(host: &dyn Host) -> Vec<Installed> {
         .collect()
 }
 
+/// Each data folder of a host with no unit, one per version. The `postgres` account can fill
+/// that folder, so it is never listed.
+fn data_folders(host: &dyn Host) -> Vec<Installed> {
+    let copies = (1..100).filter_map(|version| {
+        let folder = data_folder(&version.to_string());
+        host.exists(&folder.join("PG_VERSION")).then(|| Installed {
+            instance: Some(format!("postgresql-{version}")),
+            detail: format!("data folder {} is present", folder.display()),
+        })
+    });
+    copies.collect()
+}
+
+fn data_folder(version: &str) -> PathBuf {
+    Path::new(DATA).join(version).join("data")
+}
+
+/// The version of a copy that was found by its data folder.
+fn alpine_version<'a>(host: &dyn Host, installed: &'a Installed) -> Option<&'a str> {
+    let version = installed.instance.as_deref()?.strip_prefix("postgresql-")?;
+    let is_here = host.exists(&data_folder(version).join("PG_VERSION"));
+    (is_here && Unit::read(host, &unit_name(installed)).is_none()).then_some(version)
+}
+
+/// The config of such a copy. Its data folder has a link to it, which goes last, as an include
+/// starts at the config's own folder.
+fn alpine_config(host: &dyn Host, version: &str) -> Result<PathBuf, String> {
+    let own = data_folder(version);
+    // Of several data folders, the folder with no version is for the one its config names, else
+    // for the highest version.
+    let highest = || {
+        let mut folders = (1..100)
+            .rev()
+            .map(|version| data_folder(&version.to_string()));
+        folders.find(|folder| host.exists(&folder.join("PG_VERSION")))
+    };
+    let is_shared = data_folders(host).len() == 1
+        || (shared_data(host)?.or_else(highest)).is_some_and(|at| at == own);
+    let mut folders = std::iter::once(PathBuf::from(format!("{CLUSTERS}{version}")))
+        .chain(is_shared.then(|| PathBuf::from(CLUSTERS)))
+        .chain([own]);
+    folders
+        .find_map(|folder| Some(folder.join("postgresql.conf")).filter(|conf| host.exists(conf)))
+        .ok_or_else(|| format!("no postgresql.conf for version {version}"))
+}
+
+/// The data folder that the config in the folder with no version names.
+///
+/// # Errors
+///
+/// Why a part of that config wasn't read, as it may name another.
+fn shared_data(host: &dyn Host) -> Result<Option<PathBuf>, String> {
+    let config = Path::new(CLUSTERS).join("postgresql.conf");
+    if !host.exists(&config) {
+        return Ok(None);
+    }
+    let mut classify = |file: &Path, line: &str| classify(host, file, line);
+    let mut reader = Reader::new(host);
+    let settings = reader.settings(&config, "#", &mut classify);
+    let unread = [reader.passed.refused, reader.passed.notes].concat();
+    if !unread.is_empty() {
+        return Err(unread.join("; "));
+    }
+    let is_data = |setting: &&Setting| setting.name.eq_ignore_ascii_case("data_directory");
+    let last = settings.iter().rfind(is_data);
+    Ok(last.map(|setting| PathBuf::from(&setting.value)))
+}
+
 /// The units whose journal holds this copy's output.
 fn units_of(host: &dyn Host, installed: &Installed) -> Vec<String> {
     if let Some((version, cluster)) = installed.instance.as_deref().and_then(cluster_of) {
@@ -117,11 +215,50 @@ fn unit_name(installed: &Installed) -> String {
     )
 }
 
+/// The data folder openSUSE's start script uses, or None for another unit.
+///
+/// # Errors
+///
+/// Why the script's settings can't be read.
+fn suse_data(host: &dyn Host, unit: &Unit) -> Result<Option<PathBuf>, String> {
+    let command = unit.exec_start.first();
+    if !command.is_some_and(|command| command.ends_with("/postgresql-script")) {
+        return Ok(None);
+    }
+    let settings = Path::new(SUSE_SETTINGS);
+    let text = if host.exists(settings) {
+        let text = host.read_text(settings);
+        text.map_err(|why| format!("{SUSE_SETTINGS}: {why}"))?
+    } else {
+        String::new()
+    };
+    let set = shell_setting(&text, "POSTGRES_DATADIR");
+    let set = set.map_err(|_| format!("{SUSE_SETTINGS} takes a shell to read"))?;
+    let set = set.filter(|set| !set.is_empty());
+    let set = set.unwrap_or_else(|| "~postgres/data".to_owned());
+    // The unit's own setting is the one the script starts with.
+    let own = unit.var("POSTGRES_DATADIR").filter(|own| !own.is_empty());
+    let set = own.map_or(set, str::to_owned);
+    let home = Path::new(SUSE_HOME);
+    let in_home = set.strip_prefix("~postgres/").map(|rest| home.join(rest));
+    let folder = in_home.unwrap_or_else(|| PathBuf::from(&set));
+    if !folder.is_absolute() || set.contains(['$', '`']) {
+        return Err(format!("{SUSE_SETTINGS} takes a shell to read"));
+    }
+    Ok(Some(folder))
+}
+
 impl Handler for PostgreSql {
     fn installed(&self, host: &dyn Host) -> Option<Result<Vec<Installed>, String>> {
         let mut copies = debian_clusters(host);
+        if *self == Self::ForChecks {
+            copies.append(&mut unlisted_clusters(host));
+        }
         if copies.is_empty() {
             copies = unit_copies(host);
+        }
+        if copies.is_empty() && *self == Self::ForChecks {
+            copies = data_folders(host);
         }
         Some(if copies.is_empty() {
             Err(unlisted(host).unwrap_or_else(|| {
@@ -142,16 +279,30 @@ impl Handler for PostgreSql {
         }
         let unit_name = unit_name(installed);
         let Some(unit) = Unit::read(host, &unit_name) else {
-            return Some(Err(format!("unit {unit_name} is gone")));
+            let version = alpine_version(host, installed).filter(|_| *self == Self::ForChecks);
+            let gone = || Err(format!("unit {unit_name} is gone"));
+            return Some(version.map_or_else(gone, |version| alpine_config(host, version)));
         };
-        let Some(data) = unit
+        // The part that wasn't read may name another data folder.
+        if *self == Self::ForChecks {
+            let unread = [unit.refused.clone(), unit.all_env_unread()].concat();
+            if !unread.is_empty() {
+                return Some(Err(unread.join("; ")));
+            }
+        }
+        let named = unit
             .path_after(&["-D"])
-            .or_else(|| unit.var("PGDATA").map(PathBuf::from))
-        else {
+            .or_else(|| unit.var("PGDATA").map(PathBuf::from));
+        let data = match named {
+            None if *self == Self::ForChecks => suse_data(host, &unit),
+            named => Ok(named),
+        };
+        let Ok(Some(data)) = data else {
             let mut why = vec![format!(
                 "unit {unit_name} sets no PGDATA and starts postgres with no -D"
             )];
-            why.extend(unit.refused);
+            why.extend(data.err());
+            why.extend(unit.all_refused());
             return Some(Err(why.join("; ")));
         };
         let conf = data.join("postgresql.conf");
@@ -198,7 +349,7 @@ impl Handler for PostgreSql {
         if debian.is_none()
             && let Some(unit) = Unit::read(host, &unit_name(installed))
         {
-            passed.refused.extend(unit.refused);
+            passed.refused.extend(unit.all_refused());
         }
         found.done(host, passed)
     }

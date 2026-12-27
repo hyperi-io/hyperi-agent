@@ -13,7 +13,7 @@
 
 #![cfg(unix)]
 
-use std::collections::{BTreeSet, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -25,7 +25,7 @@ use agent_core::config::{
 use agent_core::discover::{Installed, LogSource, Service, discover};
 use agent_core::platform::Platform;
 use agent_linux::LinuxPlatform;
-use agent_linux::services::{FsHost, Host, Unread, catalogue};
+use agent_linux::services::{FsHost, Host, Unread, catalogue, for_checks};
 
 const NGINX: &str = include_str!("fixtures/nginx.conf");
 const NGINX_SITE: &str = include_str!("fixtures/nginx-site.conf");
@@ -57,8 +57,14 @@ const UNIT_DIR: &str = "/usr/lib/systemd/system";
 /// A host in memory: a map of file paths to text, with a unit's file among them.
 #[derive(Default, Clone)]
 struct Fs {
-    files: std::collections::BTreeMap<String, String>,
+    files: BTreeMap<String, String>,
     name: Option<String>,
+    /// Each unit that is a link to another, by its name.
+    links: BTreeMap<String, String>,
+    /// The file that fails the trust check.
+    loose: Option<String>,
+    /// Whether the unit folder can't be listed.
+    is_unlisted: bool,
 }
 
 impl Fs {
@@ -76,6 +82,13 @@ impl Fs {
         self.file(&format!("{UNIT_DIR}/{name}"), text)
     }
 
+    /// The unit `name`, a link to the unit `of`.
+    fn link(mut self, name: &str, of: &str) -> Self {
+        let text = self.files[&format!("{UNIT_DIR}/{of}")].clone();
+        self.links.insert(name.into(), of.into());
+        self.unit(name, &text)
+    }
+
     fn host(self) -> Arc<dyn Host> {
         Arc::new(self)
     }
@@ -89,6 +102,9 @@ impl Host for Fs {
     }
 
     fn read_text(&self, path: &Path) -> Result<String, Unread> {
+        if (self.loose.as_ref()).is_some_and(|loose| Path::new(loose) == path) {
+            return Err(Unread::Untrusted("others can write it".to_owned()));
+        }
         self.files
             .get(path.to_string_lossy().as_ref())
             .cloned()
@@ -127,6 +143,16 @@ impl Host for Fs {
         let path = format!("{UNIT_DIR}/{name}");
         self.files.contains_key(&path).then(|| PathBuf::from(path))
     }
+
+    fn unit_names(&self, name: &str) -> Result<Vec<String>, String> {
+        if self.is_unlisted {
+            return Err(format!("{UNIT_DIR}: cannot be listed"));
+        }
+        let own = self.links.get(name).map_or(name, String::as_str);
+        let links = self.links.iter().filter(|(_, of)| *of == own);
+        let links = links.map(|(link, _)| link.clone());
+        Ok(std::iter::once(own.to_owned()).chain(links).collect())
+    }
 }
 
 fn built_in() -> Catalogue {
@@ -141,6 +167,12 @@ fn all(host: &Arc<dyn Host>) -> Vec<Arc<dyn Service>> {
 /// The built-in service `id`, as `host` has it.
 fn svc(host: &Arc<dyn Host>, id: &str) -> Arc<dyn Service> {
     all(host).into_iter().find(|s| s.id() == id).unwrap()
+}
+
+/// PostgreSQL as the checks look for it on `host`.
+fn checked_postgresql(host: &Arc<dyn Host>) -> Arc<dyn Service> {
+    let mut services = for_checks(&built_in(), host).unwrap().into_iter();
+    services.find(|s| s.id() == "postgresql").unwrap()
 }
 
 fn nginx(host: &Arc<dyn Host>) -> Arc<dyn Service> {
@@ -1189,6 +1221,74 @@ fn postgresql_filename_with_a_variable_for_a_whole_folder_is_passed_over() {
 }
 
 #[test]
+fn postgresql_with_no_unit_is_found_by_its_data_folder_for_the_checks_alone() {
+    let (main, named) = (
+        "/etc/postgresql/postgresql.conf",
+        "/etc/postgresql18/postgresql.conf",
+    );
+    let (own, older) = ("/var/lib/postgresql/18/data", "/var/lib/postgresql/17/data");
+    let (own_conf, older_conf) = (
+        format!("{own}/postgresql.conf"),
+        format!("{older}/postgresql.conf"),
+    );
+    let conf = "logging_collector = on\n";
+    // (the configs there are, with a second data folder or not, the config of each copy).
+    for (configs, has_older, expected) in [
+        (vec![main, &own_conf], false, vec![Some(main)]),
+        (vec![main], false, vec![Some(main)]),
+        (vec![main, named], false, vec![Some(named)]),
+        (
+            vec![main, named, &older_conf],
+            true,
+            vec![Some(older_conf.as_str()), Some(named)],
+        ),
+        (vec![&own_conf], false, vec![Some(own_conf.as_str())]),
+        (vec![], false, vec![None]),
+        (
+            vec![main, &own_conf, &older_conf],
+            true,
+            vec![Some(older_conf.as_str()), Some(main)],
+        ),
+        (vec![main, &own_conf], true, vec![None, Some(main)]),
+    ] {
+        let mut files = Fs::default()
+            .file(&format!("{own}/PG_VERSION"), "18\n")
+            .file("/var/lib/postgresql/16/backups/notes", "");
+        if has_older {
+            files = files.file(&format!("{older}/PG_VERSION"), "17\n");
+        }
+        for config in &configs {
+            files = files.file(config, conf);
+        }
+        let host = files.host();
+        let service = checked_postgresql(&host);
+        let copies = service.installed().unwrap();
+        let given: Vec<_> = (copies.iter())
+            .map(|copy| service.config_of(copy).ok())
+            .collect();
+        let expected: Vec<_> = expected
+            .iter()
+            .map(|path| path.map(PathBuf::from))
+            .collect();
+        assert_eq!(given, expected, "{configs:?}");
+        assert_eq!(
+            svc(&host, "postgresql").installed().unwrap_err(),
+            "no cluster under /etc/postgresql and no postgresql*.service unit"
+        );
+    }
+    // Of two data folders, the shared config is for the one it names.
+    let host = Fs::default()
+        .file(&format!("{own}/PG_VERSION"), "18\n")
+        .file(&format!("{older}/PG_VERSION"), "17\n")
+        .file(main, &format!("data_directory = '{older}'\n"))
+        .host();
+    let service = checked_postgresql(&host);
+    let copies = service.installed().unwrap();
+    assert_eq!(service.config_of(&copies[0]), Ok(PathBuf::from(main)));
+    assert!(service.config_of(&copies[1]).is_err());
+}
+
+#[test]
 fn postgresql_rhel_finds_the_config_through_the_units_pgdata() {
     let unit = "[Service]\nEnvironment=PGDATA=/var/lib/pgsql/16/data/\nExecStart=/usr/pgsql-16/bin/postgres -D ${PGDATA}\n";
     let host = Fs::default()
@@ -1235,6 +1335,179 @@ fn postgresql_rhel_finds_the_config_through_the_units_pgdata() {
         "{:?}",
         logs.refused
     );
+    // It may name another data folder, so the checks have no config.
+    let why = checked_postgresql(&host).config_of(&copy).unwrap_err();
+    assert!(why.contains(&drop_in("postgresql-16")), "{why}");
+
+    // An environment file wins over the unit's own setting.
+    for (line, set, expected) in [
+        ("/etc/sysconfig/pg", Some("PGDATA='/real'\n"), Some("/real")),
+        ("-/etc/sysconfig/pg", Some("# PGDATA=/x\n"), Some("/old")),
+        ("-/etc/sysconfig/pg", None, Some("/old")),
+        ("/etc/sysconfig/pg", None, None),
+        ("-/etc/sysconfig/*", None, None),
+        ("-/etc/sysconfig/%p", None, None),
+        // The quote closes on a later line, so the middle one sets nothing.
+        (
+            "/etc/sysconfig/pg",
+            Some("NOTE='a\nPGDATA=/real\nb'\n"),
+            None,
+        ),
+    ] {
+        let unit = format!(
+            "[Service]\nEnvironmentFile={line}\nEnvironment=PGDATA=/old\nExecStart=/usr/bin/postgres -D ${{PGDATA}}\n"
+        );
+        let host = Fs::default()
+            .unit("postgresql.service", &unit)
+            .file("/old/postgresql.conf", PG_RHEL)
+            .file("/real/postgresql.conf", PG_RHEL);
+        let host = match set {
+            Some(set) => host.file("/etc/sysconfig/pg", set),
+            None => host,
+        };
+        let host = host.host();
+        let service = checked_postgresql(&host);
+        let copy = service.installed().unwrap().remove(0);
+        let config = service.config_of(&copy).ok();
+        let expected = expected.map(|dir| Path::new(dir).join("postgresql.conf"));
+        assert_eq!(config, expected, "{line} {set:?}");
+    }
+
+    // A drop-in counts in each folder systemd has, and one in the first hides its namesake.
+    let unit = "[Service]\nEnvironment=PGDATA=/old\nExecStart=/usr/bin/postgres -D ${PGDATA}\n";
+    let set = |folder: &str| format!("[Service]\nEnvironment=PGDATA={folder}\n");
+    // One for every unit whose name starts the same way counts after the unit's own.
+    for (drop_ins, expected) in [
+        (&["postgresql-.service"][..], "/a"),
+        (&["service", "postgresql-.service"], "/b"),
+        (
+            &["service", "postgresql-.service", "postgresql-16.service"],
+            "/c",
+        ),
+        (&["service"], "/a"),
+    ] {
+        let conf = format!("{expected}/postgresql.conf");
+        let mut host = Fs::default()
+            .unit("postgresql-16.service", unit)
+            .file(&conf, PG_RHEL);
+        for (folder, data) in drop_ins.iter().zip(["/a", "/b", "/c"]) {
+            let path = format!("/usr/lib/systemd/system/{folder}.d/x.conf");
+            host = host.file(&path, &set(data));
+        }
+        let service = checked_postgresql(&host.host());
+        let copy = service.installed().unwrap().remove(0);
+        assert_eq!(service.config_of(&copy), Ok(conf.into()), "{drop_ins:?}");
+    }
+    for (drop_ins, expected) in [
+        (&["run"][..], "/run-pg"),
+        (&["run", "usr/lib"], "/run-pg"),
+        (&["usr/lib"], "/usr/lib-pg"),
+        (&["usr/lib", "etc"], "/etc-pg"),
+    ] {
+        let conf = format!("{expected}/postgresql.conf");
+        let mut host = Fs::default()
+            .unit("postgresql.service", unit)
+            .file(&conf, PG_RHEL);
+        for folder in drop_ins {
+            let path = format!("/{folder}/systemd/system/postgresql.service.d/x.conf");
+            host = host.file(&path, &set(&format!("/{folder}-pg")));
+        }
+        let service = checked_postgresql(&host.host());
+        let copy = service.installed().unwrap().remove(0);
+        assert_eq!(service.config_of(&copy), Ok(conf.into()), "{drop_ins:?}");
+    }
+
+    let unit_pg = unit;
+    // nginx's config may be the one the file that isn't there names, so only logs are found.
+    let unit = "[Service]\nEnvironment=CONF=/srv/old.conf\nEnvironmentFile=/etc/sysconfig/nginx\n\
+                ExecStart=/usr/sbin/nginx -c ${CONF}\n";
+    let host = Fs::default()
+        .unit("nginx.service", unit)
+        .file("/srv/old.conf", "http {}\n")
+        .host();
+    let mut checked = for_checks(&built_in(), &host).unwrap().into_iter();
+    let checked = checked.find(|service| service.id() == "nginx").unwrap();
+    let copy = nginx(&host).installed().unwrap().remove(0);
+    assert_eq!(nginx(&host).config_of(&copy), Ok("/srv/old.conf".into()));
+    let why = checked.config_of(&copy).unwrap_err();
+    assert!(why.contains("/etc/sysconfig/nginx"), "{why}");
+
+    // One that isn't trusted counts for a config it may name alone.
+    let unit = |config: &str| {
+        format!(
+            "[Service]\nEnvironment=CONF=/srv/old.conf\nEnvironmentFile=/etc/sysconfig/nginx\n\
+             ExecStart=/usr/sbin/nginx -c {config}\n"
+        )
+    };
+    for (config, is_found) in [("/srv/old.conf", true), ("${CONF}", false)] {
+        let mut host = Fs::default()
+            .unit("nginx.service", &unit(config))
+            .file("/srv/old.conf", "http {}\n")
+            .file("/etc/sysconfig/nginx", "X=1\n");
+        host.loose = Some("/etc/sysconfig/nginx".to_owned());
+        let host = host.host();
+        let copy = nginx(&host).installed().unwrap().remove(0);
+        let mut checked = for_checks(&built_in(), &host).unwrap().into_iter();
+        let checked = checked.find(|service| service.id() == "nginx").unwrap();
+        assert_eq!(checked.config_of(&copy).is_ok(), is_found, "{config}");
+    }
+
+    // A unit's drop-ins can be under any of its names.
+    let real = "[Service]\nExecStart=\nExecStart=/usr/sbin/nginx -c /srv/real.conf\n";
+    for of in ["web", "nginx", "another"] {
+        let host = Fs::default()
+            .unit("web.service", "[Service]\nExecStart=/usr/sbin/nginx\n")
+            .link("nginx.service", "web.service")
+            .link("another.service", "web.service")
+            .file("/etc/nginx/nginx.conf", "http {}\n")
+            .file("/srv/real.conf", "http {}\n")
+            .file(&drop_in(of), real)
+            .host();
+        let copy = nginx(&host).installed().unwrap().remove(0);
+        let config = nginx(&host).config_of(&copy);
+        assert_eq!(config, Ok("/srv/real.conf".into()), "{of}");
+    }
+
+    // A name that can't be looked for may have a drop-in, so a check gives no answer.
+    let mut host = Fs::default()
+        .unit("nginx.service", "[Service]\nExecStart=/usr/sbin/nginx\n")
+        .file("/etc/nginx/nginx.conf", "http {}\n");
+    host.is_unlisted = true;
+    let host = host.host();
+    let mut checked = for_checks(&built_in(), &host).unwrap().into_iter();
+    let checked = checked.find(|service| service.id() == "nginx").unwrap();
+    let copy = nginx(&host).installed().unwrap().remove(0);
+    assert!(nginx(&host).config_of(&copy).is_ok());
+    let why = checked.config_of(&copy).unwrap_err();
+    assert!(why.contains(UNIT_DIR), "{why}");
+
+    // Nor is one a drop-in that can't be read may have changed.
+    let host = Fs::default()
+        .unit("nginx.service", "[Service]\nExecStart=/usr/sbin/nginx\n")
+        .file("/etc/nginx/nginx.conf", "http {}\n")
+        .file(&format!("{}/y", drop_in("nginx")), "")
+        .host();
+    let mut checked = for_checks(&built_in(), &host).unwrap().into_iter();
+    let checked = checked.find(|service| service.id() == "nginx").unwrap();
+    let copy = nginx(&host).installed().unwrap().remove(0);
+    assert!(nginx(&host).config_of(&copy).is_ok());
+    let why = checked.config_of(&copy).unwrap_err();
+    assert!(why.contains(&drop_in("nginx")), "{why}");
+
+    // With too many environment files none counts, as the last may put the first one's right.
+    let more = |n: usize| format!("EnvironmentFile=/etc/sysconfig/pg{n}\n");
+    let unit = format!("{unit_pg}{}", (0..65).map(more).collect::<String>());
+    let mut host = Fs::default()
+        .unit("postgresql.service", &unit)
+        .file("/old/postgresql.conf", PG_RHEL)
+        .file("/real/postgresql.conf", PG_RHEL);
+    for n in 0..65 {
+        let set = if n == 0 { "PGDATA=/real\n" } else { "X=1\n" };
+        host = host.file(&format!("/etc/sysconfig/pg{n}"), set);
+    }
+    let host = host.host();
+    let logs = resolve(svc(&host, "postgresql").as_ref()).unwrap();
+    assert_eq!(logs[0].1, Path::new("/old/postgresql.conf"));
 
     let host = Fs::default()
         .unit("postgresql.service", "[Service]\nExecStart=/bin/true\n")
@@ -1249,6 +1522,48 @@ fn postgresql_rhel_finds_the_config_through_the_units_pgdata() {
     let host = Fs::default().file(made, "").host();
     let copies = svc(&host, "postgresql").installed().unwrap();
     assert_eq!(copies[0].instance.as_deref(), Some("postgresql-9.6"));
+}
+
+#[test]
+fn postgresql_on_opensuse_is_checked_in_the_data_folder_its_start_script_uses() {
+    let unit = "[Service]\nEnvironmentFile=-/etc/sysconfig/postgresql\nExecStart=/usr/share/postgresql/postgresql-script start\n";
+    // (its settings file, the data folder)
+    for (settings, data) in [
+        (None, "/var/lib/pgsql/data"),
+        (
+            Some("#POSTGRES_DATADIR=/no\nPOSTGRES_DATADIR=\"~postgres/data\"\n"),
+            "/var/lib/pgsql/data",
+        ),
+        (Some("POSTGRES_DATADIR=\"\"\n"), "/var/lib/pgsql/data"),
+        (Some("POSTGRES_DATADIR='/srv/pg'\n"), "/srv/pg"),
+    ] {
+        let conf = format!("{data}/postgresql.conf");
+        let mut host = Fs::default()
+            .unit("postgresql.service", unit)
+            .file(&conf, PG_RHEL);
+        if let Some(settings) = settings {
+            host = host.file("/etc/sysconfig/postgresql", settings);
+        }
+        let host = host.host();
+        let service = checked_postgresql(&host);
+        let copies = service.installed().unwrap();
+        assert_eq!(service.config_of(&copies[0]), Ok(PathBuf::from(conf)));
+        let no_folder = "unit postgresql.service sets no PGDATA and starts postgres with no -D";
+        let for_logs = svc(&host, "postgresql").config_of(&copies[0]);
+        assert_eq!(for_logs.unwrap_err(), no_folder);
+    }
+    // A folder there is one that can't be read as a file.
+    let host = Fs::default()
+        .unit("postgresql.service", unit)
+        .file("/etc/sysconfig/postgresql/x", "")
+        .host();
+    let service = checked_postgresql(&host);
+    let copies = service.installed().unwrap();
+    let why = service.config_of(&copies[0]).unwrap_err();
+    assert!(
+        why.contains("/etc/sysconfig/postgresql: cannot be read"),
+        "{why}"
+    );
 }
 
 #[test]
@@ -2247,7 +2562,7 @@ fn a_flag_in_a_container_hosts_unit_is_read_as_the_service_does() {
                     "containers",
                     strings(&[
                         "/srv/d/containers/*/*-json.log",
-                        "/srv/d/*.*/containers/*/*-json.log",
+                        "/srv/d/[0-9]*.[0-9]*/containers/*/*-json.log",
                     ]),
                 ),
             ],

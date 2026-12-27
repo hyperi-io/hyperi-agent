@@ -39,7 +39,7 @@ class Failing(HTTPServer):
 
 
 class Handler(BaseHTTPRequestHandler):
-    """Gives the next answer."""
+    """Gives the next status, or for `LOST` closes with no status line."""
 
     def do_GET(self) -> None:
         """Answer one request."""
@@ -56,6 +56,7 @@ class Handler(BaseHTTPRequestHandler):
 def server(monkeypatch: pytest.MonkeyPatch) -> Iterator[Failing]:
     """Return a server on this host, with no wait between tries."""
     monkeypatch.setattr(web, "WAITS", (0,) * len(web.WAITS))
+    monkeypatch.setenv("no_proxy", "127.0.0.1")
     with Failing() as failing:
         thread = threading.Thread(target=failing.serve_forever, args=(0.01,))
         thread.start()

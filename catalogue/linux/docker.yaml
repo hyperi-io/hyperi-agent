@@ -44,7 +44,7 @@ logs:
     fields: docker-json
     rules:
       - { match: '', skip: true }
-      - { file: '{root}/*.*/containers/*/*-json.log' }
+      - { file: '{root}/[0-9]*.[0-9]*/containers/*/*-json.log' }
   - part: containers
     each: { value: log_driver }
     rules:

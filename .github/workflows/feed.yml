@@ -33,8 +33,9 @@ name: Feed
 permissions:
   contents: read
 
+# A check waits apart, as it would take the place of a release that is waiting to publish.
 concurrency:
-  group: feed
+  group: ${{ inputs.check_only && 'feed-check' || 'feed' }}
   cancel-in-progress: false
 
 jobs:
@@ -105,6 +106,7 @@ jobs:
             $feed.Remove('rollout')
           } elseif ($env:ROLLOUT) {
             $stages = @($env:ROLLOUT | ConvertFrom-Json -AsHashtable -DateKind String)
+            if (-not $stages.Count) { throw 'A rollout with no stage offers the release to every host. Give none to take the rollout out.' }
             foreach ($stage in $stages) {
               $from = [DateTimeOffset]::MinValue
               if (-not [DateTimeOffset]::TryParseExact([string]$stage.from, $utc, [Globalization.CultureInfo]::InvariantCulture, [Globalization.DateTimeStyles]::AssumeUniversal, [ref] $from)) {

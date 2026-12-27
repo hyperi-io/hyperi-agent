@@ -28,19 +28,22 @@
 //! has no source for it, except where the service itself documents its default in the config
 //! (Squid), or where a setting's default is a name the config's own settings complete.
 
-use std::io::Read;
+use std::collections::BTreeMap;
+use std::ffi::{OsStr, OsString};
+use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use agent_core::catalogue::conf;
 use agent_core::catalogue::found::open_folder;
-use agent_core::catalogue::{Catalogue, Handler, Handlers};
+use agent_core::catalogue::{Catalogue, Handler, Handlers, read_config};
 use agent_core::config::ConfigError;
 use agent_core::discover::Service;
-use agent_core::secret::{check_trusted_path, check_trusted_path_owned_by};
 
 mod bind;
 mod postgresql;
+
+use postgresql::PostgreSql;
 
 /// What a service's discovery reads from the host.
 pub use agent_core::catalogue::Probe as Host;
@@ -52,7 +55,7 @@ pub(crate) use agent_core::catalogue::found::{
 
 /// The folders systemd reads unit files from, highest precedence first. It writes units of its
 /// own to the generator folders, such as one for a service that ships only an init script.
-const UNIT_DIRS: &[&str] = &[
+pub(crate) const UNIT_DIRS: &[&str] = &[
     "/etc/systemd/system",
     "/run/systemd/system",
     "/run/systemd/generator",
@@ -62,8 +65,10 @@ const UNIT_DIRS: &[&str] = &[
     "/run/systemd/generator.late",
 ];
 
-/// Largest config file read.
-const MAX_CONFIG_BYTES: u64 = 4 << 20;
+/// Most files the unit folders may hold together.
+const MAX_UNIT_FILES: usize = 50_000;
+/// Most links systemd follows from one unit's name to the next.
+const MAX_UNIT_LINKS: usize = 8;
 
 /// The host this process runs on.
 #[derive(Debug, Default, Clone, Copy)]
@@ -75,13 +80,13 @@ impl Host for FsHost {
     }
 
     /// The check holds every folder and link on the way to the file to root and the agent's
-    /// user, which is what stops a swap between the check and the open.
+    /// user, and what is read is the file that passed.
     fn read_text(&self, path: &Path) -> Result<String, Unread> {
-        read_config(path, None)
+        read_config(path, None).map(String::from_utf8_lossy_owned)
     }
 
     fn read_text_owned_by(&self, path: &Path, owner: &str) -> Result<String, Unread> {
-        read_config(path, Some(owner))
+        read_config(path, Some(owner)).map(String::from_utf8_lossy_owned)
     }
 
     fn list_dir(&self, path: &Path) -> Result<Vec<String>, String> {
@@ -112,56 +117,68 @@ impl Host for FsHost {
             .map(|dir| Path::new(dir).join(name))
             .find(|path| path.is_file())
     }
+
+    fn unit_names(&self, name: &str) -> Result<Vec<String>, String> {
+        unit_names(UNIT_DIRS, name, MAX_UNIT_FILES)
+    }
 }
 
-/// A config file of at most [`MAX_CONFIG_BYTES`], after the trust check, with `owner` trusted in
-/// place of the agent's own user when given. A link to `/dev/null` is an empty file: systemd
-/// masks a unit's drop-in that way.
-fn read_config(path: &Path, owner: Option<&str>) -> Result<String, Unread> {
-    let kind =
-        std::fs::metadata(path).map_err(|e| Unread::Failed(format!("cannot be opened: {e}")))?;
-    let check = |path: &Path| {
-        let checked = owner.map_or_else(
-            || check_trusted_path(path),
-            |owner| check_trusted_path_owned_by(path, owner),
-        );
-        checked.map_err(|e| Unread::Untrusted(e.to_string()))
-    };
-    if !kind.is_file() {
-        if path
-            .canonicalize()
-            .is_ok_and(|to| to == Path::new("/dev/null"))
-        {
-            // Anyone may write to the device, so its link's folder is what's checked.
-            return check(conf::dir_of(path)).map(|()| String::new());
+/// Each name the folders `dirs` have for the unit `name`: the one its file has, then every other
+/// that leads to it, as systemd takes the drop-ins of them all. The first folder with a name
+/// decides where that name leads.
+fn unit_names<D: AsRef<Path>>(dirs: &[D], name: &str, most: usize) -> Result<Vec<String>, String> {
+    let mut real: Vec<PathBuf> = Vec::new();
+    for dir in dirs.iter().map(AsRef::as_ref) {
+        match dir.canonicalize() {
+            Ok(dir) if real.contains(&dir) => {}
+            Ok(dir) => real.push(dir),
+            Err(e) if e.kind() == ErrorKind::NotFound => {}
+            Err(e) => return Err(format!("{}: {e}", dir.display())),
         }
-        return Err(Unread::Failed("is not a regular file".to_owned()));
     }
-    check(path)?;
-    let mut options = std::fs::OpenOptions::new();
-    options.read(true);
-    // `owner` can swap a pipe in after the check, and opening one waits for a writer.
-    #[cfg(unix)]
-    std::os::unix::fs::OpenOptionsExt::custom_flags(&mut options, libc::O_NONBLOCK);
-    let file = options
-        .open(path)
-        .map_err(|e| Unread::Failed(format!("cannot be opened: {e}")))?;
-    if !file.metadata().is_ok_and(|open| open.is_file()) {
-        return Err(Unread::Failed("is not a regular file".to_owned()));
+    let kind = Path::new(name).extension();
+    let mut leads: BTreeMap<OsString, OsString> = BTreeMap::new();
+    let mut count = 0;
+    for dir in &real {
+        let failed = |e: std::io::Error| format!("{}: cannot be listed: {e}", dir.display());
+        for entry in dir.read_dir().map_err(failed)? {
+            let entry = entry.map_err(failed)?;
+            count += 1;
+            if count > most {
+                return Err(format!("the unit folders hold more than {most} files"));
+            }
+            let path = entry.path();
+            if path.extension() == kind {
+                let own = entry.file_name();
+                let to = alias_of(&path, &real).unwrap_or_else(|| own.clone());
+                leads.entry(own).or_insert(to);
+            }
+        }
     }
-    let mut bytes = Vec::new();
-    file.take(MAX_CONFIG_BYTES + 1)
-        .read_to_end(&mut bytes)
-        .map_err(|e| Unread::Failed(format!("cannot be read: {e}")))?;
-    if bytes.len() as u64 > MAX_CONFIG_BYTES {
-        return Err(Unread::Failed(format!(
-            "is larger than {MAX_CONFIG_BYTES} bytes"
-        )));
-    }
-    Ok(String::from_utf8_lossy_owned(bytes))
+    let end = |from: &OsStr| {
+        (0..MAX_UNIT_LINKS).fold(from.to_owned(), |at, _| {
+            leads.get(&at).cloned().unwrap_or(at)
+        })
+    };
+    let own = end(OsStr::new(name));
+    let others = leads.keys().filter(|other| **other != own);
+    let others = others.filter(|other| end(other) == own);
+    let names = std::iter::once(&own).chain(others);
+    Ok(names
+        .map(|name| name.to_string_lossy().into_owned())
+        .collect())
 }
 
-/// Every Linux service `catalogue` holds, in its order.
+/// The unit the link at `path` is another name for, or None where it leaves the unit folders
+/// `real`: systemd takes that one, and a file, as a unit of its own.
+fn alias_of(path: &Path, real: &[PathBuf]) -> Option<OsString> {
+    let target = path.parent()?.join(path.read_link().ok()?);
+    let folder = target.parent()?.canonicalize().ok()?;
+    let is_unit = real.iter().any(|dir| folder.starts_with(dir));
+    is_unit.then(|| target.file_name().map(OsString::from))?
+}
+
+/// Every Linux service `catalogue` holds, in its order, as log collection finds them.
 ///
 /// # Errors
 ///
@@ -170,14 +187,27 @@ pub fn catalogue(
     catalogue: &Catalogue,
     host: &Arc<dyn Host>,
 ) -> Result<Vec<Arc<dyn Service>>, ConfigError> {
-    let handlers: Handlers = Handlers::from([
-        (
-            "postgresql",
-            Arc::new(postgresql::PostgreSql) as Arc<dyn Handler>,
-        ),
+    catalogue.services("linux", host, &handlers(PostgreSql::ForLogs))
+}
+
+/// The services of [`catalogue()`] for the checks, with the copies of PostgreSQL that Alpine and
+/// openSUSE start in their own ways. No log of those is collected unasked.
+///
+/// # Errors
+///
+/// As [`catalogue()`].
+pub fn for_checks(
+    catalogue: &Catalogue,
+    host: &Arc<dyn Host>,
+) -> Result<Vec<Arc<dyn Service>>, ConfigError> {
+    catalogue.services_for_checks("linux", host, &handlers(PostgreSql::ForChecks))
+}
+
+fn handlers(postgresql: PostgreSql) -> Handlers {
+    Handlers::from([
+        ("postgresql", Arc::new(postgresql) as Arc<dyn Handler>),
         ("bind", Arc::new(bind::Bind) as Arc<dyn Handler>),
-    ]);
-    catalogue.services("linux", host, &handlers)
+    ])
 }
 
 /// The names in `units` the host has a unit file for.
@@ -197,4 +227,78 @@ pub(crate) fn absolute(raw: &str, base: Option<&Path>, what: &str) -> Result<Pat
     base.map(|dir| conf::resolve(dir, raw)).ok_or_else(|| {
         format!("{what} `{raw}` is relative, and the config names no folder to read it against")
     })
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use std::fs;
+    use std::os::unix::fs::symlink;
+
+    use super::*;
+
+    #[test]
+    fn a_unit_has_the_name_of_its_file_and_of_every_link_to_it() {
+        let root = tempfile::tempdir().unwrap();
+        let [etc, lib, out] = ["etc", "lib", "out"].map(|name| root.path().join(name));
+        for dir in [&etc, &lib, &out, &out.join("two")] {
+            fs::create_dir(dir).unwrap();
+        }
+        for file in [
+            lib.join("web.service"),
+            lib.join("other.service"),
+            lib.join("app.service"),
+            etc.join("old.service"),
+            out.join("app.service"),
+            out.join("two/app.service"),
+        ] {
+            fs::write(file, "").unwrap();
+        }
+        for (from, to) in [
+            (etc.join("nginx.service"), lib.join("web.service")),
+            (lib.join("www.service"), "web.service".into()),
+            // A link to a link.
+            (etc.join("site.service"), lib.join("www.service")),
+            // The file `etc` has for this name counts, not this link.
+            (lib.join("old.service"), "web.service".into()),
+            (etc.join("gone.service"), "/dev/null".into()),
+            // Two files of one name outside, beside a unit that has it.
+            (etc.join("one.service"), out.join("app.service")),
+            (etc.join("two.service"), out.join("two/app.service")),
+            (etc.join("a.service"), "b.service".into()),
+            (etc.join("b.service"), "a.service".into()),
+        ] {
+            symlink(to, from).unwrap();
+        }
+        // The same folder twice, as `/lib` is `/usr/lib`, and one that isn't there.
+        let again = root.path().join("again");
+        symlink(&lib, &again).unwrap();
+        let dirs = [&etc, &lib, &again, &root.path().join("none")];
+        let web = [
+            "web.service",
+            "nginx.service",
+            "site.service",
+            "www.service",
+        ];
+        for (name, expected) in [
+            ("nginx.service", &web[..]),
+            ("web.service", &web),
+            ("site.service", &web),
+            ("old.service", &["old.service"]),
+            ("other.service", &["other.service"]),
+            ("gone.service", &["gone.service"]),
+            ("one.service", &["one.service"]),
+            ("two.service", &["two.service"]),
+            ("app.service", &["app.service"]),
+            ("none.service", &["none.service"]),
+        ] {
+            let names = unit_names(&dirs, name, 13).unwrap();
+            assert_eq!(names, expected, "{name}");
+        }
+        assert!(unit_names(&dirs, "a.service", 13).is_ok());
+        let why = unit_names(&dirs, "web.service", 12).unwrap_err();
+        assert!(why.contains("more than 12"), "{why}");
+        let file = lib.join("web.service");
+        let why = unit_names(&[&file], "web.service", 13).unwrap_err();
+        assert!(why.contains("web.service: cannot be listed"), "{why}");
+    }
 }

@@ -26,7 +26,7 @@ The boxes inside the agent in Figure 1, and the page for each:
 | Part | Role | Page |
 |---|---|---|
 | Service discovery | Finds installed services and their logs, off by default | [services.md](services.md) |
-| Sources | File tails, the journal, the Event Log and the unified log | [collection.md](collection.md) |
+| Sources | Files, the journal, Event Log, unified log and host checks | [collection.md](collection.md), [checks.md](checks.md) |
 | Pipeline | Filters, batches, retries, rejects and cursor commits | [filters.md](filters.md) |
 | Sink | HTTPS, syslog, gRPC, OTLP or an NDJSON file | [delivery.md](delivery.md) |
 
@@ -53,7 +53,8 @@ Each Linux, macOS and Windows release artefact has a CycloneDX 1.6 SBOM of the c
 - Disk use is bounded. There is one cursor file, with one entry a stream. A reject file takes 30 MB at most, and so does the log on Windows and macOS. The disk queue, when on, takes up to `spool.max_mb`, and the newest queue set aside as damaged stays beside it.
 - Memory is bounded when `pipeline.memory_limit_mb` is set: over it the agent pauses its reads, and drops nothing.
 - SIGHUP, or the Windows service's parameter-change control, reloads the config. A rejected config leaves the agent on the one it has. A config rejected at start runs the last one that started, kept as `last-good-config.yaml` in the platform's state folder. Another `--config` file has its copy in a `config-` folder there. Give a trial run beside the service its own `state_dir`, or it takes over the read positions and disk queue. Where the OS has a policy store, `last-good-policy.json` is kept beside it, so a bad policy value falls back too. The log says so, as Application log id 30 on Windows, or 31 for a rejected reload ([events.md](events.md)).
-- A `log.level` change applies at once. Any other change restarts the pipeline from the cursors of what it delivered, so a batch read under the old config is never acknowledged under the new. `tap.enabled`, `pipeline.cpu_cap_percent`, the metrics connection and how often it pushes wait for a restart, and so does `hyperi-agent tap` after a new `state_dir`.
+- A `log.level` change applies at once, unless the checks were `untrusted` when loaded. Any other restarts the pipeline from the cursors of what it delivered, so a batch read under the old config is never acknowledged under the new. These wait for a restart: `tap.enabled`, `pipeline.cpu_cap_percent`, a metrics connection that is up and how often it pushes. Metrics turned off stop at once, and turned on again they wait too.
+- A new `state_dir` leaves the read positions and the disk queue in the old folder. What is in that queue isn't sent, so let it drain first. `hyperi-agent tap` on Linux and macOS finds the new folder after a restart.
 
 ## Why it's built this way
 
@@ -71,6 +72,7 @@ Each Linux, macOS and Windows release artefact has a CycloneDX 1.6 SBOM of the c
 
 - For receivers, retries, TLS, routes and DNS, read [delivery](delivery.md).
 - For what the agent reads by default and the load budget, read [collection](collection.md).
+- For the checks of the host's settings, read [checks](checks.md) and [your own checks](site-checks.md).
 - For the tap, the file trust checks and links, read [security](security.md).
 - For the Windows Application log ids, the heartbeat and the agent's own records, read [events](events.md).
 - For every key, read the [config reference](reference/agent-config.md), generated from `schema/agent-config.schema.json`. `hyperi-agent validate --explain` prints what a config will run and why.

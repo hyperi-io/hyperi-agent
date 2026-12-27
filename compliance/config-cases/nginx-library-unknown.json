@@ -1,0 +1,55 @@
+{
+  "about": "A default that is the library's isn't known either when the library's is not.",
+  "service": "nginx",
+  "version": "1.24.0",
+  "package": "nginx",
+  "config": "/etc/nginx/nginx.conf",
+  "files": {
+    "/etc/nginx/nginx.conf": "events {}\nhttp {\n    server {\n        listen 443 ssl;\n        ssl_certificate /etc/ssl/web1.pem;\n        ssl_certificate_key /etc/ssl/web1.key;\n    }\n}\n",
+    "/etc/ssl/web1.pem": "-----BEGIN CERTIFICATE-----\nMIIBwTCCAUigAwIBAgIUAJSb0UHqXTvZik6yjH7Ik5RdJQcwCgYIKoZIzj0EAwMw\nFzEVMBMGA1UEAwwMd2ViMS5leGFtcGxlMCAXDTI2MTIyNTAzMzQ0M1oYDzIwNTEw\nODE2MDMzNDQzWjAXMRUwEwYDVQQDDAx3ZWIxLmV4YW1wbGUwdjAQBgcqhkjOPQIB\nBgUrgQQAIgNiAAQ6Os4WeeqgLv3MvZaCk85hAF3pVcMvg1SORw4SKwuKnvGkosfr\n/GceSLHCNaQmea9hdHH4XpJfOIo3a2v5x8r0jeLRoPT1pbebjamSegrFuvfrCmuT\nGQDbhj5cZdV6E72jUzBRMB0GA1UdDgQWBBSc/Pbc/cqfYLE3S5Dai9yKQgudZjAf\nBgNVHSMEGDAWgBSc/Pbc/cqfYLE3S5Dai9yKQgudZjAPBgNVHRMBAf8EBTADAQH/\nMAoGCCqGSM49BAMDA2cAMGQCMH2BJNIG/MwbkoWij0bUK2R4RUrjwZct/ciXmZs+\n8CBeTsxQKfVqM2+WINoO3tIWwQIwAlnpNDUbqTgHozOrkvsDpnCyGQChV09UCaZi\nE2EkcFkpC9haBtfxKWeJINsd2Iz7\n-----END CERTIFICATE-----\n",
+    "/etc/ssl/web1.key": {
+      "denied": true
+    }
+  },
+  "facts": [
+    {
+      "check": "tls.versions",
+      "method": "default",
+      "values": [
+        "TLSv1",
+        "TLSv1.1",
+        "TLSv1.2",
+        "TLSv1.3"
+      ]
+    },
+    {
+      "check": "tls.ciphers",
+      "method": "default",
+      "values": [
+        "HIGH"
+      ]
+    },
+    {
+      "check": "tls.ciphers",
+      "method": "default",
+      "unreadable": "not_set"
+    },
+    {
+      "check": "tls.groups",
+      "method": "default",
+      "unreadable": "not_set"
+    },
+    {
+      "check": "tls.signatures",
+      "method": "default",
+      "unreadable": "not_set"
+    },
+    {
+      "check": "tls.certificate",
+      "method": "config",
+      "values": [
+        "EC-P384"
+      ]
+    }
+  ]
+}

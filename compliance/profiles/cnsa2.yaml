@@ -1,0 +1,30 @@
+# Project:   hyperi-agent
+# File:      compliance/profiles/cnsa2.yaml
+# Purpose:   The cnsa2 reporting profile: scalo's cnsa2 lists, with an end date on what is not CNSA 2.0
+#
+# License:   Apache-2.0 - HYPERI PTY LIMITED
+# Copyright: (c) 2026 HYPERI PTY LIMITED
+
+schema: 1
+name: cnsa2
+version: "2026-12-25"
+title: CNSA 2.0 key exchange first, with a P-384 fallback
+source: https://datatracker.ietf.org/doc/draft-becker-cnsa2-tls-profile/
+
+versions: TLSv1.3
+ciphers: TLS_AES_256_GCM_SHA384
+groups:
+  allow: MLKEM1024
+  until:
+    - { name: SecP384r1MLKEM1024, date: "2031-12-31" }
+    - { name: secp384r1, date: "2031-12-31" }
+  require:
+    - { name: MLKEM1024, from: "2032-01-01" }
+signatures:
+  allow: mldsa87
+  until:
+    - { name: ecdsa_secp384r1_sha384, date: "2031-12-31" }
+certificates:
+  allow: ML-DSA-87
+  until:
+    - { name: EC-P384, date: "2031-12-31" }

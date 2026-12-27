@@ -1,0 +1,78 @@
+# Project:   hyperi-agent
+# File:      compliance/services/httpd.yaml
+# Purpose:   Apache httpd's TLS settings, by check
+#
+# License:   Apache-2.0 - HYPERI PTY LIMITED
+# Copyright: (c) 2026 HYPERI PTY LIMITED
+#
+# https://httpd.apache.org/docs/2.4/mod/mod_ssl.html. An SSLOpenSSLConfCmd is applied after the rest.
+
+schema: 1
+id: httpd
+name: Apache httpd
+packages: [httpd, httpd-core, apache2, apache2-bin]
+processes: [httpd, apache2, httpd-prefork, httpd-worker, httpd-event]
+config:
+  - path: /etc/httpd/conf/httpd.conf
+  - path: /etc/apache2/apache2.conf
+  # openSUSE's start script writes the files APACHE_CONF_INCLUDE_FILES names there.
+  - { path: /etc/apache2/httpd.conf, last: /etc/apache2/sysconfig.d/include.conf }
+format: apache
+each: VirtualHost
+# openSUSE's TLS settings are all in an IfDefine, and its start script defines what this file names.
+flags: { file: /etc/sysconfig/apache2, key: APACHE_SERVER_FLAGS, always: [SYSCONFIG, SYSTEMD, FOREGROUND] }
+# A host on an https port with a certificate and no SSLEngine has TLS on. Here a certificate is enough.
+when:
+  - { key: SSLEngine, is: ["on", optional] }
+  - { key: SSLCertificateFile, without: SSLEngine }
+  - { key: Protocol, is: [https], without: SSLEngine }
+live: { address: VirtualHost, ports: Listen, name: ServerName }
+checks:
+  # Red Hat's build (package httpd) follows OpenSSL where SSLProtocol isn't set. TLS 1.3 needs 2.4.37.
+  # The distributions build OpenSSL without SSL 3.0, so `all` leaves it out here.
+  tls.versions:
+    - key: SSLProtocol
+      kind: toggles
+      unread: [SSLOpenSSLConfCmd Protocol, SSLOpenSSLConfCmd MinProtocol, SSLOpenSSLConfCmd MaxProtocol]
+      all:
+        - { from: "2.4.37", values: [TLSv1, TLSv1.1, TLSv1.2, TLSv1.3] }
+      default:
+        - { package: [httpd, httpd-core], library: true }
+        - { from: "2.4.37", values: [TLSv1, TLSv1.1, TLSv1.2, TLSv1.3] }
+  # Red Hat's build sets this to PROFILE=SYSTEM.
+  tls.ciphers:
+    - key: SSLCipherSuite
+      over: [SSLOpenSSLConfCmd CipherString]
+      unless: TLSv1.3
+      split: ":,; "
+      skip: ["!", "+", "-", "@"]
+      drop: [SSL]
+      suites: tls12
+      library: [PROFILE=SYSTEM]
+      library_on: [fedora]
+      default:
+        # mod_ssl sets this itself, so a CipherString in OpenSSL's own config doesn't count.
+        - { values: [DEFAULT] }
+    - key: SSLCipherSuite TLSv1.3
+      over: [SSLOpenSSLConfCmd Ciphersuites]
+      split: ":"
+      suites: tls13
+      default:
+        - { library: true }
+  tls.groups:
+    - key: [SSLOpenSSLConfCmd Groups, SSLOpenSSLConfCmd Curves, SSLOpenSSLConfCmd ECDHParameters]
+      split: ":"
+      curve_in: SSLCertificateFile
+      default:
+        - { library: true }
+  tls.signatures:
+    - key: SSLOpenSSLConfCmd SignatureAlgorithms
+      split: ":"
+      default:
+        - { library: true }
+  tls.certificate:
+    - key: SSLCertificateFile
+      unread: [SSLOpenSSLConfCmd Certificate]
+      kind: certificate
+      repeat: true
+      relative_to: ServerRoot
