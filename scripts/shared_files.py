@@ -39,8 +39,8 @@ import web  # noqa: E402
 
 import rules  # noqa: E402
 
-# The one repo the files come from, as `update` runs the scripts it fetches.
-HOME = "hyperi-io/hyperi-agent"
+# The repos a pin may name, as `update` runs the scripts it fetches. MITRE's has data alone.
+HOMES = ("hyperi-io/hyperi-agent", "mitre-attack/attack-stix-data")
 COMMIT = re.compile(r"[0-9a-f]{40}")
 TAG = re.compile(r"v[0-9]+\.[0-9]+\.[0-9]+")
 # A release, or a commit that many past one.
@@ -73,8 +73,8 @@ def read_pin(path: Path) -> Pin:
         raise ValueError(
             f"{path}: a pin has {', '.join(sorted(KEYS))} and nothing else"
         )
-    if pin["from"] != HOME:
-        raise ValueError(f"{path}: the pin's `from` is not {HOME}")
+    if pin["from"] not in HOMES:
+        raise ValueError(f"{path}: the pin's `from` is not one of {', '.join(HOMES)}")
     for key, form in (("version", VERSION), ("commit", COMMIT)):
         if not form.fullmatch(pin[key]):
             raise ValueError(f"{path}: the pin's `{key}` is malformed")

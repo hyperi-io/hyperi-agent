@@ -503,6 +503,7 @@ def test_a_copy_is_held_to_its_pin(tmp_path: Path) -> None:
     """An edited, missing or unlisted copy fails, and so does a held collection."""
     path = shared(tmp_path)
     assert list(shared_files.pin_faults(path)) == []
+    assert list(shared_files.pin_faults(rules.ROOT / "attack/pin.json")) == []
     copied = tmp_path / NOISE["windows"]
     copied.write_bytes(copied.read_bytes() + b"\n")
     assert "differs from hyperi-io/hyperi-agent v1.2.2" in next(
