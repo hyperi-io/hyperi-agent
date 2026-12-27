@@ -180,19 +180,10 @@ function Get-UpdateSettings {
     }
 }
 
-# Lets the task start and carry on without mains power, which Windows denies a task by default. A
-# laptop unplugged in the health window would keep an unhealthy release.
-function Enable-TaskOnBattery($Task) {
-    if ($Task.Settings.DisallowStartIfOnBatteries -or $Task.Settings.StopIfGoingOnBatteries) {
-        $Task.Settings.DisallowStartIfOnBatteries = $false
-        $Task.Settings.StopIfGoingOnBatteries = $false
-        Set-ScheduledTask -InputObject $Task | Out-Null
-    }
-}
-
 function Remove-Registration {
+    [void](Resolve-CutWatch)
     Unregister-ScheduledTask -TaskPath $TaskPath -TaskName $TaskName -Confirm:$false -ErrorAction SilentlyContinue
-    Remove-Item -LiteralPath $SettingsFile, $ReplacedFile, "$ReplacedFile.new", $StatusFile, $WatchFile, $OldVersionFile -Force -ErrorAction SilentlyContinue
+    Remove-Item -LiteralPath $SettingsFile, $ReplacedFile, "$ReplacedFile.new", $StatusFile, $OldVersionFile -Force -ErrorAction SilentlyContinue
 }
 
 function Save-ReplacedSettings {
@@ -220,14 +211,11 @@ function Register-UpdateTask {
     # installing this package, is left as it is.
     $arguments = '-NoProfile -NonInteractive -ExecutionPolicy Bypass -File "{0}"' -f $PSCommandPath
     $existing = Get-ScheduledTask -TaskPath $TaskPath -TaskName $TaskName -ErrorAction SilentlyContinue
-    if ($existing -and $existing.State -eq 'Running') { return }
-    if ($existing -and $existing.Actions[0].Arguments -eq $arguments) {
-        Enable-TaskOnBattery $existing
-        return
-    }
+    if ($existing -and ($existing.State -eq 'Running' -or $existing.Actions[0].Arguments -eq $arguments)) { return }
     $action = New-ScheduledTaskAction -Execute "$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe" -Argument $arguments
     $trigger = New-ScheduledTaskTrigger -Daily -At '03:00' -RandomDelay (New-TimeSpan -Hours 2)
     $principal = New-ScheduledTaskPrincipal -UserId 'S-1-5-18' -LogonType ServiceAccount -RunLevel Highest
+    # A laptop unplugged in the health window would keep an unhealthy release, so the task runs on battery.
     $settings = New-ScheduledTaskSettingsSet -StartWhenAvailable -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -ExecutionTimeLimit (New-TimeSpan -Hours 1)
     Register-ScheduledTask -TaskPath $TaskPath -TaskName $TaskName -Action $action -Trigger $trigger -Principal $principal -Settings $settings -Force | Out-Null
 }
@@ -298,8 +286,8 @@ function Lock-File([string] $Path) {
     return [IO.File]::Open($Path, [IO.FileMode]::Open, [IO.FileAccess]::Read, [IO.FileShare]::Read)
 }
 
-# True when `$Signature` is an RSA PKCS#1 v1.5 signature of `$Data` over SHA-384, or SHA-256 from
-# releases signed before SHA-384, under one of `$Keys`.
+# True when `$Signature` is an RSA PKCS#1 v1.5 signature of `$Data` over SHA-384 under one of
+# `$Keys`.
 function Test-FeedSignature([byte[]] $Data, [byte[]] $Signature, [string[]] $Keys) {
     foreach ($key in $Keys) {
         $rsa = New-Object Security.Cryptography.RSACryptoServiceProvider
@@ -308,7 +296,7 @@ function Test-FeedSignature([byte[]] $Data, [byte[]] $Signature, [string[]] $Key
             $parameters.Modulus = [Convert]::FromBase64String($key)
             $parameters.Exponent = [byte[]](1, 0, 1)
             $rsa.ImportParameters($parameters)
-            if ($rsa.VerifyData($Data, 'SHA384', $Signature) -or $rsa.VerifyData($Data, 'SHA256', $Signature)) { return $true }
+            if ($rsa.VerifyData($Data, 'SHA384', $Signature)) { return $true }
         } finally {
             $rsa.Dispose()
         }
@@ -369,13 +357,11 @@ function Get-ReleaseMsi([string] $Base, $Release, [string] $Dir, [Collections.Ar
     return $msi
 }
 
-# Checks SHA-384, or SHA-256 for a feed from v0.3.8 or before, which a rollback can read.
 function Assert-MsiHash([string] $Msi, $Release) {
-    $bits = if (Get-OptionalField $Release 'sha384') { 384 } else { 256 }
-    $hash = (Get-FileHash -LiteralPath $Msi -Algorithm "SHA$bits").Hash
-    $feedHash = Get-FeedField $Release "sha$bits"
+    $hash = (Get-FileHash -LiteralPath $Msi -Algorithm SHA384).Hash
+    $feedHash = Get-FeedField $Release 'sha384'
     if ($hash -ne $feedHash.ToUpperInvariant()) {
-        throw "$(Split-Path $Msi -Leaf) has SHA-$bits $hash, and the feed says $feedHash."
+        throw "$(Split-Path $Msi -Leaf) has SHA-384 $hash, and the feed says $feedHash."
     }
 }
 
@@ -949,12 +935,4 @@ try {
     if ($staging) { Remove-Item -LiteralPath $staging -Recurse -Force -ErrorAction SilentlyContinue }
     # One an earlier run left is told by the next run that can read the settings.
     if ($watching) { [IO.File]::Delete($WatchFile) }
-    # Registration leaves a running task alone, so one an older release registered is changed here,
-    # last, where being ended by the change loses nothing.
-    try {
-        $task = Get-ScheduledTask -TaskPath $TaskPath -TaskName $TaskName -ErrorAction SilentlyContinue
-        if ($task) { Enable-TaskOnBattery $task }
-    } catch {
-        Write-Output "The task still needs mains power: $($_.Exception.Message)"
-    }
 }

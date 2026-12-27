@@ -205,10 +205,14 @@ async fn a_quiet_file_renamed_out_of_the_pattern_is_read_to_its_end() {
 
     // Rotated while the agent was stopped, beside a file no pattern names. Where the patterns
     // have changed too, a file they no longer name was left out on purpose.
-    for changed in [false, true] {
+    for (start, changed) in [
+        (Start::Now, false),
+        (Start::Now, true),
+        (Start::Oldest, false),
+    ] {
         let fixture = Fixture::new();
         let mut tail = fixture.tail_config("*.log");
-        tail.start = Start::Now;
+        tail.start = start;
         let running = fixture.start(tail.clone());
         assert!(eventually(WAIT, || fixture.has_listed()).await);
         append(&fixture.log("app.log"), &lines("before", 0..3));
@@ -227,8 +231,8 @@ async fn a_quiet_file_renamed_out_of_the_pattern_is_read_to_its_end() {
         let all_in = eventually(WAIT, || fixture.delivered().len() >= count).await;
         tokio::time::sleep(Duration::from_millis(300)).await;
         running.stop().await;
-        assert!(all_in, "{changed}: {:?}", fixture.delivered());
-        assert_eq!(sorted(&fixture), expected, "changed: {changed}");
+        assert!(all_in, "{start:?} {changed}: {:?}", fixture.delivered());
+        assert_eq!(sorted(&fixture), expected, "{start:?}, changed: {changed}");
     }
 }
 
@@ -1196,7 +1200,7 @@ async fn a_cursor_stored_by_an_older_agent_resumes_at_its_offset_in_each_shape_i
 
         let store = CursorStore::open(fixture.dir.path().join("state").join("cursors")).unwrap();
         for (stream, cursor) in store.load().unwrap() {
-            if !stream.0.starts_with("file:logs:") {
+            if !stream.0.starts_with("file:logs:") || stream.0.ends_with("@listed") {
                 continue;
             }
             assert!(cursor.0.len() > 45, "{shape}: the cursor holds names");
@@ -1301,7 +1305,9 @@ async fn a_file_whose_device_number_changed_reads_on_from_where_it_was() {
             running.stop().await;
             let store =
                 CursorStore::open(fixture.dir.path().join("state").join("cursors")).unwrap();
-            cursors.push(store.load().unwrap().into_iter().next().unwrap());
+            let mut files = store.load().unwrap();
+            files.retain(|stream, _| !stream.0.ends_with("@listed"));
+            cursors.push(files.into_iter().next().unwrap());
         }
         let (own, _) = cursors[1].clone();
         let (device, inode) = own.0["file:logs:".len()..].split_once('-').unwrap();
@@ -1877,7 +1883,8 @@ async fn a_cri_run_is_sent_before_a_line_that_is_not_cri_and_never_joined_across
     assert_eq!(fixture.delivered(), ["one", "not a cri line", "two"]);
 
     // A batch may end on any envelope, and what its cursor passes is not read again.
-    let sent = envelopes(tail, 3).await;
+    let mut sent = envelopes(tail, 3).await;
+    sent.retain(|envelope| !envelope.stream.0.ends_with("@listed"));
     for (i, envelope) in sent.iter().enumerate() {
         let cursor = u64::from_le_bytes(*envelope.cursor.0.first_chunk::<8>().unwrap());
         for later in sent[i + 1..].iter().filter_map(|e| e.record.as_ref()) {

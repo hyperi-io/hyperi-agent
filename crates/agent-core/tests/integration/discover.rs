@@ -10,6 +10,7 @@ use std::collections::{BTreeMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 
 use agent_core::catalogue::Catalogue;
@@ -439,7 +440,10 @@ async fn a_child_that_fails_is_noted_at_once_and_starts_again_while_the_others_r
     )
     .unwrap();
     let services: Vec<Arc<dyn Service>> = vec![Arc::new(DirService { root: root.into() })];
-    let build: BuildSource = Arc::new(|section: &SourceSection| {
+    let made = Arc::new(AtomicUsize::new(0));
+    let counter = Arc::clone(&made);
+    let build: BuildSource = Arc::new(move |section: &SourceSection| {
+        counter.fetch_add(1, Ordering::Relaxed);
         let child: Arc<dyn Source> = Arc::new(Child(section.name().to_owned()));
         Ok(child)
     });
@@ -494,6 +498,11 @@ async fn a_child_that_fails_is_noted_at_once_and_starts_again_while_the_others_r
     assert!(!task.is_finished());
     let reads = count("testsvc-a-reads").unwrap();
     assert_eq!(reads.read, 2, "one record a start, and one start each time");
+    assert_eq!(
+        made.load(Ordering::Relaxed),
+        4,
+        "a restart looks for nothing again"
+    );
     shutdown.cancel();
     let ended = tokio::time::timeout(WAIT, task).await.unwrap().unwrap();
     assert!(ended.is_ok(), "{ended:?}");

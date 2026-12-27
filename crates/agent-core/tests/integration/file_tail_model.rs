@@ -12,9 +12,9 @@
 //! Every line carries its file, generation and sequence number, so the model can say for any
 //! delivered message whether it was ever written. After each operation the delivered messages
 //! must hold only written lines, never a torn one, with the first delivery of a generation's
-//! lines in write order, and with no repeat until the first kill (a start after one may replay
-//! what was not yet acknowledged). At each sync, and at the end, every line the model says must
-//! arrive has arrived.
+//! lines in write order, and with one repeat of a line at most for each kill since it was written
+//! (a start after one may replay what was not yet acknowledged). At each sync, and at the end,
+//! every line the model says must arrive has arrived.
 //!
 //! Where the agent legitimately loses lines the model says so, in `Model::forgive`: a line not
 //! yet delivered when its file is truncated, deleted or renamed out of the pattern may never
@@ -94,6 +94,8 @@ fn op() -> impl Strategy<Value = Op> {
 struct Entry {
     group: String,
     seq: u32,
+    /// The kills before it was written.
+    kills: u32,
     /// Whether the agent must deliver it. False once a loss the agent is allowed has happened.
     must: bool,
 }
@@ -115,8 +117,7 @@ struct Model {
     /// The generation the next file of each name takes.
     generations: [u32; FILES.len()],
     bursts: usize,
-    /// A start after a kill may replay lines, so repeats are fine once one has happened.
-    killed: bool,
+    kills: u32,
 }
 
 fn group_of(name: &str, generation: u32) -> String {
@@ -126,13 +127,23 @@ fn group_of(name: &str, generation: u32) -> String {
 impl Model {
     fn add(&mut self, text: String, group: String, seq: u32, must: bool) {
         self.index.insert(text, self.entries.len());
-        self.entries.push(Entry { group, seq, must });
+        self.entries.push(Entry {
+            group,
+            seq,
+            kills: self.kills,
+            must,
+        });
     }
 
     fn group(&self, file: usize) -> Option<String> {
         self.live[file]
             .as_ref()
             .map(|live| group_of(FILES[file], live.generation))
+    }
+
+    fn is_of(&self, message: &str, group: &str) -> bool {
+        let entry = self.index.get(message).map(|&i| &self.entries[i]);
+        entry.is_some_and(|entry| entry.group == group)
     }
 
     /// The bytes an append writes, with the lines it completes or makes recorded.
@@ -202,12 +213,6 @@ impl Model {
         }
     }
 
-    /// Whether a line of `group` has arrived.
-    fn has_any(&self, group: &str, delivered: &[String]) -> bool {
-        let mut entries = delivered.iter().filter_map(|text| self.index.get(text));
-        entries.any(|i| self.entries[*i].group == group)
-    }
-
     /// The lines that must have arrived and have not, optionally of one group.
     fn missing(&self, group: Option<&str>, delivered: &HashSet<&str>) -> Vec<&str> {
         self.index
@@ -236,10 +241,13 @@ impl Model {
             let count = counts.entry(message.as_str()).or_default();
             *count += 1;
             if *count > 1 {
-                if self.killed {
+                let kills = self.kills - entry.kills;
+                if *count <= 1 + kills {
                     continue;
                 }
-                return Err(format!("delivered {message:?} twice with no crash"));
+                return Err(format!(
+                    "delivered {message:?} {count} times with {kills} kills since it was written"
+                ));
             }
             if let Some(&before) = last.get(entry.group.as_str())
                 && entry.seq <= before
@@ -273,6 +281,34 @@ fn handles_on(path: &Path) -> Option<usize> {
     )
 }
 
+/// Whether this process holds a handle on the file at `path` that is past its start, where the OS
+/// lists that.
+///
+/// The agent checks a file it has opened before it moves the handle, so one it is about to refuse
+/// doesn't count.
+#[cfg(target_os = "linux")]
+fn is_read_from(path: &Path) -> Option<bool> {
+    use std::os::unix::fs::MetadataExt as _;
+
+    let inode = fs::metadata(path).ok()?.ino();
+    let read_from = fs::read_dir("/proc/self/fdinfo")
+        .ok()?
+        .filter_map(|handle| fs::read_to_string(handle.ok()?.path()).ok())
+        .any(|info| {
+            let field = |name: &str| -> Option<u64> {
+                let value = info.lines().find_map(|line| line.strip_prefix(name))?;
+                value.trim().parse().ok()
+            };
+            field("ino:") == Some(inode) && field("pos:").is_some_and(|pos| pos > 0)
+        });
+    Some(read_from)
+}
+
+#[cfg(not(target_os = "linux"))]
+const fn is_read_from(_path: &Path) -> Option<bool> {
+    None
+}
+
 /// Runs `op` until it succeeds. Windows keeps a removed name, and refuses to open it, until the
 /// agent lets go of its handle.
 async fn until_free<T>(what: &str, mut op: impl FnMut() -> io::Result<T>) -> Result<T, String> {
@@ -301,6 +337,10 @@ async fn crash(running: Running) {
 }
 
 struct Case {
+    /// Whether the agent closes quiet files.
+    closes: bool,
+    /// The messages delivered before this run of the agent.
+    run_from: usize,
     /// Files the agent held open as they were renamed, which it reads to their end.
     renamed: Vec<String>,
     fixture: Fixture,
@@ -316,6 +356,16 @@ impl Case {
 
     fn delivered_set(messages: &[String]) -> HashSet<&str> {
         messages.iter().map(String::as_str).collect()
+    }
+
+    /// Whether the agent holds `group`'s file, now at `path`, and has read from it. Where the OS
+    /// doesn't say, a line of it from this run does, as long as no quiet file is closed.
+    fn holds(&self, group: &str, path: &Path) -> bool {
+        is_read_from(path).unwrap_or_else(|| {
+            let messages = delivered(&self.fixture);
+            let mut of_this_run = messages.iter().skip(self.run_from);
+            !self.closes && of_this_run.any(|message| self.model.is_of(message, group))
+        })
     }
 
     async fn write(&self, path: &Path, bytes: &[u8]) -> Result<(), String> {
@@ -367,12 +417,7 @@ impl Case {
                 let path = self.path(FILES[file]);
                 let rotated = self.fixture.log(&format!("{group}.rotated"));
                 until_free("rename", || fs::rename(&path, &rotated)).await?;
-                let messages = delivered(&self.fixture);
-                // An open one with nothing delivered may be one the agent is about to refuse, as
-                // its name changed under the open.
-                let is_read = self.model.has_any(&group, &messages)
-                    && handles_on(&rotated).is_some_and(|held| held > 0);
-                if is_read {
+                if self.holds(&group, &rotated) {
                     self.renamed.push(group.clone());
                 } else {
                     // Closed or not found yet, it can't be read under the name it has now.
@@ -429,8 +474,9 @@ impl Case {
                         running.stop().await;
                     }
                 }
+                self.run_from = delivered(&self.fixture).len();
                 self.running = Some(self.fixture.start_patient(self.config.clone()));
-                self.model.killed |= kill;
+                self.model.kills += u32::from(kill);
                 // What is unread of a renamed file has no name a new start looks for.
                 for group in std::mem::take(&mut self.renamed) {
                     self.before_leaving(&group, false).await?;
@@ -462,6 +508,9 @@ impl Case {
     async fn idle(&self) -> Result<(), String> {
         // A file no look has found yet has no handle either.
         self.sync().await?;
+        if !self.closes {
+            return Ok(());
+        }
         let logs: Vec<PathBuf> = fs::read_dir(self.fixture.log(""))
             .map_err(|e| e.to_string())?
             .filter_map(Result::ok)
@@ -522,7 +571,7 @@ fn config() -> ProptestConfig {
     config
 }
 
-fn run_case(ops: &[Op]) -> Result<(), String> {
+fn run_case(ops: &[Op], closes: bool) -> Result<(), String> {
     let runtime = tokio::runtime::Builder::new_multi_thread()
         .worker_threads(2)
         .enable_all()
@@ -532,8 +581,10 @@ fn run_case(ops: &[Op]) -> Result<(), String> {
         let fixture = Fixture::new();
         let mut config = fixture.tail_config("*.log");
         // A short quiet spell closes a file, so a sequence meets closed files too.
-        config.close_after_idle_polls = 3;
+        config.close_after_idle_polls = if closes { 3 } else { u32::MAX };
         let mut case = Case {
+            closes,
+            run_from: 0,
             renamed: Vec::new(),
             fixture,
             config,
@@ -546,6 +597,22 @@ fn run_case(ops: &[Op]) -> Result<(), String> {
         }
         outcome
     })
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn a_handle_counts_as_read_from_once_it_is_past_the_start() {
+    use std::io::Read as _;
+
+    let fixture = Fixture::new();
+    let path = fixture.log("held.log");
+    fs::write(&path, "one\n").unwrap();
+    let mut held = File::open(&path).unwrap();
+    assert_eq!(is_read_from(&path), Some(false));
+    held.read_exact(&mut [0]).unwrap();
+    assert_eq!(is_read_from(&path), Some(true));
+    drop(held);
+    assert_eq!(is_read_from(&path), Some(false));
 }
 
 /// A partial line left on a file that goes quiet, finished after other files rotate and burst.
@@ -584,7 +651,7 @@ fn a_quiet_file_finished_after_a_burst_is_read_again() {
         Op::Sync,
         append(0, 2, false),
     ];
-    run_case(&ops).unwrap();
+    run_case(&ops, true).unwrap();
 }
 
 /// A file closed while it holds a partial line is read again when the line is finished.
@@ -602,7 +669,27 @@ fn a_file_closed_on_a_partial_line_is_read_again() {
         append(2, 2, false),
         Op::Sync,
     ];
-    run_case(&ops).unwrap();
+    run_case(&ops, true).unwrap();
+}
+
+/// Lines written just before a rename arrive from a file the agent had read from.
+#[test]
+fn a_file_renamed_with_unread_lines_is_read_to_its_end() {
+    let append = |lines| Op::Append {
+        file: 0,
+        lines,
+        unterminated: false,
+    };
+    // The agent can read the lines before the rename, though hardly three times running.
+    let round = || {
+        let rotate = Op::Rotate {
+            file: 0,
+            drain: false,
+        };
+        [append(1), Op::Sync, append(3), rotate]
+    };
+    let ops: Vec<Op> = (0..3).flat_map(|_| round()).collect();
+    run_case(&ops, false).unwrap();
 }
 
 proptest! {
@@ -610,8 +697,9 @@ proptest! {
 
     #[test]
     fn what_the_tail_delivers_matches_the_model(
-        ops in prop::collection::vec(op(), 1..=14)
+        ops in prop::collection::vec(op(), 1..=14),
+        closes in any::<bool>(),
     ) {
-        run_case(&ops).map_err(TestCaseError::fail)?;
+        run_case(&ops, closes).map_err(TestCaseError::fail)?;
     }
 }

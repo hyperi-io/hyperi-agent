@@ -239,9 +239,12 @@ jobs:
           SECOND_HOST: ${{ needs.test-again.outputs.result }}
           THIRD_HOST: ${{ needs.test-third.outputs.result }}
         run: |
-          echo "first host: ${FIRST_HOST:-stopped before a test ended}"
-          [ -n "$FIRST_HOST" ] || echo "second host: ${SECOND_HOST:-stopped before a test ended}"
-          [ -n "$FIRST_HOST$SECOND_HOST" ] || echo "third host: ${THIRD_HOST:-stopped before a test ended}"
+          host() {
+            if [ -n "$2" ]; then echo "$1 host: $2"; else echo "::warning::the $1 host stopped before its test ended"; fi
+          }
+          host first "$FIRST_HOST"
+          [ -n "$FIRST_HOST" ] || host second "$SECOND_HOST"
+          [ -n "$FIRST_HOST$SECOND_HOST" ] || host third "$THIRD_HOST"
           result=${FIRST_HOST:-$SECOND_HOST}
           [ "${result:-$THIRD_HOST}" = success ]
 
@@ -402,10 +405,8 @@ jobs:
             throw "$base/feed.json answered $($live.StatusCode), so its minimum_safe could not be kept."
           }
           $sha384 = (Get-FileHash -LiteralPath $env:FIRST -Algorithm SHA384).Hash
-          # v0.3.8's update task reads sha256 alone.
-          $sha256 = (Get-FileHash -LiteralPath $env:FIRST -Algorithm SHA256).Hash
           $expires = [DateTime]::UtcNow.AddDays(90).ToString("yyyy-MM-dd'T'HH:mm:ss'Z'", [Globalization.CultureInfo]::InvariantCulture)
-          $feed = @{ version = $env:VERSION; msi = $env:FIRST; sha384 = $sha384; sha256 = $sha256; channel = $env:CHANNEL; expires = $expires }
+          $feed = @{ version = $env:VERSION; msi = $env:FIRST; sha384 = $sha384; channel = $env:CHANNEL; expires = $expires }
           $feed += $keep
           $feed | ConvertTo-Json -Depth 4 -EscapeHandling EscapeNonAscii | Set-Content -Encoding ascii feed.json
           $signature = $rsa.SignData([IO.File]::ReadAllBytes("$PWD/feed.json"), $sha384Name, $padding)

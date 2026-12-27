@@ -42,7 +42,7 @@ A line from a file source arrives as:
 
 A plain `http://` endpoint is rejected unless its host is `localhost` or a loopback address. Syslog on `transport: tcp` is rejected the same way, unless the sink sets `allow_insecure_transport: true` for a network that protects the traffic. Syslog has no acknowledgement, so a batch counts as delivered once it is written and flushed. A receiver that fails after that loses it.
 
-A failed batch is retried with backoff, honouring a `Retry-After` in seconds, up to an hour. Every wait a receiver asks for gets up to a quarter more, so a fleet doesn't return together. A redirect, or any 4xx other than 400, 408, 413, 422 and 429, holds the batch at the longest backoff. A TLS certificate the sink can't trust holds it the same way. Neither case rejects the batch. 400, 413 and 422 alone reject. A 2xx not in `delivered_status` is retried, so a receiver that answers 202 Accepted needs 202 added there.
+A failed batch is retried with backoff, honouring a `Retry-After` in seconds, up to an hour. Every wait a receiver asks for gets up to a quarter more, so a fleet doesn't return together. A redirect, or any 4xx other than 400, 408, 413, 422 and 429, holds the batch at the longest backoff. A TLS certificate the sink can't trust holds it the same way. 400, 413 and 422 alone reject. A 2xx not in `delivered_status` is retried, so a receiver that answers 202 Accepted needs 202 added there. DFE 2.2.6 and older versions answer 202 for a record they have stored.
 
 A batch the receiver rejects is split in halves until the one rejected record is left, and that record goes to the reject file, `rejects.ndjson` under `state_dir`. It holds 10 MB plus 2 rotated files, 30 MB at most, the oldest dropped first.
 
@@ -59,7 +59,7 @@ Without the queue, a failing sink holds the cursors and the sources stop reading
 - At `spool.max_mb` (1024 by default) the queue takes no more. The sources stop, as they do without it, and nothing is dropped. It also stops taking batches once its volume is 98% full.
 - Turned off with records in it, the queue is still sent, beside what the sources read now, so those records can arrive after newer ones.
 - A batch the queue could not keep, such as one a failed sync covered, sends every source back to its stored cursors to read it again.
-- A record the receiver rejects on the way out of the queue goes to the reject file, as above. The start record still goes before anything from the queue.
+- A record the receiver rejects on the way out of the queue goes to the reject file, as above.
 - A queue that won't open, such as one whose folder can't be created, leaves the agent running without it. Cursors hold while the sink fails, as they do with the queue off. The log has one error naming the cause, and the heartbeat's `spool.available` is false.
 - The heartbeat's `spool` has `available`, the records waiting, their `bytes` on disk and `oldest_age_secs`.
 
@@ -67,9 +67,9 @@ Without the queue, a failing sink holds the cursors and the sources stop reading
 
 Trust comes from the OS certificate store, so an enterprise's roots and intermediates work with no config. `tls.extra_ca` adds PEM roots, and `tls.exclusive` trusts those and nothing else. There's no way to turn verification off: a self-signed receiver needs its certificate in `tls.extra_ca`.
 
-`tls.profile` picks the TLS profile, `cnsa2` by default: TLS 1.3 only on AES-256-GCM, ML-KEM-1024 key exchange first, then the SecP384r1MLKEM1024 hybrid, then P-384, and ECDSA P-384 or ML-DSA-87 certificates. `cnsa2-strict` takes ML-KEM-1024 and ML-DSA-87 certificates alone. `public-web` adds TLS 1.2, AES-128-GCM, X25519MLKEM768, X25519, P-256 and the RSA and ECDSA chains public CAs issue, for a receiver on a public site. A config naming a retired profile (`standard`, `strong`, `commercial`, `prod`, `devtest` or `highsec`) fails to load, and so does the retired top-level `tls.profiles` section.
+`tls.profile` picks the TLS profile, `cnsa2` by default: TLS 1.3 only on AES-256-GCM, ML-KEM-1024 key exchange first, then the SecP384r1MLKEM1024 hybrid, then P-384, and ECDSA P-384 or ML-DSA-87 certificates. `cnsa2-strict` takes ML-KEM-1024 and ML-DSA-87 certificates alone. `public-web` adds TLS 1.2, AES-128-GCM, X25519MLKEM768, X25519, P-256 and the RSA and ECDSA chains public CAs issue, for a receiver on a public site.
 
-A receiver that can't meet the profile gets a `tls.exception` on its sink. It needs a `name`, which labels the sink's handshakes in `tls_client_handshakes_total`, and a `reason`, which the agent logs at start. It adds `versions`, `ciphers`, `groups` or `signatures` after the profile's own. An EdgeStream Hub intake answers TLS 1.2 only:
+A receiver that can't meet the profile gets a `tls.exception` on its sink. It needs a `name`, which labels the sink's handshakes in `tls_client_handshakes_total`, and a `reason`, which the agent logs at start. It adds `versions`, `ciphers`, `groups` or `signatures` after the profile's own. `extends` adds a published list, such as `mozilla-intermediate`. For a REST receiver on the public internet, `exception: public-rest` alone adds X25519 and the certificates public CAs issue. An EdgeStream Hub intake answers TLS 1.2 only:
 
 ```yaml
 sink:

@@ -24,17 +24,30 @@ use std::time::{Duration, Instant};
 /// first line on a loaded host.
 const WAIT: u64 = 60;
 
+/// The agent with none of the settings a developer's shell can hold, which would change its answers.
+fn program() -> Command {
+    let mut command = Command::new(env!("CARGO_BIN_EXE_hyperi-agent"));
+    for name in [
+        "LOG_FORMAT",
+        "LOG_LEVEL",
+        "RUST_LOG",
+        "APP_ENV",
+        "ENVIRONMENT",
+        "ENV",
+    ] {
+        command.env_remove(name);
+    }
+    command
+}
+
 fn agent(args: &[&str]) -> Output {
-    Command::new(env!("CARGO_BIN_EXE_hyperi-agent"))
-        .args(args)
-        .output()
-        .expect("the binary runs")
+    program().args(args).output().expect("the binary runs")
 }
 
 /// `run` on `config`, logging to `agent.stderr` in `dir`. On Windows an agent whose config is
 /// refused runs the copy an earlier one kept under `ProgramData`, so each test has its own.
 fn start_agent(dir: &Path, config: &str) -> std::process::Child {
-    Command::new(env!("CARGO_BIN_EXE_hyperi-agent"))
+    program()
         .args(["run", "--config", config])
         .env("ProgramData", dir)
         .stdout(Stdio::null())
@@ -96,7 +109,7 @@ fn a_command_whose_reader_stops_early_ends_without_an_error() {
         &["validate", "--config", &config, "--explain"],
     ];
     for args in commands {
-        let mut child = Command::new(env!("CARGO_BIN_EXE_hyperi-agent"))
+        let mut child = program()
             .args(args)
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
@@ -168,15 +181,7 @@ fn validate_and_services_print_nothing_to_stderr_on_a_good_config() {
     ] {
         // The log settings are removed, so the run reads the same on every host: no APP_ENV,
         // and no level set by the operator.
-        let output = Command::new(env!("CARGO_BIN_EXE_hyperi-agent"))
-            .args(&args)
-            .env_remove("LOG_LEVEL")
-            .env_remove("RUST_LOG")
-            .env_remove("APP_ENV")
-            .env_remove("ENVIRONMENT")
-            .env_remove("ENV")
-            .output()
-            .unwrap();
+        let output = program().args(&args).output().unwrap();
         let stderr = String::from_utf8_lossy(&output.stderr);
         assert!(output.status.success(), "{args:?}: {stderr}");
         assert!(stderr.is_empty(), "{args:?} wrote to stderr: {stderr}");
@@ -187,12 +192,9 @@ fn validate_and_services_print_nothing_to_stderr_on_a_good_config() {
 fn the_log_settings_of_the_environment_are_read_and_a_wrong_format_is_named() {
     let dir = tempfile::tempdir().unwrap();
     let config = write_config(dir.path(), &file_source(dir.path()));
-    let output = Command::new(env!("CARGO_BIN_EXE_hyperi-agent"))
+    let output = program()
         .args(["validate", "--config", config.as_str()])
         .env("LOG_LEVEL", "warn")
-        .env_remove("APP_ENV")
-        .env_remove("ENVIRONMENT")
-        .env_remove("ENV")
         .output()
         .unwrap();
     let stderr = String::from_utf8_lossy(&output.stderr);
@@ -205,10 +207,8 @@ fn the_log_settings_of_the_environment_are_read_and_a_wrong_format_is_named() {
         (" text ", false),
         ("", false),
     ] {
-        let output = Command::new(env!("CARGO_BIN_EXE_hyperi-agent"))
+        let output = program()
             .args(["validate", "--config", config.as_str()])
-            .env_remove("LOG_LEVEL")
-            .env_remove("RUST_LOG")
             .env("LOG_FORMAT", format)
             .output()
             .unwrap();
@@ -239,7 +239,7 @@ fn validate_accepts_a_good_config_and_names_the_problem_in_a_bad_one() {
         "HYPERI_AGENT__PIPELINE__HEARTBEAT_SECS",
         "HYPERI_AGENT_PIPELINE__HEARTBEAT_SECS",
     ] {
-        let output = Command::new(env!("CARGO_BIN_EXE_hyperi-agent"))
+        let output = program()
             .args(["validate", "--explain", "--config", &good])
             .env(name, "7")
             .output()
@@ -254,7 +254,7 @@ fn validate_accepts_a_good_config_and_names_the_problem_in_a_bad_one() {
     }
 
     let moved = dir.path().join("moved").display().to_string();
-    let output = Command::new(env!("CARGO_BIN_EXE_hyperi-agent"))
+    let output = program()
         .args(["validate", "--explain", "--config", &good])
         .env("HYPERI_AGENT_STATE_DIR", &moved)
         .output()
@@ -267,7 +267,7 @@ fn validate_accepts_a_good_config_and_names_the_problem_in_a_bad_one() {
     );
 
     // An override, as from policy, may switch the sink's type over the file's own sink.
-    let output = Command::new(env!("CARGO_BIN_EXE_hyperi-agent"))
+    let output = program()
         .args(["validate", "--explain", "--config", &good])
         .env("HYPERI_AGENT__SINK__TYPE", "http")
         .env(
@@ -297,7 +297,7 @@ fn validate_accepts_a_good_config_and_names_the_problem_in_a_bad_one() {
 
     // With no file, policy or the environment that sets a sink is the whole config.
     let absent = dir.path().join("absent.yaml").display().to_string();
-    let output = Command::new(env!("CARGO_BIN_EXE_hyperi-agent"))
+    let output = program()
         .args(["validate", "--explain", "--config", &absent])
         .env("HYPERI_AGENT__STATE_DIR", dir.path().join("state"))
         .env(
@@ -357,7 +357,7 @@ fn validate_accepts_a_good_config_and_names_the_problem_in_a_bad_one() {
 
     // So is a sink key from policy or the environment, over a file or with none.
     for config in [&good, &absent] {
-        let output = Command::new(env!("CARGO_BIN_EXE_hyperi-agent"))
+        let output = program()
             .args(["validate", "--config", config.as_str()])
             .env("HYPERI_AGENT__STATE_DIR", dir.path().join("state"))
             .env("HYPERI_AGENT__SINK__TYPE", "file")
@@ -509,11 +509,9 @@ fn validate_warns_of_a_setting_that_does_nothing_and_never_prints_a_refused_valu
         } else {
             (&[][..], None)
         };
-        let output = Command::new(env!("CARGO_BIN_EXE_hyperi-agent"))
+        let output = program()
             .args(["validate", "--config", config])
             .args(explain)
-            .env_remove("LOG_LEVEL")
-            .env_remove("RUST_LOG")
             .envs(base.iter().copied())
             .envs(env.iter().copied())
             .output()
@@ -540,7 +538,7 @@ fn a_metrics_destination_from_policy_or_the_environment_is_held_to_the_otlp_keys
     let dir = tempfile::tempdir().unwrap();
     let good = write_config(dir.path(), &file_source(dir.path()));
     let validate = |env: &[(&str, &str)]| {
-        Command::new(env!("CARGO_BIN_EXE_hyperi-agent"))
+        program()
             .args(["validate", "--explain", "--config", &good])
             .envs(env.iter().copied())
             .output()
@@ -739,7 +737,7 @@ fn stored_offset(dir: &Path) -> Option<u64> {
     let hex = entries.iter().find(|e| {
         e["stream"]
             .as_str()
-            .is_some_and(|s| s.starts_with("file:logs:"))
+            .is_some_and(|s| s.starts_with("file:logs:fp-"))
     })?["cursor_hex"]
         .as_str()?;
     Some(u64::from_str_radix(hex.get(..16)?, 16).ok()?.swap_bytes())
@@ -1426,11 +1424,9 @@ impl Agent {
     /// Starts `run` on `config` in `dir`, telling systemd's socket `dir/notify` where there is one.
     fn start(dir: &Path, config: &str) -> Self {
         let log = dir.join("agent.err");
-        let mut command = Command::new(env!("CARGO_BIN_EXE_hyperi-agent"));
+        let mut command = program();
         command
             .args(["run", "--config", &dir.join(config).display().to_string()])
-            .env_remove("LOG_LEVEL")
-            .env_remove("RUST_LOG")
             .env("LOG_FORMAT", "json")
             .stdout(Stdio::null())
             .stderr(fs::File::create(&log).unwrap());
@@ -1747,7 +1743,7 @@ fn the_tap_shows_a_scrubbed_record_and_opens_no_socket_when_off() {
         agent_on.logged()
     );
     let seen = dir.join("tap.out");
-    let mut tap = Command::new(env!("CARGO_BIN_EXE_hyperi-agent"))
+    let mut tap = program()
         .args(["tap", "--source", "logs", "--config", &config])
         .stdout(fs::File::create(&seen).unwrap())
         .stderr(Stdio::null())

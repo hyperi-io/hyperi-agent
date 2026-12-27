@@ -81,7 +81,7 @@ jobs:
         run: |
           dll=$(find target/release/build -name 'aws_lc_fips_*_crypto.dll' | head -n 1)
           test -n "$dll"
-          cygpath -w "$(dirname "$dll")" >> "$GITHUB_PATH"
+          cygpath -aw "$(dirname "$dll")" >> "$GITHUB_PATH"
 
       # The test asserts the provider is in FIPS mode and has no ChaCha20 suite. Its build can make
       # its own copy of the FIPS module DLL, so on Windows every copy goes on the PATH before it runs.
@@ -97,12 +97,16 @@ jobs:
           grep -q 'test result: ok. [1-9]' test.log
 
       # The agent reads a file and writes it back out for a few seconds, and logs which module it runs on.
+      # On Windows the default identity waits for a file of 1,024 bytes, and the runner's work drive
+      # has an owner the agent takes no config from.
       - name: Check the start line
         shell: bash
         run: |
+          if [ "$RUNNER_OS" = Windows ]; then cd "$(mktemp -d)"; fi
           here=$(pwd -W 2>/dev/null || pwd)
           printf 'hello\n' > in.log
-          printf 'sources:\n  - type: file\n    name: test\n    paths: [%s/in.log]\n    start: oldest\nsink:\n  type: file\n  path: %s/out.ndjson\nstate_dir: %s/state\n' "$here" "$here" "$here" > agent.yaml
-          timeout 10 "${{ matrix.exe }}" run --config agent.yaml > start.log 2>&1 || true
+          printf 'sources:\n  - type: file\n    name: test\n    paths: [%s/in.log]\n    start: oldest\n    identity: native\nsink:\n  type: file\n  path: %s/out.ndjson\nstate_dir: %s/state\n' "$here" "$here" "$here" > agent.yaml
+          timeout 10 "$GITHUB_WORKSPACE/${{ matrix.exe }}" run --config agent.yaml > start.log 2>&1 || true
           cat start.log
           grep -q 'crypto: FIPS 140-3 module' start.log
+          grep -q hello out.ndjson

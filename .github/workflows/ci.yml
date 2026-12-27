@@ -151,8 +151,8 @@ jobs:
       R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
       R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
 
-  # Uploads to R2 what the packages job tested: install.sh, the tarballs, the SBOMs, SHA384SUMS and
-  # SHA256SUMS, with the packages beside them, and the .asc linux-repo signed for each listing.
+  # Uploads to R2 what the packages job tested: install.sh, the tarballs, the SBOMs and
+  # SHA384SUMS, with the packages beside them, and the .asc linux-repo signed for it.
   # install.sh checks the tarball against SHA384SUMS and its signature.
   linux-publish:
     needs: [ci, linux-packages-release, linux-repo]
@@ -182,7 +182,6 @@ jobs:
           CHANNEL: ${{ needs.linux-packages-release.outputs.channel }}
         run: |
           test -s dist/SHA384SUMS.asc
-          test -s dist/SHA256SUMS.asc
           prefix=hyperi-agent/linux
           [ "$CHANNEL" = release ] || prefix="hyperi-agent/$CHANNEL/linux"
           # A failed publish run again must not move latest/ back from a newer release.
@@ -253,8 +252,8 @@ jobs:
           echo "::error::the published install.sh does not install $VERSION on $IMAGE"
           exit 1
 
-  # A run that released builds the tarballs from its tag, signs their SHA384SUMS and
-  # SHA256SUMS with the update key the Windows feed uses, and publishes them to R2.
+  # A run that released builds the tarballs from its tag, signs their SHA384SUMS with the update
+  # key the Windows feed uses, and publishes them to R2.
   macos-release:
     needs: ci
     if: needs.ci.result == 'success' && needs.ci.outputs.will-release == 'true' && needs.ci.outputs.next-version != ''
@@ -361,6 +360,9 @@ jobs:
       - name: Test the release script
         run: uv run scripts/test_release_assets.py
 
+      - name: Test the fetch the WEF sync uses
+        run: uv run scripts/test_web.py
+
       - name: Check the repo keys install.sh carries
         run: sh installer/linux/test-keys.sh
 
@@ -370,7 +372,28 @@ jobs:
       - name: Test the lab's helper
         run: sh tests/macos-lab/test-helper.sh
 
-  # Nightly: hyperi-ci builds no fuzz target, so one that stops compiling shows here.
+  # hyperi-ci builds neither, so a change that stops one compiling shows here.
+  compiles:
+    if: github.event_name == 'pull_request'
+    runs-on: ${{ fromJSON(vars.HYPERCI_RUNNERS || '{"public":{"linux-x64":{"large":"ubuntu-24.04"} } }')[(github.event.pull_request.head.repo.fork || github.event.repository.visibility == 'public') && 'public' || 'private']['linux-x64'].large }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # scalo's gRPC build needs protoc.
+      - name: Install protoc
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq protobuf-compiler
+
+      - name: Check the fuzz targets
+        run: cargo check --locked --manifest-path fuzz/Cargo.toml --bins
+
+      - name: Check the instruction bench
+        run: cargo check --locked --bench instr --features bench-internals,jemalloc
+
   fuzz:
     if: github.event_name == 'schedule'
     uses: ./.github/workflows/fuzz.yml # zizmor: ignore[self-repository] actionlint 1.7.12 rejects the $/ form

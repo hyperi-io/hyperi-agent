@@ -22,6 +22,10 @@ name: Feed
         type: string
         default: ""
         description: 'Stages as JSON, such as [{"from":"2026-12-01T00:00:00Z","percent":10},{"from":"2026-12-03T00:00:00Z","percent":100}]. `none` offers it to every host. Empty leaves it.'
+      check_only:
+        type: boolean
+        default: false
+        description: "Check the live feed and sign the change, and publish nothing."
   # Monthly, well inside the 90 days a feed is signed for, so a current host never reads an expired one.
   schedule:
     - cron: "17 4 1 * *"
@@ -72,10 +76,7 @@ jobs:
             foreach ($key in ((Get-Content -Raw installer/update-key.txt).Trim() -split ',')) {
               $rsa = [Security.Cryptography.RSA]::Create()
               $rsa.ImportParameters([Security.Cryptography.RSAParameters]@{ Modulus = [Convert]::FromBase64String($key.Trim()); Exponent = [byte[]](1, 0, 1) })
-              # v0.3.8's feed is signed over SHA-256.
-              foreach ($hash in 'SHA384', 'SHA256') {
-                if ($rsa.VerifyData($Bytes, $Signature, $hash, [Security.Cryptography.RSASignaturePadding]::Pkcs1)) { return $true }
-              }
+              if ($rsa.VerifyData($Bytes, $Signature, 'SHA384', [Security.Cryptography.RSASignaturePadding]::Pkcs1)) { return $true }
             }
             return $false
           }
@@ -142,6 +143,7 @@ jobs:
   # feed it was released with, which a rollback checks.
   publish:
     needs: sign
+    if: ${{ !inputs.check_only }}
     runs-on: ${{ fromJSON(vars.HYPERCI_RUNNERS || '{}')[(github.event.pull_request.head.repo.fork || github.event.repository.visibility == 'public') && 'public' || 'private']['linux-x64'].light }}
     timeout-minutes: 10
     steps:

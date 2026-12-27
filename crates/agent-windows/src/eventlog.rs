@@ -901,7 +901,7 @@ mod tests {
                 }
             }
         }
-        assert!(!events.is_empty(), "the System log is empty");
+        let mut compared = 0;
         for event in &events {
             let xml = ffi::render_event(event, &mut reader.buffer).unwrap();
             let provider = provider_name(&xml).unwrap().to_owned();
@@ -911,8 +911,14 @@ mod tests {
             };
             if let Ok(text) = ffi::render_event_text(&tables, event, &mut reader.buffer) {
                 assert_eq!(given, text);
+                compared += 1;
             }
         }
+        assert!(
+            compared > 0,
+            "none of {} events had a text to compare",
+            events.len()
+        );
     }
 
     /// Takes an event off the subscription without keeping it, as a failed read does, then asks
