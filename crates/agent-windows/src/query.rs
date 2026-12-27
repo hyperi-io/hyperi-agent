@@ -628,22 +628,22 @@ mod tests {
             (
                 "low",
                 include_str!("../assets/hyperi-wef-low.xml"),
-                "3dc5649960aee8a5f06a31585e60bba6",
+                "2447e98e93dac1f1ea609b43522d0057",
             ),
             (
                 "medium",
                 include_str!("../assets/hyperi-wef-medium.xml"),
-                "a05a9dfd9e8ec2e6074c6f7c3340c562",
+                "db71a655e402f7b554e59295f13d48d7",
             ),
             (
                 "high",
                 include_str!("../assets/hyperi-wef-high.xml"),
-                "00c540dc14a297727be1f88910c35ee0",
+                "a103db2521608d0107eed97522bad9c0",
             ),
             (
                 "dc",
                 include_str!("../assets/hyperi-wef-overlay-dc.xml"),
-                "427bd9f21340084aae8b8e9850267263",
+                "db3a26daa8629183bce01968110edc78",
             ),
             (
                 "webserver",

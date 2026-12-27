@@ -394,7 +394,7 @@ fn choose_list(path: &Path, dir: &Path) -> Option<Chosen> {
     }
 }
 
-/// Says which of `channels` has an XPath the Event Log refuses.
+/// Says which of `channels` has an `XPath` the Event Log refuses.
 #[cfg(windows)]
 fn refused_xpath(channels: &[query::ChannelQuery]) -> Result<(), String> {
     channels.iter().try_for_each(|q| match ffi::probe(&q.xml) {
@@ -547,7 +547,7 @@ mod tests {
         Broken,
         /// It parses alone, and its prefix has no meaning once it is merged.
         Prefixed,
-        /// It parses, and the Event Log refuses its XPath.
+        /// It parses, and the Event Log refuses its `XPath`.
         #[cfg(windows)]
         Refused,
         #[cfg(unix)]
@@ -650,7 +650,7 @@ mod tests {
                 "{}",
                 false,
                 None,
-                Some((19, "overlays none", true)),
+                Some((30, "overlays none", true)),
             ),
             row(
                 "medium alone",
@@ -658,7 +658,7 @@ mod tests {
                 "{}",
                 false,
                 None,
-                Some((49, "overlays none", true)),
+                Some((68, "overlays none", true)),
             ),
             row(
                 "high alone",
@@ -666,7 +666,7 @@ mod tests {
                 "{}",
                 false,
                 None,
-                Some((62, "overlays none", true)),
+                Some((81, "overlays none", true)),
             ),
             row(
                 "medium on a dc",
@@ -674,7 +674,7 @@ mod tests {
                 "{}",
                 true,
                 None,
-                Some((55, "dc (this host is a domain controller)", true)),
+                Some((79, "dc (this host is a domain controller)", true)),
             ),
             row(
                 "low plus an added dc",
@@ -682,7 +682,7 @@ mod tests {
                 r#"{"overlays":{"add":["dc"]}}"#,
                 false,
                 None,
-                Some((25, "dc (added by collection.overlays.add)", true)),
+                Some((41, "dc (added by collection.overlays.add)", true)),
             ),
             row(
                 "high plus an added webserver",
@@ -690,7 +690,7 @@ mod tests {
                 r#"{"overlays":{"add":["webserver"]}}"#,
                 false,
                 None,
-                Some((66, "webserver (added by collection.overlays.add)", true)),
+                Some((85, "webserver (added by collection.overlays.add)", true)),
             ),
             row(
                 "medium plus an added sql",
@@ -698,7 +698,7 @@ mod tests {
                 r#"{"overlays":{"add":["sql"]}}"#,
                 false,
                 None,
-                Some((51, "sql (added by collection.overlays.add)", true)),
+                Some((70, "sql (added by collection.overlays.add)", true)),
             ),
             row(
                 "a remove cancels the role",
@@ -706,7 +706,7 @@ mod tests {
                 r#"{"overlays":{"remove":["dc"]}}"#,
                 true,
                 None,
-                Some((49, "overlays none", true)),
+                Some((68, "overlays none", true)),
             ),
             row(
                 "a broken overlay file",
@@ -714,7 +714,7 @@ mod tests {
                 "{}",
                 true,
                 Some((DC, Change::Broken)),
-                Some((55, ON_DC, true)),
+                Some((79, ON_DC, true)),
             ),
             row(
                 "an overlay file with a prefix",
@@ -722,7 +722,7 @@ mod tests {
                 "{}",
                 true,
                 Some((DC, Change::Prefixed)),
-                Some((55, ON_DC, true)),
+                Some((79, ON_DC, true)),
             ),
             row(
                 "a missing overlay file",
@@ -730,7 +730,7 @@ mod tests {
                 "{}",
                 true,
                 Some((DC, Change::Missing)),
-                Some((55, ON_DC, true)),
+                Some((79, ON_DC, true)),
             ),
             row(
                 "an edited overlay file",
@@ -738,7 +738,7 @@ mod tests {
                 "{}",
                 true,
                 Some((DC, Change::Edited)),
-                Some((56, ON_DC, false)),
+                Some((80, ON_DC, false)),
             ),
             row(
                 "a broken level file",
@@ -746,7 +746,7 @@ mod tests {
                 "{}",
                 false,
                 Some((LOW, Change::Broken)),
-                Some((19, "overlays none", true)),
+                Some((30, "overlays none", true)),
             ),
             #[cfg(windows)]
             row(
@@ -755,7 +755,7 @@ mod tests {
                 "{}",
                 false,
                 Some((LOW, Change::Refused)),
-                Some((19, "overlays none", true)),
+                Some((30, "overlays none", true)),
             ),
             row(
                 "a missing level file",
@@ -763,7 +763,7 @@ mod tests {
                 "{}",
                 false,
                 Some((LOW, Change::Missing)),
-                Some((19, "overlays none", true)),
+                Some((30, "overlays none", true)),
             ),
             row(
                 "an edited level file",
@@ -771,7 +771,7 @@ mod tests {
                 "{}",
                 false,
                 Some((LOW, Change::Edited)),
-                Some((20, "overlays none", false)),
+                Some((31, "overlays none", false)),
             ),
             row(
                 "a level file with other line endings",
@@ -779,7 +779,7 @@ mod tests {
                 "{}",
                 false,
                 Some((LOW, Change::LineEndings)),
-                Some((19, "overlays none", true)),
+                Some((30, "overlays none", true)),
             ),
             // The Windows binary alone sets the check there, and acl.rs tests it.
             #[cfg(unix)]
@@ -789,7 +789,7 @@ mod tests {
                 "{}",
                 false,
                 Some((LOW, Change::Untrusted)),
-                Some((19, "overlays none", true)),
+                Some((30, "overlays none", true)),
             ),
         ];
         for r in rows {
@@ -845,6 +845,6 @@ mod tests {
         let empty =
             std::env::temp_dir().join(format!("agent-windows-empty-{}", std::process::id()));
         let found = default_event_log(&empty, Level::Medium, "test", &[], Vec::new());
-        assert!(found.unwrap().reason.contains("49 queries"), "no files");
+        assert!(found.unwrap().reason.contains("68 queries"), "no files");
     }
 }

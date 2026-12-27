@@ -88,8 +88,8 @@
     <Select Path="Security">*[System[(EventID=4624)]] and (*[EventData[Data[@Name="LogonType"]="5"]]) and (*[EventData[Data[@Name="TargetUserSid"] != "S-1-5-18"]]) and (*[EventData[Data[@Name="TargetUserSid"] != "S-1-5-19"]]) and (*[EventData[Data[@Name="TargetUserSid"] != "S-1-5-20"]])</Select>
   </Query>
   <Query Id="21" Path="Security">
-    <!-- win-share-created-deleted: Network Share create (5142), Network Share Delete (5144). -->
-    <Select Path="Security">*[System[(EventID=5142 or EventID=5144)]]</Select>
+    <!-- win-share-created-deleted: Network share created (5142), changed (5143) or deleted (5144). -->
+    <Select Path="Security">*[System[(EventID=5142 or EventID=5143 or EventID=5144)]]</Select>
   </Query>
   <Query Id="22" Path="Security">
     <!-- win-process-started: Process Create (4688). -->
@@ -201,5 +201,81 @@
   <Query Id="66" Path="Security">
     <!-- win-certificate-service-changed: Certificate Services changes: pending request denied (4868), certificate revoked (4870), CA permissions (4882), audit filter (4885), certificate manager settings (4890), CA property (4892), role separation (4897). Query 42 has database rows deleted (4896). -->
     <Select Path="Security">*[System[(EventID=4868 or EventID=4870 or EventID=4882 or EventID=4885 or EventID=4890 or EventID=4892 or EventID=4897)]]</Select>
+  </Query>
+  <Query Id="75" Path="Security">
+    <!-- win-account-credentials-changed: Accounts: password reset (4724), SID history added (4765) or refused (4766), permissions of an administrator account set (4780), account renamed (4781). -->
+    <Select Path="Security">*[System[(EventID=4724 or EventID=4765 or EventID=4766 or EventID=4780 or EventID=4781)]]</Select>
+  </Query>
+  <Query Id="76" Path="Security">
+    <!-- win-domain-trusts-changed: Domain: trust created (4706), removed (4707) or changed (4716), Kerberos policy changed (4713), domain policy changed (4739), forest trust entry added, removed or changed (4865-4867). -->
+    <Select Path="Security">*[System[(EventID=4706 or EventID=4707 or EventID=4713 or EventID=4716 or EventID=4739 or EventID=4865 or EventID=4866 or EventID=4867)]]</Select>
+  </Query>
+  <Query Id="77" Path="Security">
+    <!-- win-group-member-removed: Member removed from a global (4729) or universal (4757) security group. -->
+    <Select Path="Security">*[System[(EventID=4729 or EventID=4757)]]</Select>
+  </Query>
+  <Query Id="78" Path="Security">
+    <!-- win-tasks-created-deleted: Scheduled task created (4698) or deleted (4699), with its full definition. -->
+    <Select Path="Security">*[System[(EventID=4698 or EventID=4699)]]</Select>
+  </Query>
+  <Query Id="79" Path="Security">
+    <!-- win-user-rights-changed: User right assigned (4704) or removed (4705), logon right granted (4717) or removed (4718). -->
+    <Select Path="Security">*[System[(EventID=4704 or EventID=4705 or EventID=4717 or EventID=4718)]]</Select>
+  </Query>
+  <Query Id="80" Path="Security">
+    <!-- win-audit-settings-changed: Monitored event pattern (4618), replay attack (4649), audit permissions changed (4715), CrashOnAuditFail changed (4906), special groups changed (4908), audit policy of one user changed (4912), logon by a special group (4964). -->
+    <Select Path="Security">*[System[(EventID=4618 or EventID=4649 or EventID=4715 or EventID=4906 or EventID=4908 or EventID=4912 or EventID=4964)]]</Select>
+  </Query>
+  <Query Id="81" Path="Security">
+    <!-- win-ocsp-responder-changed: OCSP responder: configuration changed (5122, 5123), security setting changed (5124). -->
+    <Select Path="Security">*[System[(EventID=5122 or EventID=5123 or EventID=5124)]]</Select>
+  </Query>
+  <Query Id="82" Path="Security">
+    <!-- win-credential-manager-backup: Credential Manager backed up (5376) or restored (5377). -->
+    <Select Path="Security">*[System[(EventID=5376 or EventID=5377)]]</Select>
+  </Query>
+  <Query Id="83" Path="Microsoft-Windows-Windows Defender/Operational">
+    <!-- win-defender-turned-off: Defender: real-time protection off (5001), spyware scan off (5010), virus scan off (5012), change stopped by tamper protection (5013). -->
+    <Select Path="Microsoft-Windows-Windows Defender/Operational">*[System[(EventID=5001 or EventID=5010 or EventID=5012 or EventID=5013)]]</Select>
+  </Query>
+  <Query Id="84" Path="Microsoft-Windows-Windows Firewall With Advanced Security/Firewall">
+    <!-- win-firewall-settings-changed: Firewall setting changed, such as a profile turned off: 2002 and 2003, and 2082 and 2083 on newer Windows. -->
+    <Select Path="Microsoft-Windows-Windows Firewall With Advanced Security/Firewall">*[System[(EventID=2002 or EventID=2003 or EventID=2082 or EventID=2083)]]</Select>
+  </Query>
+  <Query Id="85" Path="Security">
+    <!-- win-account-changes: Accounts: password change (4723), account changed (4738), locked out (4740), unlocked (4767). -->
+    <Select Path="Security">*[System[(EventID=4723 or EventID=4738 or EventID=4740 or EventID=4767)]]</Select>
+  </Query>
+  <Query Id="86" Path="Security">
+    <!-- win-security-groups-changed: Security groups created (4727, 4731, 4754), changed (4735, 4737, 4755), deleted (4730, 4734, 4758) or given another type (4764). -->
+    <Select Path="Security">*[System[(EventID=4727 or EventID=4730 or EventID=4731 or EventID=4734 or EventID=4735 or EventID=4737 or EventID=4754 or EventID=4755 or EventID=4758 or EventID=4764)]]</Select>
+  </Query>
+  <Query Id="87" Path="Security">
+    <!-- win-tasks-changed: Scheduled task enabled (4700), disabled (4701) or updated (4702). -->
+    <Select Path="Security">*[System[(EventID=4700 or EventID=4701 or EventID=4702)]]</Select>
+  </Query>
+  <Query Id="88" Path="Security">
+    <!-- win-firewall-service: Firewall service stopped (5025), its policy unreadable (5027, 5028), or its service or driver failed (5029, 5030, 5035, 5037). -->
+    <Select Path="Security">*[System[(EventID=5025 or EventID=5027 or EventID=5028 or EventID=5029 or EventID=5030 or EventID=5035 or EventID=5037)]]</Select>
+  </Query>
+  <Query Id="89" Path="Security">
+    <!-- win-integrity-failures: Recovered from CrashOnAuditFail (4621), RPC integrity violation (4816), file (5038) or page (6281) hash not valid, security policy in a GPO failed (6145). -->
+    <Select Path="Security">*[System[(EventID=4621 or EventID=4816 or EventID=5038 or EventID=6145 or EventID=6281)]]</Select>
+  </Query>
+  <Query Id="90" Path="Microsoft-Windows-Windows Defender/Operational">
+    <!-- win-defender-settings-changed: Defender setting changed, an exclusion added among them (5007). -->
+    <Select Path="Microsoft-Windows-Windows Defender/Operational">*[System[(EventID=5007)]]</Select>
+  </Query>
+  <Query Id="91" Path="Microsoft-Windows-PrintService/Admin">
+    <!-- win-print-plugin-failed: Print spooler plug-in failed to load (808). -->
+    <Select Path="Microsoft-Windows-PrintService/Admin">*[System[(EventID=808)]]</Select>
+  </Query>
+  <Query Id="97" Path="Security">
+    <!-- win-rdp-refused: Remote Desktop refused to an account with no right to it (4825). -->
+    <Select Path="Security">*[System[(EventID=4825)]]</Select>
+  </Query>
+  <Query Id="98" Path="System">
+    <!-- win-filter-driver-unloaded: File system driver unloaded (1), such as Sysmon's or an antivirus's, which stops it recording with its service still running. -->
+    <Select Path="System">*[System[Provider[@Name='Microsoft-Windows-FilterManager'] and (EventID=1)]]</Select>
   </Query>
 </QueryList>
