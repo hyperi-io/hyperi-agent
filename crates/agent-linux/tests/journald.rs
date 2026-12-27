@@ -810,11 +810,15 @@ async fn an_entry_logged_while_the_first_look_is_late_is_read_once_it_ends() {
     let mut whole = config(&["MESSAGE=none".to_owned()], StartSection::Now);
     whole.unit_journals = Some(journals.clone());
     let mut running = start(whole, Cursors::new());
-    assert!(running.next().await.record.is_none(), "the start");
+    let marker = running.next().await;
+    assert!(marker.record.is_none(), "the start");
     writer.write("early");
     // The source waits 30 seconds for a look.
     sleep(Duration::from_secs(32)).await;
     journals.set(vec!["found".into()], vec![writer.service()]);
+    let back = running.next().await;
+    assert!(back.record.is_none(), "the position it goes back to");
+    assert_eq!(back.cursor, marker.cursor);
     loop {
         let (record, _) = running.next_record().await;
         if record.event["SYSLOG_IDENTIFIER"] == *tag {
