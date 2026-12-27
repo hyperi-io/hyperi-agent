@@ -29,9 +29,10 @@ import subprocess
 import sys
 import tempfile
 import urllib.request
-from collections.abc import Callable, Iterator, Mapping
+from collections.abc import Callable, Iterable, Iterator, Mapping
 from pathlib import Path, PurePosixPath
 from typing import Any
+from urllib.parse import quote
 
 # A compiled module beside the copies would be a file no pin lists.
 sys.dont_write_bytecode = True
@@ -47,7 +48,8 @@ TAG = re.compile(r"v[0-9]+\.[0-9]+\.[0-9]+")
 # A release, or a commit that many past one.
 VERSION = re.compile(r"(v[0-9]+(?:\.[0-9]+)+)(?:\+([1-9][0-9]*))?")
 KEYS = {"from", "version", "commit", "hold", "files"}
-FILE_MODES = ("100644", "100755")
+# What git calls a file that is no link and no program.
+PLAIN = "100644"
 
 type Pin = dict[str, Any]
 type Fetch = Callable[[str], bytes]
@@ -89,8 +91,17 @@ def read_pin(path: Path) -> Pin:
 
 def is_inside(name: str) -> bool:
     """Return True for a path that stays in the folder it is joined to."""
-    parts = PurePosixPath(name).parts
-    return bool(parts) and parts[0] != "/" and ".." not in parts and "\\" not in name
+    path = PurePosixPath(name)
+    is_plain = path.as_posix() == name and "\\" not in name
+    return is_plain and name != "." and path.parts[0] != "/" and ".." not in path.parts
+
+
+def place(folder: Path, name: str) -> Path:
+    """Return where a copy goes, or raise when a link there leads out of the folder."""
+    copy = folder / name
+    if not copy.resolve().is_relative_to(folder.resolve()):
+        raise ValueError(f"{copy} is outside the pin's folder")
+    return copy
 
 
 def is_in_folders(pin: Pin, name: str) -> bool:
@@ -110,7 +121,7 @@ def listed(pin: Pin, commit: str, get: Fetch) -> set[str]:
     there = {row["path"]: row["mode"] for row in tree["tree"] if row["type"] != "tree"}
     there = {name: mode for name, mode in there.items() if is_in_folders(pin, name)}
     for name, mode in there.items():
-        if mode not in FILE_MODES or not is_inside(name):
+        if mode != PLAIN or not is_inside(name):
             raise ValueError(f"{name!r} at {commit} is not a plain file")
     for one in pin["folders"]:
         if not any(PurePosixPath(name).is_relative_to(one) for name in there):
@@ -122,7 +133,7 @@ def pin_faults(path: Path) -> Iterator[str]:
     """Yield each copy that differs from its pin or isn't in it, and each held id no drop can have."""
     pin, folder = read_pin(path), path.parent
     for name, want in pin["files"].items():
-        copy = folder / name
+        copy = place(folder, name)
         if not copy.exists():
             yield f"{copy} is missing"
         elif digest(copy.read_bytes()) != want:
@@ -132,7 +143,7 @@ def pin_faults(path: Path) -> Iterator[str]:
         if copy.is_dir() or copy == path or name in pin["files"]:
             continue
         # A page about the files is read by nobody's build.
-        if copy.suffix != ".md":
+        if copy.suffix != ".md" or is_in_folders(pin, name):
             yield f"{copy} isn't in {path}, so nothing holds it to {pin['from']}"
     collected = rules.rules_of(rules.load(folder), "collect")
     for one in pin["hold"]:
@@ -168,7 +179,7 @@ def upstream_faults(path: Path, get: Fetch) -> Iterator[str]:
 
 def raw_url(pin: Pin, commit: str, name: str) -> str:
     """Return where a file of the other repo is read."""
-    return f"https://raw.githubusercontent.com/{pin['from']}/{commit}/{name}"
+    return f"https://raw.githubusercontent.com/{pin['from']}/{commit}/{quote(name)}"
 
 
 def compare(pin: Pin, base: str, head: str, get: Fetch) -> tuple[str, int]:
@@ -231,26 +242,49 @@ def checked(tree: Path, before: Path) -> str:
     return report.read_text(encoding="utf-8")
 
 
-def write(folder: Path, bodies: Mapping[str, bytes]) -> None:
-    """Write each file, or leave every one as it was when one can't be written."""
-    staged: dict[Path, Path] = {}
-    try:
+def move(source: Path, target: Path) -> None:
+    """Rename a file, with the folders it goes in."""
+    target.parent.mkdir(parents=True, exist_ok=True)
+    source.replace(target)
+
+
+def write(folder: Path, bodies: Mapping[str, bytes], gone: Iterable[str] = ()) -> None:
+    """Write each file and take out the gone ones, or leave all as it was when one fails."""
+    copies = {name: place(folder, name) for name in [*gone, *bodies]}
+    # On the copies' own disk, so a rename takes no more of it once each file is staged.
+    with tempfile.TemporaryDirectory(dir=folder, prefix=".update-") as made:
+        new, old = Path(made, "new"), Path(made, "old")
         for name, body in bodies.items():
-            path = folder / name
-            if path.is_dir():
-                raise IsADirectoryError(f"{path} is a directory")
-            path.parent.mkdir(parents=True, exist_ok=True)
-            new = path.with_name(f"{path.name}.new")
-            staged[new] = path
-            new.write_bytes(body)
-            if path.exists():
-                shutil.copymode(path, new)
-        # A rename takes no more of the disk, so a full one has stopped this already.
-        for new, path in staged.items():
-            new.replace(path)
-    finally:
-        for new in staged:
-            new.unlink(missing_ok=True)
+            move_in = new / name
+            move_in.parent.mkdir(parents=True, exist_ok=True)
+            move_in.write_bytes(body)
+            if copies[name].is_file():
+                shutil.copymode(copies[name], move_in)
+        out, put = [], []
+        try:
+            for name, copy in copies.items():
+                if copy.is_file():
+                    move(copy, old / name)
+                    out.append(name)
+            for name in out:
+                clear(folder, copies[name].parent)
+            for name in bodies:
+                move(new / name, copies[name])
+                put.append(name)
+        except OSError:
+            for name in put:
+                copies[name].unlink()
+                clear(folder, copies[name].parent)
+            for name in out:
+                move(old / name, copies[name])
+            raise
+
+
+def clear(folder: Path, emptied: Path) -> None:
+    """Remove each folder inside folder that a file taken out has left empty."""
+    while emptied != folder and emptied.is_dir() and not any(emptied.iterdir()):
+        emptied.rmdir()
+        emptied = emptied.parent
 
 
 def update(path: Path, commit: str | None, get: Fetch) -> str | None:
@@ -276,9 +310,7 @@ def update(path: Path, commit: str | None, get: Fetch) -> str | None:
         drops = rules.rules_of(rules.load(tree), "noise")
     new = pin | {"version": version, "commit": sha, "files": files}
     bodies[path.name] = (json.dumps(new, indent=2) + "\n").encode()
-    write(folder, bodies)
-    for name in gone:
-        (folder / name).unlink(missing_ok=True)
+    write(folder, bodies, gone)
     where = f"https://github.com/{pin['from']}/compare/{pin['commit']}...{sha}"
     parts = [
         f"{pin['from']} {pin['version']} to {version}: {where}",
