@@ -13,12 +13,12 @@ hyperi-agent and the edge integrations use the same checks, profiles and record 
 | `schema/` | JSON Schemas for the files, records and state |
 | `cases/` | What a reader found, and the records it has to give |
 | `config-cases/` | A service's files, and the facts a reader has to give |
-| `examples/` | The product record |
+| `examples/` | The product record, and records the schema rejects |
 | `reader-rules.md` | What a reader may open |
 | `fact-rules.md` | What a fact says, and how several make one record |
 | `profile-rules.md` | What a profile may hold |
 
-In hyperi-agent, `uv run scripts/compliance.py` runs every file in `cases/` through a reference judge and checks `compliance.json`. `scripts/measure_defaults.py` takes each row of `defaults/linux.yaml` again from the container image it names, and says which differ. An integration copies this folder from a release tag and never edits its copy.
+In hyperi-agent, `uv run scripts/compliance.py` runs every file in `cases/` through a reference judge and checks `compliance.json`. It checks the schema rejects each row of `examples/rejected.json`, a case's record with an RFC 7396 merge patch, by the rule it names. `scripts/measure_defaults.py` takes each row of `defaults/linux.yaml` again from the container image it names, and says which differ. An integration copies this folder from a release tag and never edits its copy.
 
 ## Reader and judge
 

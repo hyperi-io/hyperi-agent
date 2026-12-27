@@ -1095,6 +1095,32 @@ def check_examples() -> list[str]:
     ]
 
 
+def patched(doc: Doc, patch: Doc) -> Doc:
+    """Return doc with patch merged in, where null takes a field out (RFC 7396)."""
+    out = doc | {key: value for key, value in patch.items() if value is not None}
+    for key, value in patch.items():
+        if value is None:
+            out.pop(key, None)
+        elif isinstance(value, dict):
+            held = doc.get(key)
+            out[key] = patched(held if isinstance(held, dict) else {}, value)
+    return out
+
+
+def check_rejected() -> list[str]:
+    """Return each example the schema takes, or rejects by another rule than it names."""
+    path = ROOT / "examples" / "rejected.json"
+    judged, problems = rule("record"), []
+    for row in json.loads(path.read_text(encoding="utf-8")):
+        case = json.loads((ROOT / "cases" / row["case"]).read_text(encoding="utf-8"))
+        record = case["records"][row["record"]]
+        wrong = judged.iter_errors(patched(record, row["patch"]))
+        broken = sorted({f"{e.json_path} {e.validator}" for e in wrong})
+        if broken != row["breaks"]:
+            problems.append(f"examples/{path.name}: {row['why']} breaks {broken}")
+    return problems
+
+
 TLS = {"tls12", "tls13"}
 # What a row can say of each. TLS 1.3 names no signature that a later OpenSSL drops.
 SINCE = {
@@ -1220,6 +1246,7 @@ def main() -> int:
     cases = sorted((ROOT / "cases").glob("*.json"))
     for path in cases:
         problems += check_case(path, shared, write)
+    problems += check_rejected()
     for problem in problems:
         print(problem, file=sys.stderr)
     print(f"{len(cases)} cases, {len(problems)} problems")

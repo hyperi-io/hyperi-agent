@@ -35,14 +35,19 @@
     {
       "if": { "not": { "required": ["target"] }, "properties": { "compliance": { "properties": { "status_code": { "const": "none_apply" } } } } },
       "then": { "properties": { "report": { "properties": { "passed": { "const": 0 }, "warned": { "const": 0 }, "failed": { "const": 0 }, "unreadable": { "const": 0 } } } } }
+    },
+    {
+      "$comment": "Where nothing was judged there is nothing to count.",
+      "if": { "not": { "required": ["target"] }, "properties": { "compliance": { "properties": { "status_code": { "enum": ["untrusted", "error", "profile_error", "checks_error"] } } } } },
+      "then": { "properties": { "report": { "properties": { "checks": { "const": 0 }, "passed": { "const": 0 }, "warned": { "const": 0 }, "failed": { "const": 0 }, "unreadable": { "const": 0 }, "not_in_use": { "const": 0 } } } } }
     }
   ],
   "anyOf": [
-    { "required": ["target"], "properties": { "compliance": { "properties": { "status_code": { "not": { "enum": ["warn", "unknown", "fail", "none_apply", "profile_error", "checks_error"] } } } } } },
+    { "required": ["target"], "properties": { "compliance": { "properties": { "control": { "not": { "pattern": "\\.summary$" } }, "status_code": { "not": { "enum": ["warn", "unknown", "fail", "none_apply", "profile_error", "checks_error"] } } } } } },
     {
       "not": { "required": ["target"] },
       "properties": {
-        "compliance": { "properties": { "status_code": { "enum": ["met", "warn", "unknown", "fail", "none_apply", "untrusted", "error", "profile_error", "checks_error"] } } },
+        "compliance": { "properties": { "control": { "pattern": "^[a-z][a-z0-9-]{0,31}\\.summary$" }, "status_code": { "enum": ["met", "warn", "unknown", "fail", "none_apply", "untrusted", "error", "profile_error", "checks_error"] } } },
         "report": { "required": ["interval_secs"] }
       }
     }
