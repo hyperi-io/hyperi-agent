@@ -48,6 +48,7 @@ use crate::secret::{Readers, SecretFileError, file_text, read_secret_file, read_
 use crate::spool::{SEGMENT_BYTES, SpoolConfig};
 use crate::syslog_sink::SyslogSinkConfig;
 use crate::tags::{self, Dataset, Tagging, check_site_dataset};
+use crate::unit_journals::UnitJournals;
 
 /// Fewest events a batch may hold.
 const MIN_EVENTS: usize = 1;
@@ -1590,20 +1591,31 @@ pub struct JournaldSection {
     /// The discovered service whose journal this is, by its dataset. Never read from a file.
     #[serde(skip)]
     pub dataset: Option<Interned<Dataset>>,
+    /// The discovered services whose journals it reads too. Only the Linux default of the whole
+    /// journal has it.
+    #[serde(skip)]
+    pub unit_journals: Option<UnitJournals>,
 }
 
 impl JournaldSection {
-    /// Every `FIELD=value` match: `matches` as written, then `units` expanded.
+    /// `units`, each with its suffix.
     #[must_use]
-    pub fn all_matches(&self) -> Vec<String> {
-        let units = self.units.iter().map(|unit| {
-            let suffixed = if unit.contains('.') {
+    pub fn unit_names(&self) -> Vec<String> {
+        let full = |unit: &String| {
+            if unit.contains('.') {
                 unit.clone()
             } else {
                 format!("{unit}.service")
-            };
-            format!("_SYSTEMD_UNIT={suffixed}")
-        });
+            }
+        };
+        self.units.iter().map(full).collect()
+    }
+
+    /// Every `FIELD=value` match: `matches` as written, then `units` expanded.
+    #[must_use]
+    pub fn all_matches(&self) -> Vec<String> {
+        let units = self.unit_names().into_iter();
+        let units = units.map(|unit| format!("_SYSTEMD_UNIT={unit}"));
         self.matches.iter().cloned().chain(units).collect()
     }
 }

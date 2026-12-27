@@ -51,6 +51,7 @@ use agent_core::record::{AgentInfo, Host};
 use agent_core::rules::NoiseFilter;
 use agent_core::source::Source;
 use agent_core::tags;
+use agent_core::unit_journals::{UnitJournals, WHOLE_JOURNAL};
 
 use crate::journald::{JournaldConfig, JournaldSource};
 use crate::quiet::{Quiet, QuietSource};
@@ -342,7 +343,7 @@ fn system_journal(level: Level, audit_log: bool) -> JournaldSection {
         filters.push(FilterSection::drop(r#"event._TRANSPORT == "audit""#));
     }
     JournaldSection {
-        name: "system".into(),
+        name: WHOLE_JOURNAL.into(),
         matches: (0..=lowest).map(|p| format!("PRIORITY={p}")).collect(),
         units: Vec::new(),
         start: StartSection::default(),
@@ -350,6 +351,7 @@ fn system_journal(level: Level, audit_log: bool) -> JournaldSection {
         in_place_of: None,
         takes_over: Vec::new(),
         dataset: None,
+        unit_journals: Some(UnitJournals::default()),
     }
 }
 
@@ -417,6 +419,7 @@ fn auth_journal(name: &str, facilities: &[&str], in_place_of: Option<PathBuf>) -
             "auth" => vec!["auth-journal".into(), "auth-journal-secure".into()],
             _ => Vec::new(),
         },
+        unit_journals: None,
         dataset: Some(tags::sources().journal_auth),
     })
 }

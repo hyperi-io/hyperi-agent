@@ -92,6 +92,7 @@ impl Service for DirService {
                     .unwrap_or("main")
                     .into(),
                 section: SourceSection::File(file),
+                logs: Vec::new(),
             }],
             refused: text
                 .lines()

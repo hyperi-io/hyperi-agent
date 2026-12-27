@@ -23,6 +23,8 @@
 //! the kernel's running `audit_lost` count. Each is sent as it is, with a gap record ahead of it
 //! saying what was lost.
 
+use std::cmp::Ordering;
+use std::collections::HashMap;
 use std::ffi::{OsStr, OsString};
 use std::io::{self, BufReader, Read as _};
 use std::process::{ChildStdout, Command, Stdio};
@@ -35,8 +37,9 @@ use agent_core::cursor::{Cursor, StoredCursors, StreamId};
 use agent_core::lines::{Line, read_capped_line};
 use agent_core::platform::BuildError;
 use agent_core::record::{AgentInfo, Host, Interned, Record};
-use agent_core::source::{Emitter, Halt, Source, SourceCtx, SourceError};
+use agent_core::source::{Emitter, Envelope, Halt, Source, SourceCtx, SourceError};
 use agent_core::tags::{self, Dataset};
+use agent_core::unit_journals::{Entries, UnitJournal, UnitJournals};
 use bytes::Bytes;
 use serde_json::Value;
 use time::OffsetDateTime;
@@ -108,6 +111,8 @@ pub struct JournaldConfig {
     pub takes_over: Vec<StreamId>,
     /// The discovered service's, where the source reads one service's journal.
     pub dataset: Option<Interned<Dataset>>,
+    /// The discovered services whose journals it reads beside its own matches.
+    pub unit_journals: Option<UnitJournals>,
     /// The program that prints the journal.
     pub program: OsString,
     /// Stamped on every record.
@@ -130,20 +135,38 @@ impl JournaldConfig {
                 .map(|name| stream_of(name))
                 .collect(),
             dataset: section.dataset,
+            unit_journals: section.unit_journals.clone(),
             program: OsString::from("journalctl"),
             host: host.clone(),
             agent: agent.clone(),
         }
     }
 
+    /// Sends what the source reads for `name` in `stream`, with the ids a source of that name
+    /// gives.
+    fn emitter(
+        &self,
+        name: &str,
+        dataset: Option<Interned<Dataset>>,
+        stream: &StreamId,
+        ctx: &SourceCtx,
+    ) -> Arc<Emitter> {
+        let emitter = Emitter::new(
+            "journald",
+            name,
+            stream.clone(),
+            dataset.unwrap_or_else(|| tags::sources().journal),
+            (&self.host, &self.agent),
+            ctx,
+        );
+        Arc::new(emitter.with_ids_of(stream_of(name)))
+    }
+
     /// Each source replaced read entries of its own, so the earliest position misses none.
     fn taken_over(&self, stored: &StoredCursors) -> Option<Cursor> {
         let read = |old| stored.get(old).filter(|cursor| !rests(cursor));
         let reached = |old| read(old).or_else(|| stored.get(&behind(old)));
-        self.takes_over
-            .iter()
-            .filter_map(reached)
-            .min_by_key(logged_at)
+        self.takes_over.iter().filter_map(reached).min_by(by_age)
     }
 }
 
@@ -257,16 +280,10 @@ impl Source for JournaldSource {
     fn spawn(&self, ctx: SourceCtx) -> JoinHandle<Result<(), SourceError>> {
         let run = Run {
             config: Arc::clone(&self.config),
-            emit: Emitter::new(
-                "journald",
-                &self.config.name,
-                self.stream.clone(),
-                self.config
-                    .dataset
-                    .unwrap_or_else(|| tags::sources().journal),
-                (&self.config.host, &self.config.agent),
-                &ctx,
-            ),
+            emit: self
+                .config
+                .emitter(&self.config.name, self.config.dataset, &self.stream, &ctx),
+            units: Units::default(),
             ctx,
             position: Position::Oldest,
             resumed_at: None,
@@ -278,6 +295,10 @@ impl Source for JournaldSource {
         tokio::task::spawn_blocking(move || run.run(&handle))
     }
 }
+
+/// How long the whole journal waits for the first look for services, so it reads their entries
+/// from its first run of `journalctl`.
+const SERVICES_LIMIT: Duration = Duration::from_secs(30);
 
 /// How long a lookup of a position may take.
 const LOOKUP_LIMIT: Duration = Duration::from_mins(1);
@@ -391,10 +412,26 @@ impl Position {
 /// When the entry `cursor` names was logged, in microseconds since the epoch. A cursor that
 /// doesn't say is taken as the oldest.
 pub(crate) fn logged_at(cursor: &Cursor) -> u64 {
-    let text = std::str::from_utf8(&cursor.0).unwrap_or_default();
-    let time = text.split(';').find_map(|field| field.strip_prefix("t="));
-    time.and_then(|time| u64::from_str_radix(time, 16).ok())
-        .unwrap_or_default()
+    hex_field(cursor, "t=").unwrap_or_default()
+}
+
+/// Which of two entries the journal took first. Their numbers say so where they are of one
+/// sequence, as a clock can be set back and two entries can share a microsecond.
+fn by_age(a: &Cursor, b: &Cursor) -> Ordering {
+    let sequence = |cursor| field(cursor, "s=");
+    match (hex_field(a, "i="), hex_field(b, "i=")) {
+        (Some(a_no), Some(b_no)) if sequence(a) == sequence(b) => a_no.cmp(&b_no),
+        _ => logged_at(a).cmp(&logged_at(b)),
+    }
+}
+
+fn field<'a>(cursor: &'a Cursor, name: &str) -> Option<&'a str> {
+    let text = std::str::from_utf8(&cursor.0).ok()?;
+    text.split(';').find_map(|field| field.strip_prefix(name))
+}
+
+fn hex_field(cursor: &Cursor, name: &str) -> Option<u64> {
+    u64::from_str_radix(field(cursor, name)?, 16).ok()
 }
 
 /// Which entries one run of `journalctl` reads.
@@ -406,9 +443,42 @@ enum Reach {
     Follow,
 }
 
+/// The discovered services whose journals a run reads.
+#[derive(Default)]
+struct Units {
+    each: Vec<UnitReader>,
+    /// The place in `each` of the service each systemd unit is of.
+    by_name: HashMap<String, usize>,
+    matches: Vec<String>,
+}
+
+/// How a service's entries are sent.
+struct UnitReader {
+    emit: Arc<Emitter>,
+    dataset: Option<Interned<Dataset>>,
+    entries: Entries,
+}
+
+impl Units {
+    /// The service `event` is of: that of its unit, or of the unit whose messages journald says it
+    /// suppressed.
+    fn of(&self, event: &Value) -> Option<&UnitReader> {
+        if self.each.is_empty() {
+            return None;
+        }
+        let field = |name: &str| event.get(name).and_then(Value::as_str);
+        let unit = match (field("_TRANSPORT"), field("MESSAGE_ID")) {
+            (Some("driver"), Some(MESSAGE_ID_SUPPRESSED)) => field("OBJECT_SYSTEMD_UNIT"),
+            _ => field("_SYSTEMD_UNIT"),
+        };
+        self.each.get(*self.by_name.get(unit?)?)
+    }
+}
+
 struct Run {
     config: Arc<JournaldConfig>,
-    emit: Emitter,
+    emit: Arc<Emitter>,
+    units: Units,
     ctx: SourceCtx,
     /// After the last entry sent.
     position: Position,
@@ -429,29 +499,146 @@ impl Run {
     }
 
     fn follow(&mut self, handle: &Handle) -> Result<(), Halt> {
+        let shutdown = self.ctx.shutdown.clone();
+        // Before any wait, or an entry logged in it is before the start.
         self.position = self.starting_position(handle)?;
-        self.read(Reach::Held, handle)?;
-        if self.ctx.shutdown.is_cancelled() {
+        let Some(mut journals) = self.config.unit_journals.as_ref().map(UnitJournals::follow)
+        else {
+            return self.read_on(&shutdown, handle);
+        };
+        let looked = handle.block_on(async {
+            tokio::select! {
+                () = shutdown.cancelled() => Ok(()),
+                looked = tokio::time::timeout(SERVICES_LIMIT, journals.looked()) => looked,
+            }
+        });
+        // Read again from here once a look ends, for what the services logged below this level.
+        let mut unlooked = looked.is_err().then(|| self.position.clone());
+        if unlooked.is_some() {
+            tracing::warn!(source = %self.config.name, "looking for services takes over {SERVICES_LIMIT:?}; reading the journal without their rules until it ends");
+        }
+        if shutdown.is_cancelled() {
             return Ok(());
         }
-        self.read(Reach::Follow, handle)
+        while !shutdown.is_cancelled() {
+            let now = journals.now();
+            if !now.is_empty()
+                && let Some(start) = unlooked.take()
+            {
+                self.go_back(start);
+                self.send(None, &self.position)?;
+            }
+            self.take_units(&now, handle)?;
+            // A change ends this run of journalctl, and the next one goes on from its position.
+            let stop = shutdown.child_token();
+            let (mut next, ending) = (journals.clone(), stop.clone());
+            let watcher = handle.spawn(async move {
+                tokio::select! {
+                    () = next.changed() => ending.cancel(),
+                    () = ending.cancelled() => {}
+                }
+            });
+            let read = self.read_on(&stop, handle);
+            watcher.abort();
+            if read.is_err() || !stop.is_cancelled() {
+                return read;
+            }
+        }
+        Ok(())
+    }
+
+    /// Reads the journals of `units` from here on.
+    fn take_units(&mut self, units: &[UnitJournal], handle: &Handle) -> Result<(), Halt> {
+        let before = std::mem::take(&mut self.units);
+        for unit in units {
+            let place = self.units.each.len();
+            for name in &unit.units {
+                let known = self.units.by_name.entry(name.clone());
+                known.or_insert(place);
+                self.units.matches.push(format!("_SYSTEMD_UNIT={name}"));
+            }
+            let reader = UnitReader {
+                emit: self
+                    .config
+                    .emitter(&unit.name, unit.dataset, &self.emit.stream, &self.ctx),
+                dataset: unit.dataset,
+                entries: unit.entries.clone(),
+            };
+            self.take_over(&stream_of(&unit.name), &reader, handle)?;
+            self.units.each.push(reader);
+        }
+        if self.units.matches != before.matches {
+            // Those reported may not be printed again, and the next one is not one of them.
+            self.oversize_sent = 0;
+        }
+        Ok(())
+    }
+
+    /// Goes back to where a source of the service's own had read to in `own`, where that is behind
+    /// this one, then forgets it. The pipeline takes the two in that order, so a crash between
+    /// them reads the entries again.
+    fn take_over(
+        &mut self,
+        own: &StreamId,
+        unit: &UnitReader,
+        handle: &Handle,
+    ) -> Result<(), Halt> {
+        let Some(from) = self.ctx.stored.get(own) else {
+            return Ok(());
+        };
+        if !rests(&from) && by_age(&from, &self.position.encode()).is_lt() {
+            let (position, gap) = self.reach(&from, &unit.emit, handle)?;
+            self.go_back(position);
+            let gap = gap.and_then(|gap| unit.entries.kept(gap));
+            unit.emit.send(gap, self.position.encode())?;
+        }
+        let forget = Envelope {
+            stream: own.clone(),
+            record: None,
+            cursor: Cursor::forget(),
+            start_no: self.ctx.registry.next_start(),
+        };
+        let sent = self.ctx.out.blocking_send(forget);
+        sent.map_err(|_| Halt::Closed)
+    }
+
+    /// Reads again from `position`, an earlier one.
+    fn go_back(&mut self, position: Position) {
+        (self.position, self.oversize_sent) = (position, 0);
+        // The totals of the kernel's losses come again too, from a lower one.
+        self.audit_lost = None;
+    }
+
+    /// Sends the entries after `position` until `stop`.
+    fn read_on(&mut self, stop: &CancellationToken, handle: &Handle) -> Result<(), Halt> {
+        self.read(Reach::Held, stop, handle)?;
+        if stop.is_cancelled() {
+            return Ok(());
+        }
+        self.read(Reach::Follow, stop, handle)
     }
 
     /// Sends the entries after `position` that `reach` takes in.
-    fn read(&mut self, reach: Reach, handle: &Handle) -> Result<(), Halt> {
+    fn read(
+        &mut self,
+        reach: Reach,
+        stop: &CancellationToken,
+        handle: &Handle,
+    ) -> Result<(), Halt> {
         let mut command = self.journalctl();
-        command.args(read_arguments(reach, &self.position, &self.config.matches));
+        let matches = [&*self.config.matches, &*self.units.matches].concat();
+        command.args(read_arguments(reach, &self.position, &matches));
         self.resumed_at = match &self.position {
             Position::Oldest => None,
             Position::After(cursor) => Some(cursor.clone()),
         };
         self.oversize_seen = 0;
-        let (running, mut stdout) = Running::spawn(&mut command, &self.ctx.shutdown, handle)
-            .map_err(|e| self.cannot_run(&e))?;
+        let (running, mut stdout) =
+            Running::spawn(&mut command, stop, handle).map_err(|e| self.cannot_run(&e))?;
         let outcome = self.forward(&mut stdout);
         let ended = running.finish();
         outcome?;
-        if self.ctx.shutdown.is_cancelled() || (reach == Reach::Held && ended.success) {
+        if stop.is_cancelled() || (reach == Reach::Held && ended.success) {
             return Ok(());
         }
         Err(Halt::Failed(format!(
@@ -479,27 +666,33 @@ impl Run {
             self.send(None, &position)?;
             return Ok(position);
         };
-        let held = match Position::decode(stored) {
-            Ok(Position::After(cursor)) if !self.holds(&cursor, handle)? => Err(cursor),
-            decoded => decoded,
-        };
-        let lost = match held {
-            Ok(position) => {
-                if taken.is_some() {
-                    self.send(None, &position)?;
-                }
-                return Ok(position);
-            }
+        let (position, gap) = self.reach(stored, &self.emit, handle)?;
+        if gap.is_some() || taken.is_some() {
+            self.send(gap, &position)?;
+        }
+        Ok(position)
+    }
+
+    /// The position `stored` holds. For one the journal no longer holds, the oldest entry and the
+    /// gap record that says so.
+    fn reach(
+        &self,
+        stored: &Cursor,
+        emit: &Emitter,
+        handle: &Handle,
+    ) -> Result<(Position, Option<Record>), Halt> {
+        let lost = match Position::decode(stored) {
+            Ok(Position::After(cursor)) if !self.holds(&cursor, handle)? => cursor,
+            Ok(position) => return Ok((position, None)),
             Err(lost) => lost,
         };
-        let gap = self.emit.gap(
+        let gap = emit.gap(
             "cursor_missing",
             &format!("possible gap in the journal: the stored cursor {lost} is no longer held"),
             &lost,
             serde_json::json!({ "lost_after_cursor": lost }),
         );
-        self.send(Some(gap), &Position::Oldest)?;
-        Ok(Position::Oldest)
+        Ok((Position::Oldest, Some(gap)))
     }
 
     fn journalctl(&self) -> Command {
@@ -578,25 +771,28 @@ impl Run {
         if self.resumed_at.take().as_ref() == Some(&entry.cursor) {
             return Ok(());
         }
-        self.emit.stats.note_read();
-        if let Some(gap) = self.upstream_gap(&entry) {
+        let (emit, dataset, entries) = match self.units.of(&entry.event) {
+            Some(unit) => (&unit.emit, unit.dataset, unit.entries.clone()),
+            None => (&self.emit, self.config.dataset, Entries::Filtered(None)),
+        };
+        let emit = Arc::clone(emit);
+        emit.stats.note_read();
+        if let Some(gap) = self.upstream_gap(&entry, &emit) {
             // Sent at the position before the entry, so a crash between the two replays both and
             // the gap, which keeps its id, is not lost.
-            self.send(Some(gap), &self.position)?;
+            emit.send(entries.kept(gap), self.position.encode())?;
         }
-        let id = self.emit.id(&[entry.cursor.as_bytes()]);
-        let dataset = tags::journal(&entry.event, self.config.dataset);
-        let record = self
-            .emit
-            .record(id, entry.time, entry.event)
-            .tagged(dataset);
+        let id = emit.id(&[entry.cursor.as_bytes()]);
+        let dataset = tags::journal(&entry.event, dataset);
+        let record = emit.record(id, entry.time, entry.event).tagged(dataset);
+        let record = entries.kept(record);
         self.position = Position::After(entry.cursor);
         (self.oversize_sent, self.oversize_seen) = (0, 0);
-        self.send(Some(record), &self.position)
+        emit.send(record, self.position.encode())
     }
 
     /// The gap record for the loss `entry` reports, if it reports one.
-    fn upstream_gap(&mut self, entry: &Entry) -> Option<Record> {
+    fn upstream_gap(&mut self, entry: &Entry, emit: &Emitter) -> Option<Record> {
         let loss = upstream_loss(&entry.event)?;
         // The dataset the lost entries would have had, where that isn't the source's own.
         let dataset = match &loss {
@@ -642,7 +838,7 @@ impl Run {
                 )
             }
         };
-        let mut gap = self.emit.gap(reason, &message, &entry.cursor, detail);
+        let mut gap = emit.gap(reason, &message, &entry.cursor, detail);
         if let Some(fields) = gap.event.as_object_mut() {
             fields.insert("lost_before_cursor".into(), entry.cursor.clone().into());
             fields.retain(|_, value| !value.is_null());
@@ -880,6 +1076,8 @@ fn is_bytes(items: &[Value]) -> bool {
 
 #[cfg(test)]
 mod tests {
+    use agent_core::filter::RecordFilter;
+
     use super::*;
 
     const ENTRY: &str = r#"{"__CURSOR":"s=a;i=1;b=b;m=1;t=1;x=1","__REALTIME_TIMESTAMP":"1795227121796318","MESSAGE":"session closed","PRIORITY":"6","_SYSTEMD_UNIT":"cron.service","_PID":"727767","SYSLOG_IDENTIFIER":"CRON","_HOSTNAME":"host1"}"#;
@@ -1139,6 +1337,7 @@ mod tests {
             in_place_of: None,
             takes_over: Vec::new(),
             dataset: None,
+            unit_journals: None,
         };
         let (out, receiver) = tokio::sync::mpsc::channel(16);
         let ctx = SourceCtx {
@@ -1149,16 +1348,11 @@ mod tests {
             start_no: 1,
             registry: std::sync::Arc::default(),
         };
+        let config = Arc::new(JournaldConfig::from_section(&section, &host, &agent));
         let run = Run {
-            config: Arc::new(JournaldConfig::from_section(&section, &host, &agent)),
-            emit: Emitter::new(
-                "journald",
-                "journal",
-                StreamId("journald:journal".into()),
-                tags::sources().journal,
-                (&host, &agent),
-                &ctx,
-            ),
+            emit: config.emitter("journal", None, &stream_of("journal"), &ctx),
+            config,
+            units: Units::default(),
             ctx,
             position,
             resumed_at: None,
@@ -1173,6 +1367,179 @@ mod tests {
         receiver: &mut tokio::sync::mpsc::Receiver<agent_core::source::Envelope>,
     ) -> Vec<agent_core::source::Envelope> {
         std::iter::from_fn(|| receiver.try_recv().ok()).collect()
+    }
+
+    /// Takes in one service's journal, with no rules.
+    fn with_unit(run: &mut Run, unit: &str, name: &str) {
+        with_rules(run, unit, name, None);
+    }
+
+    fn with_rules(run: &mut Run, unit: &str, name: &str, filter: Option<Arc<RecordFilter>>) {
+        let units = vec![UnitJournal {
+            name: name.into(),
+            units: vec![unit.into()],
+            dataset: None,
+            entries: Entries::Filtered(filter),
+        }];
+        let runtime = tokio::runtime::Runtime::new().unwrap();
+        run.take_units(&units, runtime.handle()).unwrap();
+    }
+
+    #[test]
+    fn an_entry_of_a_services_unit_goes_out_once_under_the_services_name() {
+        let entry = |fields: &str| format!(r#"{{"__CURSOR":"s=a;i=2",{fields}}}"#);
+        for (what, line, want) in [
+            (
+                "its unit",
+                entry(r#""_SYSTEMD_UNIT":"nginx.service""#),
+                vec!["nginx-journal"],
+            ),
+            (
+                "another unit",
+                entry(r#""_SYSTEMD_UNIT":"cron.service""#),
+                vec!["journal"],
+            ),
+            (
+                "no unit",
+                entry(r#""_TRANSPORT":"kernel""#),
+                vec!["journal"],
+            ),
+            (
+                "the loss of its messages, with a gap ahead",
+                SUPPRESSED.replace("user@1000.service", "nginx.service"),
+                vec!["nginx-journal"; 2],
+            ),
+            (
+                "a notice of that loss a client wrote",
+                SUPPRESSED
+                    .replace("user@1000.service", "nginx.service")
+                    .replace("driver", "journal"),
+                vec!["journal"],
+            ),
+        ] {
+            let (mut run, mut receiver) = run(Position::After("s=a;i=1".into()));
+            with_unit(&mut run, "nginx.service", "nginx-journal");
+            assert_eq!(run.units.matches, ["_SYSTEMD_UNIT=nginx.service"]);
+            run.entry(line.as_bytes()).unwrap();
+            let sent = sent(&mut receiver);
+            let names: Vec<&str> = sent
+                .iter()
+                .map(|e| &*e.record.as_ref().unwrap().stamp.source.name)
+                .collect();
+            assert_eq!(names, want, "{what}");
+            let streams = sent.iter().all(|e| e.stream == stream_of("journal"));
+            assert!(streams, "{what}: one stream has one position");
+        }
+    }
+
+    #[test]
+    fn an_entry_has_one_id_whichever_source_reads_it_for_its_service() {
+        let line = r#"{"__CURSOR":"s=a;i=2","_SYSTEMD_UNIT":"nginx.service"}"#;
+        let ids = [true, false].map(|is_shared| {
+            let (mut run, mut receiver) = run(Position::After("s=a;i=1".into()));
+            if is_shared {
+                with_unit(&mut run, "nginx.service", "nginx-journal");
+            } else {
+                let own = stream_of("nginx-journal");
+                run.emit = run.config.emitter("nginx-journal", None, &own, &run.ctx);
+            }
+            run.entry(line.as_bytes()).unwrap();
+            sent(&mut receiver)[0].record.as_ref().unwrap().id.clone()
+        });
+        assert_eq!(ids[0], ids[1]);
+    }
+
+    #[test]
+    fn oversize_entries_are_counted_from_zero_only_when_other_services_are_read() {
+        let (mut run, _receiver) = run(Position::After("s=a;i=1".into()));
+        for (unit, before, after) in [("a", 0, 0), ("a", 1, 1), ("b", 1, 0)] {
+            run.oversize_sent = before;
+            with_unit(&mut run, unit, "web-journal");
+            assert_eq!(run.oversize_sent, after, "{unit} {before}");
+        }
+    }
+
+    #[test]
+    fn a_services_rules_act_on_its_gaps_and_its_entries_and_the_position_moves_on() {
+        let line = SUPPRESSED.replace("user@1000.service", "nginx.service");
+        for (rule, want) in [
+            (r#"event.reason == "journal_rate_limited""#, [false, true]),
+            (r#"event.MESSAGE.startsWith("Suppressed")"#, [true, false]),
+        ] {
+            let rules = [agent_core::config::FilterSection::drop(rule)];
+            let filter = RecordFilter::new(&rules, false, Arc::new(|| {})).unwrap();
+            let (mut run, mut receiver) = run(Position::After("s=a;i=1".into()));
+            with_rules(&mut run, "nginx.service", "nginx-journal", filter);
+            run.entry(line.as_bytes()).unwrap();
+            let sent = sent(&mut receiver);
+            let kept: Vec<bool> = sent.iter().map(|e| e.record.is_some()).collect();
+            assert_eq!(kept, want, "{rule}");
+            assert_eq!(sent[1].cursor, run.position.encode(), "{rule}");
+        }
+    }
+
+    #[test]
+    fn the_entry_the_journal_took_first_is_told_by_its_number_then_by_its_time() {
+        for (what, a, b, want) in [
+            (
+                "one microsecond",
+                "s=a;i=9;t=5",
+                "s=a;i=a;t=5",
+                Ordering::Less,
+            ),
+            (
+                "a clock set back",
+                "s=a;i=9;t=5",
+                "s=a;i=10;t=4",
+                Ordering::Less,
+            ),
+            (
+                "another sequence",
+                "s=a;i=9;t=5",
+                "s=b;i=1;t=6",
+                Ordering::Less,
+            ),
+            ("no entry", "oldest", "s=a;i=1;t=1", Ordering::Less),
+            ("the same", "s=a;i=9;t=5", "s=a;i=9;t=5", Ordering::Equal),
+        ] {
+            let [a, b] = [a, b].map(|text| Cursor(Bytes::from_static(text.as_bytes())));
+            assert_eq!(by_age(&a, &b), want, "{what}");
+            assert_eq!(by_age(&b, &a), want.reverse(), "{what}, the other way");
+        }
+    }
+
+    #[test]
+    fn a_services_own_position_is_forgotten_only_after_this_source_went_back_to_it() {
+        let (here, web) = ("s=a;i=9;t=9", stream_of("web-journal"));
+        for (own, back, gaps) in [
+            ("s=a;i=a;t=9", None, 0),
+            ("oldest", Some("oldest"), 0),
+            ("garbage", Some("oldest"), 1),
+        ] {
+            let (mut run, mut receiver) = run(Position::After(here.into()));
+            let at = Cursor(Bytes::from_static(own.as_bytes()));
+            let stored = HashMap::from([(web.clone(), at)]);
+            run.ctx.stored = StoredCursors::shared(Arc::new(std::sync::Mutex::new(stored)));
+            with_unit(&mut run, "web.service", "web-journal");
+            let depths = ["journal", "web-journal"].map(|name| {
+                let stats = run.ctx.registry.find(name).unwrap();
+                stats.snapshot(name).depth
+            });
+            assert_eq!(depths, [0, u64::try_from(gaps).unwrap()], "{own}");
+            assert_eq!(run.position.text(), back.unwrap_or(here), "{own}");
+
+            let mut sent = sent(&mut receiver);
+            let last = sent.pop().unwrap();
+            assert!(last.stream == web && last.cursor.is_forget(), "{own}");
+            let want = Position::Oldest.encode();
+            assert!(sent.iter().all(|e| e.cursor == want), "{own}");
+            assert_eq!(sent.is_empty(), back.is_none(), "{own}");
+            let named: Vec<&str> = sent
+                .iter()
+                .filter_map(|e| Some(&*e.record.as_ref()?.stamp.source.name))
+                .collect();
+            assert_eq!(named, vec!["web-journal"; gaps], "{own}");
+        }
     }
 
     #[test]
@@ -1369,6 +1736,7 @@ mod tests {
             in_place_of: None,
             takes_over: Vec::new(),
             dataset: None,
+            unit_journals: None,
         };
         let mut config = JournaldConfig::from_section(&section, &host, &agent);
         config.program = OsString::from("journalctl-not-installed");

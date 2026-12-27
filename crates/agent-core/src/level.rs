@@ -29,8 +29,10 @@ use tokio_util::sync::CancellationToken;
 use crate::config::{CollectionSection, Level, LevelSetting};
 use crate::cursor::{Cursor, Cursors, StoredCursors, StreamId};
 use crate::pipeline::Backoff;
+use crate::record::Record;
 use crate::source::{Envelope, Source, SourceCtx, SourceError};
 use crate::source_stats::SourceRegistry;
+use crate::unit_journals::{UnitJournals, WHOLE_JOURNAL};
 
 /// How far back the measured rate looks.
 pub const WINDOW: Duration = Duration::from_mins(5);
@@ -425,6 +427,8 @@ pub struct LeveledSource {
     build: BuildLevel,
     /// The sources of each level run so far. A stream none of them owns starts fresh.
     built: Built,
+    /// Told which sources run.
+    journals: UnitJournals,
 }
 
 impl LeveledSource {
@@ -436,7 +440,20 @@ impl LeveledSource {
             control,
             build,
             built: Arc::new(Mutex::new(BTreeMap::from([(level, start)]))),
+            journals: UnitJournals::default(),
         }
+    }
+
+    /// Tells `journals` which sources run, from the start and at each change of level.
+    #[must_use]
+    pub fn telling(mut self, journals: UnitJournals) -> Self {
+        let built = self.built.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some(start) = built.values().next() {
+            journals.running(start);
+        }
+        drop(built);
+        self.journals = journals;
+        self
     }
 }
 
@@ -458,6 +475,7 @@ impl Source for LeveledSource {
         let run = Run {
             build: Arc::clone(&self.build),
             built: Arc::clone(&self.built),
+            journals: self.journals.clone(),
             control: Arc::clone(&self.control),
             meter: self.control.meter(),
             cursors: ctx.cursors,
@@ -517,6 +535,7 @@ async fn due(next: Option<(Instant, usize)>) -> usize {
 struct Run {
     build: BuildLevel,
     built: Built,
+    journals: UnitJournals,
     control: Arc<LevelControl>,
     meter: Arc<Meter>,
     /// The last cursor sent on each stream, which the next level's sources resume from.
@@ -532,6 +551,8 @@ impl Run {
     async fn run(mut self, mut level: watch::Receiver<Level>) -> Result<(), SourceError> {
         let mut at = *level.borrow_and_update();
         let mut sources = self.sources_at(at).map_err(|message| failed(&message))?;
+        // The level may have changed since the run before this one ended.
+        self.journals.running(&sources);
         let (tx, mut rx) = mpsc::channel(CHILD_CHANNEL);
         let mut children = self.start(&sources, &tx);
         let outcome = loop {
@@ -567,6 +588,7 @@ impl Run {
                     }
                     tracing::info!(from = %at, %to, sources = next.len(), "default selection restarted at the new level");
                     (at, sources) = (to, next);
+                    self.journals.running(&sources);
                     children = self.start(&sources, &tx);
                 }
                 Some(ended) = children.tasks.join_next() => {
@@ -709,7 +731,9 @@ impl Run {
     }
 
     async fn forward(&mut self, envelope: Envelope) -> Result<(), Closed> {
-        if envelope.record.is_some() {
+        if let Some(record) = &envelope.record
+            && !is_of_service(&envelope.stream, record)
+        {
             self.meter.add(&envelope.stream);
         }
         if envelope.cursor.is_forget() {
@@ -718,6 +742,13 @@ impl Run {
         remember(&mut self.cursors, &envelope.stream, &envelope.cursor);
         self.out.send(envelope).await.map_err(|_| Closed)
     }
+}
+
+/// Whether `record` is a discovered service's, which the source of the whole journal sends on its
+/// own `stream`. A lower level would not stop it, so the budget leaves it out.
+fn is_of_service(stream: &StreamId, record: &Record) -> bool {
+    let reader = stream.0.split_once(':').map(|(_, name)| name);
+    reader == Some(WHOLE_JOURNAL) && record.stamp.source.name != WHOLE_JOURNAL
 }
 
 fn remember(cursors: &mut Cursors, stream: &StreamId, cursor: &Cursor) {
@@ -740,8 +771,80 @@ fn failed(message: &str) -> SourceError {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::config::{JournaldSection, SourceSection};
 
     const MIN: Duration = Duration::from_mins(1);
+
+    /// The source of the whole journal, by name alone.
+    struct Whole;
+
+    impl Source for Whole {
+        fn name(&self) -> &'static str {
+            WHOLE_JOURNAL
+        }
+
+        fn owns(&self, _: &StreamId) -> bool {
+            false
+        }
+
+        fn spawn(&self, ctx: SourceCtx) -> JoinHandle<Result<(), SourceError>> {
+            tokio::spawn(async move {
+                ctx.shutdown.cancelled().await;
+                Ok(())
+            })
+        }
+    }
+
+    #[tokio::test]
+    async fn a_run_says_which_sources_the_level_it_starts_at_runs() {
+        let whole = serde_json::json!({ "name": WHOLE_JOURNAL });
+        let mut whole: JournaldSection = serde_json::from_value(whole).unwrap();
+        whole.unit_journals = Some(UnitJournals::default());
+        let journals = UnitJournals::default();
+        journals.share([&mut SourceSection::Journald(whole)]);
+        let mut reader = journals.reader();
+        let control = LevelControl::new(&CollectionSection::default(), Selection::ByLevel);
+        let build: BuildLevel = Arc::new(|_| Ok(Vec::new()));
+        let source = LeveledSource::new(Arc::clone(&control), build, vec![Arc::new(Whole)])
+            .telling(journals);
+        assert!(*reader.borrow_and_update());
+
+        control.level.send_replace(Level::Low);
+        let shutdown = CancellationToken::new();
+        let running = source.spawn(SourceCtx {
+            cursors: Cursors::new(),
+            stored: StoredCursors::default(),
+            out: mpsc::channel(1).0,
+            shutdown: shutdown.clone(),
+            start_no: 2,
+            registry: Arc::default(),
+        });
+        let told = tokio::time::timeout(Duration::from_secs(10), reader.changed()).await;
+        told.expect("a run that starts at `low` says no source reads the journal")
+            .unwrap();
+        assert!(!*reader.borrow());
+        shutdown.cancel();
+        running.await.unwrap().unwrap();
+    }
+
+    #[test]
+    fn the_budget_leaves_out_what_the_whole_journals_source_sends_for_a_service() {
+        let cases = [
+            ("journald:system", "system", false),
+            ("journald:system", "nginx-journal", true),
+            // Another source's records count, whatever they are named.
+            ("file:app:1", "app", false),
+            ("eventlog:windows-events:Security", "windows-events", false),
+        ];
+        for (stream, name, is_out) in cases {
+            let mut record = crate::record::tests_support::record("m");
+            let mut stamp = (*record.stamp).clone();
+            stamp.source.name = name.into();
+            record.stamp = crate::record::Interned::new(stamp);
+            let got = is_of_service(&StreamId(stream.into()), &record);
+            assert_eq!(got, is_out, "{stream} {name}");
+        }
+    }
 
     #[test]
     fn a_stream_that_is_gone_is_neither_counted_nor_resumed() {

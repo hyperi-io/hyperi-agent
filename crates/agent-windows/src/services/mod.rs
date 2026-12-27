@@ -81,6 +81,7 @@ pub(crate) fn file_log(part: &str, patterns: Vec<String>) -> LogSource {
     LogSource {
         part: part.to_owned(),
         section: SourceSection::File(FileSection::new("", patterns)),
+        logs: Vec::new(),
     }
 }
 

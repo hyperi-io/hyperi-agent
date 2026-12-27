@@ -21,6 +21,7 @@ use agent_core::config::StartSection;
 use agent_core::cursor::{Cursor, Cursors, StoredCursors, StreamId};
 use agent_core::record::{AgentInfo, Host, Record};
 use agent_core::source::{Envelope, Source, SourceCtx, SourceError};
+use agent_core::unit_journals::{Entries, UnitJournal, UnitJournals};
 use agent_linux::journald::{JournaldConfig, JournaldSource, MAX_ENTRY_BYTES};
 use agent_linux::quiet::{Quiet, QuietSource};
 use bytes::Bytes;
@@ -114,6 +115,7 @@ fn config(matches: &[String], start: StartSection) -> JournaldConfig {
         start,
         takes_over: Vec::new(),
         dataset: None,
+        unit_journals: None,
         program: "journalctl".into(),
         host: Host {
             id: None,
@@ -725,6 +727,163 @@ async fn a_tiny_channel_slows_the_source_without_losing_or_reordering_entries() 
     shutdown.cancel();
     assert!(timeout(Duration::from_secs(10), handle).await.is_ok());
     no_child_left(&tag);
+}
+
+/// The systemd unit the entries of `tag` are of, as the journal has it.
+fn unit_of(tag: &str) -> Option<String> {
+    let out = Command::new("journalctl")
+        .args(["-q", "--no-pager", "-o", "json", "-n", "1"])
+        .arg(format!("SYSLOG_IDENTIFIER={tag}"))
+        .output()
+        .ok()?;
+    let entry: serde_json::Value = serde_json::from_slice(&out.stdout).ok()?;
+    entry["_SYSTEMD_UNIT"].as_str().map(str::to_owned)
+}
+
+/// One writer throughout, as journald gives no unit to an entry whose writer has gone.
+struct Writer {
+    logger: std::process::Child,
+    lines: std::process::ChildStdin,
+    unit: String,
+}
+
+impl Writer {
+    /// None where this process is in no systemd unit.
+    async fn start(tag: &str) -> Option<Self> {
+        let mut logger = Command::new("logger")
+            .args(["-t", tag])
+            .stdin(std::process::Stdio::piped())
+            .spawn()
+            .expect("logger starts");
+        let lines = logger.stdin.take().expect("a stdin");
+        let mut writer = Self {
+            logger,
+            lines,
+            unit: String::new(),
+        };
+        writer.write("probe");
+        for _ in 0..50 {
+            sleep(Duration::from_millis(100)).await;
+            if let Some(unit) = unit_of(tag) {
+                writer.unit = unit;
+                return Some(writer);
+            }
+        }
+        writer.stop();
+        None
+    }
+
+    fn write(&mut self, message: &str) {
+        std::io::Write::write_all(&mut self.lines, format!("{message}\n").as_bytes())
+            .expect("logger takes a line");
+    }
+
+    /// The writer's unit as a discovered service.
+    fn service(&self) -> UnitJournal {
+        UnitJournal {
+            name: "web-journal".into(),
+            units: vec![self.unit.clone()],
+            dataset: None,
+            entries: Entries::Filtered(None),
+        }
+    }
+
+    fn stop(mut self) {
+        drop(self.lines);
+        self.logger.wait().expect("logger ends");
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "needs a journal this account can read: run with --run-ignored on a systemd host"]
+async fn an_entry_logged_while_the_first_look_is_late_is_read_once_it_ends() {
+    if !usable("late").await {
+        return;
+    }
+    let tag = tag_for("late");
+    let Some(mut writer) = Writer::start(&tag).await else {
+        skip("late", "this process is in no systemd unit");
+        return;
+    };
+    let journals = UnitJournals::default();
+    // No entry fits the level, so the service's alone arrive.
+    let mut whole = config(&["MESSAGE=none".to_owned()], StartSection::Now);
+    whole.unit_journals = Some(journals.clone());
+    let mut running = start(whole, Cursors::new());
+    assert!(running.next().await.record.is_none(), "the start");
+    writer.write("early");
+    // The source waits 30 seconds for a look.
+    sleep(Duration::from_secs(32)).await;
+    journals.set(vec!["found".into()], vec![writer.service()]);
+    loop {
+        let (record, _) = running.next_record().await;
+        if record.event["SYSLOG_IDENTIFIER"] == *tag {
+            assert_eq!(message(&record), "early");
+            break;
+        }
+    }
+    running.stop().await;
+    writer.stop();
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "needs a journal this account can read: run with --run-ignored on a systemd host"]
+async fn a_services_entries_come_once_through_the_reader_of_the_whole_journal() {
+    if !usable("services").await {
+        return;
+    }
+    let tag = tag_for("services");
+    let Some(mut writer) = Writer::start(&tag).await else {
+        skip("services", "this process is in no systemd unit");
+        return;
+    };
+    let journals = UnitJournals::default();
+    // No other program's entry fits, as one would move the position past a line below.
+    let level = ["three", "four"].map(|message| format!("MESSAGE={message}"));
+    let mut whole = config(&level, StartSection::Now);
+    whole.unit_journals = Some(journals.clone());
+    let mut running = start(whole, Cursors::new());
+    let marker = running.next().await;
+    assert!(marker.record.is_none(), "the start, before any look ends");
+    journals.set(Vec::new(), Vec::new());
+
+    // Left out by the whole journal's matches, and written before the service is found.
+    writer.write("one");
+    journals.set(vec!["found".into()], vec![writer.service()]);
+    writer.write("two");
+    let mut got = Vec::new();
+    let mut take = async |last: &str| {
+        loop {
+            let (record, _) = running.next_record().await;
+            if record.event["SYSLOG_IDENTIFIER"] == *tag {
+                let name = record.stamp.source.name.clone();
+                got.push((message(&record).to_owned(), name));
+                if message(&record) == last {
+                    return;
+                }
+            }
+        }
+    };
+    take("two").await;
+    // This one fits the whole journal's matches and the unit.
+    writer.write("three");
+    take("three").await;
+    journals.set(vec!["gone".into()], Vec::new());
+    writer.write("four");
+    take("four").await;
+    let got: Vec<(&str, &str)> = got.iter().map(|(m, n)| (&**m, &**n)).collect();
+    // "four" is the service's where its journalctl reads it before the change ends that one.
+    assert_eq!(
+        got[..3],
+        ["one", "two", "three"].map(|m| (m, "web-journal"))
+    );
+    assert_eq!(
+        (got.len(), got[3].0),
+        (4, "four"),
+        "each entry once: {got:?}"
+    );
+    running.stop().await;
+    writer.stop();
 }
 
 #[test]
