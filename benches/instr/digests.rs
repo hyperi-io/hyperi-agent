@@ -30,4 +30,4 @@ pub const MASKED: u64 = 0xbbd8_79b6_ae93_2606;
 pub const PAYLOADS: u64 = 0x9486_a2de_f265_bbdd;
 
 /// Every message and the size of its OTLP attributes.
-pub const ENTRIES: u64 = 0x5d87_0f6f_d820_9261;
+pub const ENTRIES: u64 = 0xde5f_850b_cacb_0baf;

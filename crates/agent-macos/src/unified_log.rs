@@ -43,6 +43,7 @@ use agent_core::lines::{Line, read_capped_line};
 use agent_core::platform::BuildError;
 use agent_core::record::{AgentInfo, Host, Record};
 use agent_core::source::{Emitter, Halt, Source, SourceCtx, SourceError};
+use agent_core::tags;
 use bytes::Bytes;
 use serde_json::{Map, Value};
 use time::OffsetDateTime;
@@ -214,6 +215,7 @@ impl Source for UnifiedLogSource {
                 "unified_log",
                 &self.config.name,
                 self.stream.clone(),
+                tags::sources().macos_log,
                 (&self.config.host, &self.config.agent),
                 &ctx,
             ),
@@ -1035,6 +1037,7 @@ mod tests {
                 "unified_log",
                 &config.name,
                 StreamId(format!("unified_log:{}", config.name)),
+                tags::sources().macos_log,
                 (&config.host, &config.agent),
                 &ctx,
             ),

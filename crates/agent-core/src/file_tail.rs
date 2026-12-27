@@ -55,6 +55,7 @@ use crate::record::{
 };
 use crate::source::{Envelope, Source, SourceCtx, SourceError};
 use crate::source_stats::SourceStats;
+use crate::tags::Dataset;
 use crate::throttle::Throttle;
 
 use held::Held;
@@ -252,6 +253,8 @@ pub struct FileTailConfig {
     pub encoding: Encoding,
     /// How a file is told apart from others.
     pub identity: Identity,
+    /// What kind of log the files are.
+    pub dataset: Interned<Dataset>,
     /// Stamped on every record.
     pub host: Host,
     /// Stamped on every record.
@@ -2350,6 +2353,7 @@ impl Tail {
             reason,
             serde_json::json!({ "path": path, "lost_after_offset": offset }),
         )
+        .tagged(self.config.dataset)
     }
 
     fn send_cursor(
@@ -2804,6 +2808,7 @@ impl Shaper<'_> {
             collected: OffsetDateTime::now_utc(),
             stamp: self.stamp,
             labels: Interned::default(),
+            tags: self.config.dataset.into(),
             sequence: None,
             event,
         };

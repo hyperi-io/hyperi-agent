@@ -6,7 +6,7 @@
 
 ## Properties
 
-- <a id="properties/agent"></a>**`agent`**: How the agent names itself in records. Refer to *[#/$defs/AgentSection](#-defs/AgentSection)*. Default: `{"fields": {}, "id": null, "tags": []}`.
+- <a id="properties/agent"></a>**`agent`**: How the agent names itself in records. Refer to *[#/$defs/AgentSection](#-defs/AgentSection)*. Default: `{"fields": {}, "host_detail": false, "id": null, "routing_tags": true, "tags": []}`.
 - <a id="properties/checks"></a>**`checks`**: Checks of this host's settings, sent as records. Off until `tls.enabled` or `site` turns one on. Refer to *[#/$defs/ChecksSection](#-defs/ChecksSection)*. Default: `{"interval_secs": 3600, "site": [], "tls": {"enabled": false, "live": false, "profile": "cnsa2"}}`.
 - <a id="properties/collection"></a>**`collection`**: How much the platform's default selection collects, when `sources` is left out. Refer to *[#/$defs/CollectionSection](#-defs/CollectionSection)*. Default: `{"budget": {"eps": null}, "keep_credentials": false, "level": "auto", "overlays": {"add": [], "remove": []}}`.
 - <a id="properties/discover"></a>**`discover`**: Catalogue services to find and read, beside `sources`. Off unless named. Refer to *[#/$defs/DiscoverSection](#-defs/DiscoverSection)*. Default: `{"definitions": [], "exclude": [], "overrides": {}, "rescan_secs": 300, "services": "none"}`.
@@ -24,7 +24,9 @@
 
 - <a id="-defs/AgentSection"></a>**`AgentSection`** *(object)*: How the agent names itself in records. Cannot contain additional properties.
   - <a id="-defs/AgentSection/properties/fields"></a>**`fields`** *(object)*: Stamped on every record under `fields`. Can contain additional properties. Default: `{}`.
-  - <a id="-defs/AgentSection/properties/id"></a>**`id`** *(string or null)*: Stamped on every record. Defaults to the host's machine id, else its name.
+  - <a id="-defs/AgentSection/properties/host_detail"></a>**`host_detail`** *(boolean)*: Add the OS version, the architecture, and the addresses and MACs of the interfaces the default routes use to `_tags.hyperi`. They are the machine's the agent runs on, for a forwarded event too. Default: `false`.
+  - <a id="-defs/AgentSection/properties/id"></a>**`id`** *(string or null)*: Stamped on every record. Defaults to the host's machine id, else its name. Default: `null`.
+  - <a id="-defs/AgentSection/properties/routing_tags"></a>**`routing_tags`** *(boolean)*: Send `_tags.hyperi` with each record: `product`, and `dataset`, the kind of log it is, for a receiver to route on. It is also the syslog MSGID. Default: `true`.
   - <a id="-defs/AgentSection/properties/tags"></a>**`tags`** *(array)*: Stamped on every record as `tags`, such as a site or a role. Default: `[]`.
     - <a id="-defs/AgentSection/properties/tags/items"></a>**Items** *(string)*
 - <a id="-defs/AllowValuesSection"></a>**`AllowValuesSection`** *(object)*: Values left alone: those a regex matches or a stopword is in. Cannot contain additional properties.
@@ -339,6 +341,10 @@ matches the record and says otherwise. Cannot contain additional properties.
 - <a id="-defs/ServiceOverride"></a>**`ServiceOverride`** *(object)*: Fixed places for one service, used instead of what discovery reads. Cannot contain additional properties.
   - <a id="-defs/ServiceOverride/properties/config"></a>**`config`** *(string or null)*: The service's config file, in place of the one its registration names. An absolute path.
 Every installed copy is read from it, unless `paths` is set, and a log two copies share is read once. Default: `null`.
+  - <a id="-defs/ServiceOverride/properties/dataset"></a>**`dataset`** *(string or null)*: What kind of log it is, sent as `_tags.hyperi.dataset` for a receiver to route on. Up to 32
+lower case letters, digits, `.`, `_` and `-`, not starting `hyperi.`. Left out, each log
+has the name its definition gives it, and `paths` the one a file source of them has. An
+Event Log record has its channel's name whatever this says. Default: `null`.
   - <a id="-defs/ServiceOverride/properties/filters"></a>**`filters`** *(array or null)*: Filter rules for every source the service has, in place of its definition's. `[]`
 turns the definition's rules off. Default: `null`.
     - <a id="-defs/ServiceOverride/properties/filters/items"></a>**Items**: Refer to *[#/$defs/FilterSection](#-defs/FilterSection)*.
@@ -373,7 +379,7 @@ one. `filters` replaces it too, and wins. Default: `null`.
       - <a id="-defs/SinkSection/oneOf/1/properties/facility"></a>**`facility`** *(integer, format: uint8)*: Syslog facility, 0 to 23. Defaults to 16, local0. Minimum: `0`. Maximum: `23`. Default: `16`.
       - <a id="-defs/SinkSection/oneOf/1/properties/filters"></a>**`filters`** *(array)*: Filter rules, each dropping, masking, scrubbing or keeping a matching record, run before it is sent, whichever source read it. Default: `[]`.
         - <a id="-defs/SinkSection/oneOf/1/properties/filters/items"></a>**Items**: Refer to *[#/$defs/FilterSection](#-defs/FilterSection)*.
-      - <a id="-defs/SinkSection/oneOf/1/properties/max_message_bytes"></a>**`max_message_bytes`** *(integer, format: uint)*: A longer message is rejected rather than cut. At least 480. Minimum: `480`. Default: `65536`.
+      - <a id="-defs/SinkSection/oneOf/1/properties/max_message_bytes"></a>**`max_message_bytes`** *(integer, format: uint)*: A longer message is rejected rather than cut. At least 2048. Minimum: `2048`. Default: `65536`.
       - <a id="-defs/SinkSection/oneOf/1/properties/tls"></a>**`tls`**: Trust and identity, for `tls`. Refer to *[#/$defs/TlsSection](#-defs/TlsSection)*. Default: `{"client_identity": null, "exception": null, "exclusive": false, "extra_ca": [], "profile": "cnsa2"}`.
       - <a id="-defs/SinkSection/oneOf/1/properties/transport"></a>**`transport`**: `tls` or `tcp`. Refer to *[#/$defs/SyslogTransport](#-defs/SyslogTransport)*. Default: `"tls"`.
       - <a id="-defs/SinkSection/oneOf/1/properties/type"></a>**`type`** *(string, required)*: Must be: `"syslog"`.
@@ -424,6 +430,9 @@ agent holds.
   - **One of**
     - <a id="-defs/SourceSection/oneOf/0"></a>**`type: file`** *object*: Tail files. Cannot contain additional properties.
       - <a id="-defs/SourceSection/oneOf/0/properties/clean_removed_secs"></a>**`clean_removed_secs`** *(integer, format: uint64)*: The stored position of a file missing for this many seconds is dropped. Minimum: `0`. Default: `259200`.
+      - <a id="-defs/SourceSection/oneOf/0/properties/dataset"></a>**`dataset`** *(string or null)*: What kind of log it is, sent as `_tags.hyperi.dataset` for a receiver to route on. Up to 32
+lower case letters, digits, `.`, `_` and `-`, not starting `hyperi.`. Left out, it is
+`custom.file`, or the name of a log the agent reads by default when `paths` is that file. Default: `null`.
       - <a id="-defs/SourceSection/oneOf/0/properties/encoding"></a>**`encoding`**: How file contents are decoded. Refer to *[#/$defs/EncodingSection](#-defs/EncodingSection)*. Default: `"auto"`.
       - <a id="-defs/SourceSection/oneOf/0/properties/exclude"></a>**`exclude`** *(array)*: Regular expressions. A line that matches any is dropped. Default: `[]`.
         - <a id="-defs/SourceSection/oneOf/0/properties/exclude/items"></a>**Items** *(string)*

@@ -31,6 +31,7 @@ A line from a file source arrives as:
   "agent": { "id": "c8930fd379464f7180f7cf13bed9e4e4", "version": "<version>" },
   "source": { "type": "file", "name": "app" },
   "tags": ["web"],
+  "_tags": { "hyperi": { "product": "hyperi-agent", "dataset": "custom.file" } },
   "fields": { "site": "sydney" },
   "stream": "file:app:66305-3780921891",
   "seq": 1,
@@ -109,9 +110,12 @@ The FIPS module is AWS-LC, which is C, because no pure-Rust library holds a FIPS
 | `event.level`, journal `PRIORITY`, Windows `system.level` | severity number and text |
 | `time`, else `collected` | time, to the millisecond |
 | `id` | `log.record.uid` |
+| `collected` | `hyperi.collected` |
+| `agent.version`, where another version wrote the record | `hyperi.agent.version` |
 | `source.type`, `source.name` | `hyperi.source.type`, `hyperi.source.name` |
 | `stream`, `seq` | `hyperi.stream`, `hyperi.seq` |
 | `tags` | `hyperi.tags`, comma separated |
+| `_tags.hyperi.<name>` ([routing tags](routing-tags.md)) | `hyperi_<name>`, lists comma separated |
 | `fields.<name>`, and the rest of `event` | `fields.<name>`, `event.<path>`, objects as dotted names |
 | `host` of a forwarded event | `host.name`, `host.id`, `os.type`, `hyperi.host.via` |
 | the agent's own host and identity | resource attributes |

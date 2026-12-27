@@ -19,6 +19,7 @@ use tokio_util::sync::CancellationToken;
 use crate::cursor::{Cursor, Cursors, StoredCursors, StreamId};
 use crate::record::{self, AgentInfo, Host, Interned, Record, SourceInfo, Stamp, derive_id_from};
 use crate::source_stats::{SourceRegistry, SourceStats};
+use crate::tags::Dataset;
 
 /// What a source sends into the pipeline.
 ///
@@ -114,17 +115,20 @@ pub struct Emitter {
     /// What the source reports to the heartbeat.
     pub stats: Arc<SourceStats>,
     stamp: Interned<Stamp>,
+    dataset: Interned<Dataset>,
     out: mpsc::Sender<Envelope>,
     start_no: u32,
 }
 
 impl Emitter {
-    /// The source of type `kind` named `name` reading `stream`, as `ctx` started it.
+    /// The source of type `kind` named `name` reading `dataset` from `stream`, as `ctx` started
+    /// it.
     #[must_use]
     pub fn new(
         kind: &'static str,
         name: &str,
         stream: StreamId,
+        dataset: Interned<Dataset>,
         stamps: (&Host, &AgentInfo),
         ctx: &SourceCtx,
     ) -> Self {
@@ -139,6 +143,7 @@ impl Emitter {
                     name: name.into(),
                 },
             }),
+            dataset,
             out: ctx.out.clone(),
             start_no: ctx.start_no,
         }
@@ -163,6 +168,7 @@ impl Emitter {
             collected: OffsetDateTime::now_utc(),
             stamp: self.stamp,
             labels: Interned::default(),
+            tags: self.dataset.into(),
             sequence: None,
             event,
         }
@@ -179,6 +185,7 @@ impl Emitter {
             reason,
             detail,
         )
+        .tagged(self.dataset)
     }
 
     /// Sends `record` at `cursor`, waiting while the pipeline is full.

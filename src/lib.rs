@@ -50,6 +50,7 @@ use agent_core::scrub::Scrubbers;
 use agent_core::sink::Sink;
 use agent_core::source::Source;
 use agent_core::syslog_sink::SyslogSink;
+use agent_core::tags::{self, HostDetail};
 use agent_core::tap::{Request, Stage};
 use anyhow::{Context, Result, bail};
 use clap::{Parser, Subcommand};
@@ -971,6 +972,9 @@ fn assemble(
     } = built;
     let hashes = Hashes::of(&setup.config);
     let mut pipeline_config = setup.config.pipeline_config();
+    if setup.config.agent.host_detail {
+        pipeline_config.tagging.detail = Some(HostDetail::watch());
+    }
     let sink_stats = Arc::clone(shared.stats);
     pipeline_config.sink_filter = RecordFilter::with_scrubbing(
         setup.config.sink.filters(),
@@ -996,7 +1000,7 @@ fn assemble(
             move || platform.audit()
         })
         .reporting(Arc::clone(&sink))
-        .with_sink_rules(pipeline_config.labels, pipeline_config.sink_filter.clone())
+        .with_sink_rules(&pipeline_config)
         .with_hashes(hashes.clone());
         if let Some(cert) = cert {
             beat = beat.with_cert_watch(cert);
@@ -1689,6 +1693,7 @@ fn start_record(
             },
         }),
         labels: Interned::default(),
+        tags: tags::sources().agent_status.into(),
         sequence: None,
         event,
     }

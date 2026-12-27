@@ -1,0 +1,202 @@
+{
+  "schema": 1,
+  "event_log": {
+    "AD FS/Admin": "windows.adfs",
+    "Application": "windows.application",
+    "ForwardedEvents": "windows.forwardedevents",
+    "HyperI-Compliance": "windows.hyperi_compliance",
+    "Microsoft-IIS-Configuration/Operational": "windows.iis_configuration",
+    "Microsoft-Windows-AppLocker/EXE and DLL": "windows.applocker_exe",
+    "Microsoft-Windows-AppLocker/MSI and Script": "windows.applocker_script",
+    "Microsoft-Windows-AppLocker/Packaged app-Deployment": "windows.applocker_app_deployment",
+    "Microsoft-Windows-AppLocker/Packaged app-Execution": "windows.applocker_app_execution",
+    "Microsoft-Windows-Bits-Client/Operational": "windows.bits",
+    "Microsoft-Windows-CAPI2/Operational": "windows.capi2",
+    "Microsoft-Windows-DNS-Client/Operational": "windows.dns_client",
+    "Microsoft-Windows-DNSServer/Audit": "windows.dns_server_audit",
+    "Microsoft-Windows-DriverFrameworks-UserMode/Operational": "windows.driverframeworks",
+    "Microsoft-Windows-LSA/Operational": "windows.lsa",
+    "Microsoft-Windows-PowerShell/Operational": "windows.powershell",
+    "Microsoft-Windows-SMBClient/Operational": "windows.smb_client",
+    "Microsoft-Windows-SmartCard-Audit/Authentication": "windows.smartcard",
+    "Microsoft-Windows-Sysmon/Operational": "windows.sysmon",
+    "Microsoft-Windows-TaskScheduler/Operational": "windows.taskscheduler",
+    "Microsoft-Windows-TerminalServices-LocalSessionManager/Operational": "windows.rdp_sessions",
+    "Microsoft-Windows-TerminalServices-RDPClient/Operational": "windows.rdp_client",
+    "Microsoft-Windows-TerminalServices-RemoteConnectionManager/Operational": "windows.rdp_connections",
+    "Microsoft-Windows-Windows Defender/Operational": "windows.defender",
+    "Microsoft-Windows-Windows Firewall With Advanced Security/Firewall": "windows.firewall",
+    "Security": "windows.security",
+    "System": "windows.system",
+    "Windows PowerShell": "windows.powershell_classic"
+  },
+  "files": {
+    "/var/log/audit/audit.log": "linux.auditd",
+    "/var/log/auth.log": "linux.auth",
+    "/var/log/secure": "linux.auth",
+    "/var/log/messages": "linux.system",
+    "/var/log/syslog": "linux.system",
+    "/var/log/dnf.rpm.log": "linux.packages",
+    "/var/log/dpkg.log": "linux.packages",
+    "/var/log/yum.log": "linux.packages",
+    "/var/log/zypp/history": "linux.packages"
+  },
+  "sources": {
+    "event_log_other": "windows.other",
+    "journal": "linux.system",
+    "journal_audit": "linux.auditd",
+    "journal_auth": "linux.auth",
+    "journal_sysmon": "linux.sysmon",
+    "macos_audit": "macos.audit",
+    "macos_log": "macos.log",
+    "custom_file": "custom.file",
+    "agent_status": "hyperi.status",
+    "agent_checks": "hyperi.compliance",
+    "agent_log": "hyperi.log"
+  },
+  "services": {
+    "bind": {
+      "journal": "bind.journal",
+      "log": "bind.log"
+    },
+    "calico": {
+      "canal": "calico.canal",
+      "manifest": "calico.manifest",
+      "operator": "calico.operator"
+    },
+    "cilium": {
+      "agent": "cilium.agent",
+      "operator": "cilium.operator"
+    },
+    "containerd": {
+      "journal": "containerd.journal"
+    },
+    "coredns": {
+      "pods": "coredns.pods"
+    },
+    "crio": {
+      "journal": "crio.journal"
+    },
+    "dhcp": {
+      "audit": "dhcp.audit"
+    },
+    "dns": {
+      "debug": "dns.debug"
+    },
+    "docker": {
+      "containers": "docker.containers",
+      "journal": "docker.journal"
+    },
+    "docker-snap": {
+      "containers": "docker.containers",
+      "journal": "docker.journal"
+    },
+    "dovecot": {
+      "journal": "dovecot.journal",
+      "log": "dovecot.log"
+    },
+    "etcd": {
+      "journal": "etcd.journal"
+    },
+    "exchange": {
+      "connectivity": "exchange.connectivity",
+      "frontend-receive": "exchange.frontend_receive",
+      "messagetracking": "exchange.messagetracking",
+      "smtp-receive": "exchange.smtp_receive",
+      "smtp-send": "exchange.smtp_send"
+    },
+    "flannel": {
+      "pods": "flannel.pods"
+    },
+    "haproxy": {
+      "journal": "haproxy.journal"
+    },
+    "httpd": {
+      "access": "httpd.access",
+      "error": "httpd.error",
+      "journal": "httpd.journal"
+    },
+    "iis": {
+      "httperr": "iis.httperr",
+      "iis": "iis.iis",
+      "ncsa": "iis.ncsa",
+      "w3c": "iis.w3c"
+    },
+    "ingress-nginx": {
+      "controller": "ingress-nginx.controller"
+    },
+    "k3s": {
+      "audit": "kubernetes.audit",
+      "containerd": "k3s.containerd",
+      "journal": "k3s.journal"
+    },
+    "keepalived": {
+      "journal": "keepalived.journal"
+    },
+    "kube-control-plane": {
+      "apiserver": "kubernetes.apiserver",
+      "audit": "kubernetes.audit",
+      "controller-manager": "kubernetes.controller_manager",
+      "etcd": "kubernetes.etcd",
+      "scheduler": "kubernetes.scheduler"
+    },
+    "kube-proxy": {
+      "pods": "kube-proxy.pods"
+    },
+    "kubelet": {
+      "journal": "kubelet.journal"
+    },
+    "mssql": {
+      "errorlog": "mssql.errorlog"
+    },
+    "mysql": {
+      "error": "mysql.error",
+      "general": "mysql.general",
+      "journal": "mysql.journal",
+      "slow": "mysql.slow"
+    },
+    "nginx": {
+      "access": "nginx.access",
+      "error": "nginx.error",
+      "journal": "nginx.journal"
+    },
+    "nps": {
+      "accounting": "nps.accounting"
+    },
+    "postfix": {
+      "journal": "postfix.journal",
+      "mail": "postfix.mail"
+    },
+    "postgresql": {
+      "csvlog": "postgresql.csvlog",
+      "journal": "postgresql.journal",
+      "jsonlog": "postgresql.jsonlog",
+      "stderr": "postgresql.stderr"
+    },
+    "rancher": {
+      "pods": "rancher.pods"
+    },
+    "rke2": {
+      "audit": "kubernetes.audit",
+      "containerd": "rke2.containerd",
+      "journal": "rke2.journal",
+      "kubelet": "rke2.kubelet"
+    },
+    "samba": {
+      "journal": "samba.journal",
+      "log": "samba.log"
+    },
+    "slapd": {
+      "journal": "slapd.journal",
+      "log": "slapd.log"
+    },
+    "squid": {
+      "access": "squid.access",
+      "cache": "squid.cache",
+      "journal": "squid.journal"
+    },
+    "traefik": {
+      "pods": "traefik.pods"
+    }
+  }
+}

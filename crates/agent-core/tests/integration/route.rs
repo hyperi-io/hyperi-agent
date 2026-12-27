@@ -375,6 +375,7 @@ fn record() -> Record {
             },
         }),
         labels: agent_core::record::Interned::default(),
+        tags: agent_core::tags::Tags::default(),
         sequence: None,
         event: serde_json::json!({ "message": "m" }),
     }

@@ -24,7 +24,9 @@ use crate::config::{DiscoverSection, FileSection, FilterSection, ServiceOverride
 use crate::cursor::StreamId;
 use crate::pipeline::{Supervisor, supervise};
 use crate::platform::Detected;
+use crate::record::Interned;
 use crate::source::{Source, SourceCtx, SourceError};
+use crate::tags::{self, Dataset};
 
 /// What follows a service's id in the line that says the host does not have it.
 const NOT_INSTALLED: &str = ": not installed";
@@ -106,6 +108,11 @@ pub trait Service: Send + Sync {
     ///
     /// Why the config names none the agent can read.
     fn logs_from(&self, installed: &Installed, config: &Path) -> Result<Logs, String>;
+
+    /// The dataset of the log labelled `part`.
+    fn dataset_of(&self, part: &str) -> Interned<Dataset> {
+        tags::service_or_custom(self.id(), part)
+    }
 
     /// The filter rules of the log labelled `part` under the named profile, or `None` when the
     /// service has no profiles.
@@ -224,6 +231,7 @@ fn find(
     };
     let filters = overrides.and_then(|o| o.filters.clone());
     let profile = overrides.and_then(|o| o.profile.as_deref());
+    let dataset = overrides.and_then(|o| o.dataset.as_deref());
     if let Some(fixed) = overrides.filter(|o| !o.paths.is_empty()) {
         let details: Vec<&str> = copies.iter().map(|copy| copy.detail.as_str()).collect();
         let name = format!("{id}-files");
@@ -233,6 +241,9 @@ fn find(
         let mut section = SourceSection::File(FileSection::new(name, fixed.paths.clone()));
         if let Some(filters) = filters {
             section.set_filters(filters);
+        }
+        if let Some(dataset) = dataset {
+            section.set_dataset(Dataset::named(dataset));
         }
         report.found.push(Detected {
             section,
@@ -273,6 +284,11 @@ fn find(
                         continue;
                     }
                     section.set_name(name);
+                    if let Some(dataset) = dataset {
+                        section.set_dataset(Dataset::named(dataset));
+                    } else if !section.is_named_journal() {
+                        section.set_dataset(service.dataset_of(&log.part));
+                    }
                     if let Some(filters) = &filters {
                         section.set_filters(filters.clone());
                     } else if let Some(profile) = profile

@@ -30,6 +30,8 @@ use crate::config::{
     WindowsEventLogSection,
 };
 use crate::discover::{Installed, Logs, Service, escape_glob};
+use crate::record::Interned;
+use crate::tags::{self, Dataset};
 
 /// A service a [`Definition`] describes.
 pub struct DefinedService {
@@ -477,6 +479,13 @@ impl Service for DefinedService {
             missed.join("; "),
             def.id
         ))
+    }
+
+    fn dataset_of(&self, part: &str) -> Interned<Dataset> {
+        let mut logs = self.definition.logs.iter();
+        let named = logs.find(|log| log.part == part);
+        let named = named.and_then(|log| log.dataset.as_deref());
+        named.map_or_else(|| tags::service_or_custom(self.id(), part), Dataset::named)
     }
 
     fn filters_for(&self, part: &str, profile: &str) -> Option<Vec<FilterSection>> {
@@ -1187,6 +1196,7 @@ impl Scope<'_> {
                     units,
                     &format!("the {} log is the journal", log.part),
                 );
+                found.name_journal(&log.part, log.dataset.as_deref());
             }
             if let Some(channel) = &log.eventlog {
                 found.log(&log.part, eventlog(channel));
@@ -1242,6 +1252,7 @@ impl Scope<'_> {
             self.file(found, log, template, Some(&read));
         } else if rule.journal {
             found.journal(units, &format!("{shown} goes to the journal"));
+            found.name_journal("journal", log.dataset.as_deref());
         } else if let Some(Skip::Reason(why)) = &rule.skip {
             found.pass(format!("{shown} {why}"));
         } else if let Some(why) = &rule.quiet_skip {

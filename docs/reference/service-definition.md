@@ -212,6 +212,9 @@ is but does not parse keeps its message with `event.parse_error`. Cannot contain
     - <a id="-defs/Is/oneOf/5"></a>*string*: Not read, or empty. Must be: `"unset"`.
 - <a id="-defs/Log"></a>**`Log`** *(object)*: A log: one source template.<br>  It reads either each value `each` selects, through `rules` or `file`, or the fixed `file`,
 `journal` or `eventlog` it names. Cannot contain additional properties.
+  - <a id="-defs/Log/properties/dataset"></a>**`dataset`** *(string or null)*: In a site's own definition: what kind of log it is, sent as `_tags.hyperi.dataset`. Up to
+32 lower case letters, digits, `.`, `_` and `-`, not starting `hyperi.`. Left out, it is
+`custom.file`. Default: `null`.
   - <a id="-defs/Log/properties/date_order"></a>**`date_order`** *(string or null)*: With a `windows-dns-debug` format: a template that renders to the order of the date, or
 to a date pattern such as `d/MM/yyyy` whose d, M and y letters give it. Default: `null`.
   - <a id="-defs/Log/properties/each"></a>**`each`**: Selects the values the log is built from, in the config's order.

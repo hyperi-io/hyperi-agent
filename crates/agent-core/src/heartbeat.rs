@@ -25,10 +25,11 @@ use crate::cert_health::{CertWatch, ClockWatch, monotonic_with_sleep};
 use crate::cursor::{Cursor, StreamId};
 use crate::filter::RecordFilter;
 use crate::hashes::Hashes;
-use crate::pipeline::PipelineStats;
+use crate::pipeline::{PipelineConfig, PipelineStats};
 use crate::record::{AgentInfo, Host, Interned, Labels, Record, SourceInfo, Stamp, derive_id};
 use crate::sink::{Delivery, Sink};
 use crate::source::{Envelope, Source, SourceCtx, SourceError};
+use crate::tags::{self, Tagging};
 
 /// This install's own id, set once at start, in the start record and every heartbeat. It
 /// tells apart hosts that share a machine id, such as VMs cloned from one image.
@@ -54,6 +55,7 @@ pub struct HeartbeatSource {
     clock_steps: Arc<AtomicU64>,
     sink: Option<Arc<dyn Sink>>,
     labels: Interned<Labels>,
+    tagging: Tagging,
     sink_filter: Option<Arc<RecordFilter>>,
     update_status_file: Option<PathBuf>,
     hashes: Hashes,
@@ -92,6 +94,7 @@ impl HeartbeatSource {
             clock_steps: Arc::new(AtomicU64::new(0)),
             sink: None,
             labels: Interned::default(),
+            tagging: Tagging::default(),
             sink_filter: None,
             update_status_file: None,
             hashes: Hashes::default(),
@@ -183,15 +186,13 @@ impl HeartbeatSource {
         self
     }
 
-    /// Labels and filters a beat sent past a hold as the pipeline does every other record.
+    /// Labels, tags and filters a beat sent past a hold as the pipeline of `config` does every
+    /// other record.
     #[must_use]
-    pub fn with_sink_rules(
-        mut self,
-        labels: Interned<Labels>,
-        filter: Option<Arc<RecordFilter>>,
-    ) -> Self {
-        self.labels = labels;
-        self.sink_filter = filter;
+    pub fn with_sink_rules(mut self, config: &PipelineConfig) -> Self {
+        self.labels = config.labels;
+        self.tagging = config.tagging.clone();
+        self.sink_filter.clone_from(&config.sink_filter);
         self
     }
 
@@ -208,6 +209,7 @@ impl HeartbeatSource {
         }
         let mut record = record.clone();
         record.labels = self.labels;
+        record.tags = self.tagging.of(record.tags);
         if let Some(filter) = &self.sink_filter
             && !filter.apply(&mut record)
         {
@@ -290,6 +292,7 @@ impl HeartbeatSource {
             collected: now,
             stamp: self.stamp,
             labels: Interned::default(),
+            tags: tags::sources().agent_status.into(),
             sequence: None,
             event,
         }
@@ -718,13 +721,18 @@ mod tests {
             });
             let beat = source(Arc::default())
                 .reporting(Arc::clone(&sink) as Arc<dyn Sink>)
-                .with_sink_rules(labels, rules(rule));
+                .with_sink_rules(&PipelineConfig {
+                    labels,
+                    sink_filter: rules(rule),
+                    ..PipelineConfig::default()
+                });
             assert!(beat.sent_past_hold(&beat.record(1, None)).await);
             let sent = sink.sent.lock().unwrap();
             assert_eq!(sent.len(), usize::from(want.is_some()));
             for record in sent.iter() {
                 assert_eq!(record.event["version"].as_str(), want);
                 assert_eq!(record.labels.tags, ["site-a"]);
+                assert_eq!(record.tags, tags::sources().agent_status.into());
             }
         }
     }

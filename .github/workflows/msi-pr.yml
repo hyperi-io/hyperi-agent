@@ -16,6 +16,7 @@ name: MSI (pull request)
       - "crates/agent-core/**"
       - "src/**"
       - "catalogue/**"
+      - "tags/**"
       - ".cargo/config.toml"
       - ".hyperi-ci.yaml"
       - "rust-toolchain.toml"

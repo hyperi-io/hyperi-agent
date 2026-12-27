@@ -51,6 +51,7 @@ use crate::sink::{Delivery, Sink};
 use crate::source::{Envelope, Source, SourceCtx};
 use crate::source_stats::{SourceRegistry, SourceStats};
 use crate::spool::{SenderParts, SinkSender, Spool, SpoolConfig, Unsettled};
+use crate::tags::Tagging;
 use crate::tap::{Stage, Tap};
 
 /// How long a stop gives the batch in hand, and then the sources, each.
@@ -114,6 +115,8 @@ pub struct PipelineConfig {
     pub transport: &'static str,
     /// Stamped on every record, the start record included.
     pub labels: Interned<Labels>,
+    /// Which `_tags` each record is sent with.
+    pub tagging: Tagging,
     /// Stops reading while process memory is over its limit. None means no ceiling.
     pub memory: Option<Arc<MemoryGate>>,
     /// Where `hyperi-agent tap` viewers see records. None when the tap is off.
@@ -141,6 +144,7 @@ impl Default for PipelineConfig {
             sink_failing_after: Duration::from_secs(300),
             transport: "sink",
             labels: Interned::default(),
+            tagging: Tagging::default(),
             memory: None,
             tap: None,
             sink_filter: None,
@@ -373,6 +377,7 @@ impl Pipeline {
         stats: Arc<PipelineStats>,
     ) -> Self {
         start_record.labels = config.labels;
+        start_record.tags = config.tagging.of(start_record.tags);
         Self {
             sources,
             sink,
@@ -974,6 +979,7 @@ impl<'p> Batcher<'p> {
     fn push(&mut self, mut envelope: Envelope) {
         if let Some(record) = &mut envelope.record {
             record.labels = self.config.labels;
+            record.tags = self.config.tagging.of(record.tags);
         }
         if let (Some(tap), Some(record)) = (&self.config.tap, &envelope.record) {
             tap.offer(Stage::Before, record);
@@ -1582,6 +1588,7 @@ pub(crate) fn estimate_bytes(record: &Record) -> usize {
     let mut count = Count(256);
     // A JSON value always serialises, and the counter takes every byte.
     let _ = serde_json::to_writer(&mut count, &record.event);
+    let _ = serde_json::to_writer(&mut count, &record.tags);
     count.0
 }
 
@@ -1934,6 +1941,7 @@ mod tests {
                 },
             }),
             labels: Interned::default(),
+            tags: crate::tags::Tags::default(),
             sequence: None,
             event: serde_json::json!({ "message": "m" }),
         }

@@ -63,6 +63,7 @@ impl OneFile {
             clean_removed: Duration::from_secs(3600),
             encoding: Encoding::Auto,
             identity: Identity::Native,
+            dataset: crate::tags::sources().custom_file,
             host,
             agent,
         };

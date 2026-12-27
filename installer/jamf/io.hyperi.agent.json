@@ -432,6 +432,10 @@
                 "default": 259200,
                 "minimum": 0
               },
+              "dataset": {
+                "description": "What kind of log it is, sent as _tags.hyperi.dataset for a receiver to route on. Up to 32 lower case letters, digits, ., _ and -, not starting hyperi.. Left out, it is custom.file, or the name of a log the agent reads by default when paths is that file.",
+                "type": "string"
+              },
               "encoding": {
                 "description": "How file contents are decoded.",
                 "default": "auto",

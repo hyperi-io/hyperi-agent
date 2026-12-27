@@ -126,6 +126,8 @@ def attribute_bytes(record: Mapping[str, Any]) -> int:
     attributes = {
         "severity": event["level"],
         "log.record.uid": record["id"],
+        "hyperi.collected": record["collected"],
+        "hyperi.agent.version": record["agent"]["version"],
         "hyperi.source.type": record["source"]["type"],
         "hyperi.source.name": record["source"]["name"],
         "hyperi.stream": record["stream"],

@@ -47,6 +47,7 @@ use crate::route::{self, ProofLevel, RoutesSection};
 use crate::secret::{Readers, SecretFileError, file_text, read_secret_file, read_trusted_file};
 use crate::spool::{SEGMENT_BYTES, SpoolConfig};
 use crate::syslog_sink::SyslogSinkConfig;
+use crate::tags::{self, Dataset, Tagging, check_site_dataset};
 
 /// Fewest events a batch may hold.
 const MIN_EVENTS: usize = 1;
@@ -87,8 +88,8 @@ const MIN_MULTILINE_LINES: usize = 1;
 const MAX_MULTILINE_LINES: usize = 100_000;
 /// Shortest wait for the next line of a multiline record, in milliseconds.
 const MIN_MULTILINE_WAIT_MS: u64 = 10;
-/// Shortest syslog message every RFC 5424 receiver takes.
-const MIN_MESSAGE_BYTES: usize = 480;
+/// The syslog message an RFC 5424 receiver should take, which the agent's own start record fits.
+const MIN_MESSAGE_BYTES: usize = 2048;
 /// Highest syslog facility.
 const MAX_FACILITY: u8 = 23;
 const MAX_CPU_CAP_PERCENT: u8 = 100;
@@ -175,17 +176,31 @@ impl fmt::Debug for Origin {
 }
 
 /// How the agent names itself in records.
-#[derive(Debug, Clone, Default, Deserialize, Serialize, JsonSchema)]
-#[serde(deny_unknown_fields)]
+#[derive(Debug, Clone, Deserialize, Serialize, JsonSchema)]
+#[serde(default, deny_unknown_fields)]
 pub struct AgentSection {
     /// Stamped on every record. Defaults to the host's machine id, else its name.
     pub id: Option<String>,
     /// Stamped on every record as `tags`, such as a site or a role.
-    #[serde(default)]
     pub tags: Vec<String>,
     /// Stamped on every record under `fields`.
-    #[serde(default)]
     pub fields: BTreeMap<String, serde_json::Value>,
+    /// Send `_tags.hyperi` with each record: `product`, and `dataset`, the kind of log it is, for a receiver to route on. It is also the syslog MSGID.
+    pub routing_tags: bool,
+    /// Add the OS version, the architecture, and the addresses and MACs of the interfaces the default routes use to `_tags.hyperi`. They are the machine's the agent runs on, for a forwarded event too.
+    pub host_detail: bool,
+}
+
+impl Default for AgentSection {
+    fn default() -> Self {
+        Self {
+            id: None,
+            tags: Vec::new(),
+            fields: BTreeMap::new(),
+            routing_tags: true,
+            host_detail: false,
+        }
+    }
 }
 
 /// The live local view, `hyperi-agent tap`.
@@ -646,6 +661,21 @@ impl SourceSection {
         }
     }
 
+    /// Names the dataset of a file or journal source. The others read many kinds, and name each
+    /// record's.
+    pub fn set_dataset(&mut self, dataset: Interned<Dataset>) {
+        match self {
+            Self::File(s) => s.dataset = Some(dataset.as_str().to_owned()),
+            Self::Journald(s) => s.dataset = Some(dataset),
+            Self::WindowsEventLog(_) | Self::HyperiAudit(_) | Self::UnifiedLog(_) => {}
+        }
+    }
+
+    /// Whether it is a journal whose dataset is known.
+    pub(crate) const fn is_named_journal(&self) -> bool {
+        matches!(self, Self::Journald(journal) if journal.dataset.is_some())
+    }
+
     /// The `type` value, as written in the file.
     #[must_use]
     pub const fn kind(&self) -> &'static str {
@@ -965,6 +995,11 @@ pub struct ServiceOverride {
     /// Filter rules for every source the service has, in place of its definition's. `[]`
     /// turns the definition's rules off.
     pub filters: Option<Vec<FilterSection>>,
+    /// What kind of log it is, sent as `_tags.hyperi.dataset` for a receiver to route on. Up to 32
+    /// lower case letters, digits, `.`, `_` and `-`, not starting `hyperi.`. Left out, each log
+    /// has the name its definition gives it, and `paths` the one a file source of them has. An
+    /// Event Log record has its channel's name whatever this says.
+    pub dataset: Option<String>,
     /// The named set of filter rules the service's definition offers, in place of its default
     /// one. `filters` replaces it too, and wins.
     pub profile: Option<String>,
@@ -1052,6 +1087,11 @@ pub struct FileSection {
     /// Filter rules, each dropping, masking, scrubbing or keeping a matching record, run after `format` has split the fields.
     #[serde(default)]
     pub filters: Vec<FilterSection>,
+    /// What kind of log it is, sent as `_tags.hyperi.dataset` for a receiver to route on. Up to 32
+    /// lower case letters, digits, `.`, `_` and `-`, not starting `hyperi.`. Left out, it is
+    /// `custom.file`, or the name of a log the agent reads by default when `paths` is that file.
+    #[serde(default)]
+    pub dataset: Option<String>,
     /// Accounts one of which must own each file, set by discovery when a config the service's
     /// own account owns names the files. Never read from a file.
     #[serde(skip)]
@@ -1495,6 +1535,9 @@ pub struct JournaldSection {
     /// from the earliest of theirs. Only the Linux default sets it.
     #[serde(skip)]
     pub takes_over: Vec<String>,
+    /// The discovered service whose journal this is, by its dataset. Never read from a file.
+    #[serde(skip)]
+    pub dataset: Option<Interned<Dataset>>,
 }
 
 impl JournaldSection {
@@ -1774,7 +1817,7 @@ pub struct SyslogSection {
     #[serde(default = "default_facility")]
     #[schemars(range(max = MAX_FACILITY))]
     pub facility: u8,
-    /// A longer message is rejected rather than cut. At least 480.
+    /// A longer message is rejected rather than cut. At least 2048.
     #[serde(default = "default_max_message_bytes")]
     #[schemars(range(min = MIN_MESSAGE_BYTES))]
     pub max_message_bytes: usize,
@@ -2830,6 +2873,27 @@ impl AgentConfig {
                 }
             }
         }
+        // The default files are Linux's.
+        if cfg!(target_os = "linux") {
+            let listed = self.sources.iter().flatten().enumerate();
+            let files = listed.filter_map(|(i, source)| match source {
+                SourceSection::File(file) if file.dataset.is_none() => {
+                    Some((format!("sources[{i}]"), &file.paths))
+                }
+                _ => None,
+            });
+            let overrides = self.discover.overrides.iter();
+            let unnamed = overrides.filter(|(_, fixed)| fixed.dataset.is_none());
+            let overridden =
+                unnamed.map(|(id, fixed)| (format!("discover.overrides.{id}"), &fixed.paths));
+            for (key, paths) in files.chain(overridden) {
+                found.extend(hidden_dataset(paths).map(|hidden| {
+                    format!(
+                        "{key}.paths: {hidden} goes out as `custom.file` with the rest: give it a source of its own, or set `dataset`"
+                    )
+                }));
+            }
+        }
         for (id, fixed) in &self.discover.overrides {
             if !fixed.paths.is_empty() && fixed.profile.is_some() {
                 found.push(format!(
@@ -3092,6 +3156,9 @@ impl AgentConfig {
             wide(f.max_line_bytes),
             wide(MIN_LINE_BYTES),
         )?;
+        if let Some(dataset) = &f.dataset {
+            check_site_dataset(dataset).map_err(|m| check.invalid(format!("{key}.dataset"), m))?;
+        }
         if let Some(m) = &f.multiline {
             Self::validate_multiline(check, &format!("{key}.multiline"), m)?;
         }
@@ -3202,6 +3269,10 @@ impl AgentConfig {
                         format!("`{profile}` is not a profile of `{id}`: {known}"),
                     ));
                 }
+            }
+            if let Some(dataset) = &fixed.dataset {
+                check_site_dataset(dataset)
+                    .map_err(|m| check.invalid(format!("discover.overrides.{id}.dataset"), m))?;
             }
             if let Some(config) = &fixed.config {
                 check.absolute(&format!("discover.overrides.{id}.config"), config)?;
@@ -3446,7 +3517,7 @@ impl AgentConfig {
         if s.max_message_bytes < MIN_MESSAGE_BYTES {
             return Err(check.invalid(
                 format!("{sink}.max_message_bytes"),
-                format!("RFC 5424 receivers take {MIN_MESSAGE_BYTES} bytes at least"),
+                format!("at least {MIN_MESSAGE_BYTES}, so that the agent's own records fit"),
             ));
         }
         if s.transport == SyslogTransport::Tcp && !s.tls.is_default() {
@@ -3572,6 +3643,10 @@ impl AgentConfig {
                 tags: self.agent.tags.clone(),
                 fields: self.agent.fields.clone(),
             }),
+            tagging: Tagging {
+                routing: self.agent.routing_tags,
+                detail: None,
+            },
             memory: (p.memory_limit_mb > 0).then(|| Arc::new(MemoryGate::new(p.memory_limit_mb))),
             ..PipelineConfig::default()
         }
@@ -3609,6 +3684,15 @@ impl AgentConfig {
     }
 }
 
+/// A file the agent reads by default that `paths` take in under no name of its own.
+fn hidden_dataset(paths: &[String]) -> Option<&'static str> {
+    if tags::files(paths) != tags::sources().custom_file {
+        return None;
+    }
+    let mut patterns = paths.iter().filter_map(|p| glob::Pattern::new(p).ok());
+    patterns.find_map(|pattern| tags::default_files(&pattern).next())
+}
+
 impl FileSection {
     /// A source reading `paths` with every other setting at its default.
     #[must_use]
@@ -3632,6 +3716,7 @@ impl FileSection {
             format: FormatSection::default(),
             filters: Vec::new(),
             owners: Vec::new(),
+            dataset: None,
         }
     }
 
@@ -3665,6 +3750,10 @@ impl FileSection {
             },
             max_events_per_sec: self.max_events_per_sec,
             owners: self.owners.clone(),
+            dataset: self
+                .dataset
+                .as_deref()
+                .map_or_else(|| tags::files(&self.paths), Dataset::named),
             ignore_older: self.ignore_older_secs.map(Duration::from_secs),
             clean_removed: Duration::from_secs(self.clean_removed_secs),
             encoding: match self.encoding {
@@ -4143,7 +4232,7 @@ mod tests {
 sources:
   - type: file
     name: syslog
-    paths: ['/var/log/*.log']
+    paths: ['/srv/log/*.log']
     exclude: ['^debug']
   - type: windows_event_log
     name: default
@@ -4614,7 +4703,7 @@ sink:
             ("    units: ['sshd', 'a b']\n", "sources[2].units[1]"),
             ("    units: ['']\n", "sources[2].units[0]"),
             ("    units: ['x=y']\n", "sources[2].units[0]"),
-            ("    paths: ['/var/log/x']\n", "paths"),
+            ("    paths: ['/srv/log/x']\n", "paths"),
         ] {
             let error = load(&with(rest)).unwrap_err().to_string();
             assert!(error.contains(key), "{rest}: {error}");
@@ -5269,7 +5358,14 @@ sink:
 
     #[test]
     fn a_setting_that_loads_but_cannot_work_is_named_in_a_warning() {
-        let source = |paths: &str| GOOD.replace("'/var/log/*.log'", paths);
+        let source = |paths: &str| GOOD.replace("'/srv/log/*.log'", paths);
+        let hides = |on_linux: &'static [&'static str]| -> &'static [&'static str] {
+            if cfg!(target_os = "linux") {
+                on_linux
+            } else {
+                &[]
+            }
+        };
         let file_sink = |text: &str, sink: &str| {
             let head = text.split("sink:\n").next().unwrap();
             format!("{head}sink: {{ type: file, {sink} }}\n")
@@ -5307,7 +5403,7 @@ sink:
         };
         let idle: &[&str] = &["sink.tls.profile: it does nothing"];
         // (config, what each warning starts with)
-        let cases: [(String, &[&str]); 28] = [
+        let cases: [(String, &[&str]); 32] = [
             (sink("type: http, endpoints: [{ url: 'http://127.0.0.1:1/x' }]"), idle),
             (sink("type: http, endpoints: [{ url: 'https://hub.example/x' }]"), &[]),
             (sink("type: grpc, url: 'http://127.0.0.1:6000'"), idle),
@@ -5328,6 +5424,20 @@ sink:
             ),
             (source("'C:\\logs\\*.log'"), &[]),
             (
+                source("'/srv/a.log', '/var/log/*.log'"),
+                hides(&["sources[0].paths: /var/log/auth.log goes out as `custom.file`"]),
+            ),
+            (
+                format!("{GOOD}\ndiscover: {{ overrides: {{ nginx: {{ paths: ['/var/log/*.log'] }} }} }}\n"),
+                hides(&["discover.overrides.nginx.paths: /var/log/auth.log goes out as"]),
+            ),
+            (
+                source("'/var/log/*.log']\n    dataset: acme.logs\n    exclude: ['x'")
+                    .replace("    exclude: ['^debug']\n", ""),
+                &[],
+            ),
+            (source("'/var/log/auth.log'"), &[]),
+            (
                 GOOD.replace(
                     "state_dir:",
                     "discover: { overrides: { nginx: { paths: ['a.log'] } } }\nstate_dir:",
@@ -5335,19 +5445,19 @@ sink:
                 &["discover.overrides.nginx.paths[0]: `a.log`"],
             ),
             (
-                file_sink(GOOD, "path: /var/log/out.log"),
-                &["sources[0].paths[0]: `/var/log/*.log` matches the file sink's own files"],
+                file_sink(GOOD, "path: /srv/log/out.log"),
+                &["sources[0].paths[0]: `/srv/log/*.log` matches the file sink's own files"],
             ),
             (
-                file_sink(&source("'/var/log/*'"), "path: /var/log/sub/out.log"),
+                file_sink(&source("'/srv/log/*'"), "path: /srv/log/sub/out.log"),
                 &[],
             ),
             (
-                file_sink(&source("'/var/log/*.1'"), "path: /var/log/out"),
-                &["sources[0].paths[0]: `/var/log/*.1` matches"],
+                file_sink(&source("'/srv/log/*.1'"), "path: /srv/log/out"),
+                &["sources[0].paths[0]: `/srv/log/*.1` matches"],
             ),
             (
-                file_sink(&source("'/var/log/*.1'"), "path: /var/log/out, keep: 0"),
+                file_sink(&source("'/srv/log/*.1'"), "path: /srv/log/out, keep: 0"),
                 &[],
             ),
             (proxy("'None'"), &["sink.proxy: the value has no `http://`"]),
@@ -5484,8 +5594,8 @@ sink:
     #[test]
     fn a_parse_error_carries_its_line() {
         let err = load(&GOOD.replace(
-            "    paths: ['/var/log/*.log']",
-            "    paths: ['/var/log/*.log'",
+            "    paths: ['/srv/log/*.log']",
+            "    paths: ['/srv/log/*.log'",
         ))
         .unwrap_err();
         let ConfigError::Parse(yaml) = err else {

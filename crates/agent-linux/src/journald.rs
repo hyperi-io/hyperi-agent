@@ -34,8 +34,9 @@ use agent_core::config::{JournaldSection, StartSection};
 use agent_core::cursor::{Cursor, StoredCursors, StreamId};
 use agent_core::lines::{Line, read_capped_line};
 use agent_core::platform::BuildError;
-use agent_core::record::{AgentInfo, Host, Record};
+use agent_core::record::{AgentInfo, Host, Interned, Record};
 use agent_core::source::{Emitter, Halt, Source, SourceCtx, SourceError};
+use agent_core::tags::{self, Dataset};
 use bytes::Bytes;
 use serde_json::Value;
 use time::OffsetDateTime;
@@ -105,6 +106,8 @@ pub struct JournaldConfig {
     /// The streams of the sources this one replaces. A stream with no stored cursor goes on from
     /// the earliest position of theirs.
     pub takes_over: Vec<StreamId>,
+    /// The discovered service's, where the source reads one service's journal.
+    pub dataset: Option<Interned<Dataset>>,
     /// The program that prints the journal.
     pub program: OsString,
     /// Stamped on every record.
@@ -126,6 +129,7 @@ impl JournaldConfig {
                 .iter()
                 .map(|name| stream_of(name))
                 .collect(),
+            dataset: section.dataset,
             program: OsString::from("journalctl"),
             host: host.clone(),
             agent: agent.clone(),
@@ -257,6 +261,9 @@ impl Source for JournaldSource {
                 "journald",
                 &self.config.name,
                 self.stream.clone(),
+                self.config
+                    .dataset
+                    .unwrap_or_else(|| tags::sources().journal),
                 (&self.config.host, &self.config.agent),
                 &ctx,
             ),
@@ -578,7 +585,11 @@ impl Run {
             self.send(Some(gap), &self.position)?;
         }
         let id = self.emit.id(&[entry.cursor.as_bytes()]);
-        let record = self.emit.record(id, entry.time, entry.event);
+        let dataset = tags::journal(&entry.event, self.config.dataset);
+        let record = self
+            .emit
+            .record(id, entry.time, entry.event)
+            .tagged(dataset);
         self.position = Position::After(entry.cursor);
         (self.oversize_sent, self.oversize_seen) = (0, 0);
         self.send(Some(record), &self.position)
@@ -586,7 +597,16 @@ impl Run {
 
     /// The gap record for the loss `entry` reports, if it reports one.
     fn upstream_gap(&mut self, entry: &Entry) -> Option<Record> {
-        let (reason, message, detail) = match upstream_loss(&entry.event)? {
+        let loss = upstream_loss(&entry.event)?;
+        // The dataset the lost entries would have had, where that isn't the source's own.
+        let dataset = match &loss {
+            Loss::AuditLost { .. } => Some(tags::sources().journal_audit),
+            Loss::Suppressed { unit, .. } if unit.as_deref() == Some("sysmon.service") => {
+                Some(tags::sources().journal_sysmon)
+            }
+            _ => None,
+        };
+        let (reason, message, detail) = match loss {
             Loss::Suppressed { unit, count } => {
                 let what = match (&unit, count) {
                     (Some(unit), Some(count)) => format!("{count} messages from {unit}"),
@@ -628,6 +648,9 @@ impl Run {
             fields.retain(|_, value| !value.is_null());
         }
         gap.time = entry.time.or(gap.time);
+        if let Some(dataset) = dataset {
+            gap = gap.tagged(dataset);
+        }
         Some(gap)
     }
 
@@ -1115,6 +1138,7 @@ mod tests {
             filters: Vec::new(),
             in_place_of: None,
             takes_over: Vec::new(),
+            dataset: None,
         };
         let (out, receiver) = tokio::sync::mpsc::channel(16);
         let ctx = SourceCtx {
@@ -1131,6 +1155,7 @@ mod tests {
                 "journald",
                 "journal",
                 StreamId("journald:journal".into()),
+                tags::sources().journal,
                 (&host, &agent),
                 &ctx,
             ),
@@ -1191,6 +1216,7 @@ mod tests {
             b"s=64ef;i=140d15;b=d571;m=9d5d;t=65e6;x=2d8d"
         );
         assert_ne!(gap.id, entry.id);
+        assert_eq!(gap.tags, tags::sources().journal.into());
 
         let (mut again, mut replay) = run_again();
         again.entry(SUPPRESSED.as_bytes()).unwrap();
@@ -1250,6 +1276,7 @@ mod tests {
                 Some(count) => {
                     let gap = gap.unwrap_or_else(|| panic!("{message}: a gap"));
                     assert_eq!(gap.event["reason"], "audit_events_lost");
+                    assert_eq!(gap.tags, tags::sources().journal_audit.into());
                     assert_eq!(
                         gap.event["lost_count"],
                         count.map_or(Value::Null, Into::into),
@@ -1341,6 +1368,7 @@ mod tests {
             filters: Vec::new(),
             in_place_of: None,
             takes_over: Vec::new(),
+            dataset: None,
         };
         let mut config = JournaldConfig::from_section(&section, &host, &agent);
         config.program = OsString::from("journalctl-not-installed");

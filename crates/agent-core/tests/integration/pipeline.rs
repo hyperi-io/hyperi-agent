@@ -240,6 +240,15 @@ async fn the_start_record_goes_first_alone() {
         let records = crate::common::read_records(&fixture.out());
         let kinds: Vec<&str> = records.iter().map(|r| &*r.stamp.source.kind).collect();
         assert_eq!(kinds, ["agent", "file", "file", "file"], "spool: {spool}");
+        for record in &records[1..] {
+            let tags = serde_json::to_value(record).unwrap()["_tags"].take();
+            let hyperi = serde_json::json!({ "product": "hyperi-agent", "dataset": "custom.file" });
+            assert_eq!(
+                tags,
+                serde_json::json!({ "hyperi": hyperi }),
+                "spool: {spool}"
+            );
+        }
     }
 }
 

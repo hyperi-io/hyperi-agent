@@ -151,6 +151,7 @@ fn record(message: &str) -> Record {
             },
         }),
         labels: agent_core::record::Interned::default(),
+        tags: agent_core::tags::Tags::default(),
         sequence: None,
         event: serde_json::json!({ "message": message }),
     }
@@ -164,7 +165,8 @@ fn soon() -> Instant {
 async fn tcp_messages_are_rfc5424_an_independent_parser_reads() {
     let (address, received) = tcp_receiver().await;
     let syslog = sink(&address, None, 64 * 1024);
-    let batch = [record("one"), record("two")];
+    let auth = agent_core::tags::sources().journal_auth;
+    let batch = [record("one"), record("two").tagged(auth)];
     assert_eq!(syslog.deliver(&batch, soon()).await, Delivery::Delivered);
     assert!(
         eventually(Duration::from_secs(5), || received.lock().unwrap().len()
@@ -173,13 +175,13 @@ async fn tcp_messages_are_rfc5424_an_independent_parser_reads() {
     );
 
     let messages = received.lock().unwrap().clone();
-    for (text, sent) in messages.iter().zip(&batch) {
+    for ((text, sent), msgid) in messages.iter().zip(&batch).zip(["file", "linux.auth"]) {
         let parsed = syslog_rfc5424::parse_message(text).unwrap();
         assert_eq!(parsed.facility as i32, 16, "{text}");
         assert_eq!(parsed.severity, syslog_rfc5424::SyslogSeverity::SEV_INFO);
         assert_eq!(parsed.hostname.as_deref(), Some("web01"));
         assert_eq!(parsed.appname.as_deref(), Some("hyperi-agent"));
-        assert_eq!(parsed.msgid.as_deref(), Some("file"));
+        assert_eq!(parsed.msgid.as_deref(), Some(msgid));
         assert_eq!(
             parsed.timestamp_nanos,
             Some(123_456_000),

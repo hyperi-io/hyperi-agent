@@ -186,6 +186,18 @@ fn resolve(service: &dyn Service) -> Result<Vec<(Installed, PathBuf, Vec<LogSour
     for copy in service.installed()? {
         let config = service.config_of(&copy)?;
         let logs = service.logs_from(&copy, &config)?.sources;
+        for log in logs
+            .iter()
+            .filter(|log| log.section.kind() != "windows_event_log")
+        {
+            let dataset = agent_core::tags::service(service.id(), &log.part);
+            assert!(
+                dataset.is_some(),
+                "{} {} has no dataset",
+                service.id(),
+                log.part
+            );
+        }
         found.push((copy, config, logs));
     }
     Ok(found)

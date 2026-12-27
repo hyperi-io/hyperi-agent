@@ -37,8 +37,9 @@ use std::time::Duration;
 use agent_core::config::{HyperiAuditSection, HyperiAuditStream};
 use agent_core::cursor::{Cursor, StreamId, replace_private_file};
 use agent_core::lines::{Line, read_capped_line};
-use agent_core::record::{AgentInfo, Host, Record};
+use agent_core::record::{AgentInfo, Host, Interned, Record};
 use agent_core::source::{Emitter, Halt, Source, SourceCtx, SourceError};
+use agent_core::tags::{self, Dataset};
 use bytes::Bytes;
 use serde_json::Value;
 use time::OffsetDateTime;
@@ -312,6 +313,14 @@ struct Run {
     skipped: Skipped,
 }
 
+/// The dataset of `stream`, the same as where the agent reads those records itself.
+fn dataset_of(stream: HyperiAuditStream) -> Interned<Dataset> {
+    match stream {
+        HyperiAuditStream::Audit => tags::sources().macos_audit,
+        HyperiAuditStream::Syslog => tags::sources().macos_log,
+    }
+}
+
 impl Run {
     fn new(config: Arc<SpoolConfig>, stream: StreamId, ctx: SourceCtx) -> Self {
         Self {
@@ -319,6 +328,7 @@ impl Run {
                 "hyperi_audit",
                 &config.name,
                 stream,
+                dataset_of(config.stream),
                 (&config.host, &config.agent),
                 &ctx,
             ),
@@ -1615,6 +1625,12 @@ mod tests {
                 "{managed:?} {config:?}"
             );
         }
+    }
+
+    #[test]
+    fn each_spool_has_the_dataset_of_its_kind_of_log() {
+        assert_eq!(dataset_of(HyperiAuditStream::Audit).as_str(), "macos.audit");
+        assert_eq!(dataset_of(HyperiAuditStream::Syslog).as_str(), "macos.log");
     }
 
     #[tokio::test(flavor = "multi_thread")]

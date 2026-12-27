@@ -676,6 +676,36 @@ logs: [{ part: p, each: { directive: log }, file: '{value}/*.log' }]";
 
 #[cfg(unix)]
 #[test]
+fn a_journal_has_the_dataset_of_the_log_that_was_sent_there() {
+    let rules = "rules: [{ match: stderr, journal: true }, { match: '/*', file: '{value}' }]";
+    let log = |part: &str| {
+        format!("{{ part: {part}, dataset: acme.{part}, each: {{ directive: {part} }}, {rules} }}")
+    };
+    let body = format!(
+        "os: linux\ninstalled: [unit: a.service]\nconfig: [file: /c]\nformat: nginx\nlogs: [{}, {}]",
+        log("error"),
+        log("access")
+    );
+    for (conf, want) in [
+        ("error /v/e.log; access stderr;", "acme.access"),
+        ("error stderr; access /v/a.log;", "acme.error"),
+        ("error stderr; access stderr;", "acme.error"),
+    ] {
+        let host = Mem::default().file("/c", conf).unit("a.service", "");
+        let service = service(&body, &host, &Handlers::new()).unwrap();
+        let copy = service.installed().unwrap().remove(0);
+        let config = service.config_of(&copy).unwrap();
+        let logs = service.logs_from(&copy, &config).unwrap().sources;
+        let named = logs.iter().find_map(|log| match &log.section {
+            SourceSection::Journald(journal) => journal.dataset,
+            _ => None,
+        });
+        assert_eq!(named.unwrap().as_str(), want, "{conf}");
+    }
+}
+
+#[cfg(unix)]
+#[test]
 fn a_log_reads_files_with_their_settings_the_journal_or_a_channel() {
     let host = Mem::default()
         .file("/x", "")
