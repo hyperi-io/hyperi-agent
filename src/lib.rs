@@ -1411,7 +1411,12 @@ fn same_path(path: &Path) -> PathBuf {
 /// Removes the folders in `state` whose configs last changed longest ago, past [`TRIAL_FOLDERS`]
 /// and never `current`. A copy holds the credentials its config does.
 fn drop_old_trials(state: &Path, current: &Path) -> io::Result<()> {
-    let mut trials: Vec<_> = std::fs::read_dir(state)?
+    let entries = match std::fs::read_dir(state) {
+        // Only configs with a `state_dir` of their own have run here.
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(()),
+        entries => entries?,
+    };
+    let mut trials: Vec<_> = entries
         .filter_map(Result::ok)
         .filter(|entry| {
             // A site can keep its own `state_dir` here under a name that starts the same.
@@ -1926,6 +1931,7 @@ mod tests {
             "the current one stays, and the oldest others go"
         );
         assert!(others.iter().all(|other| other.exists()));
+        drop_old_trials(&dir.path().join("never made"), &folder(0)).unwrap();
     }
 
     #[test]
