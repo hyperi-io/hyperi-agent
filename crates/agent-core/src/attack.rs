@@ -1144,6 +1144,12 @@ mod tests {
         let owner = "technique_id=T1033,technique_name=System Owner/User Discovery";
         for (channel, provider, rule, want) in [
             ("ForwardedEvents", SYSMON, owner, &["T1033"][..]),
+            (
+                "Any",
+                SYSMON,
+                "technique_id=T1033,technique_name=System Owner/User Discovery,rule=include_x",
+                &["T1033"],
+            ),
             ("Any", SYSMON, "rule=process_access", none),
             // A firewall rule's name is anyone's to choose.
             (
