@@ -390,6 +390,7 @@ fn escape(text: &str) -> String {
 #[cfg(test)]
 mod tests {
     use agent_core::rules::NoiseFilter;
+    use agent_core::tags;
 
     use super::{
         FIELDS, comparison, filtered_query_list, from_query_list, from_xpath, merge,
@@ -656,6 +657,13 @@ mod tests {
                 "ae1f857c76a1b0f62bf991181ffe499c",
             ),
         ];
+        for (name, text, _) in lists {
+            for query in from_query_list(text).unwrap() {
+                let dataset = tags::channel(&query.channel);
+                let is_named = dataset != tags::sources().event_log_other;
+                assert!(is_named, "{name}: {} has no dataset", query.channel);
+            }
+        }
         let digest = |text: &str| {
             let queries = from_query_list(text).unwrap();
             let parts = queries.iter().flat_map(|q| [q.channel.as_str(), &q.xml]);

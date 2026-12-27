@@ -40,7 +40,7 @@ const SWITCHES: [Switch; 2] = [
 
 /// The subcategories the query lists depend on, with the last four hex digits of their
 /// GUID (`auditpol /list /subcategory:* /v`).
-const SUBCATEGORIES: [(&str, u16); 28] = [
+const SUBCATEGORIES: [(&str, u16); 29] = [
     ("Process Creation", 0x922B),
     ("Logon", 0x9215),
     ("Logoff", 0x9216),
@@ -66,6 +66,7 @@ const SUBCATEGORIES: [(&str, u16); 28] = [
     ("File Share", 0x9224),
     ("Registry", 0x921E),
     ("Certification Services", 0x9221),
+    ("Application Generated", 0x9222),
     ("Security State Change", 0x9210),
     ("Security System Extension", 0x9211),
     ("System Integrity", 0x9212),

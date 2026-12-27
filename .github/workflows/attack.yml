@@ -134,12 +134,13 @@ jobs:
           git config user.name "hypersec-ci-bot[bot]"
           git config user.email "246025198+hypersec-ci-bot[bot]@users.noreply.github.com"
           git switch -c "$branch"
-          git add attack/attack.json attack/LICENSE-MITRE.txt attack/pin.json
+          files=(attack/attack.json attack/LICENSE-MITRE.txt attack/pin.json)
+          git add "${files[@]}"
           git commit -m "$title"
           gh auth setup-git
           # A run that failed before it opened the pull request leaves its branch, and no other is ours to take.
           if git fetch origin "refs/heads/$branch" 2> /dev/null; then
-            git diff --exit-code --stat FETCH_HEAD HEAD -- attack
+            git diff --exit-code --stat FETCH_HEAD HEAD -- "${files[@]}"
           else
             git push origin "$branch"
           fi
