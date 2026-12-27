@@ -8,10 +8,12 @@
   "anyOf": [{ "required": ["profile"] }, { "required": ["checks"] }, { "required": ["untrusted"] }],
   "not": { "required": ["profile", "checks"] },
   "dependentRequired": { "checks": ["checks_hash"] },
+  "if": { "required": ["checks"] },
+  "then": { "properties": { "facts": { "items": { "not": { "required": ["off"] } } } } },
   "properties": {
     "about": { "type": "string" },
     "set": { "type": "string" },
-    "now": { "type": "string", "format": "date-time" },
+    "now": { "description": "With its offset, so no judge takes its own time zone.", "type": "string", "format": "date-time", "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\\.[0-9]+)?(Z|[+-][0-9]{2}:[0-9]{2})$" },
     "boot": { "description": "Changes when the host restarts, or the agent does.", "type": "string" },
     "interval_secs": { "type": "integer", "minimum": 300, "maximum": 86400 },
     "scan_uid": { "type": "string" },
@@ -37,11 +39,15 @@
         "required": ["target", "check", "method"],
         "oneOf": [{ "required": ["values"] }, { "required": ["unreadable"] }, { "required": ["off"] }],
         "properties": {
-          "target": { "type": "object", "required": ["id", "name", "kind"] },
+          "target": {
+            "type": "object",
+            "required": ["id", "name", "kind"],
+            "properties": { "role": { "enum": ["server", "client"] } }
+          },
           "check": { "type": "string" },
           "method": { "description": "live is a live test beside the fact of the same target and check.", "enum": ["config", "registry", "api", "default", "live"] },
           "values": { "description": "As the stack spells them, in its order.", "type": "array", "maxItems": 1024, "items": { "type": "string" } },
-          "off": { "description": "The service is set to use no TLS.", "const": true },
+          "off": { "description": "The service is set to use no TLS, or for its certificate to reject every handshake. A site's own check never has it.", "const": true },
           "unreadable": { "enum": ["permission_denied", "not_found", "timeout", "too_large", "not_set", "untrusted", "error"] },
           "fixed": { "description": "The installed version has no setting for it.", "type": "boolean" },
           "available": { "description": "Every name the installed version could be set to.", "type": "array", "items": { "type": "string" } }

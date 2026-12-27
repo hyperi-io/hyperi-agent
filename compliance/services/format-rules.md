@@ -12,6 +12,7 @@ These come on top of [the rules for settings, lists and includes](README.md).
 - With `ssl on` a server turns TLS on at each address whose default server it is, for every server there.
 - The checks in `listener.checks` are those of the listener's default server before the version in `before`, and each server's own from then on. With no version both count.
 - nginx gives a connection the groups of the listener's default server. Each server's own are judged too.
+- A server with `ssl_reject_handshake on` shows no certificate, so none is read there. Where every server has it, `tls.certificate` is `off`.
 
 ## Apache
 
@@ -23,6 +24,9 @@ These come on top of [the rules for settings, lists and includes](README.md).
 - A directive's name with a quote in front is `error`.
 - A value in any `If` block but those below, or in a block for a folder, a path or a file, counts beside the one it would replace.
 - What stands outside every host is a host too where `SSLEngine` or `Protocol https` turns TLS on there. A certificate there with neither may be for the hosts alone, so it doesn't count.
+- A host with no `SSLProtocol`, and none outside the hosts, has that of the first host at its address, and the default only where that one has none. So one that may not hold counts beside the outer one, else beside the first host's.
+- Before 2.4.42, or with an OpenSSL before 1.1.1, it has the first host's whatever it sets. Where neither is known to be that old and one of the two isn't known, both count.
+- An address is `*` as `0.0.0.0`, `[::]` or `_default_` too, and an IPv6 one is the same in any spelling. A host's name is never looked up, so it's an address of its own. Where the first host may not hold, the next may be the first as well. Past 100,000 of those in all, each check is `too_large` beside what was read.
 - A host's first `SSLCertificateFile` replaces the first of the server round it, and so do its second and third. The server's fourth stays.
 - `curve_in`: the first certificate file of a host sets its one group where it holds `EC PARAMETERS`. With no other setting for groups, the check is `error`.
 - No `.htaccess` is read.

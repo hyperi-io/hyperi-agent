@@ -1,5 +1,5 @@
 {
-  "about": "A profile can't give a cipher list's keyword a meaning.",
+  "about": "A profile can't give a list's keyword a meaning, on any axis.",
   "set": "tls",
   "now": "2026-12-28T02:00:00Z",
   "boot": "boot-1",
@@ -23,16 +23,16 @@
     "name": "site-names",
     "version": "1",
     "names": {
-      "ciphers": {
-        "NewSuite": {
+      "groups": {
+        "NewGroup": {
           "also": [
-            "HIGH"
+            "DEFAULT"
           ]
         }
       }
     },
-    "ciphers": {
-      "allow": "NewSuite"
+    "groups": {
+      "allow": "NewGroup"
     }
   },
   "facts": [

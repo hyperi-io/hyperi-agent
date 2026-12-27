@@ -23,7 +23,7 @@ use tokio_rustls::rustls::{
 use super::*;
 use crate::checks::Version;
 use crate::checks::facts::{Kind, Target, TargetId};
-use crate::checks::service::{OnHost, Packages};
+use crate::checks::service::{OnHost, Packages, READING};
 use crate::checks::test_host::{Nginx, OneText};
 use crate::discover;
 
@@ -488,6 +488,13 @@ fn a_config_says_where_its_tls_listeners_are() {
         ("postgresql", "ssl = on\nlisten_addresses = ''", &[]),
         ("postgresql", "ssl = off\nport = 5433", &["127.0.0.1:5433 "]),
         ("nginx", "http { server { listen 80; } }", &[]),
+        // The default server that takes no handshake gives way to the named one.
+        (
+            "nginx",
+            "http { server { listen 443 ssl default_server; ssl_reject_handshake on; } \
+                server { listen 443 ssl; server_name a.test; } }",
+            &["127.0.0.1:443 a.test"],
+        ),
     ] {
         assert_eq!(at(service, text), wanted, "{service}");
     }
@@ -510,6 +517,7 @@ fn a_detected_service_is_asked_only_where_the_site_turns_it_on() {
             files: &OneText(text.clone().leak()),
             packages: &|_| Ok(Packages::new()),
             is_running: &|_| is_running,
+            ends: Instant::now() + READING,
         };
         let facts = host.facts(&shared, &[]).into_iter();
         facts

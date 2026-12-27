@@ -199,13 +199,12 @@ impl DefinedService {
                         continue;
                     };
                     installed = true;
-                    let has_variable = read.exec_start.iter().any(|word| word.contains('$'));
                     // A part that wasn't read may name another config.
                     if self.is_strict && !read.refused.is_empty() {
                         return Step::Stop(read.refused.join("; "));
                     }
                     let env_unread = read.all_env_unread();
-                    if self.is_strict && has_variable && !env_unread.is_empty() {
+                    if self.is_strict && !env_unread.is_empty() {
                         return Step::Stop(env_unread.join("; "));
                     }
                     refused.extend(read.all_refused());
@@ -237,7 +236,7 @@ impl DefinedService {
                 })
             }
             ConfigLookup::UnitEnv { unit, var, file } => {
-                let read = Unit::read(probe, &fill(unit));
+                let read = Unit::read_with_env(probe, &fill(unit));
                 if let Some(read) = read.as_ref().filter(|_| self.is_strict) {
                     let unread = [read.refused.clone(), read.all_env_unread()].concat();
                     if !unread.is_empty() {
@@ -306,10 +305,13 @@ impl DefinedService {
     fn unit_refusals(&self, probe: &dyn Probe, copy: Option<&str>) -> Vec<String> {
         let def = &self.definition;
         let mut names: Vec<String> = Vec::new();
+        let mut units = Vec::new();
         for lookup in &def.config {
             match lookup {
                 ConfigLookup::UnitArg { unit, .. } => names.extend_from_slice(unit.all()),
-                ConfigLookup::UnitEnv { unit, .. } => names.push(unit.clone()),
+                ConfigLookup::UnitEnv { unit, .. } => {
+                    units.extend(Unit::read_with_env(probe, &fill_copy(unit, copy)));
+                }
                 _ => {}
             }
         }
@@ -321,10 +323,11 @@ impl DefinedService {
         for from in lookups.filter_map(|lookup| lookup.unit_arg.as_ref()) {
             names.extend_from_slice(from.unit.all());
         }
+        let args = names.iter();
+        units.extend(args.filter_map(|name| Unit::read(probe, &fill_copy(name, copy))));
         let mut refused: Vec<String> = Vec::new();
-        for name in names {
-            let read = Unit::read(probe, &fill_copy(&name, copy));
-            for why in read.into_iter().flat_map(|read| read.all_refused()) {
+        for unit in units {
+            for why in unit.all_refused() {
                 if !refused.contains(&why) {
                     refused.push(why);
                 }

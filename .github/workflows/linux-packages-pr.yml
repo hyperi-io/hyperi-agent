@@ -12,6 +12,7 @@ name: Linux packages (pull request)
     branches: [main]
     paths:
       - "installer/linux/**"
+      - "scripts/distros.py"
       - "Cargo.lock"
       - "Cargo.toml"
       - "crates/*/Cargo.toml"

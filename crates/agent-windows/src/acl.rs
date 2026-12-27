@@ -161,7 +161,7 @@ fn is_on_share(path: &Path, drive_type: impl Fn(u8) -> u32) -> bool {
 /// What Windows has at the drive `letter`, which it tells without asking a server.
 fn drive_type(letter: u8) -> u32 {
     let root = [letter, b':', b'\\', 0].map(u16::from);
-    #[allow(unsafe_code)]
+    #[allow(unsafe_code, reason = "calls Windows")]
     // SAFETY: root is NUL-terminated.
     unsafe {
         GetDriveTypeW(root.as_ptr())
@@ -775,7 +775,7 @@ mod tests {
         let text: Vec<u16> = sddl.encode_utf16().chain(Some(0)).collect();
         let (mut descriptor, mut owner) = (ptr::null_mut(), ptr::null_mut());
         let (mut dacl, mut is_there, mut is_default) = (ptr::null_mut(), 0, 0);
-        #[allow(unsafe_code)]
+        #[allow(unsafe_code, reason = "calls Windows")]
         // SAFETY: text is NUL-terminated, and every out pointer is a local a call fills.
         unsafe {
             let made = ConvertStringSecurityDescriptorToSecurityDescriptorW(

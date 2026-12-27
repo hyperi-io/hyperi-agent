@@ -78,18 +78,33 @@ pub fn enabled(host: &dyn Probe, names: Vec<String>) -> Vec<String> {
     }
 }
 
-/// Whether a line of an environment file has the whole of its value. A quote that starts one can
-/// close on a later line.
-fn is_whole(line: &str) -> bool {
-    let line = line.trim();
-    if line.starts_with(['#', ';']) {
-        return true;
+/// The lines of an environment file that have the whole of their value, and whether that is all
+/// of them. A quote that starts a value can close on a later line.
+fn whole_lines(text: &str) -> (String, bool) {
+    let (mut kept, mut is_whole) = (String::new(), true);
+    let mut open: Option<char> = None;
+    for line in text.lines() {
+        if let Some(quote) = open {
+            open = (!closes(line, quote)).then_some(quote);
+            continue;
+        }
+        let set = line.trim();
+        if !set.starts_with(['#', ';']) {
+            let value = set.split_once('=').map_or("", |(_, value)| value.trim());
+            let quote = value.chars().next().filter(|c| matches!(c, '"' | '\''));
+            open = quote.filter(|quote| !closes(&value[1..], *quote));
+            is_whole &= open.is_none() && (quote.is_some() || !set.ends_with('\\'));
+        }
+        if open.is_none() {
+            kept.extend([line, "\n"]);
+        }
     }
-    let value = line.split_once('=').map_or("", |(_, value)| value.trim());
-    let mut chars = value.chars();
-    let Some(quote) = chars.next().filter(|c| matches!(c, '"' | '\'')) else {
-        return !line.ends_with('\\');
-    };
+    (kept, is_whole)
+}
+
+/// Whether `text`, which starts inside a value that `quote` opened, has its end.
+fn closes(text: &str, quote: char) -> bool {
+    let mut chars = text.chars();
     while let Some(c) = chars.next() {
         if c == quote {
             return true;
@@ -119,9 +134,26 @@ pub struct Unit {
 }
 
 impl Unit {
-    /// The unit `name`, or `None` when the host has no such unit file.
+    /// The unit `name`, or `None` when the host has no such unit file. Its environment files
+    /// can hold a password, so they are read only where its command has a variable.
     #[must_use]
     pub fn read(host: &dyn Probe, name: &str) -> Option<Self> {
+        let mut unit = Self::without_env_files(host, name)?;
+        if unit.exec_start.iter().any(|word| word.contains('$')) {
+            unit.read_env_files(host);
+        }
+        Some(unit)
+    }
+
+    /// The unit `name` with what each of its environment files sets.
+    #[must_use]
+    pub fn read_with_env(host: &dyn Probe, name: &str) -> Option<Self> {
+        let mut unit = Self::without_env_files(host, name)?;
+        unit.read_env_files(host);
+        Some(unit)
+    }
+
+    fn without_env_files(host: &dyn Probe, name: &str) -> Option<Self> {
         let mut main = unit_file(host, name)?;
         let mut unit = Self::default();
         let names = host.unit_names(name).unwrap_or_else(|why| {
@@ -156,6 +188,11 @@ impl Unit {
         for path in files.values() {
             unit.apply_file(host, path);
         }
+        Some(unit)
+    }
+
+    fn read_env_files(&mut self, host: &dyn Probe) {
+        let unit = self;
         let mut env_files = std::mem::take(&mut unit.env_files);
         if env_files.len() > MAX_ENV_FILES {
             let why = format!("it names more than {MAX_ENV_FILES} environment files");
@@ -176,7 +213,8 @@ impl Unit {
             }
             match host.read_text(path) {
                 Ok(text) => {
-                    if !text.lines().all(is_whole) {
+                    let (text, is_whole) = whole_lines(&text);
+                    if !is_whole {
                         let why = format!("{}: a value goes on past its line", path.display());
                         unit.env_unread.push(why);
                     }
@@ -190,7 +228,6 @@ impl Unit {
                 }
             }
         }
-        Some(unit)
     }
 
     /// Each file of the unit that fails the trust check or can't be read, but an environment
@@ -261,8 +298,25 @@ impl Unit {
     /// one that is a whole word becomes an argument for each word it holds, as systemd does.
     #[must_use]
     pub fn args_after(&self, flags: &[&str]) -> Vec<String> {
-        let args: Vec<Option<String>> = self
-            .exec_start
+        let args = self.args();
+        let after = |(i, word): (usize, &Option<String>)| {
+            let word = word.as_deref()?;
+            flags.iter().find_map(|flag| {
+                if word == *flag {
+                    args.get(i + 1).cloned().flatten()
+                } else {
+                    word.strip_prefix(&format!("{flag}=")).map(str::to_owned)
+                }
+            })
+        };
+        args.iter().enumerate().filter_map(after).collect()
+    }
+
+    /// Each word of the start command, filled in as [`Self::args_after`] has it, or None for one
+    /// with a variable nothing sets.
+    #[must_use]
+    pub fn args(&self) -> Vec<Option<String>> {
+        self.exec_start
             .iter()
             .flat_map(|word| {
                 let filled = substitute(word, &|name| self.env.get(name).cloned(), Unset::Fail);
@@ -276,18 +330,7 @@ impl Unit {
                     filled => vec![filled],
                 }
             })
-            .collect();
-        let after = |(i, word): (usize, &Option<String>)| {
-            let word = word.as_deref()?;
-            flags.iter().find_map(|flag| {
-                if word == *flag {
-                    args.get(i + 1).cloned().flatten()
-                } else {
-                    word.strip_prefix(&format!("{flag}=")).map(str::to_owned)
-                }
-            })
-        };
-        args.iter().enumerate().filter_map(after).collect()
+            .collect()
     }
 
     /// The value of the environment variable `name`.

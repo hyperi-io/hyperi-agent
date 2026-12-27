@@ -15,6 +15,9 @@ upgrade | 1) exit 0 ;;
 *) ;;
 esac
 
+# postinstall.sh writes this one on an old systemd, so no package lists it.
+rm -f /usr/lib/systemd/system/hyperi-agent.service.d/old-systemd.conf
+rmdir /usr/lib/systemd/system/hyperi-agent.service.d 2>/dev/null || true
 if [ -d /run/systemd/system ]; then
 	systemctl disable --now hyperi-agent.service || true
 elif command -v rc-update >/dev/null; then

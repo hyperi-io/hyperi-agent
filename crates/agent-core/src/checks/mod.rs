@@ -106,8 +106,8 @@ impl Shared {
         }
     }
 
-    /// Drops the groups and signatures only TLS 1.3 uses from each library in `facts` that has it
-    /// off, as one left in could meet a rule that asks for it.
+    /// Drops the groups and signatures none of its TLS versions takes from each library in
+    /// `facts`, as one left in could meet a rule that asks for it.
     pub fn drop_unused(&self, facts: &mut [Fact]) {
         let library = |fact: &Fact| (fact.target.id.clone(), fact.target.version.clone());
         let versions = || facts.iter().filter(|fact| fact.check == "tls.versions");
@@ -121,19 +121,29 @@ impl Shared {
                     is_same && matches!(one.found, Found::Values(_))
                 })
         };
-        // Whether each library may use TLS 1.3 at either end.
+        // What each library may use at either end.
         let mut may_use = BTreeMap::new();
         for fact in versions() {
-            *may_use.entry(library(fact)).or_insert(false) |= match &fact.found {
-                Found::Values(values) => values.iter().any(|version| version == "TLSv1.3"),
-                Found::Off => false,
-                Found::Unreadable(Unreadable::NotSet) => !is_bounded(fact),
-                Found::Unreadable(_) => true,
+            let (tls12, tls13) = match &fact.found {
+                Found::Values(values) => {
+                    let is_13 = |version: &String| version == "TLSv1.3";
+                    (!values.iter().all(is_13), values.iter().any(is_13))
+                }
+                Found::Off => (false, false),
+                Found::Unreadable(Unreadable::NotSet) => (true, !is_bounded(fact)),
+                Found::Unreadable(_) => (true, true),
             };
+            let none = names::Uses {
+                tls12: false,
+                tls13: false,
+            };
+            let uses = may_use.entry(library(fact)).or_insert(none);
+            uses.tls12 |= tls12;
+            uses.tls13 |= tls13;
         }
         for fact in facts {
             let axis = service::tls13_axis(&fact.check);
-            let Some(axis) = axis.filter(|_| may_use.get(&library(fact)) == Some(&false)) else {
+            let (Some(axis), Some(&uses)) = (axis, may_use.get(&library(fact))) else {
                 continue;
             };
             // The names give OpenSSL's versions alone. GnuTLS takes ffdhe in any version of TLS.
@@ -144,7 +154,7 @@ impl Shared {
             if let Found::Values(values) = &mut fact.found
                 && values.len() <= verdict::MAX_VALUES
             {
-                values.retain(|name| self.names.is_in_tls12(axis, name, version.as_ref()));
+                values.retain(|name| self.names.is_used(axis, name, version.as_ref(), uses));
                 if values.is_empty() {
                     fact.found = Found::Unreadable(Unreadable::Error);
                 }

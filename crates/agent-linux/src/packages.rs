@@ -677,7 +677,13 @@ mod tests {
         } else {
             Unreadable::NotFound
         };
-        assert!(is_read || found == Err(why), "{found:?}");
+        let mut all = DATABASES.iter().flat_map(|(_, paths)| *paths);
+        let has_one = !is_old
+            && all.any(|path| {
+                let file = fs::metadata(Path::new("/").join(path));
+                file.is_ok_and(|file| file.len() > 0)
+            });
+        assert!(is_read || (!has_one && found == Err(why)), "{found:?}");
     }
 
     #[test]

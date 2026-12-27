@@ -26,6 +26,7 @@ when:
   - { key: SSLEngine, is: ["on", optional] }
   - { key: SSLCertificateFile, without: SSLEngine }
   - { key: Protocol, is: [https], without: SSLEngine }
+first: { key: VirtualHost, before: "2.4.42", library: "1.1.1", checks: [tls.versions] }
 live: { address: VirtualHost, ports: Listen, name: ServerName }
 checks:
   # Red Hat's build (package httpd) follows OpenSSL where SSLProtocol isn't set. TLS 1.3 needs 2.4.37.

@@ -1373,6 +1373,69 @@ fn postgresql_rhel_finds_the_config_through_the_units_pgdata() {
         assert_eq!(config, expected, "{line} {set:?}");
     }
 
+    // (what the command has after its program, the environment file, the folder for the checks,
+    // the folder for the logs).
+    let split = "NOTE='a\nPGDATA=/real\nb'\n";
+    for (args, set, for_checks, for_logs) in [
+        ("", split, None, Some("/old")),
+        ("", "NOTE='a\nb'\nPGDATA=/real\n", None, Some("/real")),
+        (" -D /real", split, Some("/real"), Some("/real")),
+        ("", "PGDATA=/real\n", Some("/real"), Some("/real")),
+        (" -c config_file=/etc/pg.conf", "", None, None),
+        (" --config-file=/etc/pg.conf -D /real", "", None, None),
+        (" $OPTS -D /real", "OPTS=-c config_file=/x\n", None, None),
+        (" '-cconfig_file=/etc/pg.conf'", "", None, None),
+        (" -o--config-file=/etc/pg.conf", "", None, None),
+        (" --options=--config-file=/etc/pg.conf", "", None, None),
+        (" -Fcconfig_file=/etc/pg.conf", "", None, None),
+        (
+            " -D /real ${OPT}=/etc/pg.conf",
+            "OPT=--config-file\n",
+            None,
+            None,
+        ),
+        // Nothing gives the server this one.
+        (
+            " -D /real",
+            "NOTE=config_file=/x\n",
+            Some("/real"),
+            Some("/real"),
+        ),
+        (" -iD /real", "", Some("/real"), Some("/real")),
+        (" -iD/real", "", Some("/real"), Some("/real")),
+        (" -D ${UNSET}", "", None, None),
+        (" -D/real", "", Some("/real"), Some("/real")),
+        (" --pgdata=/real", "", Some("/real"), Some("/real")),
+        (" --pgdata /real", "", Some("/real"), Some("/real")),
+        (" -D /old -D /real", "", Some("/real"), Some("/real")),
+        (" -D real", "", None, None),
+        (
+            " -D /srv/config-file=a",
+            "",
+            Some("/srv/config-file=a"),
+            Some("/srv/config-file=a"),
+        ),
+    ] {
+        let unit = format!(
+            "[Service]\nEnvironmentFile=/etc/sysconfig/pg\nEnvironment=PGDATA=/old\nExecStart=/usr/bin/postgres{args}\n"
+        );
+        let host = Fs::default()
+            .unit("postgresql.service", &unit)
+            .file("/etc/sysconfig/pg", set)
+            .file("/old/postgresql.conf", PG_RHEL)
+            .file("/real/postgresql.conf", PG_RHEL)
+            .file("/srv/config-file=a/postgresql.conf", PG_RHEL)
+            .host();
+        let copy = svc(&host, "postgresql").installed().unwrap().remove(0);
+        for (service, expected) in [
+            (checked_postgresql(&host), for_checks),
+            (svc(&host, "postgresql"), for_logs),
+        ] {
+            let expected = expected.map(|dir| Path::new(dir).join("postgresql.conf"));
+            assert_eq!(service.config_of(&copy).ok(), expected, "{args} {set:?}");
+        }
+    }
+
     // A drop-in counts in each folder systemd has, and one in the first hides its namesake.
     let unit = "[Service]\nEnvironment=PGDATA=/old\nExecStart=/usr/bin/postgres -D ${PGDATA}\n";
     let set = |folder: &str| format!("[Service]\nEnvironment=PGDATA={folder}\n");

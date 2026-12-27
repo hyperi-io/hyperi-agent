@@ -7,11 +7,13 @@
 // Copyright: (c) 2026 HYPERI PTY LIMITED
 
 use std::fs;
+use std::time::Instant;
 
 use serde_json::json;
 
 use super::*;
 use crate::checks::Shared;
+use crate::checks::service::READING;
 use crate::checks::test_host::{Nginx, OneText};
 use crate::discover;
 
@@ -406,6 +408,7 @@ fn the_service_check_in_the_docs_works_as_printed() {
             files: &OneText(text),
             packages: &|_| Err(Unreadable::Error),
             is_running: &|_| false,
+            ends: Instant::now() + READING,
         };
         let checks = checks(&[read]);
         assert_eq!(site_facts(&checks, &TestHost), []);

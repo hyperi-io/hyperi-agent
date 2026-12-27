@@ -18,7 +18,7 @@ hyperi-agent and the edge integrations use the same checks, profiles and record 
 | `fact-rules.md` | What a fact says, and how several make one record |
 | `profile-rules.md` | What a profile may hold |
 
-In hyperi-agent, `uv run scripts/compliance.py` runs every file in `cases/` through a reference judge and checks `compliance.json`. An integration copies this folder from a release tag and never edits its copy.
+In hyperi-agent, `uv run scripts/compliance.py` runs every file in `cases/` through a reference judge and checks `compliance.json`. `scripts/measure_defaults.py` takes each row of `defaults/linux.yaml` again from the container image it names, and says which differ. An integration copies this folder from a release tag and never edits its copy.
 
 ## Reader and judge
 
@@ -60,7 +60,7 @@ The live test asks a running service what it takes, on loopback or the host's ow
 | `failed` | An address didn't answer, with nothing new from the rest |
 
 - A rejected version changes no result. Nor does a `failed` test.
-- A service that takes TLS with it off in its config is judged by the live test alone. A test that didn't end leaves an unknown there.
+- A service that takes TLS with it off in its config is judged by the live test alone, for what no other part of its config lists. Where it takes such a value and the test didn't end, the result is a failure or an unknown.
 - It asks PostgreSQL even with `ssl` off, as a running one may not have read that yet.
 - It doesn't prove who answered. A service with no process running isn't asked. Where one runs without its port any local account can listen on a port above 1023.
 - It has a deadline and a read limit. It drops nothing from the service's log. PostgreSQL logs a line for a connection it gets no further with.

@@ -227,7 +227,7 @@ pub(super) fn judge_axis(
             found: joined(&named(&seen), MAX_TEXT),
             ..Verdict::unreadable(why, wanted)
         },
-        Ok(_) if values.is_empty() && seen.is_empty() => {
+        Ok(_) if values.is_empty() && extra.is_empty() => {
             return Verdict {
                 code: "tls_off",
                 detail: "TLS is off".to_owned(),

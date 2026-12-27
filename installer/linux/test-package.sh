@@ -7,7 +7,7 @@
 # Copyright: (c) 2026 HYPERI PTY LIMITED
 
 # POSIX sh, as Alpine has no bash. Runs as root in a privileged container with systemd as PID 1, or
-# OpenRC installed, and with curl, gpg, gpgv and sha384sum for the tarball. $1 is the folder holding install.sh
+# OpenRC installed, and with curl, gpg, gpgv, openssl and sha384sum for the tarball. $1 is the folder holding install.sh
 # and the packages, and $2 one holding the same binary packed as the next version.
 set -eu
 # A host's usual umask. Some runners hand containers 000, and the agent refuses a world-writable config.
@@ -48,7 +48,8 @@ wait_for() {
 
 agent_pid() {
 	if [ -d /run/systemd/system ]; then
-		systemctl show -p MainPID --value hyperi-agent
+		# --value needs systemd 230.
+		systemctl show -p MainPID hyperi-agent | cut -d= -f2
 	else
 		pidof hyperi-agent || echo 0
 	fi
@@ -115,8 +116,25 @@ modes="$(stat -c %a /etc/hyperi-agent) $(stat -c %a /etc/hyperi-agent/agent.yaml
 echo "ok: the install took group and world write off the site's config"
 pid=$(agent_pid)
 grep -q '^Uid:.*[[:space:]]0[[:space:]]' "/proc/${pid}/status" && fail "the agent runs as root"
-grep -q '^CapAmb:[[:space:]]*0000000000000004$' "/proc/${pid}/status" || fail "the agent lacks CAP_DAC_READ_SEARCH alone"
+# systemd before 235 can't pass it on, so there the program has it.
+capability=CapAmb
+! grep -qs '^NoNewPrivileges=no$' /usr/lib/systemd/system/hyperi-agent.service.d/old-systemd.conf || capability=CapEff
+grep -q "^${capability}:[[:space:]]*0000000000000004\$" "/proc/${pid}/status" || fail "the agent lacks CAP_DAC_READ_SEARCH alone"
 echo "ok: the agent runs as $(stat -c %U "/proc/${pid}") with CAP_DAC_READ_SEARCH alone"
+if [ -d /run/systemd/system ]; then
+	limits=/usr/lib/systemd/system/hyperi-agent.service.d/old-systemd.conf
+	systemd=$(systemctl --version | sed -n '1s/^systemd \([0-9]*\).*/\1/p')
+	if [ "${systemd}" -ge 239 ]; then
+		[ ! -e "${limits}" ] || fail "systemd ${systemd} has the limits of an older one"
+	elif [ "${systemd}" -ge 231 ]; then
+		grep -q '^SystemCallFilter=~.*@mount' "${limits}" || fail "systemd ${systemd} denies no system calls"
+	fi
+	if [ "${systemd}" -lt 235 ]; then
+		# Anyone who can run it can read every file.
+		[ "$(stat -c '%a %U %G' /usr/bin/hyperi-agent)" = "750 root hyperi-agent" ] || fail "other users can run the program that holds the capability"
+	fi
+	echo "ok: the unit has the limits systemd ${systemd} knows"
+fi
 wait_for "grep -q 'only root reads this' ${out}" "the agent reads a root-only log"
 wait_for "grep -q '\"tls.summary\"' ${out}" "the TLS checks report"
 grep '"tls.summary"' "${out}" | grep -E '"status_code":"(untrusted|error|profile_error)"|"checks":0[,}]' >&2 && fail "the TLS checks of a package install judged nothing"
@@ -138,6 +156,12 @@ sleep 3
 [ "$(agent_pid)" = "${pid}" ] || fail "the reload replaced the agent"
 echo "ok: a reload keeps the agent running"
 
+slow=/run/systemd/system/hyperi-agent.service.d/slow.conf
+if [ -d /run/systemd/system ]; then
+	# The restart takes long enough for the upgrade to find the agent still starting.
+	printf '[Service]\nExecStartPost=/bin/sleep 60\n' >"${slow}"
+	systemctl daemon-reload
+fi
 kill -9 "${pid}"
 wait_for "p=\$(agent_pid); [ \"\$p\" -gt 0 ] && [ \"\$p\" != ${pid} ]" "the service restarts a killed agent"
 
@@ -164,10 +188,14 @@ service() {
 running='[ "$(agent_pid)" -gt 0 ] && { [ ! -d /run/systemd/system ] || systemctl is-active --quiet hyperi-agent; }'
 
 pid=$(agent_pid)
+if [ -d /run/systemd/system ]; then
+	[ "$(systemctl show -p ActiveState hyperi-agent)" = ActiveState=activating ] || fail "the agent was up before the upgrade"
+	rm "${slow}"
+fi
 replace_with "${next}" || fail "the upgrade failed"
 wait_for "${running}" "the service runs after an upgrade"
 [ "$(agent_pid)" != "${pid}" ] || fail "the upgrade left the old agent running"
-echo "ok: an upgrade restarts a running service"
+echo "ok: an upgrade restarts a service that is still starting"
 
 service stop
 if [ -d /run/systemd/system ]; then systemctl disable hyperi-agent; else rc-update del hyperi-agent default; fi
@@ -246,25 +274,30 @@ signed="${work}/signed"
 mkdir -p "${signed}" "${work}/tree" "${work}/other"
 cp "${pkgs}/${name}" "${signed}/"
 (cd "${signed}" && sha384sum "${name}" >SHA384SUMS)
+# GnuPG before 2.1 can't check HyperI's Ed25519 key, so there the update key's signature has to pass.
+is_old=false
+case "$(gpg --version | sed -n '1s/.* //p')" in 1.* | 2.0.*) is_old=true ;; esac
 for who in good bad; do
 	mkdir -m 0700 "${work}/${who}"
-	gpg --homedir "${work}/${who}" --batch --quiet --passphrase '' --quick-gen-key "${who}" ed25519 sign never
+	${is_old} || gpg --homedir "${work}/${who}" --batch --quiet --passphrase '' --quick-gen-key "${who}" ed25519 sign never
+	openssl genrsa -out "${work}/${who}/rsa" 2048 2>/dev/null
 done
 sign() {
 	rm -f "${signed}/SHA384SUMS.asc"
-	gpg --homedir "${work}/$1" --batch --quiet --armor --detach-sign -o "${signed}/SHA384SUMS.asc" "${signed}/SHA384SUMS"
+	if ${is_old}; then
+		echo "a signature this gpgv can't check" >"${signed}/SHA384SUMS.asc"
+	else
+		gpg --homedir "${work}/$1" --batch --quiet --armor --detach-sign -o "${signed}/SHA384SUMS.asc" "${signed}/SHA384SUMS"
+	fi
+	openssl dgst -sha384 -sign "${work}/$1/rsa" "${signed}/SHA384SUMS" | openssl base64 -A >"${signed}/SHA384SUMS.sig"
 }
-gpg --homedir "${work}/good" --batch --armor --export -o "${work}/key.asc"
-awk -v key="${work}/key.asc" '
-	/^packaging_key="/ {
-		printf "packaging_key=\""
-		while ((getline line <key) > 0) { printf "%s%s", end, line; end = "\n" }
-		print "\""
-		skip = 1
-		next
-	}
-	skip { if (/"$/) skip = 0; next }
-	{ print }' "${pkgs}/install.sh" >"${work}/install.sh"
+key=none
+${is_old} || key=$(gpg --homedir "${work}/good" --batch --export | base64 | tr -d '\n')
+# With no awk, as some hosts have none and the install has to do without.
+sed -e "/^packaging_key=\"/,/\"\$/c\\
+packaging_key=${key}" -e "s|^update_key=.*|update_key=$(openssl rsa -in "${work}/good/rsa" -pubout -outform DER 2>/dev/null | openssl base64 -A)|" \
+	"${pkgs}/install.sh" >"${work}/install.sh"
+grep -q "^packaging_key=${key}\$" "${work}/install.sh" || fail "the test key isn't in its install.sh"
 
 # Runs install.sh on download base $2, and passes when it stops with the message $1.
 refuses() {
@@ -308,7 +341,7 @@ wait_for "${running}" "the service runs after a tarball upgrade"
 [ ! -e /usr/bin/hyperi-agent.new ] || fail "the tarball's upgrade left its copy"
 echo "ok: a tarball upgrade restarts the service and leaves the config folder's mode"
 sh "${work}/install.sh" --uninstall || fail "the tarball's removal failed"
-for file in /usr/bin/hyperi-agent /usr/lib/systemd/system/hyperi-agent.service /etc/init.d/hyperi-agent /usr/share/doc/hyperi-agent; do
+for file in /usr/bin/hyperi-agent /usr/lib/systemd/system/hyperi-agent.service /usr/lib/systemd/system/hyperi-agent.service.d /etc/init.d/hyperi-agent /usr/share/doc/hyperi-agent; do
 	[ ! -e "${file}" ] || fail "the tarball's removal left ${file}"
 done
 pidof hyperi-agent >/dev/null && fail "the tarball's removal left the agent running"

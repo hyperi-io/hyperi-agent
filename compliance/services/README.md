@@ -7,12 +7,13 @@ Each definition names a service's config files, the key for each setting, how it
 - Each block of the kind `each` names is judged alone where `when` holds. It has its own setting, or the nearest one round it, or the default. Blocks with the same values give one fact, whose method is `config` when a setting gave any of them.
 - The last value of a key wins, unless `repeat` says each one counts. A setting in `over` wins over them all.
 - The parts of a check are one list. A part with `suites` counts when a version it is for is on, or when the versions aren't known. One version that `names.yaml` doesn't have makes them so.
+
 ### Defaults and lists
 
 - A default is the first row that fits. A row with a `release` is for one builder's package, as Red Hat's nginx differs from nginx.org's. A config's own `version` counts ahead of a package's, as two can be installed side by side.
 - With no version, a default that has a `from` anywhere is `not_set`. So is a `library` row when the library's own isn't known. The parts that are known still count beside it.
 - An empty value is `error`, or the same as none where `blank` says so.
-- With TLS 1.3 off, a group or a signature counts only where its `tls12` in `names.yaml` lets it: not with `never`, nor with a later OpenSSL than the host's. A list left with none is `error`. The same goes for an OS library, by version for OpenSSL alone.
+- With TLS 1.3 off, a group or a signature counts only where its `tls12` in `names.yaml` lets it: not with `never`, nor with a later OpenSSL than the host's. With TLS 1.3 alone on, one doesn't count with `tls13: never`, nor from the OpenSSL its `tls13` names. A version nobody knows leaves it in. A list left with none is `error`. The same goes for an OS library, by version for OpenSSL alone.
 - A list that names nothing is `error`. One of over 512 values or 1,024 words is `too_large`, and so is one of over 512 groups or signatures before any is dropped. A TLS version is spelled as the service takes it, so `TLS1.3` is `error`.
 - A name in `library` stands for the library's own list. With `library_on` it does so where `ID` or `ID_LIKE` in `/etc/os-release` has one of those words, and it is `not_set` on the rest. openSUSE's OpenSSL takes `PROFILE=SYSTEM` for `DEFAULT`.
 - A value goes to the judge as it was written. A keyword such as `HIGH` comes out as not recognised and never as a pass.
@@ -45,6 +46,7 @@ Groups and signatures:
 - A config, each file it includes and each folder above them belong to root or to an account in `owners`, and nobody else can write to them. A certificate is read whoever owns it.
 - Where the service has `owners`, that account has to be able to read a file it includes, through its groups or as anyone can. A file root and the agent alone can read is `permission_denied`.
 - A certificate file counts for its first certificate, labelled `CERTIFICATE`, `X509 CERTIFICATE` or `TRUSTED CERTIFICATE`. Where that one can't be read it is `error`, whatever follows it.
+
 ### Includes
 
 - An include is followed where it stands, up to 2,000 files, 16 MiB and 16 deep, with blocks up to 64 deep. The text Apache's variables add counts too. A file that is being read isn't read again from inside itself. Up to 32 copies of a service are read, and one more is `too_large`.
@@ -101,6 +103,6 @@ A site's check can name a service in place of a file and a format:
   want: { none_of: ["", of, "off", f, fa, fal, fals, "false", "n", "no", "0"] }
 ```
 
-The check gets every value the key is given, in whatever block, with one space between its words. `none_of` lists the spellings of off, as a newer PostgreSQL has other words for on. PostgreSQL doesn't start with a word it doesn't know, so the list needs no misspelt one.
+The check gets every value the key is given, with one space between its words. It doesn't matter which block has it, unless that is an `IfDefine` that never holds. `none_of` lists the spellings of off, as a newer PostgreSQL has other words for on. PostgreSQL doesn't start with a word it doesn't know, so the list needs no misspelt one.
 
 A `section` keeps to the blocks of that name, such as `server`. It is `error` for a service with no blocks, such as PostgreSQL. A key can hold the first words of the value too, as in `ssl_conf_command Options`. A key that starts with `include`, such as `IncludeOptional` or `include_dir`, is `error`, as what it includes stands in its place. Several copies of a service count together. A service that isn't installed is `not_found`.

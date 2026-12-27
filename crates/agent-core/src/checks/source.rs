@@ -23,7 +23,7 @@ use tokio::time::Instant;
 
 use super::facts::{Fact, FactRequest, Found, Method, Unreadable};
 use super::judge::{Device, FULL_EVERY, Scan};
-use super::service::OnHost;
+use super::service::{OnHost, READING};
 use super::state::{STREAMS, State, head_stream, no_state, rows_prefix};
 use super::{Check, HostFiles, Loose, Plan, Read, Refusal, Set, Shared, site};
 use crate::catalogue::Catalogue;
@@ -367,6 +367,8 @@ impl Runner {
     /// Checks each set that is on, and a last time each that went off with results left. Moves
     /// `cursors` on to what the pipeline holds once it has delivered what is returned.
     fn scan(&self, cursors: &mut Cursors) -> Result<Vec<Sent>, String> {
+        // The two sets share the time a scan has.
+        let ends = std::time::Instant::now() + READING;
         self.set_up()?;
         let now = (self.source.clock)();
         let loaded = self.source.loaded_loose.clone();
@@ -387,7 +389,7 @@ impl Runner {
                     Some(self.at(now, &uid).refused(refusal, before.as_ref()))
                 }
                 (None, Ok(plan)) => {
-                    self.judge(set, plan, on, now, cursors, &mut out);
+                    self.judge(set, plan, on, (now, ends), cursors, &mut out);
                     None
                 }
             };
@@ -430,7 +432,7 @@ impl Runner {
         set: Set,
         plan: &Plan,
         on: bool,
-        now: OffsetDateTime,
+        (now, ends): (OffsetDateTime, std::time::Instant),
         cursors: &Cursors,
         out: &mut Vec<Sent>,
     ) {
@@ -444,11 +446,11 @@ impl Runner {
         if on {
             facts = self.source.platform.check_facts(&request);
             if set == Set::Tls {
-                facts = self.on_host(|host| host.tls_facts(&self.shared, facts));
+                facts = self.on_host(ends, |host| host.tls_facts(&self.shared, facts));
             } else {
                 let own =
                     |host: &OnHost<'_>| site::service_facts(&plan.written, &self.shared, host);
-                facts.extend(self.on_host(own));
+                facts.extend(self.on_host(ends, own));
             }
             unread(&plan.written, &mut facts);
         }
@@ -488,7 +490,11 @@ impl Runner {
     }
 
     /// What `ask` gets from the services of this host.
-    fn on_host(&self, ask: impl FnOnce(&OnHost<'_>) -> Vec<Fact>) -> Vec<Fact> {
+    fn on_host(
+        &self,
+        ends: std::time::Instant,
+        ask: impl FnOnce(&OnHost<'_>) -> Vec<Fact>,
+    ) -> Vec<Fact> {
         ask(&OnHost {
             live: self.source.settings.section.tls.live,
             found: self.services.get().map_or(&[], Vec::as_slice),
@@ -499,6 +505,7 @@ impl Runner {
                 let platform = &self.source.platform;
                 platform.is_running(&service.processes, &service.owners)
             },
+            ends,
         })
     }
 

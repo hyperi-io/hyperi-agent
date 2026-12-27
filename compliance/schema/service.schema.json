@@ -89,6 +89,18 @@
         "checks": { "type": "array", "minItems": 1, "maxItems": 8, "items": { "type": "string" } }
       }
     },
+    "first": {
+      "description": "A block that sets none of `checks`, with none set round it either, has those of the first block at its address.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["key", "before", "library", "checks"],
+      "properties": {
+        "key": { "description": "The setting, or the block, whose words are its addresses.", "$ref": "#/$defs/key" },
+        "before": { "description": "Below this version it has them whatever it sets.", "type": "string", "pattern": "^[0-9]{1,9}(\\.[0-9]{1,9}){0,7}$" },
+        "library": { "description": "The same of the OpenSSL it uses.", "type": "string", "pattern": "^[0-9]{1,9}(\\.[0-9]{1,9}){0,7}$" },
+        "checks": { "type": "array", "minItems": 1, "maxItems": 8, "items": { "type": "string" } }
+      }
+    },
     "live": {
       "description": "Where the live test connects. Loopback stands for every address of the host.",
       "type": "object",
@@ -170,6 +182,13 @@
         "library_on": { "description": "The distributions whose library knows that name, each an ID or one of ID_LIKE in /etc/os-release. On any other it is not_set. Left out, all do.", "$ref": "#/$defs/words" },
         "relative_to": { "description": "The setting that names the folder of a relative path. With none, or none set, it is the folder the service runs in: Apache's ServerRoot, PostgreSQL's data folder, and the config's own for any other.", "$ref": "#/$defs/key" },
         "curve_in": { "description": "The setting whose first file, a certificate, sets the one group where it holds EC PARAMETERS. With none set, the check is then an error in place of the default.", "$ref": "#/$defs/key" },
+        "none_when": {
+          "description": "In a block where this setting is one of these there is nothing to read, such as a certificate where every handshake is rejected.",
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["key", "is"],
+          "properties": { "key": { "$ref": "#/$defs/key" }, "is": { "$ref": "#/$defs/words" } }
+        },
         "blank": { "$ref": "#/$defs/blank" },
         "default": { "$ref": "#/$defs/default" }
       }

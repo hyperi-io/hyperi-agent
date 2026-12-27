@@ -50,7 +50,7 @@ pub fn read_config(path: &Path, owner: Option<&str>) -> Result<Vec<u8>, Unread> 
 ///
 /// Why the file was not read, as a record has it.
 pub fn read_for_check(path: &Path, owners: &[String]) -> Result<Vec<u8>, Unreadable> {
-    let is_barred = Cell::new(false);
+    let barred = Cell::new(None);
     let read = read_where(path, |path| {
         let as_root = check_trusted_path_owned_by(path, "root");
         let by_one = |owner: &String| check_trusted_path_owned_by(path, owner).is_ok();
@@ -59,34 +59,50 @@ pub fn read_for_check(path: &Path, owners: &[String]) -> Result<Vec<u8>, Unreada
             is_trusted.then_some(()).ok_or_else(|| e.to_string())
         })?;
         #[cfg(unix)]
-        if !owners.is_empty() && !shared(path, ROOT, &gids_of(owners))? {
-            is_barred.set(true);
-            return Err("can't be read by the service's own account".to_owned());
+        if !owners.is_empty() {
+            let gids = gids_of(owners, Path::new(GROUPS)).map_err(|(why, text)| {
+                barred.set(Some(why));
+                text
+            })?;
+            if !shared(path, ROOT, &gids)? {
+                barred.set(Some(Unreadable::PermissionDenied));
+                return Err("can't be read by the service's own account".to_owned());
+            }
         }
         Ok(())
     });
-    read.map_err(|why| {
-        if is_barred.get() {
-            return Unreadable::PermissionDenied;
-        }
-        why
-    })
+    read.map_err(|why| barred.get().unwrap_or(why))
 }
 
 #[cfg(unix)]
 const ROOT: u32 = 0;
 
-/// Every group the accounts `names` are in by `/etc/group`, but root's own.
 #[cfg(unix)]
-fn gids_of(names: &[String]) -> Vec<u32> {
+const GROUPS: &str = "/etc/group";
+
+/// Every group the accounts `names` are in by the file `groups`, but root's own.
+#[cfg(unix)]
+fn gids_of(names: &[String], groups: &Path) -> Result<Vec<u32>, Failed> {
     let accounts = names.iter().filter(|name| *name != "root");
     let accounts = accounts.filter_map(|name| pwd_grp::getpwnam(name).ok().flatten());
     let own: Vec<_> = accounts
         .map(|account| (account.name, account.gid))
         .collect();
-    let text = std::fs::read("/etc/group")
-        .inspect_err(|e| tracing::debug!("/etc/group was not read: {e}"))
-        .unwrap_or_default();
+    let read = File::open(groups).and_then(|file| {
+        let mut text = Vec::new();
+        file.take(MAX_CONFIG_BYTES + 1).read_to_end(&mut text)?;
+        if text.len() as u64 > MAX_CONFIG_BYTES {
+            return Err(std::io::ErrorKind::FileTooLarge.into());
+        }
+        Ok(text)
+    });
+    let text = match read {
+        Err(e) if e.kind() == ErrorKind::NotFound => Vec::new(),
+        read => read.map_err(|e| {
+            let text = format!("{} was not read: {e}", groups.display());
+            (Unreadable::from(&e), text)
+        })?,
+    };
     let text = String::from_utf8_lossy(&text);
     let listed = text.lines().filter_map(|line| {
         let mut fields = line.split(':');
@@ -96,7 +112,7 @@ fn gids_of(names: &[String]) -> Vec<u32> {
         is_in.then_some(gid)
     });
     let gids = own.iter().map(|(_, gid)| *gid).chain(listed);
-    gids.filter(|gid| *gid != ROOT).collect()
+    Ok(gids.filter(|gid| *gid != ROOT).collect())
 }
 
 /// Whether one of the groups `gids`, or every account, can read the file at `path` and pass each
@@ -445,6 +461,14 @@ mod tests {
             // Another account's file is one the service can have.
             assert!(shared(&file, u32::MAX, &[]).unwrap());
         }
+
+        // A group file read in part could leave out the group that bars the service.
+        let groups = dir.path().join("group");
+        assert_eq!(gids_of(&[], &groups), Ok(Vec::new()));
+        let long = File::create(&groups).unwrap();
+        long.set_len(MAX_CONFIG_BYTES + 1).unwrap();
+        let too_large = gids_of(&[], &groups).map_err(|(why, _)| why);
+        assert_eq!(too_large, Err(Unreadable::TooLarge));
 
         // One account given the right to read shows as the group's.
         #[cfg(target_os = "linux")]

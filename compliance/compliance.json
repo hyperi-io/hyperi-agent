@@ -1951,85 +1951,103 @@
         "code": "0x0001",
         "also": [
           "K-163"
-        ]
+        ],
+        "tls13": "3.0"
       },
       "sect163r1": {
-        "code": "0x0002"
+        "code": "0x0002",
+        "tls13": "3.0"
       },
       "sect163r2": {
         "code": "0x0003",
         "also": [
           "B-163"
-        ]
+        ],
+        "tls13": "3.0"
       },
       "sect193r1": {
-        "code": "0x0004"
+        "code": "0x0004",
+        "tls13": "3.0"
       },
       "sect193r2": {
-        "code": "0x0005"
+        "code": "0x0005",
+        "tls13": "3.0"
       },
       "sect233k1": {
         "code": "0x0006",
         "also": [
           "K-233"
-        ]
+        ],
+        "tls13": "3.0"
       },
       "sect233r1": {
         "code": "0x0007",
         "also": [
           "B-233"
-        ]
+        ],
+        "tls13": "3.0"
       },
       "sect239k1": {
-        "code": "0x0008"
+        "code": "0x0008",
+        "tls13": "3.0"
       },
       "sect283k1": {
         "code": "0x0009",
         "also": [
           "K-283"
-        ]
+        ],
+        "tls13": "3.0"
       },
       "sect283r1": {
         "code": "0x000A",
         "also": [
           "B-283"
-        ]
+        ],
+        "tls13": "3.0"
       },
       "sect409k1": {
         "code": "0x000B",
         "also": [
           "K-409"
-        ]
+        ],
+        "tls13": "3.0"
       },
       "sect409r1": {
         "code": "0x000C",
         "also": [
           "B-409"
-        ]
+        ],
+        "tls13": "3.0"
       },
       "sect571k1": {
         "code": "0x000D",
         "also": [
           "K-571"
-        ]
+        ],
+        "tls13": "3.0"
       },
       "sect571r1": {
         "code": "0x000E",
         "also": [
           "B-571"
-        ]
+        ],
+        "tls13": "3.0"
       },
       "secp160k1": {
-        "code": "0x000F"
+        "code": "0x000F",
+        "tls13": "3.0"
       },
       "secp160r1": {
-        "code": "0x0010"
+        "code": "0x0010",
+        "tls13": "3.0"
       },
       "secp160r2": {
-        "code": "0x0011"
+        "code": "0x0011",
+        "tls13": "3.0"
       },
       "secp192k1": {
-        "code": "0x0012"
+        "code": "0x0012",
+        "tls13": "3.0"
       },
       "secp192r1": {
         "code": "0x0013",
@@ -2037,20 +2055,24 @@
           "P-192",
           "prime192v1",
           "nistP192"
-        ]
+        ],
+        "tls13": "3.0"
       },
       "secp224k1": {
-        "code": "0x0014"
+        "code": "0x0014",
+        "tls13": "3.0"
       },
       "secp224r1": {
         "code": "0x0015",
         "also": [
           "P-224",
           "nistP224"
-        ]
+        ],
+        "tls13": "3.0"
       },
       "secp256k1": {
-        "code": "0x0016"
+        "code": "0x0016",
+        "tls13": "3.0"
       },
       "secp256r1": {
         "code": "0x0017",
@@ -2078,13 +2100,16 @@
         ]
       },
       "brainpoolP256r1": {
-        "code": "0x001A"
+        "code": "0x001A",
+        "tls13": "3.0"
       },
       "brainpoolP384r1": {
-        "code": "0x001B"
+        "code": "0x001B",
+        "tls13": "3.0"
       },
       "brainpoolP512r1": {
-        "code": "0x001C"
+        "code": "0x001C",
+        "tls13": "3.0"
       },
       "x25519": {
         "code": "0x001D",
@@ -2234,52 +2259,60 @@
         "also": [
           "RSA+SHA1",
           "RSA/SHA1"
-        ]
+        ],
+        "tls13": "never"
       },
       "dsa_sha1": {
         "code": "0x0202",
         "also": [
           "DSA+SHA1",
           "DSA/SHA1"
-        ]
+        ],
+        "tls13": "never"
       },
       "ecdsa_sha1": {
         "code": "0x0203",
         "also": [
           "ECDSA+SHA1",
           "ECDSA/SHA1"
-        ]
+        ],
+        "tls13": "never"
       },
       "rsa_pkcs1_sha224": {
         "code": "0x0301",
         "also": [
           "RSA+SHA224"
-        ]
+        ],
+        "tls13": "never"
       },
       "dsa_sha224": {
         "code": "0x0302",
         "also": [
           "DSA+SHA224"
-        ]
+        ],
+        "tls13": "never"
       },
       "ecdsa_sha224": {
         "code": "0x0303",
         "also": [
           "ECDSA+SHA224"
-        ]
+        ],
+        "tls13": "never"
       },
       "rsa_pkcs1_sha256": {
         "code": "0x0401",
         "also": [
           "RSA+SHA256",
           "RSA/SHA256"
-        ]
+        ],
+        "tls13": "never"
       },
       "dsa_sha256": {
         "code": "0x0402",
         "also": [
           "DSA+SHA256"
-        ]
+        ],
+        "tls13": "never"
       },
       "ecdsa_secp256r1_sha256": {
         "code": "0x0403",
@@ -2297,13 +2330,15 @@
         "also": [
           "RSA+SHA384",
           "RSA/SHA384"
-        ]
+        ],
+        "tls13": "never"
       },
       "dsa_sha384": {
         "code": "0x0502",
         "also": [
           "DSA+SHA384"
-        ]
+        ],
+        "tls13": "never"
       },
       "ecdsa_secp384r1_sha384": {
         "code": "0x0503",
@@ -2321,13 +2356,15 @@
         "also": [
           "RSA+SHA512",
           "RSA/SHA512"
-        ]
+        ],
+        "tls13": "never"
       },
       "dsa_sha512": {
         "code": "0x0602",
         "also": [
           "DSA+SHA512"
-        ]
+        ],
+        "tls13": "never"
       },
       "ecdsa_secp521r1_sha512": {
         "code": "0x0603",
@@ -6284,6 +6321,14 @@
           "without": "SSLEngine"
         }
       ],
+      "first": {
+        "key": "VirtualHost",
+        "before": "2.4.42",
+        "library": "1.1.1",
+        "checks": [
+          "tls.versions"
+        ]
+      },
       "live": {
         "address": "VirtualHost",
         "ports": "Listen",
@@ -6646,7 +6691,13 @@
               "ssl_conf_command Certificate"
             ],
             "kind": "certificate",
-            "repeat": true
+            "repeat": true,
+            "none_when": {
+              "key": "ssl_reject_handshake",
+              "is": [
+                "on"
+              ]
+            }
           }
         ]
       }

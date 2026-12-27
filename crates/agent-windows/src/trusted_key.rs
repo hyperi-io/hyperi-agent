@@ -37,7 +37,7 @@ const MACHINE: &str = r"\REGISTRY\MACHINE\";
 const MAX_LINKS: usize = 8;
 const TERMINAL_SERVER: &str = r"SYSTEM\CurrentControlSet\Control\Terminal Server";
 const VERSION: &str = r"SOFTWARE\Microsoft\Windows NT\CurrentVersion";
-const LOCAL_SSL: &str = r"SYSTEM\CurrentControlSet\Control\Cryptography\Configuration\Local\SSL";
+const LOCAL_CRYPTO: &str = r"SYSTEM\CurrentControlSet\Control\Cryptography\Configuration\Local";
 
 /// `NT SERVICE\sppsvc`.
 const LICENSING: &str = "S-1-5-80-123231216-2592883651-3715271367-3753151631-4175906628";
@@ -57,7 +57,7 @@ fn also_trusted(path: &str, user_enabled: impl FnOnce() -> Option<u32>) -> Optio
     };
     if path == VERSION.to_ascii_lowercase() {
         Some(LICENSING)
-    } else if is_in(LOCAL_SSL) {
+    } else if is_in(LOCAL_CRYPTO) {
         Some(CRYPTO_OPERATORS)
     } else if UNINSTALL.into_iter().any(is_in) && user_enabled() == Some(0) {
         Some(TERMINAL_USERS)
@@ -513,6 +513,12 @@ mod tests {
                 r"SYSTEM\CurrentControlSet\Control\Cryptography\Configuration\Local\SSL\00010002",
                 None,
                 Some(CRYPTO_OPERATORS),
+            ),
+            (LOCAL_CRYPTO, None, Some(CRYPTO_OPERATORS)),
+            (
+                r"SYSTEM\CurrentControlSet\Control\Cryptography\Configuration",
+                None,
+                None,
             ),
         ] {
             assert_eq!(
