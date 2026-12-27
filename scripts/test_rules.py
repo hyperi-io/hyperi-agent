@@ -158,6 +158,10 @@ def test_the_rules_here_are_whole_and_the_query_lists_are_theirs() -> None:
             match(FIXED, {"field": "SubjectUserName", "equals": "HOST$"}),
             "nothing narrows it",
         ),
+        (
+            match(FIXED, {"field": "TargetUserName", "equals": "SYSTEM"}),
+            "nothing narrows it",
+        ),
         (match(FIXED, *WINDOWS["match"][1:2] * 2), "two lines test ServiceName"),
         (
             match(
@@ -222,6 +226,7 @@ def test_a_drop_is_proven_on_stored_records_and_takes_no_attack() -> None:
     edits: tuple[tuple[Callable[[dict], object], str], ...] = (
         (lambda f: f[macos].update(attacks=[]), "no drop ships on macos"),
         (lambda f: f[windows]["tests"].pop(), "a close one it keeps"),
+        (lambda f: f[windows]["tests"][1].update(record={}), "a close one it keeps"),
         (lambda f: f[windows]["tests"][1].update(dropped=True), "wrong on the test"),
         (
             lambda f: f[windows]["tests"][1]["record"].update(ObjectName="kept"),
@@ -372,7 +377,8 @@ def test_the_report_puts_lost_collection_first_and_asks_why() -> None:
         assert (rules.change_faults(FILES, FILES, cut, body) == []) == passes, body
 
     literal = copy.deepcopy(FILES)
-    literal["rules/labels/linux.json"]["rules"][-1]["literal"] = True
+    keys = literal["rules/labels/linux.json"]["rules"]
+    next(r for r in keys if "key" in r and "literal" not in r)["literal"] = True
     assert "literal True" in rules.report(FILES, literal)[0]
 
     was = with_drops()
@@ -555,12 +561,12 @@ def test_an_update_is_judged_by_its_own_checks_and_refused_whole(
         shared_files.update(path, None, Repo(broken))
     assert were == {p: p.read_bytes() for p in tmp_path.rglob("*") if p.is_file()}
 
-    # The second file can't be written, so the first goes back.
+    # The last file can't be written, so none is.
     (tmp_path / "b").mkdir()
     with pytest.raises(OSError, match="directory"):
         shared_files.write(tmp_path, {"pin.json": b"x", "new": b"x", "b": b"x"})
     assert path.read_bytes() == were[path]
-    assert not (tmp_path / "new").exists()
+    assert not [p for p in tmp_path.iterdir() if "new" in p.name]
 
 
 if __name__ == "__main__":

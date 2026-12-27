@@ -23,6 +23,7 @@ import hashlib
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -38,7 +39,7 @@ import web  # noqa: E402
 
 import rules  # noqa: E402
 
-REPO = re.compile(r"[A-Za-z0-9-]+/[A-Za-z0-9._-]+")
+REPO = re.compile(r"[A-Za-z0-9-]+/[A-Za-z0-9_-][A-Za-z0-9._-]*")
 COMMIT = re.compile(r"[0-9a-f]{40}")
 TAG = re.compile(r"v[0-9]+\.[0-9]+\.[0-9]+")
 # A release, or a commit that many past one.
@@ -185,19 +186,24 @@ def checked(tree: Path, before: Path) -> str:
 
 def write(folder: Path, bodies: Mapping[str, bytes]) -> None:
     """Write each file, or leave every one as it was when one can't be written."""
-    paths = {folder / name: body for name, body in bodies.items()}
-    were = {path: path.read_bytes() if path.exists() else None for path in paths}
+    staged: dict[Path, Path] = {}
     try:
-        for path, body in paths.items():
+        for name, body in bodies.items():
+            path = folder / name
+            if path.is_dir():
+                raise IsADirectoryError(f"{path} is a directory")
             path.parent.mkdir(parents=True, exist_ok=True)
-            path.write_bytes(body)
-    except OSError:
-        for path, body in were.items():
-            if body is None:
-                path.unlink(missing_ok=True)
-            elif path.read_bytes() != body:
-                path.write_bytes(body)
-        raise
+            new = path.with_name(f"{path.name}.new")
+            staged[new] = path
+            new.write_bytes(body)
+            if path.exists():
+                shutil.copymode(path, new)
+        # A rename takes no more of the disk, so a full one has stopped this already.
+        for new, path in staged.items():
+            new.replace(path)
+    finally:
+        for new in staged:
+            new.unlink(missing_ok=True)
 
 
 def update(path: Path, commit: str | None, get: Fetch) -> str | None:

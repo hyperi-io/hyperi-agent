@@ -4,7 +4,7 @@
     "SubjectUserSid": {"type": "sid", "ignore_case": true, "fixed_in": ["security"], "element": "EventData", "test": "Data[@Name=\"SubjectUserSid\"]{}"},
     "TargetUserSid": {"type": "sid", "ignore_case": true, "fixed_in": ["security"], "fixed_on": [4624, 4634, 4647], "element": "EventData", "test": "Data[@Name=\"TargetUserSid\"]{}"},
     "SubjectUserName": {"type": "account", "ignore_case": true, "element": "EventData", "test": "Data[@Name=\"SubjectUserName\"]{}"},
-    "TargetUserName": {"type": "text", "ignore_case": true, "element": "EventData", "test": "Data[@Name=\"TargetUserName\"]{}"},
+    "TargetUserName": {"type": "account", "ignore_case": true, "element": "EventData", "test": "Data[@Name=\"TargetUserName\"]{}"},
     "TargetServerName": {"type": "text", "ignore_case": true, "element": "EventData", "test": "Data[@Name=\"TargetServerName\"]{}"},
     "ServiceName": {"type": "text", "ignore_case": true, "element": "EventData", "test": "Data[@Name=\"ServiceName\"]{}"},
     "ObjectName": {"type": "text", "ignore_case": true, "element": "EventData", "test": "Data[@Name=\"ObjectName\"]{}"},

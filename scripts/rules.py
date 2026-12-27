@@ -297,12 +297,14 @@ def sample_faults(files: Files, platform: str) -> Iterator[str]:
         for one in stored["attacks"]:
             if holds(rule, one["record"], fields):
                 yield f"{rule['id']}: it drops the attack record `{one['name']}`"
-        if {one["dropped"] for one in mine} != {True, False}:
+        kept = [one["record"] for one in mine if not one["dropped"]]
+        # Close is an event the drop reads and lets by for what is in it.
+        is_close = any(holds(rule | {"match": []}, one, fields) for one in kept)
+        if not is_close or len(kept) == len(mine):
             yield f"{rule['id']}: it needs a test record it drops and a close one it keeps"
         for one in mine:
             if holds(rule, one["record"], fields) != one["dropped"]:
                 yield f"{rule['id']}: wrong on the test record {one['record']}"
-        kept = [one["record"] for one in mine if not one["dropped"]]
         for line in rule["match"]:
             if line.get("not") and all(record.get(line["field"]) for record in kept):
                 yield f"{rule['id']}: no kept test record lacks {line['field']}"
