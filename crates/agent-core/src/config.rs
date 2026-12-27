@@ -1322,7 +1322,17 @@ pub enum IdentitySection {
 #[serde(deny_unknown_fields)]
 #[schemars(extend(
     "if" = is_a_label_rule(),
-    "then" = serde_json::json!({"properties": {"techniques": {"minItems": 1}}, "required": ["techniques"]}),
+    "then" = serde_json::json!({
+        "properties": {
+            "techniques": {"minItems": 1},
+            "field": {"type": "null"},
+            "pattern": {"type": "null"},
+            "replace": {"type": "null"},
+            "mode": {"type": "null"},
+            "fields": {"maxItems": 0}
+        },
+        "required": ["techniques"]
+    }),
     "else" = serde_json::json!({"properties": {"techniques": {"maxItems": 0}}})
 ))]
 pub struct FilterSection {
@@ -1352,7 +1362,7 @@ pub struct FilterSection {
     /// With `label`: technique ids, such as `T1548` or `T1053.003`. One that MITRE replaced is
     /// sent as its replacement.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    #[schemars(length(max = 16))]
+    #[schemars(length(max = 16), inner(regex(pattern = r"^T[0-9]{4}(\.[0-9]{3})?$")))]
     pub techniques: Vec<String>,
     /// With `mask`: also mask the passwords `net use` and `net user` take, with the scrub's
     /// rules for them. Only the Windows credential masks set it.
@@ -1366,7 +1376,7 @@ fn is_a_label_rule() -> serde_json::Value {
 }
 
 /// A list no sink takes, for the schema.
-fn holds_a_label_rule() -> serde_json::Value {
+pub(crate) fn holds_a_label_rule() -> serde_json::Value {
     serde_json::json!({"contains": is_a_label_rule()})
 }
 

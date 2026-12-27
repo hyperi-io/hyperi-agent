@@ -180,7 +180,7 @@ under `event` is removed.
   - <a id="-defs/FilterSection/properties/replace"></a>**`replace`** *(string or null)*: With `mask`: what replaces each match, with `$1` for a group. `***` when left out.
   - <a id="-defs/FilterSection/properties/techniques"></a>**`techniques`** *(array)*: With `label`: technique ids, such as `T1548` or `T1053.003`. One that MITRE replaced is
 sent as its replacement. Length must be at most 16.
-    - <a id="-defs/FilterSection/properties/techniques/items"></a>**Items** *(string)*
+    - <a id="-defs/FilterSection/properties/techniques/items"></a>**Items** *(string)*: Must match pattern: `^T[0-9]{4}(\.[0-9]{3})?$` ([Test](https://regexr.com/?expression=%5ET%5B0-9%5D%7B4%7D%28%5C.%5B0-9%5D%7B3%7D%29%3F%24)).
 - <a id="-defs/FormatSection"></a>**`FormatSection`**: How a file's records are split into fields.
   - **One of**
     - <a id="-defs/FormatSection/oneOf/0"></a>*string*: No fields: the line is the message. Must be: `"plain"`.

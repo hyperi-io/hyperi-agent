@@ -955,7 +955,8 @@
           "description": "With `label`: technique ids, such as `T1548` or `T1053.003`. One that MITRE replaced is\nsent as its replacement.",
           "type": "array",
           "items": {
-            "type": "string"
+            "type": "string",
+            "pattern": "^T[0-9]{4}(\\.[0-9]{3})?$"
           },
           "maxItems": 16
         }
@@ -983,6 +984,21 @@
       ],
       "then": {
         "properties": {
+          "field": {
+            "type": "null"
+          },
+          "fields": {
+            "maxItems": 0
+          },
+          "mode": {
+            "type": "null"
+          },
+          "pattern": {
+            "type": "null"
+          },
+          "replace": {
+            "type": "null"
+          },
           "techniques": {
             "minItems": 1
           }
@@ -2285,6 +2301,18 @@
               "default": [],
               "items": {
                 "$ref": "#/$defs/FilterSection"
+              },
+              "not": {
+                "contains": {
+                  "properties": {
+                    "action": {
+                      "const": "label"
+                    }
+                  },
+                  "required": [
+                    "action"
+                  ]
+                }
               }
             },
             "metered": {
