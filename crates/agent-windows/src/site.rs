@@ -298,8 +298,9 @@ mod tests {
 
     #[test]
     fn a_config_some_users_cannot_read_is_never_read() {
-        let system = std::env::var("SystemRoot").unwrap();
-        let dir = tempfile::tempdir_in(Path::new(&system).join("Temp")).unwrap();
+        // GitHub's runners let every user change what is in the system's Temp.
+        let programs = std::env::var("ProgramFiles").unwrap();
+        let dir = tempfile::tempdir_in(programs).unwrap();
         let file = dir.path().join("app.ini");
         // Reading it would say that it is too large.
         std::fs::write(&file, vec![b'a'; (4 << 20) + 1]).unwrap();
