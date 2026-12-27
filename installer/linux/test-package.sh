@@ -60,7 +60,7 @@ mkdir -p /etc/hyperi-agent
 log=/var/log/hyperi-agent-test.log
 echo "only root reads this" >"${log}"
 chmod 0600 "${log}"
-printf 'sources:\n  - type: file\n    name: test\n    paths: [%s]\n    start: oldest\nsink:\n  type: file\n  path: %s\npipeline:\n  heartbeat_secs: 1\n' "${log}" "${out}" >/etc/hyperi-agent/agent.yaml
+printf 'sources:\n  - type: file\n    name: test\n    paths: [%s]\n    start: oldest\nsink:\n  type: file\n  path: %s\npipeline:\n  heartbeat_secs: 1\nchecks:\n  tls:\n    enabled: true\n' "${log}" "${out}" >/etc/hyperi-agent/agent.yaml
 # As a tool running under umask 000 leaves them, which the install tightens.
 chmod 0777 /etc/hyperi-agent
 chmod 0666 /etc/hyperi-agent/agent.yaml
@@ -118,6 +118,9 @@ grep -q '^Uid:.*[[:space:]]0[[:space:]]' "/proc/${pid}/status" && fail "the agen
 grep -q '^CapAmb:[[:space:]]*0000000000000004$' "/proc/${pid}/status" || fail "the agent lacks CAP_DAC_READ_SEARCH alone"
 echo "ok: the agent runs as $(stat -c %U "/proc/${pid}") with CAP_DAC_READ_SEARCH alone"
 wait_for "grep -q 'only root reads this' ${out}" "the agent reads a root-only log"
+wait_for "grep -q '\"tls.summary\"' ${out}" "the TLS checks report"
+grep '"tls.summary"' "${out}" | grep -E '"status_code":"(untrusted|error|profile_error)"|"checks":0[,}]' >&2 && fail "the TLS checks of a package install judged nothing"
+echo "ok: the TLS checks judge the host's settings"
 
 if [ -d /run/systemd/system ]; then
 	sleep 10

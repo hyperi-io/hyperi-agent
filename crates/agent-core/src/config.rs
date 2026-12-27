@@ -28,6 +28,7 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 use crate::catalogue::Catalogue;
+use crate::checks::{Plan, Shared};
 use crate::file_sink::{NdjsonFile, Rotation};
 use crate::file_tail::{
     DEFAULT_MAX_WAIT_MS, DateOrder, Encoding, FileTailConfig, Format, Identity, Links,
@@ -59,6 +60,11 @@ const MIN_BACKOFF_MAX_SECS: u64 = 1;
 const MIN_POLL_MS: u64 = 10;
 /// Shortest wait between metric samples, in seconds.
 pub(crate) const MIN_METRICS_INTERVAL_SECS: u64 = 10;
+
+/// Shortest wait between two scans of the host's settings, in seconds.
+const MIN_CHECKS_INTERVAL_SECS: u64 = 300;
+/// Longest wait between two scans, in seconds, as every result is due once a day.
+const MAX_CHECKS_INTERVAL_SECS: u64 = 24 * 60 * 60;
 
 /// How long a file that left the glob stays open with nothing new before it is let go.
 const RELEASE_IDLE_MS: u64 = 30 * 1000;
@@ -128,6 +134,9 @@ pub struct AgentConfig {
     /// What the agent measures about the host and about itself, and sends over OTLP, to `metrics.otlp` or over an OTLP sink's connection. Off until one of its keys turns it on.
     #[serde(default)]
     pub metrics: MetricsSection,
+    /// Checks of this host's settings, sent as records. Off until `tls.enabled` or `site` turns one on.
+    #[serde(default)]
+    pub checks: ChecksSection,
     /// Retired, and refused at load: TLS 1.2 is a sink's `tls.exception`.
     #[serde(default, skip_serializing)]
     #[schemars(skip)]
@@ -357,6 +366,94 @@ impl Default for InterfaceMetricsSection {
                 .collect(),
         }
     }
+}
+
+/// Checks of this host's settings, sent as records. A check reads and compares. It runs nothing.
+#[derive(Debug, Clone, Deserialize, Serialize, JsonSchema)]
+#[serde(default, deny_unknown_fields)]
+pub struct ChecksSection {
+    /// Seconds between scans. Each sends a summary. A check's own record goes at start, once a day and when its result changes. From 300 to 86400.
+    #[schemars(range(min = MIN_CHECKS_INTERVAL_SECS, max = MAX_CHECKS_INTERVAL_SECS))]
+    pub interval_secs: u64,
+    /// The TLS settings of the OS and its services, compared with a reporting profile.
+    pub tls: TlsChecksSection,
+    /// The site's own checks, each with an `id` that starts with `site.`, a `title`, what to `read` and what to `want`, as in `compliance/schema/checks.schema.json`. A mistake in one stops them all and is reported. The config still loads.
+    #[schemars(with = "Vec<serde_json::Map<String, serde_json::Value>>")]
+    pub site: serde_json::Value,
+}
+
+impl Default for ChecksSection {
+    fn default() -> Self {
+        Self {
+            interval_secs: 3600,
+            tls: TlsChecksSection::default(),
+            site: serde_json::Value::Array(Vec::new()),
+        }
+    }
+}
+
+impl ChecksSection {
+    /// Whether `site` has anything in it, a mistake included.
+    #[must_use]
+    pub fn has_site_checks(&self) -> bool {
+        self.site.as_array().is_none_or(|checks| !checks.is_empty())
+    }
+
+    /// What stops a set that is on from being checked, naming its key.
+    fn mistakes(&self) -> Vec<String> {
+        if !self.tls.enabled && !self.has_site_checks() {
+            return Vec::new();
+        }
+        let shared = match Shared::built_in() {
+            Ok(shared) => shared,
+            Err(why) => return vec![format!("checks: {why}")],
+        };
+        let tls = (self.tls.enabled)
+            .then(|| Plan::tls(&shared, &self.tls.profile).err())
+            .flatten()
+            .map(|refusal| ("tls.profile", refusal));
+        let site =
+            (Plan::site(&shared, &self.site, String::new()).err()).map(|refusal| ("site", refusal));
+        (tls.into_iter().chain(site))
+            .map(|(key, refusal)| {
+                format!("checks.{key}: nothing is checked, as {}", refusal.detail)
+            })
+            .collect()
+    }
+}
+
+/// The TLS settings of the OS and its services, compared with a reporting profile.
+#[derive(Debug, Clone, Deserialize, Serialize, JsonSchema)]
+#[serde(default, deny_unknown_fields)]
+pub struct TlsChecksSection {
+    /// Checks TLS versions, cipher suites, key exchange groups, signature algorithms and certificate keys.
+    pub enabled: bool,
+    /// What the settings are compared with: `cnsa2`, `cnsa2-strict` or a whole profile, as in `compliance/schema/profile.schema.json`. It never changes what the agent's own connections accept. A mistake in it stops the TLS checks and is reported. The config still loads.
+    #[schemars(with = "ReportingProfileSchema")]
+    pub profile: serde_json::Value,
+    /// Also asks each running nginx, Apache and PostgreSQL on Linux what it accepts. A test that can't run changes no result. PostgreSQL logs a line for each connection that gets as far as TLS and one for each TLS version it rejects.
+    pub live: bool,
+}
+
+impl Default for TlsChecksSection {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            profile: "cnsa2".into(),
+            live: false,
+        }
+    }
+}
+
+/// The schema of `checks.tls.profile`, which the checks read themselves so that a mistake never stops the config.
+#[derive(JsonSchema)]
+#[serde(untagged)]
+#[expect(dead_code, reason = "read only by schemars")]
+enum ReportingProfileSchema {
+    /// The name of a built-in profile.
+    Named(String),
+    /// A profile of the site's own.
+    Whole(serde_json::Map<String, serde_json::Value>),
 }
 
 /// The agent's own log.
@@ -1648,7 +1745,7 @@ impl OtlpSection {
             gzip: self.gzip,
             timeout: Duration::from_millis(self.timeout_ms),
             tls: self.tls.to_settings(),
-            proxy: match self.proxy.as_str() {
+            proxy: match self.proxy.trim() {
                 "none" => ProxySetting::None,
                 "system" => ProxySetting::System,
                 url => ProxySetting::Url(url.to_owned()),
@@ -1919,7 +2016,7 @@ pub struct TlsSection {
     /// The TLS profile: `cnsa2`, `cnsa2-strict` or `public-web`. See <https://github.com/hyperi-io/scalo-rs/blob/main/docs/tls-profiles.md>.
     #[serde(default)]
     pub profile: TlsProfile,
-    /// What this sink adds to `cnsa2` or `public-web` for a receiver that can't meet it, such as TLS 1.2 for a receiver with no TLS 1.3. Logged at start with its reason.
+    /// What this sink adds to `cnsa2` or `public-web` for a receiver that can't meet it, such as TLS 1.2 for a receiver with no TLS 1.3. Logged with its reason when the sink first builds the connection.
     #[schemars(with = "Option<TlsExceptionForms>")]
     pub exception: Option<scalo::tls::TlsException>,
 }
@@ -1975,7 +2072,7 @@ impl<'de> Deserialize<'de> for TlsProfile {
 struct TlsExceptionSchema {
     /// Labels the sink's handshakes in `tls_client_handshakes_total`: letters, digits, `.`, `_` and `-`, at most 63.
     name: String,
-    /// Why the receiver can't meet the profile, logged at start.
+    /// Why the receiver can't meet the profile, logged when the sink first builds the connection.
     reason: String,
     /// Published lists to add: `mozilla-modern`, `mozilla-intermediate` or `iana-recommended`.
     extends: Option<Names>,
@@ -1998,7 +2095,7 @@ enum TlsExceptionForms {
     Own(Box<TlsExceptionSchema>),
 }
 
-/// The exceptions scalo has by name.
+/// The built-in TLS exceptions, by name.
 #[derive(JsonSchema)]
 #[serde(rename_all = "kebab-case")]
 #[expect(dead_code, reason = "read only by schemars")]
@@ -2190,6 +2287,19 @@ impl Checker<'_> {
         ))
     }
 
+    /// Refuses a named proxy at `key` for an `http://` address, which is always this host.
+    fn direct(&self, key: &str, proxy: &str, address: &str) -> Result<(), ConfigError> {
+        let is_named = !matches!(proxy.trim(), "" | "none" | "system");
+        if !is_named || is_https(address) {
+            return Ok(());
+        }
+        // The value can hold a password, so it is not shown.
+        Err(self.invalid(
+            format!("{key}.proxy"),
+            "the proxy would get what goes to an http:// address in clear, credentials too: give `system`, which reaches this host directly, or `none`",
+        ))
+    }
+
     fn at_least(&self, key: &str, value: u64, min: u64) -> Result<(), ConfigError> {
         if value >= min {
             return Ok(());
@@ -2335,6 +2445,20 @@ impl scalo::config::flat_env::ApplyFlatEnv for AgentConfig {
 }
 
 impl scalo::config::flat_env::Normalize for AgentConfig {}
+
+/// Adds the TLS settings of `sink`, or of each route's.
+fn tls_sections<'a>(sink: &'a SinkSection, found: &mut Vec<&'a TlsSection>) {
+    found.push(match sink {
+        SinkSection::Http(s) => &s.tls,
+        SinkSection::Syslog(s) => &s.tls,
+        SinkSection::Grpc(s) => &s.tls,
+        SinkSection::Otlp(s) => &s.tls,
+        SinkSection::File(_) => return,
+        SinkSection::Routes(r) => {
+            return r.routes.iter().for_each(|r| tls_sections(&r.sink, found));
+        }
+    });
+}
 
 impl AgentConfig {
     /// Reads and checks the config file at `path`, then applies the managed settings of
@@ -2540,6 +2664,7 @@ impl AgentConfig {
             scrub: section(&cascade, "scrub", &file)?.unwrap_or_default(),
             tap: section(&cascade, "tap", &file)?.unwrap_or_default(),
             metrics: section(&cascade, "metrics", &file)?.unwrap_or_default(),
+            checks: section(&cascade, "checks", &file)?.unwrap_or_default(),
             tls: None,
             sink: cascade.unmarshal_key("sink").map_err(invalid)?,
             catalogue: Catalogue::default(),
@@ -2636,6 +2761,16 @@ impl AgentConfig {
         self.validate_sources(&check)?;
         self.validate_discover(&check)?;
         self.validate_metrics(&check)?;
+        check.at_least(
+            "checks.interval_secs",
+            self.checks.interval_secs,
+            MIN_CHECKS_INTERVAL_SECS,
+        )?;
+        let secs = self.checks.interval_secs;
+        if secs > MAX_CHECKS_INTERVAL_SECS {
+            let why = format!("{secs} is above the maximum, {MAX_CHECKS_INTERVAL_SECS}");
+            return Err(check.invalid("checks.interval_secs", why));
+        }
         if self.tls.is_some() {
             return Err(check.invalid("tls", RETIRED_TLS));
         }
@@ -2709,11 +2844,7 @@ impl AgentConfig {
             )
         }));
         if let Some(otlp) = &self.metrics.otlp {
-            found.extend(proxy_warning(
-                "metrics.otlp",
-                &otlp.proxy,
-                !is_https(&otlp.endpoint),
-            ));
+            found.extend(proxy_warning("metrics.otlp", &otlp.proxy));
             found.extend(profile_warning(
                 "metrics.otlp",
                 &otlp.tls,
@@ -2721,6 +2852,7 @@ impl AgentConfig {
             ));
         }
         self.sink_warnings("sink", &self.sink, &mut found);
+        found.extend(self.checks.mistakes());
         found.extend(
             (crate::scrub::empty_allow_values(&self.scrub).iter())
                 .map(|key| format!("scrub.{key}: an empty string is ignored: remove it")),
@@ -2735,14 +2867,13 @@ impl AgentConfig {
     fn sink_warnings(&self, key: &str, sink: &SinkSection, found: &mut Vec<String>) {
         match sink {
             SinkSection::Http(http) => {
-                let has_plain = http.endpoints.iter().any(|one| !is_https(&one.url));
-                found.extend(proxy_warning(key, &http.proxy, has_plain));
+                found.extend(proxy_warning(key, &http.proxy));
                 let has_tls = http.endpoints.iter().any(|one| is_https(&one.url));
                 found.extend(profile_warning(key, &http.tls, has_tls));
             }
             SinkSection::Otlp(otlp) => {
                 let has_tls = is_https(&otlp.endpoint);
-                found.extend(proxy_warning(key, &otlp.proxy, !has_tls));
+                found.extend(proxy_warning(key, &otlp.proxy));
                 found.extend(profile_warning(key, &otlp.tls, has_tls));
             }
             SinkSection::Grpc(grpc) => {
@@ -3170,6 +3301,7 @@ impl AgentConfig {
                 // What doesn't parse can't be split from its credentials, so it isn't shown.
                 _ => return Err(check.invalid(key, "not an http(s) URL")),
             }
+            check.direct(sink, &h.proxy, &e.url)?;
             let url_credentials = Url::parse(&e.url)
                 .is_ok_and(|url| !url.username().is_empty() || url.password().is_some());
             if url_credentials && !matches!(e.auth, AuthSection::None) {
@@ -3271,6 +3403,7 @@ impl AgentConfig {
                 return Err(check.invalid(format!("{sink}.endpoint"), "not an http or https URL"));
             }
         }
+        check.direct(sink, &o.proxy, &o.endpoint)?;
         if o.timeout_ms < 100 {
             return Err(check.invalid(format!("{sink}.timeout_ms"), "at least 100"));
         }
@@ -3383,21 +3516,8 @@ impl AgentConfig {
     /// a reload.
     #[must_use]
     pub fn client_identities(&self) -> Vec<PathBuf> {
-        fn add<'a>(sink: &'a SinkSection, found: &mut Vec<&'a TlsSection>) {
-            let tls = match sink {
-                SinkSection::Http(s) => &s.tls,
-                SinkSection::Syslog(s) => &s.tls,
-                SinkSection::Grpc(s) => &s.tls,
-                SinkSection::Otlp(s) => &s.tls,
-                SinkSection::File(_) => return,
-                SinkSection::Routes(r) => {
-                    return r.routes.iter().for_each(|r| add(&r.sink, found));
-                }
-            };
-            found.push(tls);
-        }
         let mut sections = Vec::new();
-        add(&self.sink, &mut sections);
+        tls_sections(&self.sink, &mut sections);
         let mut paths: Vec<PathBuf> = Vec::new();
         for path in sections
             .iter()
@@ -3408,6 +3528,30 @@ impl AgentConfig {
             }
         }
         paths
+    }
+
+    /// Each certificate, key and query list file the config names and holds no content of.
+    #[must_use]
+    pub fn named_files(&self) -> BTreeSet<PathBuf> {
+        let mut sections = Vec::new();
+        tls_sections(&self.sink, &mut sections);
+        let collector = self.metrics.otlp.as_ref();
+        let collector = collector.filter(|_| self.metrics.is_on());
+        sections.extend(collector.map(|otlp| &otlp.tls));
+        let mut files = BTreeSet::new();
+        for tls in sections {
+            files.extend(tls.extra_ca.iter().chain(&tls.client_identity).cloned());
+        }
+        if let SinkSection::Routes(routes) = &self.sink {
+            files.extend(routes.routes.iter().flat_map(|route| route.pin.clone()));
+        }
+        files.extend(self.scrub.hash_key_file.clone());
+        for source in self.sources.iter().flatten() {
+            if let SourceSection::WindowsEventLog(log) = source {
+                files.extend(log.query_list.clone());
+            }
+        }
+        files
     }
 
     /// The pipeline tuning.
@@ -3602,7 +3746,7 @@ impl HttpSection {
                 .map(|(k, v)| (k.clone(), v.clone()))
                 .collect(),
             tls: self.tls.to_settings(),
-            proxy: match self.proxy.as_str() {
+            proxy: match self.proxy.trim() {
                 "none" => ProxySetting::None,
                 "system" => ProxySetting::System,
                 url => ProxySetting::Url(url.to_owned()),
@@ -3798,19 +3942,13 @@ fn port_warning(key: &str, endpoints: &[EndpointSection]) -> Option<String> {
     ))
 }
 
-/// Why `proxy` at `key` may not be what was meant. `plain` is whether an endpoint is `http://`,
-/// which is always this host. The value can hold a password, so it is not shown.
-fn proxy_warning(key: &str, proxy: &str, plain: bool) -> Option<String> {
+/// Why `proxy` at `key` may not be what was meant. The value can hold a password, so it is not
+/// shown.
+fn proxy_warning(key: &str, proxy: &str) -> Option<String> {
     let why = match proxy {
         "none" | "system" => return None,
+        url if url.contains("://") => return None,
         blank if blank.trim().is_empty() => "is blank, so requests go direct",
-        url if url.contains("://") => {
-            return plain.then(|| {
-                format!(
-                    "{key}.proxy: the proxy is sent what goes to an http:// endpoint in clear, credentials too, and looks for it on its own host: give `system`, which reaches this host directly, or `none`"
-                )
-            });
-        }
         _ => "has no `http://`, so it is taken as the name of a proxy host",
     };
     Some(format!(
@@ -4018,6 +4156,35 @@ sink:
       auth: { type: bearer, token: abc }
     - url: https://backup.example/ingest
 ";
+
+    #[test]
+    fn each_file_whose_content_is_left_out_is_named_and_a_label_is_not() {
+        let mut config = load(GOOD).unwrap();
+        let label = ("query_list".to_owned(), "label".into());
+        config.agent.fields.extend([label]);
+        config.scrub.hash_key_file = Some("hash".into());
+        let otlp = serde_json::json!({
+            "endpoint": "https://m.example",
+            "tls": { "client_identity": "metrics" },
+        });
+        config.metrics.otlp = Some(serde_json::from_value(otlp).unwrap());
+        config.sink = serde_json::from_value(serde_json::json!({
+            "type": "routes",
+            "routes": [{
+                "name": "one",
+                "pin": ["pin"],
+                "sink": {
+                    "type": "http",
+                    "endpoints": [{ "url": "https://hub.example" }],
+                    "tls": { "extra_ca": ["ca"], "client_identity": "client" },
+                },
+            }],
+        }))
+        .unwrap();
+        let list = "C:\\ProgramData\\HyperI\\Agent\\queries.xml";
+        let wanted = [list, "ca", "client", "hash", "metrics", "pin"].map(PathBuf::from);
+        assert_eq!(config.named_files(), BTreeSet::from(wanted));
+    }
 
     #[test]
     fn file_source_settings_reach_the_tail_config() {
@@ -4791,6 +4958,18 @@ sink:
                 "metrics.interval_secs: 0 is below the minimum, 10",
             ),
             (
+                &GOOD.replace("state_dir:", "checks: { interval_secs: 299 }\nstate_dir:"),
+                "checks.interval_secs: 299 is below the minimum, 300",
+            ),
+            (
+                &GOOD.replace("state_dir:", "checks: { interval_secs: 86401 }\nstate_dir:"),
+                "checks.interval_secs: 86401 is above the maximum, 86400",
+            ),
+            (
+                &GOOD.replace("state_dir:", "checks: { tls: { profiles: [] } }\nstate_dir:"),
+                "profiles",
+            ),
+            (
                 &GOOD.replace(
                     "state_dir:",
                     "metrics: { host: { filesystems: { include_mountpoints: ['[bad'] } } }\nstate_dir:",
@@ -4932,6 +5111,57 @@ sink:
             );
         }
         assert!(unnamed.is_empty(), "{unnamed:#?}");
+    }
+
+    #[test]
+    fn a_named_proxy_never_gets_what_goes_to_this_host_in_clear() {
+        let sources = GOOD.split("sink:\n").next().unwrap();
+        let http = |port: &str| format!("type: http, endpoints: [{{ url: '{port}/x' }}]");
+        let otlp = |port: &str| format!("type: otlp, endpoint: '{port}'");
+        for (to, plain) in [
+            ("http://127.0.0.1:1", true),
+            ("http://localhost:1", true),
+            ("https://hub.example", false),
+        ] {
+            for (proxy, named) in [
+                ("http://u:S3cret@p.example:1", true),
+                ("u:S3cret@p.example", true),
+                ("system", false),
+                ("none", false),
+            ] {
+                for (key, text) in [
+                    (
+                        "sink",
+                        format!("{sources}sink: {{ {}, proxy: '{proxy}' }}\n", http(to)),
+                    ),
+                    (
+                        "sink",
+                        format!("{sources}sink: {{ {}, proxy: '{proxy}' }}\n", otlp(to)),
+                    ),
+                    (
+                        "metrics.otlp",
+                        format!(
+                            "{GOOD}metrics: {{ otlp: {{ endpoint: '{to}', proxy: '{proxy}' }} }}\n"
+                        ),
+                    ),
+                ] {
+                    let loaded = load(&text);
+                    assert_eq!(
+                        loaded.is_err(),
+                        plain && named,
+                        "{key} {to} {proxy}: {loaded:?}"
+                    );
+                    if let Err(why) = loaded {
+                        let why = why.to_string();
+                        assert!(
+                            why.contains(&format!("{key}.proxy: the proxy would get")),
+                            "{why}"
+                        );
+                        assert!(!why.contains("S3cret"), "{why}");
+                    }
+                }
+            }
+        }
     }
 
     #[test]
@@ -5077,7 +5307,7 @@ sink:
         };
         let idle: &[&str] = &["sink.tls.profile: it does nothing"];
         // (config, what each warning starts with)
-        let cases: [(String, &[&str]); 31] = [
+        let cases: [(String, &[&str]); 28] = [
             (sink("type: http, endpoints: [{ url: 'http://127.0.0.1:1/x' }]"), idle),
             (sink("type: http, endpoints: [{ url: 'https://hub.example/x' }]"), &[]),
             (sink("type: grpc, url: 'http://127.0.0.1:6000'"), idle),
@@ -5124,10 +5354,6 @@ sink:
             (proxy("''"), &["sink.proxy: the value is blank"]),
             (proxy("'http://u:S3cret@proxy.example:3128'"), &[]),
             (
-                sink("type: otlp, endpoint: 'http://127.0.0.1:4317', proxy: 'http://u:S3cret@p.example:1'"),
-                &["sink.proxy: the proxy is sent what goes to", idle[0]],
-            ),
-            (
                 sink("type: http, endpoints: [{ url: 'http://127.0.0.1:1/x' }], proxy: system"),
                 idle,
             ),
@@ -5153,17 +5379,6 @@ sink:
             (
                 proven("pin: ['CA_FILE']\n      beacon: 8443", "", &["https://hub.example/x"]),
                 &[],
-            ),
-            (
-                sink("type: http, endpoints: [{ url: 'http://127.0.0.1:1/x' }], proxy: 'http://u:S3cret@p.example:1'"),
-                &["sink.proxy: the proxy is sent what goes to", idle[0]],
-            ),
-            (
-                GOOD.replace(
-                    "state_dir:",
-                    "metrics: { otlp: { endpoint: 'http://127.0.0.1:4317', proxy: 'http://u:S3cret@p.example:1' } }\nstate_dir:",
-                ),
-                &["metrics.otlp.proxy: the proxy is sent what goes to"],
             ),
             (
                 proven(
@@ -5391,6 +5606,62 @@ sink:
             }
             let loaded = load(&text).map(|config| config.metrics.is_on());
             assert_eq!(loaded.as_ref().ok().copied(), on, "{name}: {loaded:?}");
+        }
+    }
+
+    #[test]
+    fn checks_are_off_until_turned_on_and_a_mistake_in_one_still_loads() {
+        let site = "{ id: site.root, title: Root login, read: { setting: { file: /etc/ssh/sshd_config, format: words, key: PermitRootLogin } }, want: { one_of: [no] } }";
+        // config, TLS checks on, site checks, what the warning says
+        let cases = [
+            ("", false, 0, None),
+            ("checks: { tls: { enabled: true } }\n", true, 0, None),
+            (
+                "checks: { tls: { enabled: true, profile: { schema: 1, name: web, version: '1', extends: cnsa2, groups: x25519 } } }\n",
+                true,
+                0,
+                None,
+            ),
+            (&format!("checks: {{ site: [{site}] }}\n"), false, 1, None),
+            (
+                "checks: { tls: { enabled: true, profile: cnsa3 } }\n",
+                true,
+                0,
+                Some(
+                    "checks.tls.profile: nothing is checked, as this reporter has no profile of that name",
+                ),
+            ),
+            (
+                "checks: { tls: { enabled: true, profile: { schema: 1, name: web, version: '1', groups: x2519 } } }\n",
+                true,
+                0,
+                Some(
+                    "checks.tls.profile: nothing is checked, as groups: x2519 is not a known name",
+                ),
+            ),
+            (
+                &format!("checks: {{ site: [{site}, {site}] }}\n"),
+                false,
+                2,
+                Some("checks.site: nothing is checked, as site.root is there twice"),
+            ),
+            (
+                "checks: { site: [{ id: site.root, command: id }] }\n",
+                false,
+                1,
+                Some("checks.site: nothing is checked, as check 1 is not valid"),
+            ),
+        ];
+        for (checks, tls, site, says) in cases {
+            let config = load(&GOOD.replace("state_dir:", &format!("{checks}state_dir:")))
+                .unwrap_or_else(|e| panic!("{checks}: {e}"));
+            assert_eq!(config.checks.interval_secs, 3600);
+            assert_eq!(config.checks.tls.enabled, tls, "{checks}");
+            assert!(!config.checks.tls.live);
+            let listed = config.checks.site.as_array().map(Vec::len);
+            assert_eq!(listed, Some(site), "{checks}");
+            let warned = config.warnings.iter().find(|w| w.starts_with("checks"));
+            assert_eq!(warned.map(String::as_str), says, "{checks}");
         }
     }
 

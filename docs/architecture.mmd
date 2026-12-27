@@ -1,6 +1,6 @@
 flowchart TB
     accTitle: L3 Components -- hyperi-agent
-    accDescr: The agent reads the host's log files, journal, Event Log or unified log. Inside, sources hand records to the pipeline, and service discovery, when turned on, starts more sources from the configs of installed services. The pipeline hands batches to the sink. The sink sends to a receiver, the pipeline stores positions in the cursor store, and refused records go to the reject file.
+    accDescr: The agent reads the host's log files, journal, Event Log or unified log. Inside, sources hand records to the pipeline. One of them, when turned on, compares the host's settings with a list. Service discovery, when turned on, starts more sources from the configs of installed services. The pipeline hands batches to the sink. The sink sends to a receiver, the pipeline stores positions in the cursor store, and refused records go to the reject file.
 
     logs[("Host logs")]
 

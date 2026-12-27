@@ -28,6 +28,7 @@ const TARGETS: &[(&str, Entry)] = &[
     ("config", fuzz::config),
     ("definition", fuzz::definition),
     ("conf", fuzz::conf),
+    ("tls_answer", fuzz::tls_answer),
 ];
 
 /// The targets of the other crates, each replayed by a test of its own.

@@ -1,0 +1,600 @@
+{
+  "about": "A package's plain version against a list. An odd one is judged where none_of names it.",
+  "set": "site",
+  "now": "2026-12-28T02:00:00Z",
+  "boot": "boot-1",
+  "interval_secs": 3600,
+  "scan_uid": "scan-site-package-versions",
+  "checker_hash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+  "product": {
+    "name": "hyperi-agent",
+    "version": "0.0.0-test"
+  },
+  "device": {
+    "hostname": "Web1.example",
+    "uid": "11111111111111111111111111111111",
+    "os": {
+      "name": "Ubuntu 24.04",
+      "type": "linux"
+    }
+  },
+  "checks": [
+    {
+      "id": "site.one",
+      "title": "One",
+      "read": {
+        "package": {
+          "name": "openssl"
+        }
+      },
+      "want": {
+        "one_of": [
+          "1.1",
+          "1.2"
+        ]
+      }
+    },
+    {
+      "id": "site.other",
+      "title": "Other",
+      "read": {
+        "package": {
+          "name": "openssl"
+        }
+      },
+      "want": {
+        "one_of": [
+          "1.1",
+          "1.2"
+        ]
+      }
+    },
+    {
+      "id": "site.none",
+      "title": "None",
+      "read": {
+        "package": {
+          "name": "openssl"
+        }
+      },
+      "want": {
+        "none_of": [
+          "1.2"
+        ]
+      }
+    },
+    {
+      "id": "site.bad",
+      "title": "Bad",
+      "read": {
+        "package": {
+          "name": "openssl"
+        }
+      },
+      "want": {
+        "none_of": [
+          "1.2"
+        ]
+      }
+    },
+    {
+      "id": "site.odd",
+      "title": "Odd",
+      "read": {
+        "package": {
+          "name": "openssl"
+        }
+      },
+      "want": {
+        "none_of": [
+          "1.2rc1"
+        ]
+      }
+    }
+  ],
+  "checks_hash": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+  "facts": [
+    {
+      "target": {
+        "id": "one",
+        "name": "one",
+        "kind": "site",
+        "path": ""
+      },
+      "check": "site.one",
+      "method": "config",
+      "values": [
+        "1.2"
+      ]
+    },
+    {
+      "target": {
+        "id": "other",
+        "name": "other",
+        "kind": "site",
+        "path": ""
+      },
+      "check": "site.other",
+      "method": "config",
+      "values": [
+        "1.3"
+      ]
+    },
+    {
+      "target": {
+        "id": "none",
+        "name": "none",
+        "kind": "site",
+        "path": ""
+      },
+      "check": "site.none",
+      "method": "config",
+      "values": [
+        "1.3"
+      ]
+    },
+    {
+      "target": {
+        "id": "bad",
+        "name": "bad",
+        "kind": "site",
+        "path": ""
+      },
+      "check": "site.bad",
+      "method": "config",
+      "values": [
+        "1.2"
+      ]
+    },
+    {
+      "target": {
+        "id": "odd",
+        "name": "odd",
+        "kind": "site",
+        "path": ""
+      },
+      "check": "site.odd",
+      "method": "config",
+      "values": [
+        "1.2rc1"
+      ]
+    }
+  ],
+  "records": [
+    {
+      "activity_id": 1,
+      "category_uid": 2,
+      "class_name": "Compliance Finding",
+      "class_uid": 2003,
+      "type_uid": 200301,
+      "time": "2026-12-28T02:00:00Z",
+      "severity_id": 1,
+      "message": "one, One: meets Site checks",
+      "metadata": {
+        "version": "1.10.0",
+        "product": {
+          "vendor_name": "HyperI",
+          "name": "hyperi-agent",
+          "version": "0.0.0-test"
+        }
+      },
+      "device": {
+        "hostname": "Web1.example",
+        "uid": "11111111111111111111111111111111",
+        "os": {
+          "name": "Ubuntu 24.04",
+          "type": "linux"
+        }
+      },
+      "finding_info": {
+        "uid": "web1.example/11111111111111111111111111111111/one/site.one",
+        "title": "One"
+      },
+      "compliance": {
+        "control": "site.one",
+        "standards": [
+          "Site checks"
+        ],
+        "status_id": 1,
+        "status": "Pass",
+        "status_code": "met",
+        "status_detail": ""
+      },
+      "profile": {
+        "name": "Site checks",
+        "version": "",
+        "hash": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+      },
+      "report": {
+        "schema": 1,
+        "reason": "start",
+        "scan_uid": "scan-site-package-versions",
+        "checker_hash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      "target": {
+        "id": "one",
+        "name": "one",
+        "kind": "site",
+        "version": "",
+        "path": "",
+        "role": ""
+      },
+      "check": {
+        "found": "1.2",
+        "wanted": "1.1, 1.2",
+        "outside": "",
+        "until": "",
+        "method": "config",
+        "live": ""
+      }
+    },
+    {
+      "activity_id": 1,
+      "category_uid": 2,
+      "class_name": "Compliance Finding",
+      "class_uid": 2003,
+      "type_uid": 200301,
+      "time": "2026-12-28T02:00:00Z",
+      "severity_id": 4,
+      "message": "other, Other: does not meet Site checks (found 1.3, wanted 1.1, 1.2)",
+      "metadata": {
+        "version": "1.10.0",
+        "product": {
+          "vendor_name": "HyperI",
+          "name": "hyperi-agent",
+          "version": "0.0.0-test"
+        }
+      },
+      "device": {
+        "hostname": "Web1.example",
+        "uid": "11111111111111111111111111111111",
+        "os": {
+          "name": "Ubuntu 24.04",
+          "type": "linux"
+        }
+      },
+      "finding_info": {
+        "uid": "web1.example/11111111111111111111111111111111/other/site.other",
+        "title": "Other"
+      },
+      "compliance": {
+        "control": "site.other",
+        "standards": [
+          "Site checks"
+        ],
+        "status_id": 3,
+        "status": "Fail",
+        "status_code": "not_allowed",
+        "status_detail": "found 1.3, wanted 1.1, 1.2"
+      },
+      "profile": {
+        "name": "Site checks",
+        "version": "",
+        "hash": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+      },
+      "report": {
+        "schema": 1,
+        "reason": "start",
+        "scan_uid": "scan-site-package-versions",
+        "checker_hash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      "target": {
+        "id": "other",
+        "name": "other",
+        "kind": "site",
+        "version": "",
+        "path": "",
+        "role": ""
+      },
+      "check": {
+        "found": "1.3",
+        "wanted": "1.1, 1.2",
+        "outside": "1.3",
+        "until": "",
+        "method": "config",
+        "live": ""
+      }
+    },
+    {
+      "activity_id": 1,
+      "category_uid": 2,
+      "class_name": "Compliance Finding",
+      "class_uid": 2003,
+      "type_uid": 200301,
+      "time": "2026-12-28T02:00:00Z",
+      "severity_id": 1,
+      "message": "none, None: meets Site checks",
+      "metadata": {
+        "version": "1.10.0",
+        "product": {
+          "vendor_name": "HyperI",
+          "name": "hyperi-agent",
+          "version": "0.0.0-test"
+        }
+      },
+      "device": {
+        "hostname": "Web1.example",
+        "uid": "11111111111111111111111111111111",
+        "os": {
+          "name": "Ubuntu 24.04",
+          "type": "linux"
+        }
+      },
+      "finding_info": {
+        "uid": "web1.example/11111111111111111111111111111111/none/site.none",
+        "title": "None"
+      },
+      "compliance": {
+        "control": "site.none",
+        "standards": [
+          "Site checks"
+        ],
+        "status_id": 1,
+        "status": "Pass",
+        "status_code": "met",
+        "status_detail": ""
+      },
+      "profile": {
+        "name": "Site checks",
+        "version": "",
+        "hash": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+      },
+      "report": {
+        "schema": 1,
+        "reason": "start",
+        "scan_uid": "scan-site-package-versions",
+        "checker_hash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      "target": {
+        "id": "none",
+        "name": "none",
+        "kind": "site",
+        "version": "",
+        "path": "",
+        "role": ""
+      },
+      "check": {
+        "found": "1.3",
+        "wanted": "none of 1.2",
+        "outside": "",
+        "until": "",
+        "method": "config",
+        "live": ""
+      }
+    },
+    {
+      "activity_id": 1,
+      "category_uid": 2,
+      "class_name": "Compliance Finding",
+      "class_uid": 2003,
+      "type_uid": 200301,
+      "time": "2026-12-28T02:00:00Z",
+      "severity_id": 4,
+      "message": "bad, Bad: does not meet Site checks (found 1.2, wanted none of 1.2)",
+      "metadata": {
+        "version": "1.10.0",
+        "product": {
+          "vendor_name": "HyperI",
+          "name": "hyperi-agent",
+          "version": "0.0.0-test"
+        }
+      },
+      "device": {
+        "hostname": "Web1.example",
+        "uid": "11111111111111111111111111111111",
+        "os": {
+          "name": "Ubuntu 24.04",
+          "type": "linux"
+        }
+      },
+      "finding_info": {
+        "uid": "web1.example/11111111111111111111111111111111/bad/site.bad",
+        "title": "Bad"
+      },
+      "compliance": {
+        "control": "site.bad",
+        "standards": [
+          "Site checks"
+        ],
+        "status_id": 3,
+        "status": "Fail",
+        "status_code": "not_allowed",
+        "status_detail": "found 1.2, wanted none of 1.2"
+      },
+      "profile": {
+        "name": "Site checks",
+        "version": "",
+        "hash": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+      },
+      "report": {
+        "schema": 1,
+        "reason": "start",
+        "scan_uid": "scan-site-package-versions",
+        "checker_hash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      "target": {
+        "id": "bad",
+        "name": "bad",
+        "kind": "site",
+        "version": "",
+        "path": "",
+        "role": ""
+      },
+      "check": {
+        "found": "1.2",
+        "wanted": "none of 1.2",
+        "outside": "1.2",
+        "until": "",
+        "method": "config",
+        "live": ""
+      }
+    },
+    {
+      "activity_id": 1,
+      "category_uid": 2,
+      "class_name": "Compliance Finding",
+      "class_uid": 2003,
+      "type_uid": 200301,
+      "time": "2026-12-28T02:00:00Z",
+      "severity_id": 4,
+      "message": "odd, Odd: does not meet Site checks (found 1.2rc1, wanted none of 1.2rc1)",
+      "metadata": {
+        "version": "1.10.0",
+        "product": {
+          "vendor_name": "HyperI",
+          "name": "hyperi-agent",
+          "version": "0.0.0-test"
+        }
+      },
+      "device": {
+        "hostname": "Web1.example",
+        "uid": "11111111111111111111111111111111",
+        "os": {
+          "name": "Ubuntu 24.04",
+          "type": "linux"
+        }
+      },
+      "finding_info": {
+        "uid": "web1.example/11111111111111111111111111111111/odd/site.odd",
+        "title": "Odd"
+      },
+      "compliance": {
+        "control": "site.odd",
+        "standards": [
+          "Site checks"
+        ],
+        "status_id": 3,
+        "status": "Fail",
+        "status_code": "not_allowed",
+        "status_detail": "found 1.2rc1, wanted none of 1.2rc1"
+      },
+      "profile": {
+        "name": "Site checks",
+        "version": "",
+        "hash": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+      },
+      "report": {
+        "schema": 1,
+        "reason": "start",
+        "scan_uid": "scan-site-package-versions",
+        "checker_hash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      "target": {
+        "id": "odd",
+        "name": "odd",
+        "kind": "site",
+        "version": "",
+        "path": "",
+        "role": ""
+      },
+      "check": {
+        "found": "1.2rc1",
+        "wanted": "none of 1.2rc1",
+        "outside": "1.2rc1",
+        "until": "",
+        "method": "config",
+        "live": ""
+      }
+    },
+    {
+      "activity_id": 1,
+      "category_uid": 2,
+      "class_name": "Compliance Finding",
+      "class_uid": 2003,
+      "type_uid": 200301,
+      "time": "2026-12-28T02:00:00Z",
+      "severity_id": 4,
+      "message": "Site checks: 5 checked, 2 passed, 0 warned, 3 failed, 0 could not be checked, 0 not applicable",
+      "metadata": {
+        "version": "1.10.0",
+        "product": {
+          "vendor_name": "HyperI",
+          "name": "hyperi-agent",
+          "version": "0.0.0-test"
+        }
+      },
+      "device": {
+        "hostname": "Web1.example",
+        "uid": "11111111111111111111111111111111",
+        "os": {
+          "name": "Ubuntu 24.04",
+          "type": "linux"
+        }
+      },
+      "finding_info": {
+        "uid": "web1.example/11111111111111111111111111111111/summary/site.summary",
+        "title": "Site checks summary"
+      },
+      "compliance": {
+        "control": "site.summary",
+        "standards": [
+          "Site checks"
+        ],
+        "status_id": 3,
+        "status": "Fail",
+        "status_code": "fail",
+        "status_detail": ""
+      },
+      "profile": {
+        "name": "Site checks",
+        "version": "",
+        "hash": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+      },
+      "report": {
+        "schema": 1,
+        "reason": "start",
+        "scan_uid": "scan-site-package-versions",
+        "checker_hash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "interval_secs": 3600,
+        "checks": 5,
+        "passed": 2,
+        "warned": 0,
+        "failed": 3,
+        "unreadable": 0,
+        "not_in_use": 0
+      }
+    }
+  ],
+  "state_after": {
+    "schema": 1,
+    "boot": "boot-1",
+    "full": "2026-12-28T02:00:00Z",
+    "results": {
+      "one/site.one": {
+        "status_id": 1,
+        "status_code": "met",
+        "seen": "1b9e2a6ec4e91d0c5eca27b9ec94f405a4efb1c79966a988d1422053797f9fcb",
+        "name": "one",
+        "kind": "site"
+      },
+      "other/site.other": {
+        "status_id": 3,
+        "status_code": "not_allowed",
+        "seen": "a1c78a5670f02b89636ddb3ed63de828c0ee732244128083f3b6e187a8ea3cb3",
+        "name": "other",
+        "kind": "site"
+      },
+      "none/site.none": {
+        "status_id": 1,
+        "status_code": "met",
+        "seen": "2afe53c104181fa416c62a8f7d87b5e822360fc843cf96a01f68a542016cd615",
+        "name": "none",
+        "kind": "site"
+      },
+      "bad/site.bad": {
+        "status_id": 3,
+        "status_code": "not_allowed",
+        "seen": "4680507be0d5ef028f10899a706387cbd69ee4b63397a87469a5640f51b0fa93",
+        "name": "bad",
+        "kind": "site"
+      },
+      "odd/site.odd": {
+        "status_id": 3,
+        "status_code": "not_allowed",
+        "seen": "275b9d2b1094cc76c5398f1e56b6c21512816c44216102d7878a1dd18b730c4e",
+        "name": "odd",
+        "kind": "site"
+      }
+    }
+  }
+}

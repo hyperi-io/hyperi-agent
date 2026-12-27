@@ -9,18 +9,31 @@
 //! What a systemd unit says about the service it runs.
 //!
 //! The unit's `ExecStart` names the config the daemon is started with, and its `Environment`
-//! settings fill in the `$VAR` references in it. Drop-ins under `/etc/systemd/system/<unit>.d`
-//! are read after the unit. An `EnvironmentFile` is not read.
+//! settings fill in the `$VAR` references in it. Its drop-ins are read after the unit, then each
+//! `EnvironmentFile`.
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
-use super::conf::{Unset, has_extension, logical_lines, refusal, substitute, unquote, words};
+use super::conf::{
+    Unset, has_extension, has_wildcard, logical_lines, name_value, refusal, substitute, words,
+};
 use super::found::dollar_variable;
 use super::probe::{Probe, Unread};
 
-/// The folder of administrator drop-ins for a unit.
-const DROP_IN_ROOT: &str = "/etc/systemd/system";
+/// The folders with a unit's drop-ins. A file in the first of them hides one of its name in the
+/// rest.
+const DROP_IN_ROOTS: [&str; 6] = [
+    "/etc/systemd/system",
+    "/run/systemd/system",
+    "/run/systemd/generator",
+    "/usr/local/lib/systemd/system",
+    "/usr/lib/systemd/system",
+    "/lib/systemd/system",
+];
+
+/// Most environment files read for one unit.
+const MAX_ENV_FILES: usize = 64;
 
 /// The folder of links to the units a boot starts.
 const WANTS: &str = "/etc/systemd/system/multi-user.target.wants";
@@ -36,6 +49,23 @@ pub fn unit_file(host: &dyn Probe, name: &str) -> Option<PathBuf> {
     })
 }
 
+/// The names of the folders with drop-ins for the unit `name`, the most particular first: its
+/// own, its template's, then `a-b-.service.d` and `a-.service.d` for `a-b-c.service`.
+fn drop_in_names(name: &str) -> Vec<String> {
+    let mut names = vec![format!("{name}.d")];
+    let Some((stem, kind)) = name.rsplit_once('.') else {
+        return names;
+    };
+    let mut stem = stem;
+    if let Some((template, _)) = stem.split_once('@') {
+        names.push(format!("{template}@.{kind}.d"));
+        stem = template;
+    }
+    let dashes = stem.rmatch_indices('-').map(|(at, _)| &stem[..=at]);
+    names.extend(dashes.map(|prefix| format!("{prefix}.{kind}.d")));
+    names
+}
+
 /// The units of `names` a boot starts, or all of them when it starts none. A package can install
 /// a unit the host doesn't run, as RKE2's does its agent on a server.
 #[must_use]
@@ -48,12 +78,27 @@ pub fn enabled(host: &dyn Probe, names: Vec<String>) -> Vec<String> {
     }
 }
 
-/// The `NAME=value` lines of an environment file. A value in quotes loses them.
-fn env_settings(text: &str) -> impl Iterator<Item = (String, String)> {
-    logical_lines(text, "#;").into_iter().filter_map(|line| {
-        let (name, value) = line.split_once('=')?;
-        Some((name.trim().to_owned(), unquote(value.trim())))
-    })
+/// Whether a line of an environment file has the whole of its value. A quote that starts one can
+/// close on a later line.
+fn is_whole(line: &str) -> bool {
+    let line = line.trim();
+    if line.starts_with(['#', ';']) {
+        return true;
+    }
+    let value = line.split_once('=').map_or("", |(_, value)| value.trim());
+    let mut chars = value.chars();
+    let Some(quote) = chars.next().filter(|c| matches!(c, '"' | '\'')) else {
+        return !line.ends_with('\\');
+    };
+    while let Some(c) = chars.next() {
+        if c == quote {
+            return true;
+        }
+        if c == '\\' && quote == '"' {
+            chars.next();
+        }
+    }
+    false
 }
 
 /// A unit's start command and environment.
@@ -63,34 +108,102 @@ pub struct Unit {
     pub exec_start: Vec<String>,
     /// Every `Environment` setting, later ones replacing earlier.
     pub env: BTreeMap<String, String>,
-    /// Each unit file, drop-in or environment file not read, and why.
+    /// Each unit file or drop-in not read, and why.
     pub refused: Vec<String>,
-    /// The files `EnvironmentFile` names. Their settings replace those of `Environment`.
-    env_files: Vec<PathBuf>,
+    /// Each environment file that isn't trusted, and why.
+    pub env_refused: Vec<String>,
+    /// Each environment file the unit needs that can't be read, and why.
+    pub env_unread: Vec<String>,
+    /// Each `EnvironmentFile` as written. Their settings replace those of `Environment`.
+    env_files: Vec<String>,
 }
 
 impl Unit {
     /// The unit `name`, or `None` when the host has no such unit file.
     #[must_use]
     pub fn read(host: &dyn Probe, name: &str) -> Option<Self> {
-        let main = unit_file(host, name)?;
+        let mut main = unit_file(host, name)?;
         let mut unit = Self::default();
+        let names = host.unit_names(name).unwrap_or_else(|why| {
+            unit.refused.push(why);
+            vec![name.to_owned()]
+        });
+        if let Some(own) = names.first().and_then(|own| unit_file(host, own)) {
+            main = own;
+        }
         unit.apply_file(host, &main);
-        let drop_in = Path::new(DROP_IN_ROOT).join(format!("{name}.d"));
-        for file in host.list_dir(&drop_in).unwrap_or_default() {
-            if has_extension(&file, "conf") {
-                unit.apply_file(host, &drop_in.join(file));
+        let mut files = BTreeMap::new();
+        // What is for every service comes after what is for this one.
+        let all = name.rsplit_once('.').map(|(_, kind)| format!("{kind}.d"));
+        let each = names.iter().map(|name| drop_in_names(name));
+        let each: Vec<Vec<String>> = each.chain([Vec::from_iter(all)]).collect();
+        let folders = each.iter().flat_map(|own| {
+            let roots = DROP_IN_ROOTS.iter();
+            roots.flat_map(move |root| own.iter().map(move |name| Path::new(root).join(name)))
+        });
+        for folder in folders {
+            let names = host.list_dir(&folder).unwrap_or_else(|why| {
+                if host.exists(&folder) {
+                    unit.refused.push(format!("{}: {why}", folder.display()));
+                }
+                Vec::new()
+            });
+            for name in names.into_iter().filter(|name| has_extension(name, "conf")) {
+                let path = folder.join(&name);
+                files.entry(name).or_insert(path);
             }
         }
-        for file in std::mem::take(&mut unit.env_files) {
-            match host.read_text(&file) {
-                Ok(text) => unit.env.extend(env_settings(&text)),
-                Err(Unread::Untrusted(why)) => unit.refused.push(refusal(&file, &why)),
-                // One that is missing is allowed with a `-`, and without it the unit doesn't start.
-                Err(Unread::Failed(_)) => {}
+        for path in files.values() {
+            unit.apply_file(host, path);
+        }
+        let mut env_files = std::mem::take(&mut unit.env_files);
+        if env_files.len() > MAX_ENV_FILES {
+            let why = format!("it names more than {MAX_ENV_FILES} environment files");
+            unit.env_unread.push(why);
+            // Some of them could give a setting that one left out changes.
+            env_files.clear();
+        }
+        for file in env_files {
+            let path = Path::new(file.trim_start_matches('-'));
+            if file.contains('%') {
+                let why = format!("{}: a specifier in its name", path.display());
+                unit.env_unread.push(why);
+                continue;
+            }
+            // With a `-` the unit starts without the file.
+            if file.starts_with('-') && !has_wildcard(&file) && !host.exists(path) {
+                continue;
+            }
+            match host.read_text(path) {
+                Ok(text) => {
+                    if !text.lines().all(is_whole) {
+                        let why = format!("{}: a value goes on past its line", path.display());
+                        unit.env_unread.push(why);
+                    }
+                    let set = logical_lines(&text, "#;");
+                    unit.env
+                        .extend(set.iter().filter_map(|line| name_value(line)));
+                }
+                Err(Unread::Untrusted(why)) => unit.env_refused.push(refusal(path, &why)),
+                Err(Unread::Failed(why)) => {
+                    unit.env_unread.push(format!("{}: {why}", path.display()));
+                }
             }
         }
         Some(unit)
+    }
+
+    /// Each file of the unit that fails the trust check or can't be read, but an environment
+    /// file that is only missing.
+    #[must_use]
+    pub fn all_refused(&self) -> Vec<String> {
+        [self.refused.as_slice(), &self.env_refused].concat()
+    }
+
+    /// Each environment file not read whole.
+    #[must_use]
+    pub fn all_env_unread(&self) -> Vec<String> {
+        [self.env_refused.as_slice(), &self.env_unread].concat()
     }
 
     fn apply_file(&mut self, host: &dyn Probe, path: &Path) {
@@ -121,6 +234,8 @@ impl Unit {
                     let command = value.trim_start_matches(['-', '@', '+', '!', ':']);
                     self.exec_start = words(command);
                 }
+                "EnvironmentFile" if value.is_empty() => self.env_files.clear(),
+                "EnvironmentFile" => self.env_files.push(value.to_owned()),
                 "Environment" if value.is_empty() => self.env.clear(),
                 "Environment" => {
                     for pair in words(value) {
@@ -128,11 +243,6 @@ impl Unit {
                             self.env.insert(name.to_owned(), val.to_owned());
                         }
                     }
-                }
-                "EnvironmentFile" if value.is_empty() => self.env_files.clear(),
-                "EnvironmentFile" => {
-                    self.env_files
-                        .push(PathBuf::from(value.trim_start_matches('-')));
                 }
                 _ => {}
             }
@@ -195,14 +305,6 @@ mod tests {
         let mut unit = Unit::default();
         unit.apply(text);
         unit
-    }
-
-    #[test]
-    fn an_environment_file_sets_names_with_or_without_quotes() {
-        let text = "# c\n; c\nA=1 2\nB = \"3 4\"\nC='5'\nno setting\nD=\n";
-        let read: Vec<(String, String)> = env_settings(text).collect();
-        let want = [("A", "1 2"), ("B", "3 4"), ("C", "5"), ("D", "")];
-        assert_eq!(read, want.map(|(k, v)| (k.to_owned(), v.to_owned())));
     }
 
     #[test]

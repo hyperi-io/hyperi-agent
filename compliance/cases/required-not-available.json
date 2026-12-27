@@ -1,0 +1,194 @@
+{
+  "about": "The config lists the required group and the installed version doesn't have it.",
+  "set": "tls",
+  "now": "2026-12-28T02:00:00Z",
+  "boot": "boot-1",
+  "interval_secs": 3600,
+  "scan_uid": "scan-required-not-available",
+  "checker_hash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+  "product": {
+    "name": "edge-integration-linux",
+    "version": "0.0.0-test"
+  },
+  "device": {
+    "hostname": "Web1.example",
+    "uid": "11111111111111111111111111111111",
+    "os": {
+      "name": "Ubuntu 24.04",
+      "type": "linux"
+    }
+  },
+  "profile": {
+    "schema": 1,
+    "name": "site-web",
+    "version": "1",
+    "groups": {
+      "allow": [
+        "x25519"
+      ],
+      "require": [
+        "secp384r1"
+      ]
+    }
+  },
+  "facts": [
+    {
+      "target": {
+        "id": "schannel",
+        "name": "Schannel",
+        "kind": "os",
+        "role": "server"
+      },
+      "check": "tls.groups",
+      "method": "config",
+      "values": [
+        "secp384r1",
+        "x25519"
+      ],
+      "available": [
+        "x25519"
+      ]
+    }
+  ],
+  "records": [
+    {
+      "activity_id": 1,
+      "category_uid": 2,
+      "class_name": "Compliance Finding",
+      "class_uid": 2003,
+      "type_uid": 200301,
+      "time": "2026-12-28T02:00:00Z",
+      "severity_id": 4,
+      "message": "Schannel, Key exchange groups: does not meet site-web (missing: secp384r1, this version has no setting that meets the profile)",
+      "metadata": {
+        "version": "1.10.0",
+        "product": {
+          "vendor_name": "HyperI",
+          "name": "edge-integration-linux",
+          "version": "0.0.0-test"
+        }
+      },
+      "device": {
+        "hostname": "Web1.example",
+        "uid": "11111111111111111111111111111111",
+        "os": {
+          "name": "Ubuntu 24.04",
+          "type": "linux"
+        }
+      },
+      "finding_info": {
+        "uid": "web1.example/11111111111111111111111111111111/schannel/tls.groups",
+        "title": "Key exchange groups"
+      },
+      "compliance": {
+        "control": "tls.groups",
+        "standards": [
+          "site-web"
+        ],
+        "status_id": 3,
+        "status": "Fail",
+        "status_code": "version_limit",
+        "status_detail": "missing: secp384r1, this version has no setting that meets the profile"
+      },
+      "profile": {
+        "name": "site-web",
+        "version": "1",
+        "hash": "c26fdb7477d121334bb6a715a78a5612015313ede63ea1401e61c70f2c186530"
+      },
+      "report": {
+        "schema": 1,
+        "reason": "start",
+        "scan_uid": "scan-required-not-available",
+        "checker_hash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      "target": {
+        "id": "schannel",
+        "name": "Schannel",
+        "kind": "os",
+        "version": "",
+        "path": "",
+        "role": "server"
+      },
+      "check": {
+        "found": "secp384r1, x25519",
+        "wanted": "x25519, secp384r1",
+        "outside": "",
+        "until": "",
+        "method": "config",
+        "live": ""
+      }
+    },
+    {
+      "activity_id": 1,
+      "category_uid": 2,
+      "class_name": "Compliance Finding",
+      "class_uid": 2003,
+      "type_uid": 200301,
+      "time": "2026-12-28T02:00:00Z",
+      "severity_id": 4,
+      "message": "TLS compliance, site-web: 1 checked, 0 passed, 0 warned, 1 failed, 0 could not be checked, 0 not applicable",
+      "metadata": {
+        "version": "1.10.0",
+        "product": {
+          "vendor_name": "HyperI",
+          "name": "edge-integration-linux",
+          "version": "0.0.0-test"
+        }
+      },
+      "device": {
+        "hostname": "Web1.example",
+        "uid": "11111111111111111111111111111111",
+        "os": {
+          "name": "Ubuntu 24.04",
+          "type": "linux"
+        }
+      },
+      "finding_info": {
+        "uid": "web1.example/11111111111111111111111111111111/summary/tls.summary",
+        "title": "TLS compliance summary"
+      },
+      "compliance": {
+        "control": "tls.summary",
+        "standards": [
+          "site-web"
+        ],
+        "status_id": 3,
+        "status": "Fail",
+        "status_code": "fail",
+        "status_detail": ""
+      },
+      "profile": {
+        "name": "site-web",
+        "version": "1",
+        "hash": "c26fdb7477d121334bb6a715a78a5612015313ede63ea1401e61c70f2c186530"
+      },
+      "report": {
+        "schema": 1,
+        "reason": "start",
+        "scan_uid": "scan-required-not-available",
+        "checker_hash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "interval_secs": 3600,
+        "checks": 1,
+        "passed": 0,
+        "warned": 0,
+        "failed": 1,
+        "unreadable": 0,
+        "not_in_use": 0
+      }
+    }
+  ],
+  "state_after": {
+    "schema": 1,
+    "boot": "boot-1",
+    "full": "2026-12-28T02:00:00Z",
+    "results": {
+      "schannel/tls.groups": {
+        "status_id": 3,
+        "status_code": "version_limit",
+        "seen": "7f6f605ee230d0b740feb8946db74ed15aa07ae9f8907b71058a3e6605bf5014",
+        "name": "Schannel",
+        "kind": "os"
+      }
+    }
+  }
+}

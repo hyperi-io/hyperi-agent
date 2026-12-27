@@ -122,9 +122,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit 1 }
 
       # The second MSI is a patch version on, to test an upgrade and a downgrade. Windows Installer
-      # compares the exe's own version, so the second holds a copy with that version written into
-      # its version resource. The feed the update task defaults to follows the release channel, as
-      # hyperi-ci's R2 paths do.
+      # compares the exe's own version, so the second holds a copy with that version written in.
       - name: Build the MSIs
         id: build
         shell: powershell
@@ -134,8 +132,9 @@ jobs:
           $parts = $v.Split('.')
           $next = "$($parts[0]).$($parts[1]).$([int]$parts[2] + 1)"
           $channel = (Select-String -Path .hyperi-ci.yaml -Pattern '^\s+channel:\s*(\S+)').Matches[0].Groups[1].Value
+          # hyperi-ci publishes to this R2 path, and leaves the channel out of it for `release`.
           $prefix = if ($channel -eq 'release') { 'hyperi-agent/windows' } else { "hyperi-agent/$channel/windows" }
-          # The public key the update task checks feed.json against. `none` until one is committed.
+          # The public key the update task checks feed.json against. `none` in a checkout without the file.
           $updateKey = if (Test-Path installer\update-key.txt) { (Get-Content -Raw installer\update-key.txt).Trim() } else { 'none' }
           New-Item -ItemType Directory -Force target\next | Out-Null
           Copy-Item target\release\THIRD-PARTY-NOTICES target\next

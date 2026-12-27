@@ -1,0 +1,35 @@
+# Project:   hyperi-agent
+# File:      compliance/checks.yaml
+# Purpose:   The checks every reporter runs, by stable id
+#
+# License:   Apache-2.0 - HYPERI PTY LIMITED
+# Copyright: (c) 2026 HYPERI PTY LIMITED
+#
+# An id is never reused or renamed: hunts and dashboards match on it.
+
+schema: 1
+sets:
+  tls: TLS compliance
+  site: Site checks
+targets:
+  os-openssl: OpenSSL default
+  os-gnutls: GnuTLS default
+  os-schannel: Windows default
+  os-apple: Apple default
+  os-libressl: LibreSSL default
+checks:
+  - id: tls.versions
+    title: TLS versions
+    want: { profile: versions }
+  - id: tls.ciphers
+    title: Cipher suites
+    want: { profile: ciphers }
+  - id: tls.groups
+    title: Key exchange groups
+    want: { profile: groups }
+  - id: tls.signatures
+    title: Signature algorithms
+    want: { profile: signatures }
+  - id: tls.certificate
+    title: Certificate key
+    want: { profile: certificates }

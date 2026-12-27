@@ -18,6 +18,7 @@ pub mod definition;
 mod engine;
 pub mod found;
 pub mod probe;
+mod read;
 #[cfg(test)]
 mod tests;
 pub mod unit;
@@ -32,6 +33,7 @@ use serde::Deserialize;
 pub use definition::Definition;
 pub use engine::{DefinedService, expand_percent};
 pub use probe::{Probe, Unread};
+pub use read::{open_for_check, read_config, read_for_check, read_public, read_where};
 
 use crate::config::{AgentConfig, Checker, ConfigError, FormatSection};
 use crate::discover::{Installed, Logs, Service, escape_glob};
@@ -417,6 +419,14 @@ impl Catalogue {
         &self.entries
     }
 
+    /// Each file a site's own definition came from.
+    pub fn site_files(&self) -> impl Iterator<Item = &Path> {
+        self.entries.iter().filter_map(|entry| match &entry.origin {
+            Origin::Site(path) => Some(path.as_path()),
+            Origin::BuiltIn(_) => None,
+        })
+    }
+
     /// The entry for `id`.
     #[must_use]
     pub fn entry(&self, id: &str) -> Option<&Entry> {
@@ -434,7 +444,37 @@ impl Catalogue {
         probe: &Arc<dyn Probe>,
         handlers: &Handlers,
     ) -> Result<Vec<Arc<dyn Service>>, ConfigError> {
-        let mut out: Vec<Arc<dyn Service>> = Vec::new();
+        let services = self.defined(os, probe, handlers)?.into_iter();
+        Ok(services
+            .map(|one| Arc::new(one) as Arc<dyn Service>)
+            .collect())
+    }
+
+    /// The services of [`Self::services`] as the checks read them.
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::services`].
+    pub fn services_for_checks(
+        &self,
+        os: &str,
+        probe: &Arc<dyn Probe>,
+        handlers: &Handlers,
+    ) -> Result<Vec<Arc<dyn Service>>, ConfigError> {
+        let services = self.defined(os, probe, handlers)?.into_iter();
+        let services = services.map(DefinedService::for_checks);
+        Ok(services
+            .map(|one| Arc::new(one) as Arc<dyn Service>)
+            .collect())
+    }
+
+    fn defined(
+        &self,
+        os: &str,
+        probe: &Arc<dyn Probe>,
+        handlers: &Handlers,
+    ) -> Result<Vec<DefinedService>, ConfigError> {
+        let mut out = Vec::new();
         for entry in self.entries.iter().filter(|entry| entry.os == os) {
             let definition = &entry.definition;
             let handler = match &definition.handler {
@@ -455,11 +495,11 @@ impl Catalogue {
                     }
                 })?),
             };
-            out.push(Arc::new(DefinedService::new(
+            out.push(DefinedService::new(
                 Arc::clone(definition),
                 Arc::clone(probe),
                 handler,
-            )));
+            ));
         }
         Ok(out)
     }

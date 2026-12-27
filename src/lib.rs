@@ -17,12 +17,13 @@ use std::fmt;
 use std::io::{self, Write as _};
 use std::path::{Path, PathBuf};
 use std::pin::pin;
-use std::slice;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use agent_core::catalogue::Catalogue;
 use agent_core::cert_health::{CertWatch, ExplainTls};
+use agent_core::checks::source::{ChecksSource, Settings as ChecksSettings};
 use agent_core::config::{
     AgentConfig, LogLevel, MetricsSection, Origin, SinkSection, SourceSection,
 };
@@ -41,6 +42,7 @@ use agent_core::otlp_sink::{OtlpConnection, OtlpSink, connect};
 use agent_core::own_events::{self, Kind, OwnEventsSource};
 use agent_core::pipeline::{Pipeline, PipelineStats};
 use agent_core::platform::{DefaultPaths, Detected, HostFacts, Platform};
+use agent_core::product;
 use agent_core::record::{AgentInfo, Host, Interned, Record, SourceInfo, Stamp, derive_id};
 use agent_core::reload::ReloadRequest;
 use agent_core::route::{Net, Proven, RoutedSink, Timing};
@@ -391,6 +393,8 @@ enum Read<'a> {
 /// A loaded config with everything the platform fills in.
 struct Setup {
     path: PathBuf,
+    /// The file the config was read from. None when policy or the environment is all of it.
+    read_from: Option<PathBuf>,
     config: AgentConfig,
     state_dir: PathBuf,
     facts: HostFacts,
@@ -417,6 +421,10 @@ impl Setup {
         for warning in &config.warnings {
             tracing::warn!(config = %path.display(), "{warning}");
         }
+        let read_from = match read {
+            Read::File(file) => config.origin.file.is_some().then(|| file.to_owned()),
+            Read::Kept { policy, .. } => Some(policy.to_owned()),
+        };
         let state_dir = config.state_dir.clone().unwrap_or(defaults.state);
         let facts = platform.host();
         let host = Host {
@@ -452,6 +460,7 @@ impl Setup {
         );
         Ok(Self {
             path,
+            read_from,
             config,
             state_dir,
             facts,
@@ -817,44 +826,14 @@ enum Start {
     Reload,
 }
 
-/// The hash of each certificate and key file `config` names, whose content the config leaves out.
-fn key_files(config: &serde_json::Value, found: &mut BTreeMap<String, Option<String>>) {
-    match config {
-        serde_json::Value::Object(settings) => {
-            for (key, value) in settings {
-                if matches!(
-                    key.as_str(),
-                    "client_identity" | "extra_ca" | "hash_key_file"
-                ) {
-                    let paths = value
-                        .as_array()
-                        .map_or_else(|| slice::from_ref(value), Vec::as_slice);
-                    found.extend(
-                        paths
-                            .iter()
-                            .filter_map(serde_json::Value::as_str)
-                            .map(|path| (path.to_owned(), hashes::file_hash(Path::new(path)).ok())),
-                    );
-                } else {
-                    key_files(value, found);
-                }
-            }
-        }
-        serde_json::Value::Array(items) => {
-            for item in items {
-                key_files(item, found);
-            }
-        }
-        _ => {}
-    }
-}
-
 /// What a running pipeline was built from, to tell what a reload changes.
 struct Current {
     /// Everything in the config but the log, with the files it names by hash, the sources chosen
     /// and the service definitions. None when it could not be written down, which no reload equals.
     fingerprint: Option<serde_json::Value>,
     log: LogLevel,
+    /// The file the config was read from, whose control the checks look at.
+    read_from: Option<PathBuf>,
     /// What the sampler runs under, which a reload that changes it restarts with the pipeline.
     metrics: MetricsSection,
     /// The sink's `type`, which labels the agent's delivery series.
@@ -875,11 +854,22 @@ impl Current {
             .ok()
             .and_then(|mut config| {
                 config.as_object_mut()?.remove("log");
-                let mut files = BTreeMap::new();
-                key_files(&config, &mut files);
+                let files: BTreeMap<_, _> = (setup.config.named_files().into_iter())
+                    .map(|path| (path.display().to_string(), hashes::file_hash(&path).ok()))
+                    .collect();
+                // The query lists the platform built, which a section leaves out when written down.
+                let lists: Vec<_> = setup
+                    .chosen
+                    .iter()
+                    .filter_map(|(section, _)| match section {
+                        SourceSection::WindowsEventLog(log) => log.query_list_text.as_deref(),
+                        _ => None,
+                    })
+                    .collect();
                 Some(serde_json::json!({
                     "config": config,
                     "files": files,
+                    "query_lists": lists,
                     "sources": serde_json::to_value(&setup.chosen).ok()?,
                     "catalogue": setup
                         .config
@@ -893,6 +883,7 @@ impl Current {
         Self {
             fingerprint,
             log: setup.config.log.level,
+            read_from: setup.read_from.clone(),
             metrics: setup.config.metrics.clone(),
             transport: setup.config.sink.kind(),
             destination: None,
@@ -929,7 +920,10 @@ impl Current {
     /// Whether the log level is all `next` changes. A reload that changes nothing is not that:
     /// it restarts the pipeline, which re-reads the files the config names.
     fn only_the_log_differs(&self, next: &Self) -> bool {
-        self.fingerprint.is_some() && self.fingerprint == next.fingerprint && self.log != next.log
+        self.fingerprint.is_some()
+            && self.fingerprint == next.fingerprint
+            && self.read_from == next.read_from
+            && self.log != next.log
     }
 }
 
@@ -940,6 +934,12 @@ struct Shared<'a> {
     /// When the agent started, so a restarted pipeline reports the agent's uptime.
     started: Instant,
     limits: Option<&'a str>,
+    /// This start of the agent, for the checks' records.
+    boot: String,
+    /// Whether the running checks refuse to judge until the config is loaded again.
+    is_untrusted: AtomicBool,
+    /// The program's path as it started, since Linux renames it once an upgrade replaces it.
+    program: Option<PathBuf>,
     /// The tap, opened once at boot so every pipeline a reload builds keeps its viewers.
     tap: Option<Arc<agent_core::tap::Tap>>,
     /// `tap.enabled` at boot, the value in force until the next restart.
@@ -970,6 +970,18 @@ fn assemble(
         ..
     } = built;
     let hashes = Hashes::of(&setup.config);
+    let mut pipeline_config = setup.config.pipeline_config();
+    let sink_stats = Arc::clone(shared.stats);
+    pipeline_config.sink_filter = RecordFilter::with_scrubbing(
+        setup.config.sink.filters(),
+        setup.config.pipeline.allow_complex_filters,
+        Arc::new(move || sink_stats.note_filtered()),
+        Some(Scrubbing {
+            scrubbers,
+            fallback: None,
+        }),
+    )
+    .map_err(anyhow::Error::msg)?;
     if setup.config.pipeline.heartbeat_secs > 0 {
         let every = Duration::from_secs(setup.config.pipeline.heartbeat_secs);
         let mut beat = HeartbeatSource::new(
@@ -984,6 +996,7 @@ fn assemble(
             move || platform.audit()
         })
         .reporting(Arc::clone(&sink))
+        .with_sink_rules(pipeline_config.labels, pipeline_config.sink_filter.clone())
         .with_hashes(hashes.clone());
         if let Some(cert) = cert {
             beat = beat.with_cert_watch(cert);
@@ -1002,23 +1015,27 @@ fn assemble(
         setup.host.clone(),
         setup.agent.clone(),
     )));
-    let mut pipeline_config = setup.config.pipeline_config();
     pipeline_config.tap.clone_from(&shared.tap);
     pipeline_config.spool = setup.config.spool_config(&setup.state_dir);
     if pipeline_config.spool.is_none() {
         pipeline_config.left_over_spool = Some(setup.state_dir.join("spool"));
     }
-    let sink_stats = Arc::clone(shared.stats);
-    pipeline_config.sink_filter = RecordFilter::with_scrubbing(
-        setup.config.sink.filters(),
-        setup.config.pipeline.allow_complex_filters,
-        Arc::new(move || sink_stats.note_filtered()),
-        Some(Scrubbing {
-            scrubbers,
-            fallback: None,
-        }),
-    )
-    .map_err(anyhow::Error::msg)?;
+    let checks = ChecksSource::new(
+        ChecksSettings {
+            section: setup.config.checks.clone(),
+            config: setup.read_from.clone(),
+            program: shared.program.clone(),
+            boot: shared.boot.clone(),
+            checker_hash: hashes.binary().map(str::to_owned),
+            catalogue: setup.config.catalogue.clone(),
+            overrides: setup.config.discover.overrides.clone(),
+        },
+        Arc::clone(shared.platform),
+        setup.host.clone(),
+        setup.agent.clone(),
+    );
+    let is_untrusted = checks.is_untrusted();
+    sources.push(Arc::new(checks));
     let pipeline = Pipeline::new(
         sources,
         sink,
@@ -1035,6 +1052,7 @@ fn assemble(
         pipeline_config,
         Arc::clone(shared.stats),
     );
+    shared.is_untrusted.store(is_untrusted, Ordering::Relaxed);
     Ok((pipeline, level))
 }
 
@@ -1093,7 +1111,9 @@ fn reload_config(
     }
     let next = Current::of_built(&built);
     let origin = built.setup.config.origin.clone();
-    if running.only_the_log_differs(&next) {
+    // The checks look at who controls the config as it is loaded, so theirs is loaded again.
+    let is_untrusted = shared.is_untrusted.load(Ordering::Relaxed);
+    if running.only_the_log_differs(&next) && !is_untrusted {
         tracing::info!(level = ?next.log, "config reloaded; only the log level changed, so the pipeline keeps running");
         logging::apply(next.log);
         running.log = next.log;
@@ -1183,6 +1203,9 @@ async fn run_pipelines(
         stats: counts,
         started: Instant::now(),
         limits: limits.as_deref(),
+        boot: new_id(),
+        is_untrusted: AtomicBool::new(false),
+        program: std::env::current_exe().ok(),
         tap,
         tap_enabled,
         tap_dir: built.setup.state_dir.clone(),
@@ -1631,7 +1654,7 @@ fn start_record(
             serde_json::json!({ "message": "agent config reloaded", "version": agent_core::VERSION })
         }
         (Start::Boot, None) => {
-            serde_json::json!({ "message": "agent started", "version": agent_core::VERSION })
+            serde_json::json!({ "message": product::started(), "version": agent_core::VERSION })
         }
         (Start::Boot, Some(reason)) => serde_json::json!({
             "message": "agent started on its last good config",
@@ -1639,6 +1662,7 @@ fn start_record(
             "config_refused": reason,
         }),
     };
+    event["product"] = product::product();
     if let (Some(limits), Some(map)) = (limits, event.as_object_mut()) {
         map.insert("limits".into(), limits.into());
     }
@@ -1672,7 +1696,6 @@ fn start_record(
 
 #[cfg(test)]
 mod tests {
-    use std::sync::atomic::{AtomicBool, Ordering};
 
     use tracing_subscriber::layer::SubscriberExt as _;
 
@@ -2081,6 +2104,36 @@ mod tests {
     }
 
     #[test]
+    fn a_reload_reads_a_named_file_again_when_its_content_changed() {
+        let dir = tempfile::tempdir().unwrap();
+        let config = dir.path().join("agent.yaml");
+        std::fs::write(&config, reload_config_text(dir.path(), "")).unwrap();
+        let mut setup = Setup::load(platform().as_ref(), Some(config)).unwrap();
+        let named = dir.path().join("named.pem");
+        setup.config.scrub.hash_key_file = Some(named.clone());
+        let with_file = |content: &str| {
+            std::fs::write(&named, content).unwrap();
+            Current::of(&setup).fingerprint.unwrap()
+        };
+        assert_eq!(with_file("one"), with_file("one"));
+        assert_ne!(with_file("one"), with_file("two"));
+
+        let mut with_list = |text: &str| {
+            let mut section: SourceSection = serde_json::from_value(
+                serde_json::json!({ "type": "windows_event_log", "name": "w", "channel": "System" }),
+            )
+            .unwrap();
+            if let SourceSection::WindowsEventLog(log) = &mut section {
+                log.query_list_text = Some(text.into());
+            }
+            setup.chosen = vec![(section, String::new())];
+            Current::of(&setup).fingerprint.unwrap()
+        };
+        assert_eq!(with_list("one"), with_list("one"));
+        assert_ne!(with_list("one"), with_list("two"));
+    }
+
+    #[test]
     fn a_reload_restarts_unless_only_the_log_level_changed_or_the_config_is_refused() {
         #[derive(Debug, PartialEq)]
         enum Reloaded {
@@ -2105,6 +2158,9 @@ mod tests {
             stats: &counts,
             started: Instant::now(),
             limits: None,
+            boot: "boot".into(),
+            is_untrusted: AtomicBool::new(false),
+            program: None,
             tap: None,
             tap_enabled: true,
             tap_dir: state_dir.clone(),
@@ -2152,6 +2208,12 @@ mod tests {
                 Reloaded::KeepsRunning,
                 LogLevel::Warn,
             ),
+            (
+                "only the log level, with a file the checks don't trust",
+                "log: { level: info }\npipeline: { max_events: 9 }\n",
+                Reloaded::Restarts,
+                LogLevel::Info,
+            ),
         ];
         // What reaches the host's own log, the Application log on Windows.
         let events: Arc<std::sync::Mutex<Vec<(Kind, String)>>> = Arc::default();
@@ -2166,6 +2228,8 @@ mod tests {
         let mut good = std::fs::read(state_dir.join(LAST_GOOD)).unwrap();
         for (name, extra, want, level) in cases {
             write(extra);
+            let is_untrusted = name.contains("don't trust");
+            shared.is_untrusted.store(is_untrusted, Ordering::Relaxed);
             let got = reload_config(&platform, &config, &state_dir, &mut running, &shared);
             let outcome = if let Some((_, next)) = got {
                 running = next;
@@ -2192,23 +2256,6 @@ mod tests {
                 );
                 good = kept;
             }
-        }
-
-        // Each kind of file the config names is read again when its content changed.
-        let named = dir.path().join("named.pem");
-        for config in [
-            serde_json::json!({ "sink": { "tls": { "client_identity": named } } }),
-            serde_json::json!({ "sink": { "routes": [{ "sink": { "tls": { "extra_ca": [named] } } }] } }),
-            serde_json::json!({ "scrub": { "hash_key_file": named } }),
-        ] {
-            let hashed = |content: &str| {
-                std::fs::write(&named, content).unwrap();
-                let mut files = BTreeMap::new();
-                key_files(&config, &mut files);
-                files
-            };
-            assert_eq!(hashed("one"), hashed("one"), "{config}");
-            assert_ne!(hashed("one"), hashed("two"), "{config}");
         }
 
         // A config that builds and can't start is not kept, so the next start has one to fall
@@ -2516,6 +2563,9 @@ mod tests {
             stats: &counts,
             started: Instant::now(),
             limits: None,
+            boot: "boot".into(),
+            is_untrusted: AtomicBool::new(false),
+            program: None,
             tap: Some(Arc::clone(&tap)),
             tap_enabled: true,
             tap_dir: state_dir.clone(),
@@ -2563,7 +2613,7 @@ mod tests {
             id: "a".into(),
         };
         for (start, refused, message, says_refused) in [
-            (Start::Boot, None, "agent started", false),
+            (Start::Boot, None, &*product::started(), false),
             (
                 Start::Boot,
                 Some("bad"),
@@ -2575,6 +2625,7 @@ mod tests {
             let record = start_record(&host, &agent, start, refused, None, &Hashes::default());
             assert_eq!(record.event["message"], message);
             assert_eq!(record.event.get("config_refused").is_some(), says_refused);
+            assert_eq!(record.event["product"], product::product());
         }
     }
 
@@ -2596,6 +2647,9 @@ mod tests {
             stats: &counts,
             started: Instant::now(),
             limits: None,
+            boot: "boot".into(),
+            is_untrusted: AtomicBool::new(false),
+            program: None,
             tap: None,
             tap_enabled: true,
             tap_dir: state_dir.clone(),

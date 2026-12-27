@@ -274,8 +274,8 @@ pub struct Lookup {
     /// Used when the selector reads nothing. It may be a template.
     pub default: Option<Scalar>,
     /// With `directive` and `default`: the blocks, outermost first, straight inside which the
-    /// config must set it. Where it doesn't, the service writes to `default` too, beside what
-    /// its other blocks set.
+    /// config sets it. Where a config read whole doesn't, `default` is read too, beside what its
+    /// other blocks set.
     pub default_unless_in: Option<Vec<String>>,
     /// Drop what was read up to the last empty value, so an empty last one leaves `default`.
     #[serde(default)]

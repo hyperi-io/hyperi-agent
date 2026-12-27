@@ -15,8 +15,8 @@ permissions:
   contents: read
 
 jobs:
-  # aws-lc-fips-sys builds its module with CMake and Go. On Windows it also needs Perl, NASM and
-  # libclang for bindgen, and builds the module as a DLL that has to sit on the PATH.
+  # aws-lc-fips-sys builds its module with CMake and Go. A Windows build takes Perl, NASM and
+  # libclang for bindgen as well, and its module is a DLL that has to sit on the PATH.
   fips:
     strategy:
       fail-fast: false

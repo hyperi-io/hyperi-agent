@@ -629,7 +629,11 @@ async fn a_large_file_whose_first_bytes_keep_changing_is_not_sent_whole_each_tim
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_log_truncated_under_a_writer_that_keeps_its_offset_loses_no_line() {
-    for identity in [Identity::Native, Identity::Fingerprint] {
+    // Where the agent reads it while it is empty, a note of a gap can follow the last line.
+    let read_empty = [false, true];
+    let cases = [Identity::Native, Identity::Fingerprint];
+    let cases = cases.map(|identity| read_empty.map(|is_read| (identity, is_read)));
+    for (identity, is_read) in cases.into_iter().flatten() {
         let fixture = Fixture::new();
         let log = fixture.log("app.log");
         append(&log, &lines("old", 0..200));
@@ -641,14 +645,17 @@ async fn a_log_truncated_under_a_writer_that_keeps_its_offset_loses_no_line() {
         assert!(eventually(WAIT, || fixture.delivered().len() == 200).await);
 
         fs::write(&log, b"").unwrap();
+        if is_read {
+            tokio::time::sleep(Duration::from_millis(300)).await;
+        }
         write_at(&log, offset, b"new-0\nnew-1\n");
         let all_in = eventually(WAIT, || {
-            fixture.delivered().last().is_some_and(|m| m == "new-1")
+            fixture.delivered()[200..].iter().any(|m| m == "new-1")
         })
         .await;
         running.stop().await;
         let delivered = fixture.delivered();
-        assert!(all_in, "{identity:?}: {:?}", &delivered[200..]);
+        assert!(all_in, "{identity:?} {is_read}: {:?}", &delivered[200..]);
         let new: Vec<&String> = delivered[200..]
             .iter()
             .filter(|m| !m.starts_with("possible gap in"))
@@ -656,7 +663,7 @@ async fn a_log_truncated_under_a_writer_that_keeps_its_offset_loses_no_line() {
         assert_eq!(
             new,
             ["new-0", "new-1"],
-            "{identity:?}: the hole is no record"
+            "{identity:?} {is_read}: the hole is no record"
         );
     }
 }

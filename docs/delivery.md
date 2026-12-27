@@ -42,7 +42,13 @@ A line from a file source arrives as:
 
 A plain `http://` endpoint is rejected unless its host is `localhost` or a loopback address. Syslog on `transport: tcp` is rejected the same way, unless the sink sets `allow_insecure_transport: true` for a network that protects the traffic. Syslog has no acknowledgement, so a batch counts as delivered once it is written and flushed. A receiver that fails after that loses it.
 
-A failed batch is retried with backoff, honouring a `Retry-After` in seconds, up to an hour. Every wait a receiver asks for gets up to a quarter more, so a fleet doesn't return together. A redirect, or any 4xx other than 400, 408, 413, 422 and 429, holds the batch at the longest backoff. A TLS certificate the sink can't trust holds it the same way. 400, 413 and 422 alone reject. A 2xx not in `delivered_status` is retried, so a receiver that answers 202 Accepted needs 202 added there. DFE 2.2.6 and older versions answer 202 for a record they have stored.
+A status in `delivered_status` counts as delivered. The rest go by these rules:
+
+- 400, 413 and 422 reject the batch.
+- A redirect, or any other 4xx but 408 and 429, holds it at the longest backoff. So does a TLS certificate the sink can't trust.
+- Anything else is retried with backoff. A `Retry-After` in seconds or as a date holds for up to an hour, with up to a quarter more so a fleet doesn't return together.
+
+202 Accepted is one of those. Add it to `delivered_status` only for a receiver that stores a record before it answers.
 
 A batch the receiver rejects is split in halves until the one rejected record is left, and that record goes to the reject file, `rejects.ndjson` under `state_dir`. It holds 10 MB plus 2 rotated files, 30 MB at most, the oldest dropped first.
 
@@ -55,21 +61,25 @@ The start record goes alone first after every start, so a receiver that rejects 
 Without the queue, a failing sink holds the cursors and the sources stop reading. That's safe while the lines wait in their log, but a log rotated away meanwhile takes its unread lines with it. `spool.enabled: true` keeps the sources reading: while the sink fails, batches go to a queue in `spool` under `state_dir`, and drain to the sink oldest first once it answers. A healthy sink never writes to it.
 
 - A batch's cursors move once the sink has it or the queue's sync covers it, every `spool.sync_interval_ms` (500 by default). So a kill or a power cut loses no line its cursor passed. A batch read again after one may be sent twice.
-- Batches leave the queue in the order they entered it, and new ones wait behind it, so each stream stays in order.
-- At `spool.max_mb` (1024 by default) the queue takes no more. The sources stop, as they do without it, and nothing is dropped. It also stops taking batches once its volume is 98% full.
+- The start record goes first. Then batches leave in the order they came, with new ones behind them, so each stream stays in order.
+- At `spool.max_mb` (1024 by default) the queue takes no more. The sources stop and nothing is dropped. It also stops taking batches once its volume is 98% full.
 - Turned off with records in it, the queue is still sent, beside what the sources read now, so those records can arrive after newer ones.
 - A batch the queue could not keep, such as one a failed sync covered, sends every source back to its stored cursors to read it again.
-- A record the receiver rejects on the way out of the queue goes to the reject file, as above.
-- A queue that won't open, such as one whose folder can't be created, leaves the agent running without it. Cursors hold while the sink fails, as they do with the queue off. The log has one error naming the cause, and the heartbeat's `spool.available` is false.
+- A record the receiver rejects on the way out of the queue goes to `rejects.ndjson` under `state_dir`.
+- A queue that won't open, such as one whose folder can't be created, leaves the agent running without it. Cursors hold while the sink fails. The log has one error naming the cause, and the heartbeat's `spool.available` is false.
 - The heartbeat's `spool` has `available`, the records waiting, their `bytes` on disk and `oldest_age_secs`.
 
 ## TLS
 
 Trust comes from the OS certificate store, so an enterprise's roots and intermediates work with no config. `tls.extra_ca` adds PEM roots, and `tls.exclusive` trusts those and nothing else. There's no way to turn verification off: a self-signed receiver needs its certificate in `tls.extra_ca`.
 
-`tls.profile` picks the TLS profile, `cnsa2` by default: TLS 1.3 only on AES-256-GCM, ML-KEM-1024 key exchange first, then the SecP384r1MLKEM1024 hybrid, then P-384, and ECDSA P-384 or ML-DSA-87 certificates. `cnsa2-strict` takes ML-KEM-1024 and ML-DSA-87 certificates alone. `public-web` adds TLS 1.2, AES-128-GCM, X25519MLKEM768, X25519, P-256 and the RSA and ECDSA chains public CAs issue, for a receiver on a public site.
+`tls.profile` picks the TLS profile:
 
-A receiver that can't meet the profile gets a `tls.exception` on its sink. It needs a `name`, which labels the sink's handshakes in `tls_client_handshakes_total`, and a `reason`, which the agent logs at start. It adds `versions`, `ciphers`, `groups` or `signatures` after the profile's own. `extends` adds a published list, such as `mozilla-intermediate`. For a REST receiver on the public internet, `exception: public-rest` alone adds X25519 and the certificates public CAs issue. An EdgeStream Hub intake answers TLS 1.2 only:
+- `cnsa2`, the default, takes TLS 1.3 on AES-256-GCM alone. It asks for ML-KEM-1024, then SecP384r1MLKEM1024, then P-384. Certificates are ECDSA P-384 or ML-DSA-87.
+- `cnsa2-strict` takes ML-KEM-1024 and ML-DSA-87 certificates alone.
+- `public-web`, for a public site, adds TLS 1.2, AES-128-GCM, X25519MLKEM768, X25519, P-256 and the RSA and ECDSA chains public CAs issue.
+
+A receiver that can't meet the profile gets a `tls.exception` on its sink. It needs a `name`, which labels the sink's handshakes in `tls_client_handshakes_total`, and a `reason`, which the agent logs when it first builds the connection. It adds `versions`, `ciphers`, `groups` or `signatures` after the profile's own. `extends` adds a published list, such as `mozilla-intermediate`. For a REST receiver on the public internet, `exception: public-rest` alone adds X25519 and the certificates public CAs issue. For an EdgeStream Hub intake that answers TLS 1.2 only:
 
 ```yaml
 sink:

@@ -249,7 +249,7 @@ struct Stream {
     query: ChannelQuery,
     /// The last read found nothing, so a 4317 means no new event rather than a gap.
     drained: bool,
-    /// Events asked for per read.
+    /// The most events a read asks for.
     batch: usize,
     /// A read of fewer has been logged at warn, and the next ones go to debug.
     warned: bool,

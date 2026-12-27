@@ -1,0 +1,79 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Config test case",
+  "description": "A service's files, with the facts every reader of services/ has to give for them, in any order.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["about", "service", "version", "package", "config", "files", "facts"],
+  "properties": {
+    "about": { "type": "string" },
+    "service": { "description": "An id in services/.", "type": "string" },
+    "version": { "description": "The installed version. Empty when it isn't known.", "type": "string" },
+    "package": { "description": "The package it came from.", "type": "string" },
+    "release": { "description": "The package's release, when a default goes by it.", "type": "string" },
+    "config": { "description": "The config that is read first.", "type": "string" },
+    "files": {
+      "description": "Every file there is, by path: its text, or what is wrong with it. A folder that can't be listed is here too. A case fails when a reader opens one whose name ends in .key, which stands for a private key here.",
+      "type": "object",
+      "additionalProperties": {
+        "oneOf": [
+          { "type": "string" },
+          { "$ref": "#/$defs/only", "required": ["denied"], "properties": { "denied": { "description": "The reader has no permission.", "const": true } } },
+          { "$ref": "#/$defs/only", "required": ["writable"], "properties": { "writable": { "description": "An account that is not an administrator can change it.", "const": true } } },
+          { "$ref": "#/$defs/only", "required": ["fill"], "properties": { "fill": { "description": "A comment this many bytes long.", "type": "integer", "minimum": 1 } } },
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["owner", "text"],
+            "properties": {
+              "owner": { "description": "The account that owns it, when it isn't root.", "type": "string" },
+              "text": { "type": "string" }
+            }
+          }
+        ]
+      }
+    },
+    "library": {
+      "description": "What the host's TLS library uses, by check. A check left out isn't known.",
+      "type": "object",
+      "additionalProperties": { "type": "array", "items": { "type": "string" } }
+    },
+    "library_version": { "description": "The library's own version. One left out isn't known.", "type": "string" },
+    "settings": {
+      "description": "What a site's own check of a key has to get.",
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["key", "values"],
+        "properties": {
+          "section": { "type": "string" },
+          "key": { "type": "string" },
+          "values": { "description": "Every value it is given, in order.", "type": "array", "items": { "type": "string" } },
+          "unreadable": { "description": "Why there may be more.", "enum": ["permission_denied", "not_found", "too_large", "untrusted", "error"] }
+        }
+      }
+    },
+    "facts": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["check", "method"],
+        "oneOf": [{ "required": ["values"] }, { "required": ["unreadable"] }, { "required": ["off"] }],
+        "properties": {
+          "check": { "type": "string" },
+          "method": { "description": "default for a default and for not_set, or config.", "enum": ["config", "default"] },
+          "values": { "type": "array", "minItems": 1, "items": { "type": "string" } },
+          "off": { "const": true },
+          "unreadable": { "enum": ["permission_denied", "not_found", "too_large", "not_set", "untrusted", "error"] }
+        }
+      }
+    }
+  },
+  "$defs": {
+    "only": { "description": "One key says what is wrong with the file.", "type": "object", "minProperties": 1, "maxProperties": 1 }
+  }
+}

@@ -1,0 +1,203 @@
+{
+  "about": "The config says off, and the running service takes the version that has to be there.",
+  "set": "tls",
+  "now": "2026-12-28T02:00:00Z",
+  "boot": "boot-1",
+  "interval_secs": 3600,
+  "scan_uid": "scan-tls-off-live-required",
+  "checker_hash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+  "product": {
+    "name": "edge-integration-linux",
+    "version": "0.0.0-test"
+  },
+  "device": {
+    "hostname": "Web1.example",
+    "uid": "11111111111111111111111111111111",
+    "os": {
+      "name": "Ubuntu 24.04",
+      "type": "linux"
+    }
+  },
+  "profile": {
+    "schema": 1,
+    "name": "site-web",
+    "version": "1",
+    "versions": {
+      "allow": [
+        "TLSv1.2",
+        "TLSv1.3"
+      ],
+      "require": [
+        "TLSv1.3"
+      ]
+    }
+  },
+  "facts": [
+    {
+      "target": {
+        "id": "postgresql",
+        "name": "PostgreSQL",
+        "kind": "service",
+        "role": "server"
+      },
+      "check": "tls.versions",
+      "method": "config",
+      "off": true
+    },
+    {
+      "target": {
+        "id": "postgresql",
+        "name": "PostgreSQL",
+        "kind": "service",
+        "role": "server"
+      },
+      "check": "tls.versions",
+      "method": "live",
+      "values": [
+        "TLSv1.2",
+        "TLSv1.3"
+      ]
+    }
+  ],
+  "records": [
+    {
+      "activity_id": 1,
+      "category_uid": 2,
+      "class_name": "Compliance Finding",
+      "class_uid": 2003,
+      "type_uid": 200301,
+      "time": "2026-12-28T02:00:00Z",
+      "severity_id": 1,
+      "message": "PostgreSQL, TLS versions: meets site-web",
+      "metadata": {
+        "version": "1.10.0",
+        "product": {
+          "vendor_name": "HyperI",
+          "name": "edge-integration-linux",
+          "version": "0.0.0-test"
+        }
+      },
+      "device": {
+        "hostname": "Web1.example",
+        "uid": "11111111111111111111111111111111",
+        "os": {
+          "name": "Ubuntu 24.04",
+          "type": "linux"
+        }
+      },
+      "finding_info": {
+        "uid": "web1.example/11111111111111111111111111111111/postgresql/tls.versions",
+        "title": "TLS versions"
+      },
+      "compliance": {
+        "control": "tls.versions",
+        "standards": [
+          "site-web"
+        ],
+        "status_id": 1,
+        "status": "Pass",
+        "status_code": "met",
+        "status_detail": ""
+      },
+      "profile": {
+        "name": "site-web",
+        "version": "1",
+        "hash": "c182d884b5f9334dddd777916af325c97034aeff3829044579605cd73a975001"
+      },
+      "report": {
+        "schema": 1,
+        "reason": "start",
+        "scan_uid": "scan-tls-off-live-required",
+        "checker_hash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      "target": {
+        "id": "postgresql",
+        "name": "PostgreSQL",
+        "kind": "service",
+        "version": "",
+        "path": "",
+        "role": "server"
+      },
+      "check": {
+        "found": "TLSv1.2 (live), TLSv1.3 (live)",
+        "wanted": "TLSv1.2, TLSv1.3",
+        "outside": "",
+        "until": "",
+        "method": "config",
+        "live": "differs"
+      }
+    },
+    {
+      "activity_id": 1,
+      "category_uid": 2,
+      "class_name": "Compliance Finding",
+      "class_uid": 2003,
+      "type_uid": 200301,
+      "time": "2026-12-28T02:00:00Z",
+      "severity_id": 1,
+      "message": "TLS compliance, site-web: 1 checked, 1 passed, 0 warned, 0 failed, 0 could not be checked, 0 not applicable",
+      "metadata": {
+        "version": "1.10.0",
+        "product": {
+          "vendor_name": "HyperI",
+          "name": "edge-integration-linux",
+          "version": "0.0.0-test"
+        }
+      },
+      "device": {
+        "hostname": "Web1.example",
+        "uid": "11111111111111111111111111111111",
+        "os": {
+          "name": "Ubuntu 24.04",
+          "type": "linux"
+        }
+      },
+      "finding_info": {
+        "uid": "web1.example/11111111111111111111111111111111/summary/tls.summary",
+        "title": "TLS compliance summary"
+      },
+      "compliance": {
+        "control": "tls.summary",
+        "standards": [
+          "site-web"
+        ],
+        "status_id": 1,
+        "status": "Pass",
+        "status_code": "met",
+        "status_detail": ""
+      },
+      "profile": {
+        "name": "site-web",
+        "version": "1",
+        "hash": "c182d884b5f9334dddd777916af325c97034aeff3829044579605cd73a975001"
+      },
+      "report": {
+        "schema": 1,
+        "reason": "start",
+        "scan_uid": "scan-tls-off-live-required",
+        "checker_hash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "interval_secs": 3600,
+        "checks": 1,
+        "passed": 1,
+        "warned": 0,
+        "failed": 0,
+        "unreadable": 0,
+        "not_in_use": 0
+      }
+    }
+  ],
+  "state_after": {
+    "schema": 1,
+    "boot": "boot-1",
+    "full": "2026-12-28T02:00:00Z",
+    "results": {
+      "postgresql/tls.versions": {
+        "status_id": 1,
+        "status_code": "met",
+        "seen": "9084f09b8f2dd36e83513af8a3d84b76839769daae2681d7f8267fb9b95ef64d",
+        "name": "PostgreSQL",
+        "kind": "service"
+      }
+    }
+  }
+}

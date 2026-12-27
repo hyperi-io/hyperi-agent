@@ -7,6 +7,7 @@
 ## Properties
 
 - <a id="properties/agent"></a>**`agent`**: How the agent names itself in records. Refer to *[#/$defs/AgentSection](#-defs/AgentSection)*. Default: `{"fields": {}, "id": null, "tags": []}`.
+- <a id="properties/checks"></a>**`checks`**: Checks of this host's settings, sent as records. Off until `tls.enabled` or `site` turns one on. Refer to *[#/$defs/ChecksSection](#-defs/ChecksSection)*. Default: `{"interval_secs": 3600, "site": [], "tls": {"enabled": false, "live": false, "profile": "cnsa2"}}`.
 - <a id="properties/collection"></a>**`collection`**: How much the platform's default selection collects, when `sources` is left out. Refer to *[#/$defs/CollectionSection](#-defs/CollectionSection)*. Default: `{"budget": {"eps": null}, "keep_credentials": false, "level": "auto", "overlays": {"add": [], "remove": []}}`.
 - <a id="properties/discover"></a>**`discover`**: Catalogue services to find and read, beside `sources`. Off unless named. Refer to *[#/$defs/DiscoverSection](#-defs/DiscoverSection)*. Default: `{"definitions": [], "exclude": [], "overrides": {}, "rescan_secs": 300, "services": "none"}`.
 - <a id="properties/log"></a>**`log`**: The agent's own log. Refer to *[#/$defs/LogSection](#-defs/LogSection)*. Default: `{"level": "info"}`.
@@ -53,7 +54,7 @@
     - <a id="-defs/BodySection/oneOf/2"></a>*string*: One record per line. Must be: `"ndjson"`.
 - <a id="-defs/BudgetSection"></a>**`BudgetSection`** *(object)*: The load budget of the default selection. Cannot contain additional properties.
   - <a id="-defs/BudgetSection/properties/eps"></a>**`eps`** *(integer or null, format: uint64)*: Events per second the default selection may send, over 5 minutes. Over it for 10 minutes, an `auto` level steps down one level, never below `low`. It steps back up after an hour under half of it, never above `medium`. A pinned level never steps, and the heartbeat reports the volume. At least 1. Left out, nothing steps. Minimum: `1`. Default: `null`.
-- <a id="-defs/BuiltInException"></a>**`BuiltInException`**: The exceptions scalo has by name.
+- <a id="-defs/BuiltInException"></a>**`BuiltInException`**: The built-in TLS exceptions, by name.
   - **One of**
     - <a id="-defs/BuiltInException/oneOf/0"></a>*string*: X25519 key exchange and the certificates public CAs issue. Must be: `"public-rest"`.
 - <a id="-defs/CheckedSection"></a>**`CheckedSection`** *(object)*: The network a `checked` proof matches. Cannot contain additional properties.
@@ -61,6 +62,11 @@
     - <a id="-defs/CheckedSection/properties/gateway_mac/items"></a>**Items** *(string)*
   - <a id="-defs/CheckedSection/properties/subnets"></a>**`subnets`** *(array, required)*: The host's address toward the gateway is in one of these, as `10.20.0.0/16`.
     - <a id="-defs/CheckedSection/properties/subnets/items"></a>**Items** *(string)*
+- <a id="-defs/ChecksSection"></a>**`ChecksSection`** *(object)*: Checks of this host's settings, sent as records. A check reads and compares. It runs nothing. Cannot contain additional properties.
+  - <a id="-defs/ChecksSection/properties/interval_secs"></a>**`interval_secs`** *(integer, format: uint64)*: Seconds between scans. Each sends a summary. A check's own record goes at start, once a day and when its result changes. From 300 to 86400. Minimum: `300`. Maximum: `86400`. Default: `3600`.
+  - <a id="-defs/ChecksSection/properties/site"></a>**`site`** *(array)*: The site's own checks, each with an `id` that starts with `site.`, a `title`, what to `read` and what to `want`, as in `compliance/schema/checks.schema.json`. A mistake in one stops them all and is reported. The config still loads. Default: `[]`.
+    - <a id="-defs/ChecksSection/properties/site/items"></a>**Items** *(object)*: Can contain additional properties.
+  - <a id="-defs/ChecksSection/properties/tls"></a>**`tls`**: The TLS settings of the OS and its services, compared with a reporting profile. Refer to *[#/$defs/TlsChecksSection](#-defs/TlsChecksSection)*. Default: `{"enabled": false, "live": false, "profile": "cnsa2"}`.
 - <a id="-defs/CollectionSection"></a>**`CollectionSection`** *(object)*: How much the platform's default selection collects. Cannot contain additional properties.
   - <a id="-defs/CollectionSection/properties/budget"></a>**`budget`**: A load budget that steps an `auto` level down and back up. Off unless set. Refer to *[#/$defs/BudgetSection](#-defs/BudgetSection)*. Default: `{"eps": null}`.
   - <a id="-defs/CollectionSection/properties/keep_credentials"></a>**`keep_credentials`** *(boolean)*: `true` turns off the Windows credential masks. By default the Windows selection masks
@@ -291,6 +297,10 @@ up to 50 microseconds a record against about 1 for a plain comparison. Default: 
   - **One of**
     - <a id="-defs/RedactionSection/oneOf/0"></a>*string*: `[<RULE>_REDACTED]`, such as `[EMAIL_REDACTED]`. Must be: `"mask"`.
     - <a id="-defs/RedactionSection/oneOf/1"></a>*string*: `[<RULE>_<32 hex>]`, from a keyed HMAC-SHA384 of the value, so one value gives one token wherever the key is the same. Must be: `"hash"`.
+- <a id="-defs/ReportingProfileSchema"></a>**`ReportingProfileSchema`**: The schema of `checks.tls.profile`, which the checks read themselves so that a mistake never stops the config.
+  - **Any of**
+    - <a id="-defs/ReportingProfileSchema/anyOf/0"></a>*string*: The name of a built-in profile.
+    - <a id="-defs/ReportingProfileSchema/anyOf/1"></a>*object*: A profile of the site's own. Can contain additional properties.
 - <a id="-defs/RouteSection"></a>**`RouteSection`** *(object)*: One way to reach the destination, and how it is proven. Cannot contain additional properties.
   - <a id="-defs/RouteSection/properties/beacon"></a>**`beacon`** *(integer or null, format: uint16)*: A TLS port on the sink's host, proven in place of a plaintext sink. Minimum: `0`. Maximum: `65535`.
   - <a id="-defs/RouteSection/properties/checked"></a>**`checked`**: The network a `checked` proof matches.
@@ -505,6 +515,10 @@ service: `sshd` is `sshd.service`. Default: `[]`.
     - <a id="-defs/SyslogTransport/oneOf/1"></a>*string*: Plain TCP. Must be: `"tcp"`.
 - <a id="-defs/TapSection"></a>**`TapSection`** *(object)*: The live local view, `hyperi-agent tap`. Cannot contain additional properties.
   - <a id="-defs/TapSection/properties/enabled"></a>**`enabled`** *(boolean)*: Lets an administrator watch records live with `hyperi-agent tap`: root and the agent's own account through a socket in the state folder on Linux and macOS, SYSTEM, Administrators and the agent's account through a local named pipe on Windows. Off, the agent opens neither. A change takes effect at the next restart, not on a config reload. Default: `true`.
+- <a id="-defs/TlsChecksSection"></a>**`TlsChecksSection`** *(object)*: The TLS settings of the OS and its services, compared with a reporting profile. Cannot contain additional properties.
+  - <a id="-defs/TlsChecksSection/properties/enabled"></a>**`enabled`** *(boolean)*: Checks TLS versions, cipher suites, key exchange groups, signature algorithms and certificate keys. Default: `false`.
+  - <a id="-defs/TlsChecksSection/properties/live"></a>**`live`** *(boolean)*: Also asks each running nginx, Apache and PostgreSQL on Linux what it accepts. A test that can't run changes no result. PostgreSQL logs a line for each connection that gets as far as TLS and one for each TLS version it rejects. Default: `false`.
+  - <a id="-defs/TlsChecksSection/properties/profile"></a>**`profile`**: What the settings are compared with: `cnsa2`, `cnsa2-strict` or a whole profile, as in `compliance/schema/profile.schema.json`. It never changes what the agent's own connections accept. A mistake in it stops the TLS checks and is reported. The config still loads. Refer to *[#/$defs/ReportingProfileSchema](#-defs/ReportingProfileSchema)*. Default: `"cnsa2"`.
 - <a id="-defs/TlsExceptionForms"></a>**`TlsExceptionForms`**: The name of a built-in exception, `public-rest`, or an exception of the site's.
   - **Any of**
     - <a id="-defs/TlsExceptionForms/anyOf/0"></a>: Refer to *[#/$defs/BuiltInException](#-defs/BuiltInException)*.
@@ -523,7 +537,7 @@ service: `sshd` is `sshd.service`. Default: `[]`.
       - <a id="-defs/TlsExceptionSchema/properties/groups/anyOf/0"></a>: Refer to *[#/$defs/Names](#-defs/Names)*.
       - <a id="-defs/TlsExceptionSchema/properties/groups/anyOf/1"></a>*null*
   - <a id="-defs/TlsExceptionSchema/properties/name"></a>**`name`** *(string, required)*: Labels the sink's handshakes in `tls_client_handshakes_total`: letters, digits, `.`, `_` and `-`, at most 63.
-  - <a id="-defs/TlsExceptionSchema/properties/reason"></a>**`reason`** *(string, required)*: Why the receiver can't meet the profile, logged at start.
+  - <a id="-defs/TlsExceptionSchema/properties/reason"></a>**`reason`** *(string, required)*: Why the receiver can't meet the profile, logged when the sink first builds the connection.
   - <a id="-defs/TlsExceptionSchema/properties/signatures"></a>**`signatures`**: Signature schemes, or `public_pki` for a public CA's RSA or ECDSA chain.
     - **Any of**
       - <a id="-defs/TlsExceptionSchema/properties/signatures/anyOf/0"></a>: Refer to *[#/$defs/Names](#-defs/Names)*.
@@ -539,7 +553,7 @@ service: `sshd` is `sshd.service`. Default: `[]`.
     - <a id="-defs/TlsProfile/oneOf/2"></a>*string*: `cnsa2`, then TLS 1.2, AES-128-GCM, X25519MLKEM768, X25519 and P-256 key exchange, and the RSA and ECDSA certificates public CAs issue: for a receiver on a public site. Must be: `"public-web"`.
 - <a id="-defs/TlsSection"></a>**`TlsSection`** *(object)*: Trust and identity. Cannot contain additional properties.
   - <a id="-defs/TlsSection/properties/client_identity"></a>**`client_identity`** *(string or null)*: Absolute path of a PEM file with a client certificate chain and key.
-  - <a id="-defs/TlsSection/properties/exception"></a>**`exception`**: What this sink adds to `cnsa2` or `public-web` for a receiver that can't meet it, such as TLS 1.2 for a receiver with no TLS 1.3. Logged at start with its reason.
+  - <a id="-defs/TlsSection/properties/exception"></a>**`exception`**: What this sink adds to `cnsa2` or `public-web` for a receiver that can't meet it, such as TLS 1.2 for a receiver with no TLS 1.3. Logged with its reason when the sink first builds the connection.
     - **Any of**
       - <a id="-defs/TlsSection/properties/exception/anyOf/0"></a>: Refer to *[#/$defs/TlsExceptionForms](#-defs/TlsExceptionForms)*.
       - <a id="-defs/TlsSection/properties/exception/anyOf/1"></a>*null*

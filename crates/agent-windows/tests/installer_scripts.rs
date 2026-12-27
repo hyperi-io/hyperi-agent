@@ -482,19 +482,22 @@ $SettingsFile = Join-Path $dir 'update-settings.json'
 $ReplacedFile = "$SettingsFile.replaced"
 $StatusFile = Join-Path $dir 'update-status.json'
 $WatchFile = Join-Path $dir 'update-watch.json'
-$OldVersionFile = Join-Path $dir 'latest-version'
 $TaskPath = '\'; $TaskName = 'none'
-$tasks = @{ removed = 0 }
+$tasks = @{ removed = 0; state = 'Ready' }
 function Unregister-ScheduledTask { $tasks.removed++ }
-# What the settings hold before the registration, or $null for none, and whether it was reached.
+function Get-ScheduledTask { [pscustomobject]@{ State = $tasks.state } }
+# What the settings hold before the registration, or $null for none, whether it was reached, and
+# whether the staging folder stays, as it does for a run that is still going.
 $cases = @(
-    @{ before = '{"feed":"old"}'; reached = $true; want = '{"feed":"old"}'; removed = 0 },
-    @{ before = $null; reached = $true; want = $null; removed = 1 },
-    @{ before = '{"feed":"old"}'; reached = $false; want = '{"feed":"old"}'; removed = 0 }
+    @{ before = '{"feed":"old"}'; reached = $true; state = 'Ready'; want = '{"feed":"old"}'; removed = 0; kept = $true },
+    @{ before = $null; reached = $true; state = 'Ready'; want = $null; removed = 1; kept = $false },
+    @{ before = $null; reached = $true; state = 'Running'; want = $null; removed = 1; kept = $true },
+    @{ before = '{"feed":"old"}'; reached = $false; state = 'Ready'; want = '{"feed":"old"}'; removed = 0; kept = $true }
 )
 foreach ($case in $cases) {
     foreach ($file in $SettingsFile, $ReplacedFile) { [IO.File]::Delete($file) }
     $tasks.removed = 0
+    $tasks.state = $case.state
     if ($case.before) { [IO.File]::WriteAllText($SettingsFile, $case.before) }
     $staging = Join-Path $dir 'staging'
     New-Item -ItemType Directory $staging -Force | Out-Null
@@ -504,13 +507,13 @@ foreach ($case in $cases) {
         [IO.File]::WriteAllText($SettingsFile, '{"feed":"new"}')
     }
     Undo-Registration
-    $what = "before '$($case.before)', reached $($case.reached)"
+    $what = "before '$($case.before)', reached $($case.reached), $($tasks.state)"
     $now = if (Test-Path $SettingsFile) { [IO.File]::ReadAllText($SettingsFile) }
     Check ($now -eq $case.want) "${what}: the settings are '$now'"
     Check ($tasks.removed -eq $case.removed) "${what}: the task was removed $($tasks.removed) times"
     Check (-not (Test-Path $ReplacedFile)) "${what}: the copy was left behind"
     foreach ($path in $WatchFile, $staging) {
-        Check ((Test-Path $path) -ne [bool]$case.removed) "${what}: $path is there: $(Test-Path $path)"
+        Check ((Test-Path $path) -eq $case.kept) "${what}: $path is there: $(Test-Path $path)"
     }
 }
 "#;

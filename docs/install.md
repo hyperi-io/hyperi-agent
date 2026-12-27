@@ -14,7 +14,7 @@ Put the config at `C:\ProgramData\HyperI\Agent\agent.yaml` and install the MSI:
 msiexec /i hyperi-agent-<version>.msi /qn /norestart
 ```
 
-An install never restarts Windows. One that exits 3010 finishes at the next restart, because another program held the agent's files open.
+An install never restarts Windows. One that exits 3010 finishes at the next restart. A program that held the agent's files open is the usual cause.
 
 Opening the MSI shows the licence, an accept box and an Install button, and `/qn` shows no window. The MSI starts the service when a config, `ENDPOINT` or a policy sink is there at install. Otherwise start it once the config is in place, or it starts at the next boot.
 
@@ -40,7 +40,7 @@ Set-Acl C:\ProgramData\Site\token.txt $acl
 
 The service runs under the account `NT SERVICE\HyperIAgent`. It logs to `C:\ProgramData\HyperI\Agent\state\agent.log`, 10 MB plus 2 rotated files.
 
-A newer MSI upgrades in place and keeps the config and state. Installing an older MSI over a newer one needs `ALLOWDOWNGRADE=1`, which replaces the program whatever version is on disk.
+A newer MSI upgrades in place and keeps the config and state. Installing an older MSI over a newer one needs `ALLOWDOWNGRADE=1`. It replaces the program too, and keeps the config and state.
 
 ## Windows updates
 

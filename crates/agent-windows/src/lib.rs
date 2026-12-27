@@ -38,11 +38,17 @@ pub mod net;
 #[cfg(windows)]
 pub mod priority;
 pub mod query;
+#[cfg(any(windows, test))]
+mod schannel;
 #[cfg(windows)]
 pub mod service;
 pub mod services;
 #[cfg(windows)]
+mod site;
+#[cfg(windows)]
 pub mod tap_pipe;
+#[cfg(windows)]
+mod trusted_key;
 
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
@@ -165,6 +171,26 @@ impl Platform for WindowsPlatform {
     #[cfg(windows)]
     fn interface_drops(&self) -> Vec<agent_core::platform::InterfaceDrops> {
         host::interface_drops()
+    }
+
+    #[cfg(windows)]
+    fn check_facts(
+        &self,
+        request: &agent_core::checks::facts::FactRequest<'_>,
+    ) -> Vec<agent_core::checks::facts::Fact> {
+        use agent_core::checks::facts::FactRequest;
+        match *request {
+            FactRequest::Tls { shared } => schannel::os_facts(&shared.os_targets),
+            FactRequest::Site(checks) => site::site_facts(checks),
+        }
+    }
+
+    #[cfg(windows)]
+    fn check_admin_only(
+        &self,
+        path: &std::path::Path,
+    ) -> Result<(), agent_core::secret::Untrusted> {
+        acl::check_admin_only(path)
     }
 }
 

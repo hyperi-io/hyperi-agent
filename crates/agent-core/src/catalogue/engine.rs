@@ -38,9 +38,18 @@ pub struct DefinedService {
     host: Arc<dyn Probe>,
     probe: Arc<dyn Probe>,
     handler: Option<Arc<dyn Handler>>,
+    /// Whether a unit's variable is taken only with the whole of its environment read.
+    is_strict: bool,
 }
 
 impl DefinedService {
+    /// The service for the checks, which never guess which config it runs with.
+    #[must_use]
+    pub const fn for_checks(mut self) -> Self {
+        self.is_strict = true;
+        self
+    }
+
     /// `definition` as `probe` has it, its logs read by `handler` when it names one. A file the
     /// trust check refuses is read when one of the definition's `config_owners` passes it.
     #[must_use]
@@ -60,6 +69,7 @@ impl DefinedService {
             host,
             probe,
             handler,
+            is_strict: false,
         }
     }
 
@@ -189,7 +199,16 @@ impl DefinedService {
                         continue;
                     };
                     installed = true;
-                    refused.extend(read.refused.iter().cloned());
+                    let has_variable = read.exec_start.iter().any(|word| word.contains('$'));
+                    // A part that wasn't read may name another config.
+                    if self.is_strict && !read.refused.is_empty() {
+                        return Step::Stop(read.refused.join("; "));
+                    }
+                    let env_unread = read.all_env_unread();
+                    if self.is_strict && has_variable && !env_unread.is_empty() {
+                        return Step::Stop(env_unread.join("; "));
+                    }
+                    refused.extend(read.all_refused());
                     let path = if every.is_some() {
                         first_absolute(&read.args_after(&flags)).map(Path::to_path_buf)
                     } else {
@@ -219,11 +238,17 @@ impl DefinedService {
             }
             ConfigLookup::UnitEnv { unit, var, file } => {
                 let read = Unit::read(probe, &fill(unit));
+                if let Some(read) = read.as_ref().filter(|_| self.is_strict) {
+                    let unread = [read.refused.clone(), read.all_env_unread()].concat();
+                    if !unread.is_empty() {
+                        return Step::Stop(unread.join("; "));
+                    }
+                }
                 let Some(dir) = read
                     .as_ref()
                     .and_then(|read| read.var(var).map(str::to_owned))
                 else {
-                    let refused = read.map_or_default(|read| read.refused);
+                    let refused = read.map_or_default(|read| read.all_refused());
                     return Step::Missed(with_refused(
                         format!("unit {unit} sets no {var}"),
                         &refused,
@@ -299,7 +324,7 @@ impl DefinedService {
         let mut refused: Vec<String> = Vec::new();
         for name in names {
             let read = Unit::read(probe, &fill_copy(&name, copy));
-            for why in read.into_iter().flat_map(|read| read.refused) {
+            for why in read.into_iter().flat_map(|read| read.all_refused()) {
                 if !refused.contains(&why) {
                     refused.push(why);
                 }

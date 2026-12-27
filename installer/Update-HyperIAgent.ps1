@@ -98,8 +98,6 @@ $ReplacedFile = "$SettingsFile.replaced"
 $StatusFile = Join-Path $PSScriptRoot 'update-status.json'
 # The release a run is installing or watching, which a run that Windows ends leaves behind.
 $WatchFile = Join-Path $PSScriptRoot 'update-watch.json'
-# What releases before update-status.json wrote.
-$OldVersionFile = Join-Path $PSScriptRoot 'latest-version'
 $DefaultHealthWindowSeconds = 900
 # How many crashes or error stops fail a release on an agent that had one in the day before.
 $LoopFailures = 3
@@ -181,9 +179,11 @@ function Get-UpdateSettings {
 }
 
 function Remove-Registration {
-    [void](Resolve-CutWatch)
+    # A run that is still going needs its staging folder to go back, and removes it itself.
+    $task = Get-ScheduledTask -TaskPath $TaskPath -TaskName $TaskName -ErrorAction SilentlyContinue
+    if (-not $task -or $task.State -ne 'Running') { [void](Resolve-CutWatch) }
     Unregister-ScheduledTask -TaskPath $TaskPath -TaskName $TaskName -Confirm:$false -ErrorAction SilentlyContinue
-    Remove-Item -LiteralPath $SettingsFile, $ReplacedFile, "$ReplacedFile.new", $StatusFile, $OldVersionFile -Force -ErrorAction SilentlyContinue
+    Remove-Item -LiteralPath $SettingsFile, $ReplacedFile, "$ReplacedFile.new", $StatusFile -Force -ErrorAction SilentlyContinue
 }
 
 function Save-ReplacedSettings {

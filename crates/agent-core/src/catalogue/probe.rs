@@ -94,6 +94,16 @@ pub trait Probe: Send + Sync {
         None
     }
 
+    /// Each name of the systemd unit `name`, the one its file has first, then every link to it.
+    /// Defaults to `name` alone.
+    ///
+    /// # Errors
+    ///
+    /// Why there may be more of them.
+    fn unit_names(&self, name: &str) -> Result<Vec<String>, String> {
+        Ok(vec![name.to_owned()])
+    }
+
     /// Whether the registry key exists.
     fn key_exists(&self, _key: &str) -> bool {
         false
@@ -190,6 +200,10 @@ impl Probe for OwnedBy {
 
     fn unit_file(&self, name: &str) -> Option<PathBuf> {
         self.inner.unit_file(name)
+    }
+
+    fn unit_names(&self, name: &str) -> Result<Vec<String>, String> {
+        self.inner.unit_names(name)
     }
 
     fn key_exists(&self, key: &str) -> bool {
