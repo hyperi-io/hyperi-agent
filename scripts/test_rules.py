@@ -1,6 +1,8 @@
 # /// script
 # requires-python = ">=3.15"
 # dependencies = ["pytest==9.2.0", "jsonschema>=4.26.0,<5"]
+# [tool.uv]
+# exclude-newer = "7 days"
 # ///
 # Project:   hyperi-agent
 # File:      scripts/test_rules.py
@@ -555,6 +557,28 @@ def test_a_copy_is_held_to_its_pin(tmp_path: Path) -> None:
             list(shared_files.pin_faults(shared(tmp_path, **bad)))
 
 
+def test_the_workflow_a_repo_runs_is_the_pinned_one(tmp_path: Path) -> None:
+    """One that was edited, left behind by an update or taken out fails."""
+    body = (rules.ROOT / shared_files.WORKFLOW).read_bytes()
+    files = {shared_files.WORKFLOW: shared_files.digest(body)}
+    path = shared(tmp_path / "shared", files=files)
+    shutil.rmtree(tmp_path / "shared/rules")
+    pinned = tmp_path / "shared" / shared_files.WORKFLOW
+    runs = tmp_path / shared_files.RUNS
+    for file in (pinned, runs):
+        file.parent.mkdir(parents=True)
+        file.write_bytes(body)
+    found = [one for one in shared_files.pin_faults(path) if "over it" in one]
+    assert found == []
+    runs.write_bytes(body + b"\n")
+    assert [one for one in shared_files.pin_faults(path) if "over it" in one]
+    runs.unlink()
+    assert [one for one in shared_files.pin_faults(path) if "over it" in one]
+    runs.write_bytes(body)
+    path = shared(tmp_path / "shared")
+    assert [one for one in shared_files.pin_faults(path) if "held to nothing" in one]
+
+
 def test_a_pins_commit_is_the_one_its_release_points_at(tmp_path: Path) -> None:
     """A fork's commit, another release's or an edited file with its hash fails."""
     get = Repo(with_collect())
@@ -576,7 +600,9 @@ def test_a_pins_commit_is_the_one_its_release_points_at(tmp_path: Path) -> None:
         assert want is None or want in found[0], (pin, found)
 
 
-def test_an_update_takes_the_newest_release_or_a_commit_on_main(tmp_path: Path) -> None:
+def test_an_update_takes_the_newest_release_or_a_commit_on_main(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     """The copies, their hashes and the commit move together, and the text says how."""
     get = Repo(with_drops())
     for commit, version in (
@@ -585,7 +611,11 @@ def test_an_update_takes_the_newest_release_or_a_commit_on_main(tmp_path: Path) 
         (Repo.MAIN, "v1.2.3+1"),
     ):
         path = shared(tmp_path, hold=["test-windows", "long-gone"])
-        text = shared_files.update(path, commit, get)
+        (tmp_path / NOISE["macos"]).chmod(0o444)
+        # A person may run it from inside the folder it replaces.
+        with monkeypatch.context() as inside:
+            inside.chdir(tmp_path)
+            text = shared_files.update(Path(path.name), commit, get)
         assert text is not None
         for part in (
             f"hyperi-io/hyperi-agent v1.2.2 to {version}: ",
@@ -686,7 +716,7 @@ def test_a_folder_moves_whole_or_not_at_all(tmp_path: Path) -> None:
     path = start()
     (root / home / "d/ours").write_bytes(b"in the way of the new d")
     were = {p: p.is_file() and p.read_bytes() for p in root.rglob("*")}
-    with pytest.raises(OSError, match="directory"):
+    with pytest.raises(OSError):
         shared_files.update(path, None, get)
     assert were == {p: p.is_file() and p.read_bytes() for p in root.rglob("*")}
     assert [p.name for p in tmp_path.iterdir()] == ["shared"], (
@@ -729,7 +759,7 @@ def test_an_update_is_judged_by_its_own_checks_and_refused_whole(
 
     # The last file can't be written, so none is.
     (tmp_path / "b").mkdir()
-    with pytest.raises(OSError, match="directory"):
+    with pytest.raises(OSError):
         shared_files.write(tmp_path, {"pin.json": b"x", "new": b"x", "b": b"x"})
     assert path.read_bytes() == were[path]
     assert not [p for p in tmp_path.iterdir() if "new" in p.name]

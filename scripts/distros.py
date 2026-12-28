@@ -1,6 +1,8 @@
 # /// script
 # requires-python = ">=3.15"
 # dependencies = ["PyYAML==6.0.5"]
+# [tool.uv]
+# exclude-newer = "7 days"
 # ///
 # Project:   hyperi-agent
 # File:      scripts/distros.py

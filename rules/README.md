@@ -63,7 +63,7 @@ A copy is a folder, `shared/`, with the same paths inside and a pin beside them:
 1. Copy `scripts/rules.py`, `scripts/shared_files.py` and `scripts/web.py` to `shared/scripts/`.
 2. Write `shared/pin.json` with the version and commit to start from, and under `files` an empty hash for each file to copy: those three, `rules/schema.json`, `rules/fields.json`, `rules/workflow/shared-files.yml`, `attack/attack.json`, `attack/LICENSE-MITRE.txt`, the `rules/` files the repo uses, `rules/samples/` with any `noise/` file, and any `compliance/` file. A folder in `folders` is copied whole, so a file added or removed there comes with an update. Its files need no line in `files`.
 3. Fetch them all with `uv run shared/scripts/shared_files.py update shared/pin.json --commit <sha> --report report.md`.
-4. Copy `shared/rules/workflow/shared-files.yml` to `.github/workflows/`, and again when a pull request changes it.
+4. Copy `shared/rules/workflow/shared-files.yml` to `.github/workflows/`, and again when a pull request changes it. The check fails while the two differ.
 
 On a pull request the workflow holds every copy to its hash, and reads the pin's commit and files in this repo to prove them: the commit has to be the one the release tag points at, or that many past it on main. A file in `shared/` that no pin lists fails, though a page may stay outside the folders copied whole. A file missing from one of those folders fails too.
 

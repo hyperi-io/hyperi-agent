@@ -1,6 +1,8 @@
 # /// script
 # requires-python = ">=3.15"
 # dependencies = ["pytest==9.2.0"]
+# [tool.uv]
+# exclude-newer = "7 days"
 # ///
 # Project:   hyperi-agent
 # File:      scripts/test_web.py

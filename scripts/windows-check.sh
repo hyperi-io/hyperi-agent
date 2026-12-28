@@ -31,4 +31,5 @@ trap 'rm -rf "${tmp}"' EXIT
 git -C "$(git rev-parse --show-toplevel)" archive --format=tar -o "${tmp}/${run}.tar" "${ref:-HEAD}"
 cp "$(dirname "${BASH_SOURCE[0]}")/windows-check.ps1" "${tmp}/${run}.ps1"
 scp -q "${tmp}/${run}.tar" "${tmp}/${run}.ps1" "${host}:"
-ssh "${host}" powershell -NoProfile -ExecutionPolicy Bypass -File "${run}.ps1" -Work "${work}" -Run "${run}"
+# A dropped link ends the run in two minutes, not hours.
+ssh -o ServerAliveInterval=15 -o ServerAliveCountMax=8 "${host}" powershell -NoProfile -ExecutionPolicy Bypass -File "${run}.ps1" -Work "${work}" -Run "${run}"
