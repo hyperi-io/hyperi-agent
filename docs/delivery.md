@@ -43,7 +43,7 @@ A line from a file source arrives as:
 
 `time` is the event's own time where the source knows it, and `event` follows the source's own layout.
 
-A plain `http://` endpoint is rejected unless its host is `localhost` or a loopback address. Syslog on `transport: tcp` is rejected the same way, unless the sink sets `allow_insecure_transport: true` for a network that protects the traffic. Syslog has no acknowledgement, so a batch counts as delivered once it is written and flushed. A receiver that fails after that loses it.
+A plain `http://` endpoint is rejected unless its host is `localhost` or a loopback address. Syslog on `transport: tcp` is rejected too, unless the sink sets `allow_insecure_transport: true` for a network that protects the traffic. Syslog has no acknowledgement, so a batch counts as delivered once it is written and flushed. A receiver that fails after that loses it.
 
 A status in `delivered_status` counts as delivered. The rest go by these rules:
 
@@ -51,7 +51,7 @@ A status in `delivered_status` counts as delivered. The rest go by these rules:
 - A redirect, or any other 4xx but 408 and 429, holds it at the longest backoff. So does a TLS certificate the sink can't trust.
 - Anything else is retried with backoff. A `Retry-After` in seconds or as a date holds for up to an hour, with up to a quarter more so a fleet doesn't return together.
 
-202 Accepted is one of those. Add it to `delivered_status` only for a receiver that stores a record before it answers.
+202 Accepted is one of those. Add it only for a receiver that stores a record before it answers, as dfe-receiver's `/ingest` does: `delivered_status: [200, 202]`.
 
 A batch the receiver rejects is split in halves until the one rejected record is left, and that record goes to the reject file, `rejects.ndjson` under `state_dir`. It holds 10 MB plus 2 rotated files, 30 MB at most, the oldest dropped first.
 

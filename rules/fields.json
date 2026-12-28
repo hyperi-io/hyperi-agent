@@ -21,7 +21,7 @@
     "subsystem": {"type": "text", "ignore_case": false},
     "category": {"type": "text", "ignore_case": false},
     "messageType": {"type": "text", "ignore_case": false},
-    "formatString": {"type": "message", "ignore_case": false},
+    "formatString": {"type": "template", "ignore_case": false},
     "eventMessage": {"type": "message", "ignore_case": false}
   },
   "syslog": {
