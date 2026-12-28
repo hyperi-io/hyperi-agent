@@ -4,7 +4,7 @@
 
 Open source log and metrics agent for Windows, Linux and macOS. It ships over open protocols such as syslog and OTLP to a receiver you choose.
 
-![hyperi-agent on Linux finding a host's services, listing its catalogue, masking secrets and showing the record it ships](https://hyperi.io/wp-content/uploads/capture/hyperi-agent.b0178912.gif)
+![hyperi-agent on Linux sending a log to an OpenTelemetry collector, then delivering every line after the collector goes down and the agent is killed](https://hyperi.io/wp-content/uploads/capture/hyperi-agent.d5b2b691.gif)
 
 The agents from the big log platforms have all gone back to steering your data into their backends. This one hasn't, and an Apache-2.0 release stays open for good. It opens no listening port and never changes the host's audit policy. Point it where you like, and move it when you change your mind.
 
