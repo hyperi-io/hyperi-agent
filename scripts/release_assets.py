@@ -1,6 +1,8 @@
 # /// script
 # requires-python = ">=3.15"
 # dependencies = []
+# [tool.uv]
+# exclude-newer = "7 days"
 # ///
 # Project:   hyperi-agent
 # File:      scripts/release_assets.py

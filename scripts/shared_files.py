@@ -1,6 +1,8 @@
 # /// script
 # requires-python = ">=3.15"
 # dependencies = ["jsonschema>=4.26.0,<5"]
+# [tool.uv]
+# exclude-newer = "7 days"
 # ///
 # Project:   hyperi-agent
 # File:      scripts/shared_files.py
@@ -50,6 +52,9 @@ VERSION = re.compile(r"(v[0-9]+(?:\.[0-9]+)+)(?:\+([1-9][0-9]*))?")
 KEYS = {"from", "version", "commit", "hold", "files"}
 # What git calls a file that is no link and no program.
 PLAIN = "100644"
+# The workflow a repo runs, and the pinned copy it is made from.
+WORKFLOW = "rules/workflow/shared-files.yml"
+RUNS = ".github/workflows/shared-files.yml"
 
 type Pin = dict[str, Any]
 type Fetch = Callable[[str], bytes]
@@ -153,6 +158,16 @@ def pin_faults(path: Path) -> Iterator[str]:
         # A page about the files is read by nobody's build.
         if copy.suffix != ".md" or is_in_folders(pin, name):
             yield f"{copy} isn't in {path}, so nothing holds it to {pin['from']}"
+    runs, want = folder.resolve().parent / RUNS, pin["files"].get(WORKFLOW)
+    if runs.is_file() and want is None:
+        yield f"{runs} is held to nothing: {path} doesn't list {WORKFLOW}"
+    # A copy that isn't in the repo's root has no workflow beside it.
+    elif (
+        want
+        and (folder.resolve().parent / ".github").is_dir()
+        and not (runs.is_file() and digest(runs.read_bytes()) == want)
+    ):
+        yield f"{runs} is not the pinned one: copy {folder / WORKFLOW} over it"
     collected = rules.rules_of(rules.load(folder), "collect")
     for one in pin["hold"]:
         if one in collected:
@@ -254,8 +269,9 @@ def write(folder: Path, bodies: Mapping[str, bytes], gone: Iterable[str] = ()) -
     """Write each file and take out the gone ones, or leave all as it was when one fails."""
     for name in [*gone, *bodies]:
         place(folder, name)
-    beside = folder.resolve().parent
-    with tempfile.TemporaryDirectory(dir=beside, prefix=".update-") as made:
+    # `.` can't be renamed.
+    folder = folder.resolve()
+    with tempfile.TemporaryDirectory(dir=folder.parent, prefix=".update-") as made:
         new, old = Path(made, "new"), Path(made, "old")
         shutil.copytree(folder, new, symlinks=True)
         for name in gone:
@@ -263,13 +279,16 @@ def write(folder: Path, bodies: Mapping[str, bytes], gone: Iterable[str] = ()) -
             clear(new, (new / name).parent)
         for name, body in bodies.items():
             (new / name).parent.mkdir(parents=True, exist_ok=True)
+            # The old one may be read-only.
+            (new / name).unlink(missing_ok=True)
             (new / name).write_bytes(body)
         # The two renames are all that touches the copy, and neither takes more of the disk.
-        folder.rename(old)
         try:
+            folder.rename(old)
             new.rename(folder)
-        except OSError:
-            old.rename(folder)
+        except BaseException:
+            if old.exists():
+                old.rename(folder)
             raise
 
 
@@ -343,11 +362,13 @@ def main() -> int:
         return 1 if found else 0
     if not args.report.parent.is_dir():
         parser.error(f"{args.report.parent} is not a folder to write the report in")
+    # An update replaces the folder this may be run from.
+    report = args.report.resolve()
     text = update(args.pin, args.commit or None, fetch)
     if text is None:
         print(f"{args.pin} has nothing newer to take")
         return 0
-    args.report.write_text(text, encoding="utf-8", newline="\n")
+    report.write_text(text, encoding="utf-8", newline="\n")
     print(text)
     return 0
 
