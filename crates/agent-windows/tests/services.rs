@@ -962,6 +962,9 @@ fn the_registry_machine_reads_the_real_registry() {
     let machine = RegistryMachine;
     assert!(machine.key_exists(VERSION));
     assert!(!machine.key_exists(r"SOFTWARE\HyperI\NoSuchKey"));
+    assert!(!machine.is_key_denied(r"SOFTWARE\HyperI\NoSuchKey"));
+    // Windows opens this one to SYSTEM alone.
+    assert!(!machine.key_exists("SECURITY") && machine.is_key_denied("SECURITY"));
     assert!(
         machine
             .string(VERSION, "ProductName")

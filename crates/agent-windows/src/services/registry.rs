@@ -16,17 +16,17 @@ use agent_core::secret::check_trusted_path;
 use windows_registry::{Key, LOCAL_MACHINE, USERS};
 
 use super::Machine;
+use crate::trusted_key::DENIED;
 
-/// Opens `key` under `HKEY_USERS` when it starts with `HKU\`, else under `HKEY_LOCAL_MACHINE`.
-fn open(key: &str) -> Option<Key> {
+/// Opens `key` under `HKEY_USERS` when it starts with `HKU\`, else under `HKEY_LOCAL_MACHINE`, or
+/// gives the `HRESULT` of why not.
+fn open(key: &str) -> Result<Key, i32> {
     let user = key
         .get(..4)
         .filter(|prefix| prefix.eq_ignore_ascii_case("HKU\\"))
         .map(|prefix| &key[prefix.len()..]);
-    user.map_or_else(
-        || LOCAL_MACHINE.open(key).ok(),
-        |rest| USERS.open(rest).ok(),
-    )
+    user.map_or_else(|| LOCAL_MACHINE.open(key), |rest| USERS.open(rest))
+        .map_err(|e| e.code().0)
 }
 
 /// Reads `HKEY_LOCAL_MACHINE`, `HKEY_USERS`, the process environment and the file system.
@@ -69,19 +69,23 @@ impl Machine for RegistryMachine {
     }
 
     fn key_exists(&self, key: &str) -> bool {
-        open(key).is_some()
+        open(key).is_ok()
+    }
+
+    fn is_key_denied(&self, key: &str) -> bool {
+        open(key).is_err_and(|code| code == DENIED)
     }
 
     fn string(&self, key: &str, name: &str) -> Option<String> {
-        open(key)?.get_string(name).ok()
+        open(key).ok()?.get_string(name).ok()
     }
 
     fn dword(&self, key: &str, name: &str) -> Option<u32> {
-        open(key)?.get_u32(name).ok()
+        open(key).ok()?.get_u32(name).ok()
     }
 
     fn string_values(&self, key: &str) -> Option<Vec<(String, String)>> {
-        let key = open(key)?;
+        let key = open(key).ok()?;
         let values = key.values().ok()?;
         Some(
             values

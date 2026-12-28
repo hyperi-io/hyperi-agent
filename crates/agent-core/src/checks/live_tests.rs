@@ -508,8 +508,8 @@ fn a_detected_service_is_asked_only_where_the_site_turns_it_on() {
         at.port()
     );
     let shared = Shared::built_in().unwrap();
-    let nginx: [Arc<dyn discover::Service>; 1] = [Arc::new(Nginx)];
-    let live = |live, is_running| {
+    let all = |live, is_running, is_overridden| {
+        let nginx: [Arc<dyn discover::Service>; 1] = [Arc::new(Nginx(is_overridden))];
         let host = OnHost {
             live,
             found: &nginx,
@@ -519,7 +519,10 @@ fn a_detected_service_is_asked_only_where_the_site_turns_it_on() {
             is_running: &|_| is_running,
             ends: Instant::now() + READING,
         };
-        let facts = host.facts(&shared, &[]).into_iter();
+        host.facts(&shared, &[])
+    };
+    let live = |live, is_running| {
+        let facts = all(live, is_running, false).into_iter();
         facts
             .filter(|fact| fact.method == Method::Live)
             .collect::<Vec<_>>()
@@ -532,4 +535,11 @@ fn a_detected_service_is_asked_only_where_the_site_turns_it_on() {
     let versions = versions.unwrap();
     assert_eq!(versions.found, Found::Values(vec!["TLSv1.3".to_owned()]));
     assert_eq!(versions.target.id.as_str(), "nginx");
+
+    // The config of one whose start overrides it says nothing, and it is asked as before.
+    let (config, asked): (Vec<_>, Vec<_>) =
+        (all(true, true, true).into_iter()).partition(|fact| fact.method != Method::Live);
+    let unread = Found::Unreadable(Unreadable::Error);
+    assert!(config.len() > 2 && config.iter().all(|fact| fact.found == unread));
+    assert_eq!(asked, told);
 }

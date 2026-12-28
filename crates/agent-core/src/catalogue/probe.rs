@@ -104,8 +104,13 @@ pub trait Probe: Send + Sync {
         Ok(vec![name.to_owned()])
     }
 
-    /// Whether the registry key exists.
+    /// Whether the registry key exists and the agent's account can open it.
     fn key_exists(&self, _key: &str) -> bool {
+        false
+    }
+
+    /// Whether Windows refuses the agent's account the registry key.
+    fn is_key_denied(&self, _key: &str) -> bool {
         false
     }
 
@@ -208,6 +213,10 @@ impl Probe for OwnedBy {
 
     fn key_exists(&self, key: &str) -> bool {
         self.inner.key_exists(key)
+    }
+
+    fn is_key_denied(&self, key: &str) -> bool {
+        self.inner.is_key_denied(key)
     }
 
     fn string(&self, key: &str, name: &str) -> Option<String> {

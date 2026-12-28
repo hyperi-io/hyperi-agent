@@ -21,7 +21,7 @@ use crate::acl::check_key;
 
 /// `ERROR_FILE_NOT_FOUND` and `ERROR_ACCESS_DENIED`, as an `HRESULT`.
 const MISSING: i32 = 0x8007_0002_u32.cast_signed();
-const DENIED: i32 = 0x8007_0005_u32.cast_signed();
+pub const DENIED: i32 = 0x8007_0005_u32.cast_signed();
 /// Most bytes read of one value.
 const MAX_VALUE: u32 = 256 << 10;
 

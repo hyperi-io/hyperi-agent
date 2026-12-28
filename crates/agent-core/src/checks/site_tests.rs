@@ -397,7 +397,7 @@ fn printed(n: usize) -> Value {
 fn the_service_check_in_the_docs_works_as_printed() {
     let shared = Shared::built_in().unwrap();
     let read = &printed(1)["read"];
-    let nginx: [std::sync::Arc<dyn discover::Service>; 1] = [std::sync::Arc::new(Nginx)];
+    let nginx: [std::sync::Arc<dyn discover::Service>; 1] = [std::sync::Arc::new(Nginx(false))];
     let set =
         "http { server { ssl_protocols TLSv1.2 TLSv1.3; } server { ssl_protocols TLSv1.3; } }";
     let given = |read: Value, services: &[_], text| {

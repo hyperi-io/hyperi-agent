@@ -13,7 +13,8 @@ use super::facts::Unreadable;
 use crate::discover;
 
 /// An nginx whose config is at `/etc/nginx/nginx.conf`.
-pub(super) struct Nginx;
+/// nginx, and whether its start gives it settings over its config.
+pub(super) struct Nginx(pub bool);
 
 impl discover::Service for Nginx {
     fn id(&self) -> &'static str {
@@ -29,6 +30,10 @@ impl discover::Service for Nginx {
 
     fn config_of(&self, _: &discover::Installed) -> Result<PathBuf, String> {
         Ok(PathBuf::from("/etc/nginx/nginx.conf"))
+    }
+
+    fn overridden(&self, _: &discover::Installed) -> Option<String> {
+        self.0.then(String::new)
     }
 
     fn logs_from(&self, _: &discover::Installed, _: &Path) -> Result<discover::Logs, String> {

@@ -746,6 +746,11 @@ impl Unsettled {
         self.queue.retain(|w| w.id != id);
     }
 
+    /// Whether a batch that waits has a cursor for `stream`.
+    pub(crate) fn holds(&self, stream: &StreamId) -> bool {
+        self.queue.iter().any(|w| w.cursors.contains_key(stream))
+    }
+
     /// Whether nothing waits.
     #[cfg(test)]
     fn is_empty(&self) -> bool {

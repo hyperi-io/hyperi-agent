@@ -111,6 +111,26 @@ icacls "$env:SystemDrive\inetpub\logs\LogFiles" /grant "${agent}:(OI)(CI)(RX)" /
 
 `validate --explain` runs with your rights, not the service's. Look for a log the service can't open in `agent.log`.
 
+## SQL Server
+
+SQL Server opens its startup settings in the registry and its log folder to administrators and its own accounts, so the agent finds neither. Failed logins, setting changes and SQL Server's audit records are in the Application log, which it reads without this. To read each instance's `ERRORLOG` as well, give the agent's account read access from an administrator's PowerShell:
+
+```powershell
+$agent = 'NT SERVICE\HyperIAgent'
+$root = 'HKLM:\SOFTWARE\Microsoft\Microsoft SQL Server'
+$ids = (Get-Item "$root\Instance Names\SQL").GetValueNames() | ForEach-Object { Get-ItemPropertyValue "$root\Instance Names\SQL" $_ }
+foreach ($id in $ids) {
+    $key = "$root\$id\MSSQLServer\Parameters"
+    $acl = Get-Acl $key
+    $acl.AddAccessRule([Security.AccessControl.RegistryAccessRule]::new($agent, 'ReadKey', 'Allow'))
+    Set-Acl $key $acl
+    $log = (Get-Item $key).GetValueNames() | ForEach-Object { Get-ItemPropertyValue $key $_ } | Where-Object { $_ -clike '-e*' }
+    icacls (Split-Path $log.Substring(2)) /grant "${agent}:(OI)(CI)(RX)" /T
+}
+```
+
+The log SQL Server starts at its next restart takes the access from its folder.
+
 ## Profiles
 
 `dataset` on a log part names the kind of log it is, for a receiver to route on ([routing tags](routing-tags.md)). Left out, it is `custom.file`. Logs under one part have the same one. An Event Log part takes none, as its records have the channel's own name.

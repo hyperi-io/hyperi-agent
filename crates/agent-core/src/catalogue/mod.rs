@@ -213,6 +213,11 @@ pub trait Handler: Send + Sync {
         None
     }
 
+    /// The TLS setting the copy's start gives it over its config, or why that can't be told.
+    fn overridden(&self, _probe: &dyn Probe, _installed: &Installed) -> Option<String> {
+        None
+    }
+
     /// Step 3: the logs this copy writes, read out of its config.
     ///
     /// # Errors

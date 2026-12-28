@@ -33,7 +33,8 @@ The host's versions, cipher suites, key exchange groups and signature algorithms
 - nginx, Apache and PostgreSQL, each with the config [discovery](services.md) finds or the one in `discover.overrides`.
 - An installed service with no config that discovery can find is `not_found`, running or not, until an override names its config. For one discovery doesn't see at all, the agent looks for its process outside a container, run by root (or by `postgres` for PostgreSQL). With one it uses the config in `discover.overrides`, or is `not_found`. With none no record names the service, override or not.
 - Where `/proc` is mounted with `hidepid` the agent can't see such a process.
-- Options on a service's command line, such as PostgreSQL's `-c`, aren't read. Neither is a second copy started by hand beside the package's. Turn on [the live test](checks.md#live-test) to see what the options change.
+- PostgreSQL started with a TLS setting on its command line, or in Debian's `pg_ctl.conf`, has an `error` in each check of its config. [The live test](checks.md#live-test) still asks it. One started with `config_file` is `not_found`.
+- Apache directives given with `-c` or `-C` aren't read, and neither is a second copy of a service started by hand. The live test shows what they change.
 - An Apache config that uses a macro (`Use`) has an `error` in each check, as the agent doesn't fill macros in.
 
 ## Unset values

@@ -1513,6 +1513,11 @@ impl<'p> Batcher<'p> {
             self.starts.remove(&stream);
             if cursor.is_forget() {
                 acked.remove(&stream);
+                let is_spooled =
+                    (self.spooling.as_ref()).is_some_and(|s| s.unsettled.holds(&stream));
+                if !is_spooled && !self.pending.iter().any(|e| e.stream == stream) {
+                    self.latest_start.remove(&stream);
+                }
             } else {
                 acked.insert(stream, cursor);
             }
@@ -2253,6 +2258,40 @@ mod tests {
             let last = (29_997_u32 + n).to_le_bytes();
             assert_eq!(&stored[&stream(n)].0[..], last, "stream {n}");
         }
+    }
+
+    /// A node that rotates pod logs for months would hold a start for each file it ever read.
+    #[tokio::test]
+    async fn a_finished_stream_leaves_nothing_behind_unless_a_record_of_it_waits() {
+        let dir = tempfile::tempdir().unwrap();
+        let pipeline = sourceless(
+            dir.path(),
+            dir.path().join("rejects"),
+            PipelineConfig::default(),
+        );
+        let mut batcher = batcher(&pipeline);
+        batcher.confirmed = true;
+        let stream = StreamId("file:rotated".to_owned());
+        let read = |cursor: Cursor, start_no| Envelope {
+            stream: stream.clone(),
+            record: Some(record("file", OffsetDateTime::now_utc())),
+            cursor,
+            start_no,
+        };
+        batcher.push(read(Cursor(bytes::Bytes::from_static(b"end")), 2));
+        batcher.push(read(Cursor::forget(), 2));
+        assert!(batcher.flush().await.is_ok());
+        assert!(batcher.latest_start.is_empty());
+
+        batcher.push(read(Cursor(bytes::Bytes::from_static(b"new")), 3));
+        let finished = HashMap::from([(stream.clone(), Cursor::forget())]);
+        assert!(batcher.commit(finished, HashMap::new()).await);
+        batcher.push(read(Cursor(bytes::Bytes::from_static(b"old")), 2));
+        assert_eq!(
+            batcher.pending.len(),
+            1,
+            "an older start's record is dropped"
+        );
     }
 
     /// Its cursor would be stored past the batch the spool lost, and a stop before that one is
