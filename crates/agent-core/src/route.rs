@@ -40,7 +40,9 @@ use tokio_rustls::TlsConnector;
 use tokio_rustls::rustls::pki_types::ServerName;
 use tokio_rustls::rustls::{ClientConfig, RootCertStore};
 
-use crate::config::{Checker, ConfigError, SinkSection, SyslogTransport, TlsSection};
+use crate::config::{
+    Checker, ConfigError, OtlpProtocolSection, SinkSection, SyslogTransport, TlsSection, names_port,
+};
 use crate::dns::{self, Doh};
 use crate::http_sink::TlsSettings;
 use crate::pipeline::jittered;
@@ -162,8 +164,15 @@ pub struct RouteSection {
     /// Where the host is looked up, and the DNS over HTTPS cross-check.
     #[serde(default)]
     pub dns: DnsSection,
-    /// Where records go while this route is chosen: an `http`, `syslog` or `grpc` sink.
+    /// Where records go while this route is chosen: an `http`, `syslog`, `grpc` or `otlp` sink.
+    #[schemars(extend("not" = is_no_route_sink()))]
     pub sink: SinkSection,
+}
+
+/// The schema of a sink no route can send to.
+fn is_no_route_sink() -> serde_json::Value {
+    let types = serde_json::json!({"enum": ["file", "routes", "udp"]});
+    serde_json::json!({"properties": {"type": types}})
 }
 
 /// How a route is proven, strongest first.
@@ -710,9 +719,14 @@ async fn prove_forever(shared: Arc<Shared>) {
             .unwrap_or_default();
         *lock(&shared.link) = link;
         let proofs = prove_all(&shared, facts, link).await;
+        let mut moved = Vec::with_capacity(proofs.len());
         for (route, proof) in shared.routes.iter().zip(&proofs) {
-            if let Some(proven) = &route.proven {
-                proven.set(proof.as_ref().ok().and_then(|&(_, at)| at));
+            let at = proof.as_ref().ok().and_then(|&(_, at)| at);
+            let proven = route.proven.as_ref();
+            let old = proven.map(Proven::address);
+            moved.push(old.filter(|&old| old != at));
+            if let Some(proven) = proven {
+                proven.set(at);
             }
         }
         let levels = proofs
@@ -726,19 +740,27 @@ async fn prove_forever(shared: Arc<Shared>) {
         if !choice.bulk_held {
             lock(&shared.past_hold).clear();
         }
-        let changed = shared.tx.send_if_modified(|c| {
-            let differs = (c.route, c.proof, c.bulk_held)
+        // The same route at another address is no news, and worth another try once the old one is
+        // gone. A name whose answers rotate would cut every wait short.
+        let has_moved = match choice.route.and_then(|i| moved[i]) {
+            Some(Some(old)) => refuses(old, timing.probe, Instant::now() + timing.probe * 2).await,
+            Some(None) => true,
+            None => false,
+        };
+        let mut is_news = false;
+        shared.tx.send_if_modified(|c| {
+            is_news = (c.route, c.proof, c.bulk_held)
                 != (choice.route, choice.proof, choice.bulk_held)
                 || c.version == 0;
-            if differs {
+            if is_news || has_moved {
                 *c = Choice {
                     version: c.version + 1,
                     ..choice
                 };
             }
-            differs
+            is_news || has_moved
         });
-        if changed {
+        if is_news {
             log_choice(&shared, choice, &why, link);
         }
         tokio::select! {
@@ -1038,6 +1060,13 @@ async fn lookup(route: &Route, net: &dyn Net, port: u16) -> io::Result<Vec<Socke
     if let Ok(ip) = route.host.parse() {
         return Ok(vec![SocketAddr::new(ip, port)]);
     }
+    // Plaintext is let through to `localhost`, so no server gets to say where that is.
+    if route.host.eq_ignore_ascii_case("localhost") {
+        return Ok(vec![
+            (Ipv4Addr::LOCALHOST, port).into(),
+            (Ipv6Addr::LOCALHOST, port).into(),
+        ]);
+    }
     let found = dns::ask_servers(&route.servers, &route.host).await?;
     Ok(found
         .into_iter()
@@ -1333,25 +1362,37 @@ fn endpoint(sink: &SinkSection) -> Result<Endpoint, String> {
                 tls: (s.transport == SyslogTransport::Tls).then(|| s.tls.to_settings()),
             })
         }
-        SinkSection::Otlp(_) => Err("an otlp sink can't be held to a proven address: use a \
-             `grpc` or `http` sink, or put the otlp sink outside `routes`"
-            .into()),
-        SinkSection::File(_) | SinkSection::Routes(_) => {
-            Err("a route sends to an http, syslog or grpc sink".into())
+        SinkSection::Otlp(o) => {
+            let mut end = from_url(&o.endpoint, &o.tls)?;
+            let url = Url::parse(&o.endpoint).map_err(|e| format!("`{}`: {e}", o.endpoint))?;
+            // The port the transport takes where the endpoint names none.
+            if end.tls.is_none() && !names_port(&url, &o.endpoint) {
+                end.port = match o.protocol {
+                    OtlpProtocolSection::Grpc => 4317,
+                    OtlpProtocolSection::Http => 4318,
+                };
+            }
+            Ok(end)
+        }
+        SinkSection::Udp(_) | SinkSection::File(_) | SinkSection::Routes(_) => {
+            Err("a route sends to an http, syslog, grpc or otlp sink".into())
         }
     }
 }
 
 /// Why a proven route's sink could reach an address its proof never checked.
 fn unpinnable(sink: &SinkSection, host: &str) -> Option<String> {
-    let SinkSection::Http(http) = sink else {
-        return None;
+    let (proxy, http) = match sink {
+        SinkSection::Http(http) => (&http.proxy, Some(http)),
+        SinkSection::Otlp(otlp) => (&otlp.proxy, None),
+        _ => return None,
     };
-    if http.proxy != "none" {
+    if proxy.trim() != "none" {
         return Some(
             "a proven route connects only where it proved, so `proxy` must be `none`".into(),
         );
     }
+    let http = http?;
     let on_host = |url: &str| {
         Url::parse(url).ok().and_then(|u| {
             let named = u.host_str()?.trim_start_matches('[').trim_end_matches(']');
@@ -1434,8 +1475,8 @@ pub fn parse_mac(text: &str) -> Option<[u8; 6]> {
     let mut mac = [0u8; 6];
     let mut parts = text.trim().split([':', '-']);
     for byte in &mut mac {
-        let part = parts.next().filter(|p| p.len() == 2)?;
-        *byte = u8::from_str_radix(part, 16).ok()?;
+        let is_pair = |p: &&str| p.len() == 2 && p.bytes().all(|b| b.is_ascii_hexdigit());
+        *byte = u8::from_str_radix(parts.next().filter(is_pair)?, 16).ok()?;
     }
     parts.next().is_none().then_some(mac)
 }

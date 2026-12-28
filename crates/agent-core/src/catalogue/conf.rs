@@ -1123,7 +1123,13 @@ fn walk_nodes(
     for node in nodes {
         if node.name == "include" && !node.block {
             for pattern in &node.args {
-                let files = reader.expand_all(&[resolve(base, pattern)]);
+                let pattern = resolve(base, pattern);
+                let is_named = !pattern.to_string_lossy().contains(['*', '?', '[']);
+                let files = reader.expand_all(std::slice::from_ref(&pattern));
+                if files.is_empty() && is_named && reader.listings > 0 {
+                    (reader.passed.notes)
+                        .push(format!("an include matches no file: {}", pattern.display()));
+                }
                 for file in files {
                     walk_file(reader, &file, base, c_comments, context, depth + 1, visit);
                 }

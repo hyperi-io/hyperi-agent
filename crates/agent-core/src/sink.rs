@@ -8,20 +8,38 @@
 
 //! The contract every sink implements.
 
+use std::fmt::NumBuffer;
 use std::future::Future;
 use std::pin::Pin;
+use std::sync::{Arc, LazyLock};
 use std::time::Duration;
 
 use bytes::Bytes;
+use scalo::transport::{
+    Header, PayloadFormat, Record as WireRecord, RecordMeta, SendResult, TIME_UNIX_NANO_HEADER,
+    TransportSender,
+};
 use tokio::time::Instant;
 
 use crate::otlp_sink::OtlpConnection;
 use crate::record::Record;
+use crate::tags::Dataset;
+
+/// The record header with the host's name.
+pub(crate) const HOSTNAME_HEADER: &str = "host.name";
+
+/// The record header with the dataset, or the source's type for a record sent without one.
+pub(crate) const DATASET_HEADER: &str = "dataset";
+
+/// More than a transport adds to a record: the headers above, or an RFC 5424 header, whose
+/// longest fields add up to about 520 bytes.
+const MAX_HEADER_BYTES: usize = 1024;
 
 /// A sink's answer for one batch.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Delivery {
-    /// Stored. The batch's cursors may be acknowledged.
+    /// Stored, or written where the receiver confirms nothing. The batch's cursors may be
+    /// acknowledged.
     Delivered,
     /// Not stored this time: the sink, the network or the receiver is not ready. Cursors
     /// hold and the batch is sent again.
@@ -75,10 +93,82 @@ pub(crate) fn json_payloads(batch: &[Record]) -> Result<Vec<Bytes>, serde_json::
         .collect())
 }
 
+/// `record` as scalo sends it: the whole record as the payload, and what routes it beside it.
+fn wire(record: &Record, payload: Bytes) -> WireRecord {
+    static NAMES: LazyLock<[Arc<str>; 3]> =
+        LazyLock::new(|| [HOSTNAME_HEADER, DATASET_HEADER, TIME_UNIX_NANO_HEADER].map(Arc::from));
+    let [hostname, dataset, time] = &*NAMES;
+    let stamp = &record.stamp;
+    let kind = (record.tags.dataset.as_deref()).map_or(stamp.source.kind.as_str(), Dataset::as_str);
+    let header = |name: &Arc<str>, value: &str| -> Header {
+        (Arc::clone(name), Bytes::copy_from_slice(value.as_bytes()))
+    };
+    let mut headers = vec![header(hostname, &stamp.host.name), header(dataset, kind)];
+    let when = record.time.unwrap_or(record.collected);
+    if let Ok(nanos) = u64::try_from(when.unix_timestamp_nanos()) {
+        headers.push(header(time, nanos.format_into(&mut NumBuffer::new())));
+    }
+    WireRecord {
+        payload,
+        key: None,
+        headers,
+        metadata: RecordMeta {
+            timestamp_ms: None,
+            format: PayloadFormat::Json,
+        },
+    }
+}
+
+/// Sends `batch` over a transport whose receiver confirms nothing, so it counts as delivered once
+/// it is written. `to` names the receiver in the agent's log.
+pub(crate) async fn send_unconfirmed(
+    transport: &impl TransportSender,
+    batch: &[Record],
+    deadline: Instant,
+    max_message_bytes: usize,
+    to: &str,
+) -> Delivery {
+    let records: Vec<WireRecord> = match json_payloads(batch) {
+        Ok(payloads) => (batch.iter().zip(payloads))
+            .map(|(r, p)| wire(r, p))
+            .collect(),
+        Err(e) => {
+            return Delivery::Reject {
+                reason: format!("encoding the batch: {e}"),
+            };
+        }
+    };
+    let too_big = || Delivery::Reject {
+        reason: format!("a record is over max_message_bytes {max_message_bytes}"),
+    };
+    // scalo sends the records beside an oversize one, and narrowing would send them again. It
+    // encodes a record to size it, so only one near the limit is asked about.
+    let near = max_message_bytes.saturating_sub(MAX_HEADER_BYTES);
+    let refused =
+        |r: &WireRecord| r.payload.len() > near && transport.dead_letter_reason(r).is_some();
+    if records.iter().any(refused) {
+        return too_big();
+    }
+    match transport.send_batch_by(&records, deadline).await {
+        SendResult::Ok => Delivery::Delivered,
+        SendResult::Backpressured | SendResult::RetryAfter(_) => Delivery::Retry {
+            after: None,
+            reason: format!("{to}: not written"),
+        },
+        SendResult::FilteredDlq => too_big(),
+        SendResult::Reject(e) => Delivery::Reject {
+            reason: e.to_string(),
+        },
+        SendResult::Fatal(e) => Delivery::Hold {
+            reason: e.to_string(),
+        },
+    }
+}
+
 /// A boxed future, so `dyn Sink` needs no async-trait.
 pub type DeliveryFuture<'a> = Pin<Box<dyn Future<Output = Delivery> + Send + 'a>>;
 
-/// What [`Sink::ready`] returns.
+/// What [`Sink::ready`] and [`Sink::close`] return.
 pub type ReadyFuture<'a> = Pin<Box<dyn Future<Output = ()> + Send + 'a>>;
 
 /// Where records go.
@@ -102,6 +192,12 @@ pub trait Sink: Send + Sync + 'static {
         _deadline: Instant,
     ) -> Option<DeliveryFuture<'a>> {
         None
+    }
+
+    /// Sends what the sink still owes the receiver, once the pipeline has sent its last batch.
+    /// Nothing, by default.
+    fn close(&self) -> ReadyFuture<'_> {
+        Box::pin(std::future::ready(()))
     }
 
     /// What the heartbeat reports of the sink, if anything.

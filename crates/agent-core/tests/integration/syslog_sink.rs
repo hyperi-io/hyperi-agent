@@ -12,7 +12,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use agent_core::http_sink::TlsSettings;
-use agent_core::record::{AgentInfo, Host, Record, SourceInfo};
+use agent_core::record::Record;
 use agent_core::sink::{Delivery, Sink};
 use agent_core::syslog_sink::{SyslogSink, SyslogSinkConfig};
 use tokio::io::{AsyncRead, AsyncReadExt};
@@ -22,7 +22,7 @@ use tokio_rustls::TlsAcceptor;
 use tokio_rustls::rustls::ServerConfig;
 use tokio_rustls::rustls::pki_types::{PrivateKeyDer, PrivatePkcs8KeyDer};
 
-use crate::common::{WAIT, closed_port, eventually};
+use crate::common::{WAIT, closed_port, eventually, record};
 
 type Received = Arc<Mutex<Vec<String>>>;
 
@@ -116,7 +116,7 @@ async fn tls_receiver() -> (String, Received, String) {
 }
 
 fn sink(address: &str, tls: Option<TlsSettings>, max_message_bytes: usize) -> SyslogSink {
-    SyslogSink::new(SyslogSinkConfig {
+    SyslogSink::new(&SyslogSinkConfig {
         address: address.to_owned(),
         tls,
         facility: 16,
@@ -124,38 +124,6 @@ fn sink(address: &str, tls: Option<TlsSettings>, max_message_bytes: usize) -> Sy
         max_message_bytes,
     })
     .unwrap()
-}
-
-fn record(message: &str) -> Record {
-    let when = time::OffsetDateTime::UNIX_EPOCH
-        .replace_nanosecond(123_456_789)
-        .unwrap();
-    Record {
-        id: format!("id-{message}"),
-        time: Some(when),
-        collected: when,
-        stamp: agent_core::record::Interned::new(agent_core::record::Stamp {
-            host: Host {
-                id: None,
-                name: "web 01".into(),
-                os: "linux".into(),
-                via: None,
-            },
-            agent: AgentInfo {
-                version: "0.0.0".into(),
-                id: "test".into(),
-            },
-            source: SourceInfo {
-                kind: "file".into(),
-                name: "logs".into(),
-            },
-        }),
-        labels: agent_core::record::Interned::default(),
-        tags: agent_core::tags::Tags::default(),
-        sequence: None,
-        threat: None,
-        event: serde_json::json!({ "message": message }),
-    }
 }
 
 fn soon() -> Instant {

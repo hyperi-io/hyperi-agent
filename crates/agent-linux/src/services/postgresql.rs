@@ -187,7 +187,7 @@ fn shared_data(host: &dyn Host) -> Result<Option<PathBuf>, String> {
 /// Why a part of it wasn't read, as that may name another.
 fn named_data(host: &dyn Host, config: &Path) -> Result<Option<PathBuf>, String> {
     let mut classify = |file: &Path, line: &str| classify(host, file, line);
-    let mut reader = Reader::new(host);
+    let mut reader = Reader::new(host).each_time();
     let settings = reader.settings(config, "#", &mut classify);
     let unread = [reader.passed.refused, reader.passed.notes].concat();
     if !unread.is_empty() {
@@ -408,7 +408,8 @@ impl Handler for PostgreSql {
         let mut given = given(&args).into_iter();
         let over = given.find(|(name, value)| match name.as_str() {
             "config_file" => Path::new(value) != config,
-            name => name == "ssl" || name.starts_with("ssl_"),
+            // An extension's own setting has a dot.
+            name => name == "ssl" || (name.starts_with("ssl_") && !name.contains('.')),
         });
         over.map(|(name, _)| format!("it started with {name}"))
     }
@@ -475,7 +476,7 @@ impl Handler for PostgreSql {
         installed: &Installed,
         config: &Path,
     ) -> Result<Logs, String> {
-        let mut reader = Reader::new(host);
+        let mut reader = Reader::new(host).each_time();
         let mut classify = |file: &Path, line: &str| classify(host, file, line);
         let settings = reader.settings(config, "#", &mut classify);
         let mut values: BTreeMap<String, String> = BTreeMap::new();

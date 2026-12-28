@@ -13,7 +13,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 use agent_core::http_sink::{ProxySetting, TlsSettings};
-use agent_core::otlp_sink::{OtlpProtocol, OtlpSink, OtlpSinkConfig};
+use agent_core::otlp_sink::{OtlpProtocol, OtlpSink, OtlpSinkConfig, StoredCount};
 use agent_core::pipeline::PipelineConfig;
 use agent_core::record::{Labels, Record, Sequence, SourceInfo};
 use agent_core::sink::{Delivery, Sink};
@@ -42,8 +42,10 @@ use crate::common::{
 
 /// What the collector answers an export with.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Answer {
+pub enum Answer {
     Accept,
+    /// Accepted, naming this many records more than came as stored.
+    Counted(i64),
     /// Accepted, with this many records refused.
     Partial(i64),
     /// Unavailable on gRPC, 503 with `Retry-After: 1` on HTTP.
@@ -54,26 +56,26 @@ enum Answer {
     Bad,
 }
 
-type Rule = Arc<dyn Fn(&ExportLogsServiceRequest) -> Answer + Send + Sync>;
+pub type Rule = Arc<dyn Fn(&ExportLogsServiceRequest) -> Answer + Send + Sync>;
 
 /// One export the collector saw, and whether it answered that it took every record.
 #[derive(Clone)]
-struct Seen {
+pub struct Seen {
     request: ExportLogsServiceRequest,
     tenant: Option<String>,
     gzip: bool,
     taken: bool,
 }
 
-type Log = Arc<Mutex<Vec<Seen>>>;
+pub type Log = Arc<Mutex<Vec<Seen>>>;
 
-struct Collector {
-    url: String,
+pub struct Collector {
+    pub url: String,
     log: Log,
 }
 
 impl Collector {
-    async fn start(protocol: OtlpProtocol, rule: Rule) -> Self {
+    pub async fn start(protocol: OtlpProtocol, rule: Rule) -> Self {
         let log = Log::default();
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let url = format!("http://{}", listener.local_addr().unwrap());
@@ -108,7 +110,7 @@ impl Collector {
     }
 
     /// The file records' messages in the exports the collector took, in order.
-    fn taken_messages(&self) -> Vec<String> {
+    pub fn taken_messages(&self) -> Vec<String> {
         self.seen()
             .iter()
             .filter(|s| s.taken)
@@ -141,6 +143,16 @@ fn partial(rejected: i64) -> ExportLogsServiceResponse {
     }
 }
 
+/// The answer's header that says how many records are stored.
+const STORED: &str = "x-stored";
+
+/// The request's header that says how many it has.
+const SENT: &str = "x-sent";
+
+fn claimed(header: Option<&[u8]>) -> Option<i64> {
+    std::str::from_utf8(header?).ok()?.parse().ok()
+}
+
 struct Grpc {
     rule: Rule,
     log: Log,
@@ -161,10 +173,25 @@ impl LogsService for Grpc {
             .metadata()
             .get("grpc-encoding")
             .is_some_and(|v| v.to_str().ok() == Some("gzip"));
+        let claimed = claimed(
+            request
+                .metadata()
+                .get(SENT)
+                .map(tonic::metadata::MetadataValue::as_bytes),
+        );
         let request = request.into_inner();
+        assert_count(claimed, &request);
         let answer = (self.rule)(&request);
+        let sent = claimed.unwrap_or(-1);
         let index = note(&self.log, request, tenant, gzip);
         match answer {
+            Answer::Counted(more) => {
+                mark_taken(&self.log, index);
+                let mut answer = tonic::Response::new(ExportLogsServiceResponse::default());
+                let count = (sent + more).to_string().parse().unwrap();
+                answer.metadata_mut().insert(STORED, count);
+                Ok(answer)
+            }
             Answer::Accept => {
                 mark_taken(&self.log, index);
                 Ok(tonic::Response::new(ExportLogsServiceResponse::default()))
@@ -199,12 +226,20 @@ async fn http_export(
         .and_then(|v| v.to_str().ok())
         .map(str::to_owned);
     let answer = rule(&request);
+    let claimed = claimed(headers.get(SENT).map(axum::http::HeaderValue::as_bytes));
+    assert_count(claimed, &request);
+    let sent = claimed.unwrap_or(-1);
     let index = note(&log, request, tenant, gzip);
     let protobuf = [(header::CONTENT_TYPE, "application/x-protobuf")];
     match answer {
         Answer::Accept => {
             mark_taken(&log, index);
             (StatusCode::OK, protobuf, Vec::new()).into_response()
+        }
+        Answer::Counted(more) => {
+            mark_taken(&log, index);
+            let count = [(STORED, (sent + more).to_string())];
+            (StatusCode::OK, protobuf, count, Vec::new()).into_response()
         }
         Answer::Partial(rejected) => {
             (StatusCode::OK, protobuf, partial(rejected).encode_to_vec()).into_response()
@@ -224,6 +259,12 @@ fn text(value: &AnyValue) -> &str {
         Some(Value::StringValue(text)) => text,
         other => panic!("not a string: {other:?}"),
     }
+}
+
+/// A count the sender claims is of the records it sent.
+fn assert_count(claimed: Option<i64>, request: &ExportLogsServiceRequest) {
+    let sent = i64::try_from(logs(request).len()).unwrap();
+    assert!(claimed.is_none_or(|n| n == sent), "{claimed:?} of {sent}");
 }
 
 fn attribute<'a>(attributes: &'a [KeyValue], name: &str) -> Option<&'a str> {
@@ -261,6 +302,8 @@ fn config(url: &str, protocol: OtlpProtocol) -> OtlpSinkConfig {
         endpoint: url.into(),
         protocol,
         headers: vec![("x-tenant".into(), "blue".into())],
+        header_files: BTreeMap::new(),
+        stored_count: None,
         gzip: true,
         timeout: Duration::from_secs(5),
         tls: TlsSettings::default(),
@@ -430,6 +473,192 @@ async fn each_answer_is_delivered_retried_held_or_rejected() {
             "{protocol:?}: a closed port: {got:?}"
         );
     }
+}
+
+/// With the two headers named, a success that doesn't say every record is stored is no delivery.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_counted_answer_is_the_only_delivery_where_the_config_asks_for_one() {
+    for protocol in PROTOCOLS {
+        for (answer, wanted) in [
+            (Answer::Counted(0), None),
+            (Answer::Counted(-1), Some("without confirming")),
+            (Answer::Counted(1), Some("without confirming")),
+            (Answer::Accept, Some("without confirming")),
+            (Answer::Bad, Some("refused the records")),
+            (Answer::Unauthorized, Some("turned the credential")),
+        ] {
+            let collector = Collector::start(protocol, Arc::new(move |_| answer)).await;
+            let config = OtlpSinkConfig {
+                stored_count: Some(StoredCount::new(SENT, STORED)),
+                ..config(&collector.url, protocol)
+            };
+            let sink = OtlpSink::new(&config, &host(), &agent()).unwrap();
+            let batch: Vec<Record> = (0..2).map(record).collect();
+            let case = format!("{protocol:?} {answer:?}");
+            match (sink.deliver(&batch, soon()).await, wanted) {
+                (Delivery::Delivered, None) => {}
+                (Delivery::Retry { reason, .. }, Some(why)) => {
+                    assert!(reason.contains(why), "{case}: {reason}");
+                }
+                (got, _) => panic!("{case}: {got:?}"),
+            }
+        }
+    }
+}
+
+/// Whether the collector turns the next request's credential down.
+#[cfg(unix)]
+type TurnDown = Arc<AtomicBool>;
+
+/// A collector that turns a credential down when it is told to.
+#[cfg(unix)]
+async fn choosy(protocol: OtlpProtocol) -> (Collector, TurnDown) {
+    let turned_down = TurnDown::default();
+    let no = Arc::clone(&turned_down);
+    let rule = move |_: &ExportLogsServiceRequest| {
+        if no.swap(false, Ordering::SeqCst) {
+            Answer::Unauthorized
+        } else {
+            Answer::Accept
+        }
+    };
+    let collector = Collector::start(protocol, Arc::new(rule)).await;
+    (collector, turned_down)
+}
+
+/// The settings for `collector` with its tenant read from `token`.
+#[cfg(unix)]
+fn with_token(collector: &Collector, protocol: OtlpProtocol, token: &Path) -> OtlpSinkConfig {
+    let file = agent_core::otlp_sink::HeaderFile {
+        path: token.to_owned(),
+        prefix: "Bearer ".into(),
+    };
+    OtlpSinkConfig {
+        headers: Vec::new(),
+        header_files: BTreeMap::from([("x-tenant".to_owned(), file)]),
+        ..config(&collector.url, protocol)
+    }
+}
+
+/// The tenants `collector` saw, each once however often it came in a row.
+#[cfg(unix)]
+fn tenants(collector: &Collector) -> Vec<String> {
+    let mut seen: Vec<_> = (collector.seen().into_iter())
+        .filter_map(|s| s.tenant)
+        .collect();
+    seen.dedup();
+    seen
+}
+
+/// A secret store writes a new token over the old one, which the collector then turns down.
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_header_from_a_file_follows_the_file() {
+    for protocol in PROTOCOLS {
+        let dir = tempfile::tempdir().unwrap();
+        let path = write_private(dir.path(), "token", "old\n");
+        let (collector, turned_down) = choosy(protocol).await;
+        let config = with_token(&collector, protocol, &path);
+        let open = std::os::unix::fs::PermissionsExt::from_mode;
+        std::fs::set_permissions(&path, open(0o644)).unwrap();
+        let Err(refused) = OtlpSink::new(&config, &host(), &agent()) else {
+            panic!("a token anyone can read was used");
+        };
+        assert!(refused.to_string().contains("x-tenant"), "{refused}");
+        std::fs::set_permissions(&path, open(0o600)).unwrap();
+        let sink = OtlpSink::new(&config, &host(), &agent()).unwrap();
+        let batch = [record(0)];
+        let first = sink.deliver(&batch, soon()).await;
+        assert_eq!(first, Delivery::Delivered, "{protocol:?}");
+
+        for (text, mode, is_tried) in [
+            ("new\n", 0o600, true),
+            ("new\n", 0o644, false),
+            ("open\n", 0o644, false),
+            ("\u{feff}marked\r\n", 0o600, true),
+        ] {
+            write_private(dir.path(), "token", text);
+            std::fs::set_permissions(&path, open(mode)).unwrap();
+            turned_down.store(true, Ordering::SeqCst);
+            let refused = sink.deliver(&batch, soon()).await;
+            assert_eq!(
+                matches!(refused, Delivery::Retry { .. }),
+                is_tried,
+                "{protocol:?} {text:?}: a renewed token is tried before the batch is held: {refused:?}"
+            );
+            let again = sink.deliver(&batch, soon()).await;
+            assert_eq!(again, Delivery::Delivered, "{protocol:?} {text:?}");
+        }
+        assert_eq!(
+            tenants(&collector),
+            ["Bearer old", "Bearer new", "Bearer marked"],
+            "{protocol:?}: one anyone can read is never sent"
+        );
+    }
+}
+
+/// The agent's own metrics keep the connection they started with, and the token file can hold the
+/// credential of the collector a reload moved to.
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_connection_metrics_have_left_never_reads_the_next_collectors_token() {
+    use agent_core::config::{HostMetricsSection, MetricsSection};
+    use agent_core::metrics::{Export, Run};
+    use agent_core::pipeline::PipelineStats;
+    use tokio_util::sync::CancellationToken;
+
+    let protocol = OtlpProtocol::Http;
+    let dir = tempfile::tempdir().unwrap();
+    let path = write_private(dir.path(), "token", "first\n");
+    let (collector, turned_down) = choosy(protocol).await;
+    let (other, _) = choosy(protocol).await;
+    let sink_to = |collector: &Collector| {
+        let config = with_token(collector, protocol, &path);
+        OtlpSink::new(&config, &host(), &agent()).unwrap()
+    };
+    let first = sink_to(&collector);
+    let metrics = MetricsSection {
+        host: HostMetricsSection {
+            enabled: false,
+            ..HostMetricsSection::default()
+        },
+        ..MetricsSection::default()
+    };
+    let stats = Arc::new(PipelineStats::default());
+    let mut export = Export::default();
+    for (current, token) in [
+        (Some(&first), "second"),
+        (Some(&sink_to(&collector)), "third"),
+        (Some(&sink_to(&other)), "for-the-other"),
+        (Some(&sink_to(&collector)), "fourth"),
+        (None, "for-what-came-after"),
+    ] {
+        let stop = CancellationToken::new();
+        let connection = current.and_then(OtlpSink::otlp_connection);
+        let run = Run {
+            config: &metrics,
+            transport: "otlp",
+            otlp: connection.as_ref(),
+            destination: None,
+            cert: None,
+            platform: None,
+            services: None,
+        };
+        let sampling = export.run(&run, &stats, stop.clone()).await;
+        write_private(dir.path(), "token", token);
+        turned_down.store(true, Ordering::SeqCst);
+        first.deliver(&[record(0)], soon()).await;
+        let answer = first.deliver(&[record(0)], soon()).await;
+        assert_eq!(answer, Delivery::Delivered, "{token}");
+        stop.cancel();
+        if let Some(sampling) = sampling {
+            sampling.await.unwrap();
+        }
+    }
+    assert_eq!(
+        tenants(&collector),
+        ["first", "second", "third", "fourth"].map(|token| format!("Bearer {token}"))
+    );
 }
 
 fn otlp_pipeline_config() -> PipelineConfig {

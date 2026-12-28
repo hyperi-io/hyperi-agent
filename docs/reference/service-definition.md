@@ -349,10 +349,10 @@ value that starts with a `strip_prefix` is kept too. Default: `[]`.
 fewer words becomes empty. Minimum: `1`.
 - <a id="-defs/MetricsFrom"></a>**`MetricsFrom`**: Where a service's metrics are read.
   - **One of**
-    - <a id="-defs/MetricsFrom/oneOf/0"></a>*string*: The `stub_status` page an nginx config serves. Must be: `"stub_status"`.
-    - <a id="-defs/MetricsFrom/oneOf/1"></a>*string*: The `server-status` page an Apache config serves. Must be: `"server_status"`.
-    - <a id="-defs/MetricsFrom/oneOf/2"></a>*string*: The performance counters of IIS. Must be: `"iis"`.
-    - <a id="-defs/MetricsFrom/oneOf/3"></a>*string*: The performance counters of the SQL Server instance the copy is. Must be: `"sql_server"`.
+    - <a id="-defs/MetricsFrom/oneOf/0"></a>*string*: The `stub_status` page an nginx config serves. Linux only, and needs `config`. Must be: `"stub_status"`.
+    - <a id="-defs/MetricsFrom/oneOf/1"></a>*string*: The `server-status` page an Apache config serves. Linux only, and needs `config`. Must be: `"server_status"`.
+    - <a id="-defs/MetricsFrom/oneOf/2"></a>*string*: The performance counters of IIS. Windows only, without `copies`. Must be: `"iis"`.
+    - <a id="-defs/MetricsFrom/oneOf/3"></a>*string*: The performance counters of the SQL Server instance the copy is. Windows only, and needs `copies`. Must be: `"sql_server"`.
 - <a id="-defs/MultilineSection"></a>**`MultilineSection`** *(object)*: Lines joined into one record. A line matching `start` begins a record, and the lines after
 it that do not match join it.<br>  A record is cut to the source's `max_line_bytes`, with `truncated` set. One held in memory
 keeps the stored position at its first line, so a restart sends it whole. Cannot contain additional properties.

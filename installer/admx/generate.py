@@ -98,7 +98,7 @@ CHOICES = (
         "Sink",
         "Sink type",
         "Type",
-        note="Where records go, and so which of the other Sink policies apply. The file and routes types also need sink.path or sink.routes, which no policy sets.",
+        note="Where records go, and so which of the other Sink policies apply. The file, routes and udp types also need sink.path, sink.routes or sink.delivery, which no policy sets. udp to another host needs sink.allow_insecure_transport too.",
     ),
     Choice(
         "sink.endpoints",
@@ -121,7 +121,7 @@ CHOICES = (
     Choice(
         "sink.address",
         "Sink",
-        "Syslog address",
+        "Syslog or one-way UDP address",
         "Address",
         example="siem.example.com:6514",
     ),

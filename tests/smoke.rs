@@ -2019,7 +2019,7 @@ fn a_services_metrics_reach_the_collector_beside_one_that_never_answers() {
 
     let output = agent(&["validate", "--config", &config, "--explain"]);
     let said = String::from_utf8_lossy(&output.stdout);
-    let line = format!("metrics: app from http://{app}/metrics?all=1");
+    let line = format!("metrics: app from http://{app}/...");
     assert!(said.contains(&line), "{said}");
 
     let mut agent = start_agent(dir, &config);
@@ -2080,7 +2080,7 @@ fn a_service_found_on_the_host_sends_its_metrics() {
 
     let output = agent(&["validate", "--config", &config, "--explain"]);
     let said = String::from_utf8_lossy(&output.stdout);
-    let line = format!("metrics: nginx from http://{page}/s");
+    let line = format!("metrics: nginx from http://{page}/...");
     assert!(said.contains(&line), "{said}");
 
     let mut agent = start_agent(dir, &config);
@@ -2137,13 +2137,17 @@ fn a_bad_definition_with_metrics_costs_that_service_alone() {
 
     let mut agent = start_agent(dir, &config);
     let logged = || fs::read_to_string(dir.join("agent.stderr")).unwrap_or_default();
-    let is_running = wait_until(WAIT, || {
-        logged().contains("odd: ") && dir.join("state").exists()
+    let named = ["odd: ".to_owned(), format!("{built_in}: ")];
+    let is_named = wait_until(WAIT, || named.iter().all(|id| logged().contains(id)));
+    // The log pipeline runs all the same.
+    fs::write(dir.join("one.log"), "still here\n").unwrap();
+    let out = dir.join("out.ndjson");
+    let is_sent = wait_until(WAIT, || {
+        fs::read_to_string(&out).is_ok_and(|sent| sent.contains("still here"))
     });
-    let ended = agent.try_wait().unwrap();
     agent.kill().unwrap();
     agent.wait().unwrap();
-    assert!(is_running && ended.is_none(), "{}", logged());
+    assert!(is_named && is_sent, "{}", logged());
 }
 
 #[cfg(target_os = "macos")]

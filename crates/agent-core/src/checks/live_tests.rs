@@ -536,7 +536,7 @@ fn a_detected_service_is_asked_only_where_the_site_turns_it_on() {
     assert_eq!(versions.found, Found::Values(vec!["TLSv1.3".to_owned()]));
     assert_eq!(versions.target.id.as_str(), "nginx");
 
-    // The config of one whose start overrides it says nothing, and it is asked as before.
+    // The config of one whose start overrides it says nothing, and the live test still asks it.
     let (config, asked): (Vec<_>, Vec<_>) =
         (all(true, true, true).into_iter()).partition(|fact| fact.method != Method::Live);
     let unread = Found::Unreadable(Unreadable::Error);

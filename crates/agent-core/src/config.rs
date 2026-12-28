@@ -21,9 +21,10 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, LazyLock};
 use std::time::Duration;
 
-use regex::Regex;
 use reqwest::{Certificate, Url};
 use scalo::grippo::charset::Charset;
+use scalo::grippo::regex::Regex;
+use scalo::transport::UdpConfig;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
@@ -36,16 +37,16 @@ use crate::file_tail::{
 };
 use crate::grpc_sink::GrpcSinkConfig;
 use crate::http_sink::{
-    Auth, Body, Endpoint, HttpSinkConfig, ProxySetting, TlsSettings, without_userinfo,
+    Auth, Body, Endpoint, HttpSinkConfig, ProxySetting, TlsSettings, shown_url,
 };
 use crate::memory::MemoryGate;
-use crate::otlp_sink::{OtlpProtocol, OtlpSinkConfig};
+use crate::otlp_sink::{HeaderFile, OtlpProtocol, OtlpSinkConfig, StoredCount};
 use crate::pipeline::PipelineConfig;
 use crate::platform::Role;
 use crate::record::{AgentInfo, Host, Interned, Labels};
 use crate::route::{self, ProofLevel, RoutesSection};
 use crate::secret::{Readers, SecretFileError, file_text, read_secret_file, read_trusted_file};
-use crate::service_metrics::loopback_pages;
+use crate::service_metrics::{MOST_URL, loopback_pages};
 use crate::spool::{SEGMENT_BYTES, SpoolConfig};
 use crate::syslog_sink::SyslogSinkConfig;
 use crate::tags::{self, Dataset, Tagging, check_site_dataset};
@@ -95,6 +96,21 @@ const MAX_MULTILINE_LINES: usize = 100_000;
 const MIN_MULTILINE_WAIT_MS: u64 = 10;
 /// The syslog message an RFC 5424 receiver should take, which the agent's own start record fits.
 const MIN_MESSAGE_BYTES: usize = 2048;
+
+/// The largest message scalo's one-way UDP takes.
+const MAX_UDP_MESSAGE_BYTES: usize = 64 << 20;
+
+/// What a one-way UDP datagram holds beside its piece of a message, and its padding.
+const UDP_PIECE_HEAD: usize = 47;
+
+/// What Ethernet, IPv6 and UDP add to a datagram, which the rate counts.
+const UDP_WIRE_BYTES: u64 = 86;
+
+/// The repair packets each message has beside those the config sets, rounding included.
+const UDP_SPARE_PACKETS: u64 = 4;
+
+/// The longest the transport lets repair packets wait, which is twice what `burst_packets` take.
+const MAX_UDP_REPAIR_SECS: u64 = 30;
 /// Highest syslog facility.
 const MAX_FACILITY: u8 = 23;
 const MAX_CPU_CAP_PERCENT: u8 = 100;
@@ -152,7 +168,7 @@ pub struct AgentConfig {
     /// The live local view, `hyperi-agent tap`.
     #[serde(default)]
     pub tap: TapSection,
-    /// What the agent measures about the host and about itself, and sends over OTLP, to `metrics.otlp` or over an OTLP sink's connection. Off until one of its keys turns it on.
+    /// What the agent measures about the host, its services and itself, and sends over OTLP, to `metrics.otlp` or over an OTLP sink's connection. Off until `enabled` is true or `otlp` is set.
     #[serde(default)]
     pub metrics: MetricsSection,
     /// Checks of this host's settings, sent as records. Off until `tls.enabled` or `site` turns one on.
@@ -243,7 +259,7 @@ impl Default for TapSection {
 pub struct MetricsSection {
     /// Turns metrics on or off. Left out, metrics are on when `otlp` is set and off otherwise. True sends them to `otlp` when that is set, else over the OTLP log sink's connection, and true with neither is a config error. False turns them off even with `otlp` set, so a site can switch them off and keep the destination. An OTLP log sink alone sends none.
     pub enabled: Option<bool>,
-    /// Seconds between samples, of the host and of the agent's counts, and between pushes to the collector. At least 10, and at most 86400.
+    /// Seconds between samples of the host, its services and the agent's counts, and between pushes to the collector.
     #[schemars(range(min = MIN_METRICS_INTERVAL_SECS, max = MAX_METRICS_INTERVAL_SECS))]
     pub interval_secs: u64,
     /// The host's CPU, memory, disks, filesystems, network and processes.
@@ -278,34 +294,8 @@ impl Default for MetricsSection {
     }
 }
 
-/// Whether a secret rule finds one in `url`'s path or query, however they are escaped.
-pub(crate) fn holds_a_secret(url: &str) -> bool {
-    let Ok(url) = reqwest::Url::parse(url) else {
-        return false;
-    };
-    let field = |name: &str, value: &str| (name.to_owned(), value.to_owned());
-    let mut fields: BTreeSet<(String, String)> = BTreeSet::new();
-    // Some rules know a parameter by the `?` or `&` before it.
-    fields.insert(field("url", url.as_str()));
-    // Only a query's pairs are unescaped, so the path is read as one.
-    let mut path = url.clone();
-    let escaped = url.path().replace('&', "%26").replace('+', "%2B");
-    path.set_query(Some(&format!("path={escaped}")));
-    fields.extend(path.query_pairs().map(|(name, text)| field(&name, &text)));
-    for (name, value) in url.query_pairs() {
-        fields.insert(field("query", &name));
-        // snmp_exporter's `auth` is the name of a section of its config.
-        let name = if name == "auth" { "query" } else { &*name };
-        fields.insert(field(name, &value));
-    }
-    !crate::scrub::secret_fields(fields).is_empty()
-}
-
 /// The most endpoints `metrics.services.scrape` may name.
 const MOST_SCRAPED: usize = 20;
-
-/// The most characters of an endpoint's url.
-use crate::service_metrics::MOST_URL;
 
 /// The most characters of an endpoint's name.
 const MOST_NAME: usize = 64;
@@ -328,7 +318,7 @@ pub struct ScrapeSection {
     /// What its metrics' `service.name` is: lower case letters, digits and hyphens, at most 64. `host`, `agent` and `hyperi-agent` are taken.
     #[schemars(regex(pattern = r"^[a-z0-9]([a-z0-9-]*[a-z0-9])?$"), length(max = MOST_NAME))]
     pub name: String,
-    /// The page, such as `http://127.0.0.1:8405/metrics`. Only `http://` on `localhost` or a loopback address is read, with no user, password or token in it, as the log names the page. At most 2,000 characters.
+    /// The page, such as `http://127.0.0.1:8405/metrics`. Only `http://` on `localhost` or a loopback address is read. A user, a password or a `#` fragment is a config error, and so is a path and query over 2,000 characters. The log leaves both out.
     #[schemars(length(max = MOST_URL))]
     pub url: String,
 }
@@ -364,11 +354,11 @@ impl Default for HostMetricsSection {
     }
 }
 
-/// Which disks are reported: those that pass both lists.
+/// Which disks are reported: those that pass both lists, the first 200 by name.
 #[derive(Debug, Clone, Default, Deserialize, Serialize, JsonSchema)]
 #[serde(default, deny_unknown_fields)]
 pub struct DiskMetricsSection {
-    /// Disk name patterns to report, `*` standing for any run of characters. Empty reports every whole disk the exclude list leaves. A logical volume, an encrypted volume, a RAID array or a mounted disk image is reported only when a pattern here names it, as the disks under it count the same work.
+    /// Disk name patterns to report, `*` standing for any run of characters and case ignored. Empty reports every whole disk the exclude list leaves. A logical volume, an encrypted volume, a RAID array or a disk image mounted on macOS or Windows is reported only when a pattern here names it, as the disks under it count the same work. A Linux loop device never is.
     pub include: Vec<String>,
     /// Disk name patterns to leave out.
     pub exclude: Vec<String>,
@@ -449,7 +439,7 @@ pub const DEFAULT_EXCLUDED_MOUNTPOINTS: &[&str] = &[
     "/Library/Developer/CoreSimulator/*",
 ];
 
-/// The loopback on Linux, macOS and Windows, and the interfaces Docker, Podman, libvirt and Kubernetes CNIs create and remove with each container or VM, which would otherwise add new series without bound. `veth` takes a digit or hex after it, so Hyper-V's `vEthernet` stays in.
+/// The loopback on Linux, macOS and Windows, and the interfaces Docker, Podman, libvirt and Kubernetes CNIs create and remove with each container or VM, which would otherwise add new series without bound. `anpi*`, `awdl*` and `llw*` are Apple's own links. `veth` takes a digit or hex after it, so Hyper-V's `vEthernet` stays in.
 pub const DEFAULT_EXCLUDED_INTERFACES: &[&str] = &[
     "lo",
     "lo0",
@@ -478,7 +468,7 @@ pub const DEFAULT_EXCLUDED_INTERFACES: &[&str] = &[
 pub struct FilesystemMetricsSection {
     /// Mount point patterns to report, `*` standing for any run of characters. Empty reports every mount point the other lists leave.
     pub include_mountpoints: Vec<String>,
-    /// Mount point patterns to leave out. The default is what Kubernetes, containerd, Docker and Podman mount for each container, snap mounts, removable media under `/media`, `/run/media` and `/Volumes`, and on a Mac the parts of the system volume other than its data. Setting it replaces that list.
+    /// Mount point patterns to leave out. The default is mounts whose paths hold pod ids, user names or volume names: what Kubernetes, containerd, Docker and Podman mount for each container, snap mounts, removable media under `/media`, `/run/media` and `/Volumes`, and on a Mac the simulator images under `/Library/Developer/CoreSimulator` and the parts of the system volume other than its data. Setting it replaces that list.
     pub exclude_mountpoints: Vec<String>,
     /// Filesystem type patterns to report, such as `ext4`, `apfs` or `NTFS`, matched without regard to case. Empty reports every type the other lists leave.
     pub include_types: Vec<String>,
@@ -1817,6 +1807,8 @@ pub enum SinkSection {
     /// OTLP logs to an OpenTelemetry collector, over gRPC or HTTP/protobuf, over TLS to an
     /// `https://` address or plain to a loopback collector.
     Otlp(OtlpSection),
+    /// One-way UDP, for a network with no path back such as a data diode.
+    Udp(UdpSection),
     /// NDJSON file.
     File(FileSinkSection),
     /// Ordered routes to one destination, each used while its proof holds: an internal
@@ -1834,6 +1826,7 @@ impl SinkSection {
             Self::Syslog(_) => "syslog",
             Self::Grpc(_) => "grpc",
             Self::Otlp(_) => "otlp",
+            Self::Udp(_) => "udp",
             Self::File(_) => "file",
             Self::Routes(_) => "routes",
         }
@@ -1847,6 +1840,7 @@ impl SinkSection {
             Self::Syslog(s) => &s.filters,
             Self::Grpc(s) => &s.filters,
             Self::Otlp(s) => &s.filters,
+            Self::Udp(s) => &s.filters,
             Self::File(s) => &s.filters,
             Self::Routes(s) => &s.filters,
         }
@@ -1914,6 +1908,18 @@ pub struct OtlpSection {
     /// preferences reject header values, so set them in the config file.
     #[serde(default)]
     pub headers: BTreeMap<String, String>,
+    /// Headers whose value is in a file, such as a token a secret store renews. The file is looked
+    /// at again at the first send 30 seconds after the last look, and at once when the collector
+    /// turns the old value down. A name that is in `headers` too is a config error.
+    #[serde(default)]
+    pub header_files: BTreeMap<String, HeaderFileSection>,
+    /// The request header that says how many records or data points were sent, and the answer's
+    /// header that says how many were stored. A request counts as delivered only when both hold
+    /// the same number. Until then log records are kept and sent again, and a failed push of
+    /// metrics is dropped. Set it only for a receiver that answers with the count: with any other,
+    /// delivery stops at the first batch.
+    #[serde(default)]
+    pub stored_count: Option<StoredCountSection>,
     /// Compress requests with gzip. Off by default, because a collector that doesn't take gzip
     /// refuses every request.
     #[serde(default)]
@@ -1934,6 +1940,37 @@ pub struct OtlpSection {
     pub filters: Vec<FilterSection>,
 }
 
+/// A header value that is in a file.
+#[derive(Clone, Deserialize, Serialize, JsonSchema)]
+#[schemars(deny_unknown_fields)]
+pub struct HeaderFileSection {
+    /// An absolute path to the file, which can't be a link and which only the agent and
+    /// administrators may read or change. White space around its content is left out.
+    pub path: PathBuf,
+    /// Text put before the content, such as `"Bearer "`.
+    #[serde(default)]
+    pub prefix: String,
+}
+
+impl fmt::Debug for HeaderFileSection {
+    /// The prefix can hold part of a credential, so it's left out.
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("HeaderFileSection")
+            .field("path", &self.path)
+            .finish_non_exhaustive()
+    }
+}
+
+/// The headers that carry a count of records.
+#[derive(Debug, Clone, Deserialize, Serialize, JsonSchema)]
+#[schemars(deny_unknown_fields)]
+pub struct StoredCountSection {
+    /// The request header that says how many records it has.
+    pub sent_header: String,
+    /// The answer's header that says how many records are stored.
+    pub stored_header: String,
+}
+
 impl fmt::Debug for OtlpSection {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let headers: BTreeMap<&str, &str> = self
@@ -1943,12 +1980,14 @@ impl fmt::Debug for OtlpSection {
             .collect();
         let proxy = match self.proxy.as_str() {
             "none" | "system" => self.proxy.clone(),
-            url => without_userinfo(url),
+            url => shown_url(url),
         };
         f.debug_struct("OtlpSection")
-            .field("endpoint", &without_userinfo(&self.endpoint))
+            .field("endpoint", &shown_url(&self.endpoint))
             .field("protocol", &self.protocol)
             .field("headers", &headers)
+            .field("header_files", &self.header_files)
+            .field("stored_count", &self.stored_count)
             .field("gzip", &self.gzip)
             .field("timeout_ms", &self.timeout_ms)
             .field("tls", &self.tls)
@@ -1977,6 +2016,18 @@ impl OtlpSection {
                 .iter()
                 .map(|(k, v)| (k.clone(), v.clone()))
                 .collect(),
+            header_files: (self.header_files.iter())
+                .map(|(name, file)| {
+                    let file = HeaderFile {
+                        path: file.path.clone(),
+                        prefix: file.prefix.clone(),
+                    };
+                    (name.clone(), file)
+                })
+                .collect(),
+            stored_count: self.stored_count.as_ref().map(|count| {
+                StoredCount::new(count.sent_header.clone(), count.stored_header.clone())
+            }),
             gzip: self.gzip,
             timeout: Duration::from_millis(self.timeout_ms),
             tls: self.tls.to_settings(),
@@ -2044,6 +2095,71 @@ impl SyslogSection {
     }
 }
 
+/// One-way UDP to a receiver that can't answer. Nothing is confirmed, signed or encrypted, so what
+/// the link loses beyond its repair packets is gone.
+#[derive(Debug, Clone, Deserialize, Serialize, JsonSchema)]
+#[schemars(deny_unknown_fields)]
+pub struct UdpSection {
+    /// `host:port`.
+    pub address: String,
+    /// `none`, which accepts that records can be lost.
+    pub delivery: UdpDelivery,
+    /// Send to an address other than loopback, for a network that protects the traffic.
+    #[serde(default)]
+    pub allow_insecure_transport: bool,
+    /// The name records arrive under, up to 255 bytes. Defaults to the host name.
+    #[serde(default)]
+    pub sender: Option<String>,
+    /// Bytes sent a second, repair packets and packet headers included. The default is 10 Mbit/s. Past what the link or the receiver takes, packets are lost. A rate too low to send the largest batch within `pipeline.attempt_timeout_ms` is a config error.
+    #[serde(default = "default_udp_rate")]
+    #[schemars(range(min = 1))]
+    pub rate_bytes_per_sec: u64,
+    /// Largest datagram. It must fit the path, as none is fragmented.
+    #[serde(default = "default_udp_datagram")]
+    #[schemars(range(min = 576, max = 8972))]
+    pub datagram_bytes: usize,
+    /// Most bytes sent as one message, which arrives whole or not at all. The receiver's limit must be at least this. A longer record is rejected rather than cut. One that takes more packets than a message can have is a config error.
+    #[serde(default = "default_udp_message")]
+    #[schemars(range(min = MIN_MESSAGE_BYTES, max = MAX_UDP_MESSAGE_BYTES))]
+    pub max_message_bytes: usize,
+    /// Repair packets for each 100 data packets, on top of those for `burst_packets` and 3 spare.
+    #[serde(default = "default_udp_repair")]
+    #[schemars(range(max = 100))]
+    pub repair_percent: u8,
+    /// The packets in a row one gap in the link can take, each covered by one more repair packet. More than 15 seconds of them at `rate_bytes_per_sec` is a config error.
+    #[serde(default = "default_udp_burst")]
+    pub burst_packets: u16,
+    /// Filter rules, each dropping, masking, scrubbing or keeping a matching record, run before it is sent, whichever source read it.
+    #[serde(default)]
+    #[schemars(extend("not" = holds_a_label_rule()))]
+    pub filters: Vec<FilterSection>,
+}
+
+/// What one-way UDP promises.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum UdpDelivery {
+    /// No record is confirmed, and one can be lost.
+    None,
+}
+
+impl UdpSection {
+    /// The sink settings, for an agent on `host`.
+    #[must_use]
+    pub fn to_sink_config(&self, host: &str) -> UdpConfig {
+        UdpConfig {
+            address: self.address.clone(),
+            sender: Some(self.sender.clone().unwrap_or_else(|| host.to_owned())),
+            datagram_bytes: self.datagram_bytes,
+            max_message_bytes: self.max_message_bytes,
+            rate_bytes_per_sec: self.rate_bytes_per_sec,
+            repair_percent: self.repair_percent,
+            burst_packets: self.burst_packets,
+            ..UdpConfig::default()
+        }
+    }
+}
+
 impl TlsSection {
     /// The settings a sink takes.
     #[must_use]
@@ -2105,7 +2221,7 @@ impl fmt::Debug for HttpSection {
             .collect();
         let proxy = match self.proxy.as_str() {
             "none" | "system" => self.proxy.clone(),
-            url => without_userinfo(url),
+            url => shown_url(url),
         };
         f.debug_struct("HttpSection")
             .field("endpoints", &self.endpoints)
@@ -2134,7 +2250,7 @@ pub struct EndpointSection {
 impl fmt::Debug for EndpointSection {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("EndpointSection")
-            .field("url", &without_userinfo(&self.url))
+            .field("url", &shown_url(&self.url))
             .field("auth", &self.auth)
             .finish()
     }
@@ -2512,6 +2628,19 @@ impl Checker<'_> {
             .map_err(|(i, why)| self.invalid(format!("{key}[{i}]"), why))
     }
 
+    /// The host of `address`, which is `host:port`.
+    fn host_of<'a>(&self, key: &str, address: &'a str) -> Result<&'a str, ConfigError> {
+        address
+            .rsplit_once(':')
+            .filter(|(host, port)| {
+                // A URL can hold a password, and an address is shown.
+                let is_url = host.contains(['/', '\\', '@']);
+                !host.is_empty() && !is_url && port.parse::<u16>().is_ok()
+            })
+            .map(|(host, _)| host)
+            .ok_or_else(|| self.invalid(key, format!("`{}` is not host:port", shown_url(address))))
+    }
+
     fn absolute(&self, key: &str, path: &Path) -> Result<(), ConfigError> {
         if is_absolute(path) {
             return Ok(());
@@ -2691,7 +2820,7 @@ fn tls_sections<'a>(sink: &'a SinkSection, found: &mut Vec<&'a TlsSection>) {
         SinkSection::Syslog(s) => &s.tls,
         SinkSection::Grpc(s) => &s.tls,
         SinkSection::Otlp(s) => &s.tls,
-        SinkSection::File(_) => return,
+        SinkSection::Udp(_) | SinkSection::File(_) => return,
         SinkSection::Routes(r) => {
             return r.routes.iter().for_each(|r| tls_sections(&r.sink, found));
         }
@@ -3054,7 +3183,8 @@ impl AgentConfig {
             ));
         }
         self.validate_scrub(&check)?;
-        Self::validate_sink(&check, "sink", &self.sink)
+        Self::validate_sink(&check, "sink", &self.sink)?;
+        self.validate_udp_rate(&check)
     }
 
     /// The settings that load but can't do what they say. Refusing one would stop the agent over a
@@ -3240,7 +3370,7 @@ impl AgentConfig {
                     self.sink_warnings(&key, &route.sink, found);
                 }
             }
-            SinkSection::File(_) => {}
+            SinkSection::Udp(_) | SinkSection::File(_) => {}
         }
     }
 
@@ -3659,13 +3789,10 @@ impl AgentConfig {
                 let why = "it is a credential, and every figure is sent with it";
                 return Err(check.invalid(key("name"), why));
             }
-            if one.url.chars().count() > MOST_URL {
+            let pages = loopback_pages(&one.url).map_err(|why| check.invalid(key("url"), why))?;
+            // As it is asked for, where a letter can take 12 characters.
+            if pages.iter().any(|page| page.path.len() > MOST_URL) {
                 let why = format!("at most {MOST_URL} characters");
-                return Err(check.invalid(key("url"), why));
-            }
-            loopback_pages(&one.url).map_err(|why| check.invalid(key("url"), why))?;
-            if holds_a_secret(&one.url) {
-                let why = "it holds a credential, and the log names the page: serve it without one";
                 return Err(check.invalid(key("url"), why));
             }
         }
@@ -3682,6 +3809,7 @@ impl AgentConfig {
             SinkSection::Syslog(s) => Self::validate_syslog(check, key, s),
             SinkSection::Grpc(g) => Self::validate_grpc(check, key, g),
             SinkSection::Otlp(o) => Self::validate_otlp(check, key, o),
+            SinkSection::Udp(u) => Self::validate_udp(check, key, u),
             SinkSection::File(f) => check.absolute(&format!("{key}.path"), &f.path),
             SinkSection::Routes(r) => route::validate(check, key, r, &|key, sink| {
                 Self::validate_sink(check, key, sink)
@@ -3698,7 +3826,7 @@ impl AgentConfig {
         }
         for (i, e) in h.endpoints.iter().enumerate() {
             let key = format!("{sink}.endpoints[{i}].url");
-            let shown = without_userinfo(&e.url);
+            let shown = shown_url(&e.url);
             match Url::parse(&e.url) {
                 Ok(url) if url.scheme() == "https" => {}
                 Ok(url) if url.scheme() == "http" && is_loopback(&url) => {}
@@ -3755,7 +3883,7 @@ impl AgentConfig {
     }
 
     fn validate_grpc(check: &Checker<'_>, sink: &str, g: &GrpcSection) -> Result<(), ConfigError> {
-        let shown = without_userinfo(&g.url);
+        let shown = shown_url(&g.url);
         match Url::parse(&g.url) {
             Ok(url) if url.scheme() == "https" && url.host_str().is_some() => {
                 check.tls(&format!("{sink}.tls"), &g.tls)?;
@@ -3784,7 +3912,7 @@ impl AgentConfig {
     }
 
     fn validate_otlp(check: &Checker<'_>, sink: &str, o: &OtlpSection) -> Result<(), ConfigError> {
-        let shown = without_userinfo(&o.endpoint);
+        let shown = shown_url(&o.endpoint);
         match Url::parse(&o.endpoint) {
             Ok(url) if url.scheme() == "https" && url.host_str().is_some() => {
                 check.tls(&format!("{sink}.tls"), &o.tls)?;
@@ -3808,6 +3936,17 @@ impl AgentConfig {
             }
         }
         check.direct(sink, &o.proxy, &o.endpoint)?;
+        let mut names = HashSet::new();
+        for (name, file) in &o.header_files {
+            let key = format!("{sink}.header_files.{name}");
+            check.absolute(&format!("{key}.path"), &file.path)?;
+            if !names.insert(name.to_ascii_lowercase()) {
+                return Err(check.invalid(key, "is there twice, as header names ignore case"));
+            }
+            if o.headers.keys().any(|one| one.eq_ignore_ascii_case(name)) {
+                return Err(check.invalid(key, "is in `headers` as well: use one"));
+            }
+        }
         if o.timeout_ms < 100 {
             return Err(check.invalid(format!("{sink}.timeout_ms"), "at least 100"));
         }
@@ -3819,16 +3958,7 @@ impl AgentConfig {
         sink: &str,
         s: &SyslogSection,
     ) -> Result<(), ConfigError> {
-        let Some((host, _)) = s
-            .address
-            .rsplit_once(':')
-            .filter(|(host, port)| !host.is_empty() && port.parse::<u16>().is_ok())
-        else {
-            return Err(check.invalid(
-                format!("{sink}.address"),
-                format!("`{}` is not host:port", s.address),
-            ));
-        };
+        let host = check.host_of(&format!("{sink}.address"), &s.address)?;
         if s.transport == SyslogTransport::Tcp
             && !s.allow_insecure_transport
             && !is_loopback_host(host)
@@ -3857,6 +3987,86 @@ impl AgentConfig {
             return Err(check.invalid(format!("{sink}.tls"), "TLS settings need `transport: tls`"));
         }
         check.tls(&format!("{sink}.tls"), &s.tls)
+    }
+
+    fn validate_udp(check: &Checker<'_>, sink: &str, u: &UdpSection) -> Result<(), ConfigError> {
+        let host = check.host_of(&format!("{sink}.address"), &u.address)?;
+        if !u.allow_insecure_transport && !is_loopback_host(host) {
+            return Err(check.invalid(
+                format!("{sink}.allow_insecure_transport"),
+                format!(
+                    "`{}`: UDP is neither signed nor encrypted. Set it to true for a network that protects the traffic",
+                    u.address
+                ),
+            ));
+        }
+        check.at_least(
+            &format!("{sink}.max_message_bytes"),
+            wide(u.max_message_bytes),
+            wide(MIN_MESSAGE_BYTES),
+        )
+    }
+
+    /// What every record carries from the config.
+    fn labels(&self) -> Labels {
+        Labels {
+            tags: self.agent.tags.clone(),
+            fields: self.agent.fields.clone(),
+        }
+    }
+
+    /// A batch that takes longer to send than one attempt has is sent again for ever.
+    fn validate_udp_rate(&self, check: &Checker<'_>) -> Result<(), ConfigError> {
+        let SinkSection::Udp(udp) = &self.sink else {
+            return Ok(());
+        };
+        let p = &self.pipeline;
+        // A batch's JSON can be twice the estimate, and the record that fills it any size.
+        let labels = serde_json::to_vec(&self.labels()).map_or(0, |json| json.len());
+        let data = wide(p.max_bytes)
+            .saturating_add(wide(p.max_events).saturating_mul(wide(labels)))
+            .saturating_mul(2)
+            .saturating_add(wide(udp.max_message_bytes));
+        let piece = wide(udp.datagram_bytes.saturating_sub(UDP_PIECE_HEAD).max(1));
+        let on_wire = wide(udp.datagram_bytes).saturating_add(UDP_WIRE_BYTES);
+        let burst = u64::from(udp.burst_packets);
+        // Records of just over half a message go one to each.
+        let messages = (data
+            .div_ceil(wide(udp.max_message_bytes).max(1))
+            .saturating_mul(2))
+        .min(wide(p.max_events));
+        let packets = data.div_ceil(piece).saturating_add(messages);
+        let repair = (packets.saturating_mul(udp.repair_percent.into()) / 100)
+            .saturating_add(packets.min(messages.saturating_mul(burst)))
+            .saturating_add(messages.saturating_mul(UDP_SPARE_PACKETS));
+        // The repair packets of the batch before can go first.
+        let least = packets
+            .saturating_add(repair.saturating_mul(2))
+            .saturating_mul(on_wire)
+            .saturating_mul(1000)
+            .div_ceil(p.attempt_timeout_ms.max(1));
+        if udp.rate_bytes_per_sec < least {
+            return Err(check.invalid(
+                "sink.rate_bytes_per_sec",
+                format!(
+                    "{} is below {least}, what the largest batch needs to go in one attempt. For a slower link lower `sink.max_message_bytes` ({}) and `pipeline.max_bytes` ({}), or raise `pipeline.attempt_timeout_ms` ({})",
+                    udp.rate_bytes_per_sec, udp.max_message_bytes, p.max_bytes, p.attempt_timeout_ms
+                ),
+            ));
+        }
+        if (burst * 2).saturating_mul(on_wire)
+            > udp.rate_bytes_per_sec.saturating_mul(MAX_UDP_REPAIR_SECS)
+        {
+            return Err(check.invalid(
+                "sink.burst_packets",
+                format!(
+                    "{burst} packets take over {} seconds at `sink.rate_bytes_per_sec` ({}). Lower it or raise the rate",
+                    MAX_UDP_REPAIR_SECS / 2,
+                    udp.rate_bytes_per_sec
+                ),
+            ));
+        }
+        Ok(())
     }
 
     /// Reads each credential the config names by file.
@@ -3972,10 +4182,7 @@ impl AgentConfig {
             backoff_max: Duration::from_secs(p.backoff_max_secs.max(MIN_BACKOFF_MAX_SECS)),
             sink_failing_after: Duration::from_secs(p.sink_failing_secs),
             transport: self.sink.kind(),
-            labels: Interned::new(Labels {
-                tags: self.agent.tags.clone(),
-                fields: self.agent.fields.clone(),
-            }),
+            labels: Interned::new(self.labels()),
             tagging: Tagging {
                 routing: self.agent.routing_tags,
                 detail: None,
@@ -4233,6 +4440,26 @@ const fn default_max_message_bytes() -> usize {
     64 * 1024
 }
 
+const fn default_udp_rate() -> u64 {
+    1_250_000
+}
+
+fn default_udp_datagram() -> usize {
+    UdpConfig::default().datagram_bytes
+}
+
+fn default_udp_message() -> usize {
+    UdpConfig::default().max_message_bytes
+}
+
+fn default_udp_repair() -> u8 {
+    UdpConfig::default().repair_percent
+}
+
+fn default_udp_burst() -> u16 {
+    UdpConfig::default().burst_packets
+}
+
 /// The keys in a sink section that its type doesn't take, as `at.<key>`.
 ///
 /// The sink sections take unknown keys, so a policy or environment override can switch the sink's
@@ -4255,6 +4482,7 @@ fn unknown_sink_keys(sink: &serde_json::Value, at: &str) -> Vec<String> {
         }
         Some("grpc") => serde_ignored::deserialize::<_, _, GrpcSection>(de, &mut note).map(drop),
         Some("otlp") => serde_ignored::deserialize::<_, _, OtlpSection>(de, &mut note).map(drop),
+        Some("udp") => serde_ignored::deserialize::<_, _, UdpSection>(de, &mut note).map(drop),
         Some("file") => {
             serde_ignored::deserialize::<_, _, FileSinkSection>(de, &mut note).map(drop)
         }
@@ -4314,11 +4542,12 @@ fn is_https(url: &str) -> bool {
     Url::parse(url).is_ok_and(|url| url.scheme() == "https")
 }
 
-/// Whether `text`, which parses as the http:// `url`, gives a port. The parser drops a `:80`.
-fn names_port(url: &Url, text: &str) -> bool {
+/// Whether `text`, which parses as the http:// `url`, gives a port. The parser drops an 80.
+pub(crate) fn names_port(url: &Url, text: &str) -> bool {
     let after = text.split_once("://").map_or(text, |(_, after)| after);
     let host = after.split(['/', '?', '#']).next().unwrap_or(after);
-    url.port().is_some() || host.trim_end().ends_with(":80")
+    let port = host.trim_end().rsplit_once(':').map(|(_, port)| port);
+    url.port().is_some() || port.is_some_and(|port| port.parse::<u16>().is_ok())
 }
 
 /// Why the TLS profile at `key` does nothing, where the sink has no TLS.
@@ -4343,10 +4572,11 @@ fn trusts_the_host(sink: &SinkSection) -> bool {
             !http.tls.exclusive && http.endpoints.iter().any(|one| is_https(&one.url))
         }
         SinkSection::Grpc(grpc) => !grpc.tls.exclusive && is_https(&grpc.url),
+        SinkSection::Otlp(otlp) => !otlp.tls.exclusive && is_https(&otlp.endpoint),
         SinkSection::Syslog(syslog) => {
             !syslog.tls.exclusive && syslog.transport != SyslogTransport::Tcp
         }
-        _ => false,
+        SinkSection::Udp(_) | SinkSection::File(_) | SinkSection::Routes(_) => false,
     }
 }
 
@@ -4783,7 +5013,9 @@ sink:
 
         let both = load(&otlp(
             "  endpoint: https://c.example:4318\n  protocol: http\n  gzip: true\n  \
-             timeout_ms: 2500\n  headers: { x-api-key: key-456 }\n  proxy: system\n",
+             timeout_ms: 2500\n  headers: { x-api-key: key-456 }\n  proxy: system\n  \
+             header_files: { x-token: { path: /etc/token, prefix: 'Bearer ' } }\n  \
+             stored_count: { sent_header: x-sent, stored_header: x-stored }\n",
         ))
         .unwrap();
         let SinkSection::Otlp(section) = &both.sink else {
@@ -4798,6 +5030,15 @@ sink:
             vec![("x-api-key".to_owned(), "key-456".to_owned())]
         );
         assert_eq!(sink.proxy, ProxySetting::System);
+        let file = &sink.header_files["x-token"];
+        assert_eq!(
+            (file.path.as_path(), file.prefix.as_str()),
+            (Path::new("/etc/token"), "Bearer ")
+        );
+        assert_eq!(
+            sink.stored_count,
+            Some(StoredCount::new("x-sent", "x-stored"))
+        );
         let shown = format!("{both:?}");
         assert!(
             shown.contains("x-api-key") && !shown.contains("key-456"),
@@ -4838,6 +5079,21 @@ sink:
             (
                 "  endpoint: https://c.example\n  url: https://c.example\n".to_owned(),
                 "sink.url",
+            ),
+            (
+                "  endpoint: https://c.example\n  header_files: { x-a: { path: token } }\n"
+                    .to_owned(),
+                "sink.header_files.x-a.path",
+            ),
+            (
+                "  endpoint: https://c.example\n  header_files: { x-a: { path: /a }, X-A: { path: /b } }\n"
+                    .to_owned(),
+                "is there twice",
+            ),
+            (
+                "  endpoint: https://c.example\n  headers: { X-A: b }\n  header_files: { x-a: { path: /a } }\n"
+                    .to_owned(),
+                "is in `headers` as well",
             ),
         ] {
             let error = load(&otlp(&rest)).unwrap_err().to_string();
@@ -5252,7 +5508,7 @@ sink:
             ),
             (
                 &GOOD.replace("https://hub.example", "http://hub.example"),
-                "sink.endpoints[0].url: `http://hub.example/ingest` sends the credentials in clear",
+                "sink.endpoints[0].url: `http://hub.example/...` sends the credentials in clear",
             ),
             (
                 &format!("{GOOD}tls: {{ profiles: {{ standard: {{ allow_tls12: true }} }} }}\n"),
@@ -5289,7 +5545,7 @@ sink:
             ),
             (
                 &GOOD.replace("https://hub.example", "https://u:p@hub.example"),
-                "sink.endpoints[0].url: `https://hub.example/ingest` has credentials in its URL and an `auth` as well: use one",
+                "sink.endpoints[0].url: `https://hub.example/...` has credentials in its URL and an `auth` as well: use one",
             ),
             (
                 &GOOD.replace("token: abc", "token: abc, token_file: /x"),
@@ -5377,6 +5633,10 @@ sink:
             (
                 &GOOD.replace("state_dir:", "metrics: { interval_secs: 0 }\nstate_dir:"),
                 "metrics.interval_secs: 0 is below the minimum, 10",
+            ),
+            (
+                &GOOD.replace("state_dir:", "metrics: { interval_secs: 86401 }\nstate_dir:"),
+                "metrics.interval_secs: 86401 is above the maximum, 86400",
             ),
             (
                 &GOOD.replace("state_dir:", "checks: { interval_secs: 299 }\nstate_dir:"),
@@ -5782,6 +6042,14 @@ sink:
             )
             .replace("CA_FILE", &ca.display().to_string())
         };
+        let otlp_route = |tls: &str| {
+            proven("pin: ['CA_FILE']", tls, &["URL"])
+                .replace("type: http", "type: otlp")
+                .replace(
+                    "endpoints: [{ url: 'URL' }]",
+                    "endpoint: 'https://hub.example'",
+                )
+        };
         let idle: &[&str] = &["sink.tls.profile: it does nothing"];
         // (config, what each warning starts with)
         let rules = |on: &str, id: &str| {
@@ -5801,7 +6069,7 @@ sink:
             ),
         )
         .unwrap();
-        let cases: [(String, &[&str]); 42] = [
+        let cases: [(String, &[&str]); 43] = [
             (
                 GOOD.replace(
                     "state_dir:",
@@ -5910,6 +6178,7 @@ sink:
                 proven("pin: ['CA_FILE']", "", &["https://hub.example/x"]),
                 &["sink.routes[0].pin: only the proof is held to it"],
             ),
+            (otlp_route(""), &["sink.routes[0].pin: only the proof is held to it"]),
             (
                 proven(
                     "pin: ['CA_FILE']",
@@ -6014,36 +6283,9 @@ sink:
                 "2000",
             ),
             (
-                one("a", &format!("{page}?token=S3cretS3cret9")),
+                one("a", &format!("{page}?{}", "\u{1f980}".repeat(MOST_URL / 8))),
                 "[0].url",
-                "credential",
-            ),
-            (
-                one(
-                    "a",
-                    concat!(
-                        "http://127.0.0.1/ghp",
-                        "_1234567890abcdefghijABCDEFGHIJ123456"
-                    ),
-                ),
-                "[0].url",
-                "credential",
-            ),
-            (
-                one(
-                    "a",
-                    concat!(
-                        "http://127.0.0.1/ghp%5F1234567890",
-                        "abcdefghijABCDEFGHIJ123456"
-                    ),
-                ),
-                "[0].url",
-                "credential",
-            ),
-            (
-                one("a", &format!("{page}?sig=hunter2x9")),
-                "[0].url",
-                "credential",
+                "2000",
             ),
             (one("a", &format!("{page}#token")), "[0].url", "fragment"),
             (one("hyperi-agent", page), "[0].name", "agent's own"),
@@ -6066,7 +6308,7 @@ sink:
                 "{list}: {got}"
             );
             assert!(got.contains(why), "{list}: {got}");
-            assert!(!got.contains("S3cret") && !got.contains("ghp_"), "{got}");
+            assert!(!got.contains("a1b2c3d4e5f6g7h8i9j0"), "{got}");
         }
         let fine = one("node-1", &format!("{page}?collect[]=cpu"));
         let text = GOOD.replace(
@@ -6606,6 +6848,120 @@ sink:
             let err = syslog(sink).expect_err(sink).to_string();
             assert!(err.contains("sink.transport"), "{sink}: {err}");
             assert!(err.contains("allow_insecure_transport"), "{sink}: {err}");
+        }
+    }
+
+    #[test]
+    fn one_way_udp_says_what_it_gives_up_and_goes_fast_enough_for_a_batch() {
+        let udp = |sink: &str, rest: &str| {
+            let head = GOOD.split("sink:\n").next().unwrap();
+            load(&format!("{head}sink: {{ type: udp, {sink} }}\n{rest}"))
+        };
+        let far = "address: 'diode.example:7400', allow_insecure_transport: true, delivery: none";
+        let slow = format!("{far}, rate_bytes_per_sec: 27000, max_message_bytes: 200000");
+        for (sink, rest) in [
+            (far, ""),
+            ("address: '[::1]:7400', delivery: none", ""),
+            (
+                &slow,
+                "pipeline: { max_bytes: 100000, attempt_timeout_ms: 60000 }\n",
+            ),
+        ] {
+            udp(sink, rest).unwrap_or_else(|e| panic!("{sink} refused: {e}"));
+        }
+        let bad = |sink: &str| format!("{far}, {sink}");
+        for (sink, named) in [
+            ("address: '127.0.0.1:7400'".to_owned(), "delivery"),
+            (
+                "address: '127.0.0.1:7400', delivery: at_least_once".to_owned(),
+                "expected one of none",
+            ),
+            (
+                "address: '127.0.0.1', delivery: none".to_owned(),
+                "sink.address",
+            ),
+            (
+                "address: 'udp://u:hunter2@127.0.0.1:7400', delivery: none".to_owned(),
+                "`udp://127.0.0.1:7400` is not host:port",
+            ),
+            (
+                "address: '10.0.0.5:7400', delivery: none".to_owned(),
+                "allow_insecure_transport",
+            ),
+            (bad("max_message_bytes: 2047"), "sink.max_message_bytes"),
+            (slow, "sink.rate_bytes_per_sec"),
+            (bad("rate_bytes_per_sec: 0"), "sink.rate_bytes_per_sec"),
+            (bad("burst_packets: 15000"), "sink.burst_packets"),
+            (bad("tls: { exclusive: true }"), "tls"),
+        ] {
+            let err = udp(&sink, "").expect_err(&sink).to_string();
+            assert!(err.contains(named), "{sink}: {err}");
+        }
+        let long = "x".repeat(32 << 10);
+        for labels in [
+            format!("fields: {{ note: {long} }}"),
+            format!("tags: [{long}]"),
+        ] {
+            assert!(
+                udp(far, &format!("agent: {{ {labels} }}\n")).is_err(),
+                "labels that make every batch 16 times as big"
+            );
+        }
+        let most = format!("pipeline: {{ max_bytes: {} }}\n", i64::MAX);
+        assert!(udp(&bad("datagram_bytes: 48"), &most).is_err());
+        let short = bad("max_message_bytes: 2048, rate_bytes_per_sec: 1000000");
+        for (max_events, fits) in [(5000, false), (500, true)] {
+            let rest = format!("pipeline: {{ max_events: {max_events} }}\n");
+            assert_eq!(
+                udp(&short, &rest).is_ok(),
+                fits,
+                "{max_events} short messages"
+            );
+        }
+        let SinkSection::Udp(section) = udp(far, "").unwrap().sink else {
+            panic!("another sink");
+        };
+        let named = UdpSection {
+            sender: Some("site-a".into()),
+            datagram_bytes: 1300,
+            max_message_bytes: 1 << 19,
+            rate_bytes_per_sec: 2_000_000,
+            repair_percent: 30,
+            burst_packets: 50,
+            ..section.clone()
+        };
+        for (section, sender, sizes) in [
+            (section, "web1", (1400, 1 << 20, 1_250_000, 20, 100)),
+            (named, "site-a", (1300, 1 << 19, 2_000_000, 30, 50)),
+        ] {
+            let config = section.to_sink_config("web1");
+            assert_eq!(config.address, "diode.example:7400");
+            assert_eq!(config.sender.as_deref(), Some(sender));
+            let got = (
+                config.datagram_bytes,
+                config.max_message_bytes,
+                config.rate_bytes_per_sec,
+                config.repair_percent,
+                config.burst_packets,
+            );
+            assert_eq!(got, sizes);
+        }
+    }
+
+    #[test]
+    fn a_port_the_url_parser_drops_is_still_one_the_config_names() {
+        for (text, names) in [
+            ("http://localhost:80", true),
+            ("http://127.0.0.1:080/x", true),
+            ("http://[::1]:4317", true),
+            ("http://[::1]", false),
+            ("http://localhost/x:80", false),
+        ] {
+            assert_eq!(
+                names_port(&Url::parse(text).unwrap(), text),
+                names,
+                "{text}"
+            );
         }
     }
 

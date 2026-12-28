@@ -38,11 +38,10 @@ opentelemetry.workspace = true
 opentelemetry-proto.workspace = true
 opentelemetry_sdk.workspace = true
 ratelimit.workspace = true
-regex.workspace = true
 reqwest.workspace = true
 roxmltree.workspace = true
 schemars.workspace = true
-scalo = { workspace = true, features = ["config", "expression", "grippo-decode-text", "grippo-format-csv", "grippo-format-prometheus", "grippo-scrub", "grippo-scrub-json", "logger", "memory", "otel-metrics", "tiered-sink", "transport-grpc-vector-compat", "transport-http", "transport-otlp", "transport-syslog", "yaml"] }
+scalo = { workspace = true, features = ["config", "expression", "grippo-decode-text", "grippo-format-csv", "grippo-format-prometheus", "grippo-regex", "grippo-scrub", "grippo-scrub-json", "logger", "memory", "otel-metrics", "tiered-sink", "transport-grpc-vector-compat", "transport-http", "transport-otlp", "transport-syslog", "transport-udp", "yaml"] }
 serde.workspace = true
 serde_json.workspace = true
 serde_ignored.workspace = true
@@ -78,7 +77,6 @@ proptest.workspace = true
 prost.workspace = true
 rcgen.workspace = true
 syslog_rfc5424.workspace = true
-regex.workspace = true
 tempfile.workspace = true
 time.workspace = true
 tokio = { workspace = true, features = ["test-util", "net"] }

@@ -50,3 +50,5 @@ mod source_stats;
 mod syslog_sink;
 #[path = "integration/tap.rs"]
 mod tap;
+#[path = "integration/udp_sink.rs"]
+mod udp_sink;

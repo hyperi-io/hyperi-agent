@@ -29,7 +29,7 @@ use crate::filter::RecordFilter;
 use crate::pipeline::{Supervisor, supervise};
 use crate::platform::Detected;
 use crate::record::Interned;
-use crate::service_metrics::Target;
+use crate::service_metrics::{NoTarget, Target};
 use crate::source::{Source, SourceCtx, SourceError};
 use crate::tags::{self, Dataset};
 use crate::unit_journals::{Entries, UnitJournal, UnitJournals, WHOLE_JOURNAL};
@@ -135,7 +135,7 @@ pub trait Service: Send + Sync {
         &self,
         _installed: &Installed,
         _config: Option<&Path>,
-    ) -> Option<Result<Target, String>> {
+    ) -> Option<Result<Target, NoTarget>> {
         None
     }
 

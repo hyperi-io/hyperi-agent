@@ -238,7 +238,7 @@ fn parse_used(meminfo: &str, total: &str, free: &str) -> Option<Used> {
         kib.checked_mul(1024)
     };
     let total = bytes(total)?;
-    (total > 0).then_some(Used::of(total, bytes(free)?))
+    Used::of(total, bytes(free)?).filter(|_| total > 0)
 }
 
 /// What a block device is, which its name doesn't tell for certain.
@@ -624,7 +624,7 @@ btime 1700000000
         let meminfo =
             "MemTotal: 8 kB\nMemFree: 1 kB\nMemAvailable: 6 kB\nSwapTotal: 0 kB\nSwapFree: 0 kB\n";
         let memory = parse_used(meminfo, "MemTotal:", "MemAvailable:");
-        assert_eq!(memory, Some(Used::of(8192, 6144)));
+        assert_eq!(memory, Used::of(8192, 6144));
         let swap = parse_used(meminfo, "SwapTotal:", "SwapFree:");
         assert_eq!(swap, None, "no swap");
         let old = parse_used("MemTotal: 8 kB\n", "MemTotal:", "MemAvailable:");

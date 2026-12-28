@@ -11,7 +11,7 @@
 // The module is the FFI to the kernel's figures, so unsafe code is its job.
 #![allow(unsafe_code)]
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::ffi::c_void;
 use std::io;
 use std::mem::{MaybeUninit, size_of};
@@ -24,6 +24,9 @@ use agent_core::host::{
     CpuMode, CpuTimes, Disk, DiskWork, Extras, HostReading, Interface, Mount, Space, Traffic, Used,
 };
 use agent_core::pass::Pass;
+use windows_sys::Wdk::System::SystemInformation::{
+    NtQuerySystemInformation, SystemTimeOfDayInformation,
+};
 use windows_sys::Win32::Foundation::{
     CloseHandle, ERROR_INSUFFICIENT_BUFFER, HANDLE, INVALID_HANDLE_VALUE, NO_ERROR, TRUE,
 };
@@ -45,17 +48,18 @@ use windows_sys::Win32::System::LibraryLoader::{GetModuleHandleW, GetProcAddress
 use windows_sys::Win32::System::ProcessStatus::{
     ENUM_PAGE_FILE_INFORMATION, K32EnumPageFilesW, K32GetPerformanceInfo, PERFORMANCE_INFORMATION,
 };
-use windows_sys::Win32::System::SystemInformation::{
-    GetTickCount64, GlobalMemoryStatusEx, MEMORYSTATUSEX,
-};
+use windows_sys::Win32::System::SystemInformation::{GlobalMemoryStatusEx, MEMORYSTATUSEX};
 use windows_sys::Win32::System::SystemServices::FILE_READ_ONLY_VOLUME;
 use windows_sys::Win32::System::Threading::GetActiveProcessorGroupCount;
 use windows_sys::Win32::System::WindowsProgramming::{
-    DRIVE_FIXED, SYSTEM_PROCESSOR_PERFORMANCE_INFORMATION,
+    DRIVE_FIXED, SYSTEM_PROCESSOR_PERFORMANCE_INFORMATION, SYSTEM_TIMEOFDAY_INFORMATION,
 };
 use windows_sys::core::{BOOL, HRESULT, PCWSTR};
 
 use crate::links::wide_path;
+
+/// 1970 in units of 100 ns since 1601, which Windows counts from.
+const UNIX_EPOCH_1601: u64 = 116_444_736_000_000_000;
 
 /// The class of `NtQuerySystemInformationEx` that gives each processor's times.
 const PROCESSOR_TIMES: i32 = 8;
@@ -120,14 +124,14 @@ pub fn read_disks() -> (Vec<Disk>, Vec<String>) {
         match disk {
             Some(Ok(disk)) => disks.push(disk),
             Some(Err(e)) => lacks.push(format!("{name} gives no counts: {e}")),
-            None => lacks.push(format!("{name} doesn't answer")),
+            None => {}
         }
     }
     (disks, lacks)
 }
 
 /// What `read` gives of each of `names`, in their order. One that doesn't answer within `limit`
-/// gives None, and isn't asked again until it has.
+/// gives None, is logged, and isn't asked again until it has.
 fn each<T: Send + 'static>(
     names: Vec<String>,
     limit: Duration,
@@ -135,6 +139,7 @@ fn each<T: Send + 'static>(
 ) -> Vec<(String, Option<T>)> {
     static OUT: Mutex<BTreeMap<String, Pass>> = Mutex::new(BTreeMap::new());
     let (tell, told) = mpsc::channel();
+    let mut asked = BTreeSet::new();
     {
         let mut out = OUT.lock().unwrap_or_else(PoisonError::into_inner);
         out.retain(|_, pass| pass.running());
@@ -142,6 +147,7 @@ fn each<T: Send + 'static>(
             if out.contains_key(name) {
                 continue;
             }
+            asked.insert(name.clone());
             let (tell, one) = (tell.clone(), name.clone());
             let pass = Pass::spawn("host-device", move || {
                 let answer = read(&one);
@@ -161,6 +167,9 @@ fn each<T: Send + 'static>(
     (names.into_iter())
         .map(|name| {
             let answer = answers.remove(&name);
+            if answer.is_none() && asked.contains(&name) {
+                tracing::warn!(device = %name, "left out of the host metrics until it answers");
+            }
             (name, answer)
         })
         .collect()
@@ -201,11 +210,23 @@ fn disks_of(names: &[u16]) -> Vec<String> {
     found.into_iter().map(|(_, name)| name).collect()
 }
 
-/// When the host started, asleep time included.
+/// When the host started, as the kernel keeps it. The time now less the uptime is a little
+/// different in each process, and a start that moves reads as a reset.
 fn booted() -> Option<SystemTime> {
-    // SAFETY: the call takes no arguments and returns a number.
-    let up = unsafe { GetTickCount64() };
-    SystemTime::now().checked_sub(Duration::from_millis(up))
+    let mut times = SYSTEM_TIMEOFDAY_INFORMATION::default();
+    // SAFETY: times has the size given, which is what this class writes.
+    let status = unsafe {
+        NtQuerySystemInformation(
+            SystemTimeOfDayInformation,
+            (&raw mut times).cast(),
+            u32::try_from(size_of_val(&times)).ok()?,
+            ptr::null_mut(),
+        )
+    };
+    // The boot comes first, in units of 100 ns since 1601.
+    let boot = u64::from_le_bytes(*times.Reserved1.first_chunk()?);
+    let since = boot.checked_sub(UNIX_EPOCH_1601).filter(|_| status >= 0)?;
+    SystemTime::UNIX_EPOCH.checked_add(Duration::from_nanos(since.checked_mul(100)?))
 }
 
 /// Each logical processor's times, group after group. None when any group can't be read, as a sum
@@ -266,7 +287,7 @@ fn memory() -> Option<Used> {
     };
     // SAFETY: status is a local whose length is set.
     let ok = unsafe { GlobalMemoryStatusEx(&raw mut status) };
-    (ok != 0).then(|| Used::of(status.ullTotalPhys, status.ullAvailPhys))
+    Used::of(status.ullTotalPhys, status.ullAvailPhys).filter(|_| ok != 0)
 }
 
 fn performance() -> Option<PERFORMANCE_INFORMATION> {
@@ -295,7 +316,7 @@ fn paging(page: usize) -> Option<Used> {
     let ok = unsafe { K32EnumPageFilesW(Some(add), (&raw mut pages).cast()) };
     let bytes = |pages: usize| u64::try_from(pages.saturating_mul(page)).ok();
     let (total, used) = (bytes(pages.0)?, bytes(pages.1)?);
-    (ok != 0 && total > 0).then(|| Used::of(total, total.saturating_sub(used)))
+    Used::of(total, total.saturating_sub(used)).filter(|_| ok != 0 && total > 0)
 }
 
 /// Each volume as `\\?\Volume{...}\`, which stays when its letter changes.
@@ -412,7 +433,7 @@ fn disk(name: &str) -> io::Result<Disk> {
     counted?;
     // A mounted disk image, whose work is its own disk's too.
     let layered = named.is_ok() && device.BusType == BusTypeFileBackedVirtual;
-    Ok(disk_of(name, layered, &counts))
+    disk_of(name, layered, &counts).ok_or_else(|| io::Error::other("it gave a count below 0"))
 }
 
 /// Asks the device `handle` is open on for `output`.
@@ -448,20 +469,23 @@ unsafe fn control<I, O>(
     Ok(())
 }
 
-fn disk_of(name: &str, layered: bool, counts: &DISK_PERFORMANCE) -> Disk {
-    let work = |bytes, operations: u32, time| DiskWork {
-        bytes: u64::try_from(bytes).unwrap_or_default(),
-        operations: Some(operations.into()),
-        time: Some(of_ticks(time)),
+/// The disk's work, none when a count is below 0.
+fn disk_of(name: &str, layered: bool, counts: &DISK_PERFORMANCE) -> Option<Disk> {
+    let work = |bytes, operations: u32, time: i64| {
+        Some(DiskWork {
+            bytes: u64::try_from(bytes).ok()?,
+            operations: Some(operations.into()),
+            time: Some(Duration::from_micros(u64::try_from(time).ok()? / 10)),
+        })
     };
-    Disk {
+    Some(Disk {
         name: name.to_owned(),
         layered,
-        read: work(counts.BytesRead, counts.ReadCount, counts.ReadTime),
-        written: work(counts.BytesWritten, counts.WriteCount, counts.WriteTime),
+        read: work(counts.BytesRead, counts.ReadCount, counts.ReadTime)?,
+        written: work(counts.BytesWritten, counts.WriteCount, counts.WriteTime)?,
         // Windows counts the idle time, from no moment it names.
         busy: None,
-    }
+    })
 }
 
 /// The mounted filesystems. One Windows can't read, such as one `BitLocker` has locked, has no
@@ -688,7 +712,7 @@ mod tests {
             operations: Some(operations),
             time: Some(Duration::from_millis(ms)),
         };
-        let disk = disk_of("PhysicalDrive1", true, &counts);
+        let disk = disk_of("PhysicalDrive1", true, &counts).unwrap();
         assert_eq!((disk.read, disk.written), (work(1, 5, 3), work(2, 6, 4)));
         assert!(disk.layered);
     }
@@ -757,7 +781,12 @@ mod tests {
             unsafe { windows_sys::Win32::System::Threading::GetActiveProcessorCount(u16::MAX) };
         assert_eq!(got.cpus, Some(active));
         assert_eq!(got.per_cpu.len(), active as usize);
-        assert!(got.booted.is_some_and(|at| at < SystemTime::now()));
+        let booted = got.booted.expect("a boot");
+        assert_eq!(super::booted(), Some(booted), "it never moves");
+        // SAFETY: the call takes no arguments and returns a number.
+        let up = unsafe { windows_sys::Win32::System::SystemInformation::GetTickCount64() };
+        let up_by_boot = booted.elapsed().expect("a boot in the past");
+        assert!(up_by_boot.abs_diff(Duration::from_millis(up)) < Duration::from_mins(5));
         assert!(got.memory.is_some_and(|m| m.used > 0 && m.free > 0));
         assert!(got.processes[0].1 > 10, "{:?}", got.processes);
         assert_ne!(got.interfaces, []);

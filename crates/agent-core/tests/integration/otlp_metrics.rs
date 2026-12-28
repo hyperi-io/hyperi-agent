@@ -12,6 +12,7 @@
 //! global recorder, so each scenario and protocol is its own test and nextest gives each a
 //! process.
 
+use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime};
@@ -232,6 +233,8 @@ fn record() -> Record {
 
 fn otlp_config(url: String, protocol: OtlpProtocol) -> OtlpSinkConfig {
     OtlpSinkConfig {
+        header_files: BTreeMap::new(),
+        stored_count: None,
         endpoint: url,
         protocol,
         headers: vec![("x-tenant".into(), "blue".into())],
@@ -570,6 +573,12 @@ async fn a_reload_keeps_the_hosts_counts_and_ends_the_depth_of_a_source_it_remov
         );
         stop.cancel();
         sampling.await.unwrap();
+        // A stop waits on no read, and one that is out holds the host until it returns.
+        let is_let_go = || Arc::strong_count(&disk) == 2;
+        assert!(
+            eventually(Duration::from_secs(10), is_let_go).await,
+            "{source}: the host is still held"
+        );
         assert_eq!(depths(source), [source], "a source that is gone has none");
         let (bytes, start, read) = disk_of(&seen).unwrap();
         assert_eq!((bytes.len(), bytes[1]), (2, 1024));

@@ -18,8 +18,8 @@ use std::panic::{AssertUnwindSafe, catch_unwind, resume_unwind};
 use std::slice;
 use std::sync::{Arc, Mutex, PoisonError};
 
-use regex::Regex;
 use scalo::grippo::expr::{Options, ProgramSet};
+use scalo::grippo::regex::Regex;
 use scalo::grippo::scrub::{Report, ScrubScratch, Scrubber};
 use scalo::transport::filter::compiled::CompiledFilter;
 use scalo::transport::filter::{

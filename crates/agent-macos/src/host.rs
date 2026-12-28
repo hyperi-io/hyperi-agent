@@ -25,8 +25,8 @@ use objc2_io_kit::{
     kIOMainPortDefault, kIORegistryIterateParents, kIORegistryIterateRecursively, kIOServicePlane,
 };
 
-/// The kernel's order of the four tick counters.
-const MODES: [CpuMode; 4] = [CpuMode::User, CpuMode::System, CpuMode::Idle, CpuMode::Nice];
+/// The kernel's order of its tick counters. A fourth, for nice, is always 0.
+const MODES: [CpuMode; 3] = [CpuMode::User, CpuMode::System, CpuMode::Idle];
 
 /// Reads everything but the filesystems.
 pub fn read(extras: Extras) -> HostReading {
@@ -69,21 +69,21 @@ pub fn read(extras: Extras) -> HostReading {
 #[derive(Debug, Clone)]
 struct Counted {
     from: SystemTime,
-    last: [u32; 4],
-    total: [u64; 4],
+    last: [u32; 3],
+    total: [u64; 3],
 }
 
 impl Counted {
-    const fn start(ticks: [u32; 4], now: SystemTime) -> Self {
+    const fn start(ticks: [u32; 3], now: SystemTime) -> Self {
         Self {
             from: now,
             last: ticks,
-            total: [0; 4],
+            total: [0; 3],
         }
     }
 
     /// Adds the ticks since the last read, across one wrap at most, and gives the totals as modes.
-    fn advance(&mut self, ticks: [u32; 4], per_second: u64) -> CpuTimes {
+    fn advance(&mut self, ticks: [u32; 3], per_second: u64) -> CpuTimes {
         let mut times = CpuTimes::default();
         let counters = self.total.iter_mut().zip(self.last).zip(ticks);
         for (mode, ((total, last), now)) in MODES.into_iter().zip(counters) {
@@ -123,8 +123,8 @@ fn host_port() -> mach2::port::mach_port_t {
     })
 }
 
-/// The user, system, idle and nice ticks, summed over the CPUs.
-fn load_ticks() -> Option<[u32; 4]> {
+/// The user, system and idle ticks, summed over the CPUs.
+fn load_ticks() -> Option<[u32; 3]> {
     let mut info = libc::host_cpu_load_info { cpu_ticks: [0; 4] };
     let mut count = libc::HOST_CPU_LOAD_INFO_COUNT;
     #[allow(unsafe_code)]
@@ -138,7 +138,8 @@ fn load_ticks() -> Option<[u32; 4]> {
             &raw mut count,
         )
     };
-    (status == 0).then_some(info.cpu_ticks)
+    let [user, system, idle, _] = info.cpu_ticks;
+    (status == 0).then_some([user, system, idle])
 }
 
 /// A type every bit pattern is a valid value of, so the kernel can fill one.
@@ -210,14 +211,14 @@ fn memory() -> Option<Used> {
     let (wired, compressed) = (held.wire_count, held.compressor_page_count);
     let app = u64::from(internal.saturating_sub(purgeable));
     let used = (app + u64::from(wired) + u64::from(compressed)) * u64::from(page);
-    Some(Used::of(total, total.saturating_sub(used)))
+    Used::of(total, total.saturating_sub(used))
 }
 
 /// The swap files' use. macOS makes them as it needs them, so a Mac that never swapped has none.
 fn paging() -> Option<Used> {
     let swap: libc::xsw_usage = by_name(c"vm.swapusage")?;
     let (total, free) = (swap.xsu_total, swap.xsu_avail);
-    (total > 0).then(|| Used::of(total, free))
+    Used::of(total, free).filter(|_| total > 0)
 }
 
 fn process_count() -> Option<u64> {
@@ -499,12 +500,12 @@ mod tests {
 
     #[test]
     fn ticks_count_from_the_first_read_and_across_a_wrap() {
-        let mut counted = Counted::start([u32::MAX - 5, 20, 30, 40], SystemTime::UNIX_EPOCH);
-        // user, system, idle and nice ticks read, their milliseconds so far
+        let mut counted = Counted::start([u32::MAX - 5, 20, 30], SystemTime::UNIX_EPOCH);
+        // user, system and idle ticks read, their milliseconds so far
         let reads = [
-            ([u32::MAX - 5, 20, 30, 40], [0, 0, 0, 0]),
-            ([4, 20, 130, 41], [100, 0, 1000, 10]),
-            ([5, 21, 130, 41], [110, 10, 1000, 10]),
+            ([u32::MAX - 5, 20, 30], [0, 0, 0]),
+            ([4, 20, 130], [100, 0, 1000]),
+            ([5, 21, 130], [110, 10, 1000]),
         ];
         for (ticks, want) in reads {
             let times = counted.advance(ticks, 100);
@@ -525,16 +526,20 @@ mod tests {
         assert_eq!(first.left_out.len(), 1, "{:?}", first.left_out);
         let idle = |got: &HostReading| got.cpu.as_ref().and_then(|cpu| cpu.get(CpuMode::Idle));
         assert_eq!(idle(&first), Some(Duration::ZERO));
-        // The kernel can give the same answer for a second, and a busy host has no idle time.
+        let spent = |got: &HostReading| -> Duration {
+            let cpu = got.cpu.as_ref().unwrap();
+            MODES.iter().filter_map(|&mode| cpu.get(mode)).sum()
+        };
+        // The kernel can give the same answer for a second.
         let mut second = read(extras);
         for _ in 0..100 {
-            if idle(&second) > idle(&first) {
+            if spent(&second) > spent(&first) {
                 break;
             }
             std::thread::sleep(Duration::from_millis(100));
             second = read(extras);
         }
-        assert!(idle(&second) > idle(&first));
+        assert!(spent(&second) > spent(&first));
         assert_eq!(first.cpu_from, second.cpu_from);
         assert!(second.booted.is_some_and(|at| at < SystemTime::now()));
         assert!(second.cpus.is_some_and(|n| n > 0));

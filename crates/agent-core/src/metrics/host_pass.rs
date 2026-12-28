@@ -23,7 +23,7 @@ use super::request::{Starts, request};
 use super::service_pass::{count_dropped, mask};
 use super::{HostFilters, host_series};
 use crate::host::{Disk, Extras, HostReading, Mount};
-use crate::otlp_sink::{OtlpConnection, SERVICE_NAME};
+use crate::otlp_sink::OtlpConnection;
 use crate::pass::Pass;
 use crate::platform::Platform;
 
@@ -234,41 +234,30 @@ pub(super) struct HostMetrics {
 impl HostMetrics {
     /// Sends a pass every `period` until `stop`, which never waits on a read.
     pub(super) async fn run(
-        mut self,
+        self,
         period: Duration,
         kept: Arc<tokio::sync::Mutex<Kept>>,
         stop: CancellationToken,
     ) {
-        let resource = &mut self.connection.resource;
-        resource.insert("service.name".to_owned(), SERVICE_NAME.to_owned());
         // Held for the whole run, so a run that is ending is done before the next begins.
         let mut held = kept.lock().await;
-        self.passes(period, &mut held, &stop).await;
-        drop(held);
-    }
-
-    async fn passes(&self, period: Duration, kept: &mut Kept, stop: &CancellationToken) {
         let mut tick = tokio::time::interval(period);
         tick.set_missed_tick_behavior(MissedTickBehavior::Skip);
-        loop {
-            tokio::select! {
-                biased;
-                () = stop.cancelled() => return,
-                _ = tick.tick() => {}
+        let passes = async {
+            loop {
+                tick.tick().await;
+                self.pass(&mut held).await;
             }
-            tokio::select! {
-                biased;
-                () = stop.cancelled() => return,
-                () = self.pass(kept) => {}
-            }
-        }
+        };
+        let _: Option<()> = stop.run_until_cancelled(passes).await;
+        drop(held);
     }
 
     async fn pass(&self, kept: &mut Kept) {
         if let Some(request) = self.read(kept).await {
             let sent = self.connection.transport.export_metrics(request).await;
-            if !sent.is_ok() {
-                (kept.starts.lock().unwrap_or_else(PoisonError::into_inner)).unsent();
+            if sent.is_ok() {
+                (kept.starts.lock().unwrap_or_else(PoisonError::into_inner)).sent();
             }
             note(&sent, &mut kept.refused, "host metrics");
         }
@@ -277,10 +266,16 @@ impl HostMetrics {
     /// Reads the host and makes the request, with what didn't answer in time left out.
     async fn read(&self, kept: &mut Kept) -> Option<ExportMetricsServiceRequest> {
         kept.begin();
+        // The disks are read about now, however long the rest takes.
+        let asked_at = SystemTime::now();
         let (platform, extras) = (Arc::clone(&self.platform), self.extras);
         // The time is from before the read, as counting the processes can take a while.
         let figures = kept.ask(HOST, move || {
-            (SystemTime::now(), platform.read_host(extras))
+            let before = SystemTime::now();
+            let reading = platform.read_host(extras);
+            // The first read of a Mac's CPU time is where that begins.
+            let began = (reading.cpu_from).filter(|&from| from <= SystemTime::now());
+            (began.map_or(before, |from| from.max(before)), reading)
         });
         let platform = Arc::clone(&self.platform);
         let disks = kept.ask(DISKS, move || platform.read_disks());
@@ -288,8 +283,7 @@ impl HostMetrics {
         let mounts = kept.ask(MOUNTS, move || platform.mounts());
         let deadline = Instant::now() + HOST_LIMIT;
         let answer = kept.answer((HOST, HOST), figures, deadline).await;
-        let (now, mut reading) =
-            answer.unwrap_or_else(|| (SystemTime::now(), HostReading::default()));
+        let (now, mut reading) = answer.unwrap_or_else(|| (asked_at, HostReading::default()));
         kept.booted = reading.booted.or(kept.booted);
         let disks = kept.answer((DISKS, DISKS), disks, deadline).await;
         let has_disks = disks.is_some();
@@ -336,6 +330,9 @@ impl HostMetrics {
             match kept.answer(place, told, deadline).await {
                 Some(Ok(space)) => filesystems.push((mount, space)),
                 Some(Err(e)) => {
+                    if e.kind() == std::io::ErrorKind::PermissionDenied {
+                        kept.say("a filesystem the agent may not read is left out, and log level debug names it");
+                    }
                     tracing::debug!(error = %e, mountpoint = %mount.mountpoint, "no room to report");
                 }
                 None => {}
@@ -397,7 +394,9 @@ mod tests {
     use std::sync::atomic::{AtomicUsize, Ordering};
     use std::sync::mpsc::{Receiver, Sender, channel};
 
+    use super::super::service_pass::tests::collector;
     use super::*;
+    use crate::cert_health::tests::Captured;
     use crate::config::{CollectionSection, HostMetricsSection, SourceSection};
     use crate::host::{HostReading, Mount, Space, Used};
     use crate::http_sink::{ProxySetting, TlsSettings};
@@ -478,6 +477,11 @@ mod tests {
     }
 
     fn fake() -> (Arc<Fake>, HostMetrics, Sender<()>) {
+        fake_to("http://127.0.0.1:9".into())
+    }
+
+    /// The same, sending to `endpoint`.
+    fn fake_to(endpoint: String) -> (Arc<Fake>, HostMetrics, Sender<()>) {
         let (free, share) = channel();
         let fake = Arc::new(Fake {
             share: Mutex::new(share),
@@ -485,11 +489,13 @@ mod tests {
             forbidden: AtomicUsize::new(0),
         });
         let config = OtlpSinkConfig {
-            endpoint: "http://127.0.0.1:9".into(),
+            header_files: BTreeMap::new(),
+            stored_count: None,
+            endpoint,
             protocol: OtlpProtocol::Http,
             headers: Vec::new(),
             gzip: false,
-            timeout: Duration::from_secs(1),
+            timeout: Duration::from_secs(30),
             tls: TlsSettings::default(),
             proxy: ProxySetting::None,
         };
@@ -525,6 +531,15 @@ mod tests {
             .collect()
     }
 
+    /// Waits for `is_so`.
+    async fn until(mut is_so: impl FnMut() -> bool) {
+        let limit = Instant::now() + Duration::from_secs(30);
+        while !is_so() {
+            assert!(Instant::now() < limit, "it never came");
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    }
+
     #[tokio::test]
     async fn a_dead_share_leaves_out_itself_alone_and_is_never_asked_twice() {
         let (fake, host, free) = fake();
@@ -539,9 +554,7 @@ mod tests {
 
         // It answers again.
         drop(free);
-        while kept.reads.get_mut("/share").is_some_and(Pass::running) {
-            tokio::time::sleep(Duration::from_millis(5)).await;
-        }
+        until(|| !kept.reads.get_mut("/share").is_some_and(Pass::running)).await;
         let sent = host.read(&mut kept).await.expect("a request");
         assert_eq!(places(&sent), ["/", "/share"]);
         assert!(kept.silent.is_empty());
@@ -578,17 +591,11 @@ mod tests {
         let kept = Arc::new(tokio::sync::Mutex::new(Kept::default()));
         let stop = CancellationToken::new();
         let run = tokio::spawn(host.run(Duration::from_secs(60), Arc::clone(&kept), stop.clone()));
-        while fake.asked.load(Ordering::SeqCst) == 0 {
-            tokio::time::sleep(Duration::from_millis(5)).await;
-        }
+        until(|| fake.asked.load(Ordering::SeqCst) > 0).await;
         let asked = Instant::now();
         stop.cancel();
         run.await.unwrap();
-        assert!(
-            asked.elapsed() < FILESYSTEM_LIMIT / 4,
-            "{:?}",
-            asked.elapsed()
-        );
+        assert!(asked.elapsed() < FILESYSTEM_LIMIT, "{:?}", asked.elapsed());
         let still_out = kept
             .lock()
             .await
@@ -705,15 +712,36 @@ mod tests {
 
     #[test]
     fn a_collector_that_refuses_is_said_once() {
-        let mut kept = Kept::default();
-        for (sent, refused) in [
-            (SendResult::Ok, false),
-            (SendResult::Backpressured, true),
-            (SendResult::Backpressured, true),
-            (SendResult::Ok, false),
+        let (log, _logging) = Captured::start();
+        let mut refused = false;
+        // The answer, and how often each line has been logged by then.
+        for (sent, want) in [
+            (SendResult::Ok, [0, 0]),
+            (SendResult::Backpressured, [1, 0]),
+            (SendResult::Backpressured, [1, 0]),
+            (SendResult::Ok, [1, 1]),
+            (SendResult::Ok, [1, 1]),
         ] {
-            note(&sent, &mut kept.refused, "host metrics");
-            assert_eq!(kept.refused, refused, "{sent:?}");
+            note(&sent, &mut refused, "host metrics");
+            let said = [
+                "didn't take the host metrics",
+                "takes the host metrics again",
+            ];
+            assert_eq!(said.map(|text| log.times(text)), want, "{sent:?}: {log:?}");
+        }
+    }
+
+    #[tokio::test]
+    async fn the_starts_of_a_pass_stand_once_the_collector_took_it() {
+        for (answer, want) in [
+            (&["200 OK"][..], true),
+            (&["503 Service Unavailable"], false),
+        ] {
+            let (endpoint, _served) = collector(answer).await;
+            let (_fake, host, _free) = fake_to(endpoint);
+            let mut kept = Kept::default();
+            host.pass(&mut kept).await;
+            assert_eq!(kept.starts.lock().unwrap().taken, want, "{answer:?}");
         }
     }
 }

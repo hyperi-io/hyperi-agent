@@ -24,7 +24,7 @@ use agent_core::record::{AgentInfo, Host, Record, SourceInfo};
 use agent_core::sink::Sink;
 use agent_core::source::Source;
 use agent_core::spool::SpoolConfig;
-use regex::Regex;
+use scalo::grippo::regex::Regex;
 use tokio_util::sync::CancellationToken;
 
 /// A temp directory holding logs to tail, the agent's state and the sink's output.
@@ -401,6 +401,39 @@ pub fn lines(prefix: &str, range: std::ops::Range<usize>) -> Vec<String> {
 
 pub fn regex(pattern: &str) -> Regex {
     Regex::new(pattern).unwrap()
+}
+
+/// A file source's record with `message`, on a host whose name has a space.
+pub fn record(message: &str) -> Record {
+    let when = time::OffsetDateTime::UNIX_EPOCH
+        .replace_nanosecond(123_456_789)
+        .unwrap();
+    Record {
+        id: format!("id-{message}"),
+        time: Some(when),
+        collected: when,
+        stamp: agent_core::record::Interned::new(agent_core::record::Stamp {
+            host: Host {
+                id: None,
+                name: "web 01".into(),
+                os: "linux".into(),
+                via: None,
+            },
+            agent: AgentInfo {
+                version: "0.0.0".into(),
+                id: "test".into(),
+            },
+            source: SourceInfo {
+                kind: "file".into(),
+                name: "logs".into(),
+            },
+        }),
+        labels: agent_core::record::Interned::default(),
+        tags: agent_core::tags::Tags::default(),
+        sequence: None,
+        threat: None,
+        event: serde_json::json!({ "message": message }),
+    }
 }
 
 pub fn host() -> Host {

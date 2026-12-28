@@ -64,6 +64,9 @@
           <item displayName="$(string.SinkType_otlp)">
             <value><string>otlp</string></value>
           </item>
+          <item displayName="$(string.SinkType_udp)">
+            <value><string>udp</string></value>
+          </item>
           <item displayName="$(string.SinkType_file)">
             <value><string>file</string></value>
           </item>

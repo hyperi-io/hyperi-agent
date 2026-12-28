@@ -312,6 +312,10 @@ impl Sink for ExplainTls {
         self.inner.deliver_past_hold(batch, deadline)
     }
 
+    fn close(&self) -> ReadyFuture<'_> {
+        self.inner.close()
+    }
+
     fn state(&self) -> Option<serde_json::Value> {
         self.inner.state()
     }
@@ -387,7 +391,7 @@ impl Default for ClockWatch {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use std::time::Duration as Std;
 
     use rcgen::{CertificateParams, KeyPair};
@@ -552,7 +556,7 @@ mod tests {
     }
 
     /// A sink with a routed sink's extras: state, a hold bypass, and a wake that has fired.
-    struct Routed;
+    struct Routed(CancellationToken);
 
     impl Sink for Routed {
         fn deliver<'a>(&'a self, _: &'a [Record], _: Instant) -> DeliveryFuture<'a> {
@@ -574,11 +578,17 @@ mod tests {
         fn state(&self) -> Option<serde_json::Value> {
             Some(serde_json::json!({"route": "internal"}))
         }
+
+        fn close(&self) -> ReadyFuture<'_> {
+            self.0.cancel();
+            Box::pin(async {})
+        }
     }
 
     #[tokio::test]
-    async fn the_wrapper_passes_on_the_routed_sinks_state_hold_bypass_and_wake() {
-        let wrapped = ExplainTls::new(Arc::new(Routed), None);
+    async fn the_wrapper_passes_on_all_a_routed_sink_does() {
+        let closed = CancellationToken::new();
+        let wrapped = ExplainTls::new(Arc::new(Routed(closed.clone())), None);
         assert_eq!(
             wrapped.state(),
             Some(serde_json::json!({"route": "internal"}))
@@ -588,6 +598,9 @@ mod tests {
         tokio::time::timeout(Std::from_secs(1), wrapped.ready())
             .await
             .expect("the wake reaches the pipeline");
+        assert!(!closed.is_cancelled());
+        wrapped.close().await;
+        assert!(closed.is_cancelled(), "a last word never goes out");
     }
 
     #[tokio::test]
@@ -644,13 +657,7 @@ mod tests {
         write_pem(&ended, now - 86_400);
         let watch = CertWatch::new(vec![ending, ended]);
 
-        let log = Captured::default();
-        let writer = log.clone();
-        let _logging = tracing::subscriber::set_default(
-            tracing_subscriber::fmt()
-                .with_writer(move || writer.clone())
-                .finish(),
-        );
+        let (log, _logging) = Captured::start();
         let stop = CancellationToken::new();
         watch.spawn(&stop);
         let both = async {
@@ -671,11 +678,28 @@ mod tests {
 
     /// What was logged.
     #[derive(Debug, Clone, Default)]
-    struct Captured(Arc<std::sync::Mutex<Vec<u8>>>);
+    pub struct Captured(Arc<std::sync::Mutex<Vec<u8>>>);
 
     impl Captured {
+        /// Takes this thread's log until the guard goes.
+        pub fn start() -> (Self, tracing::subscriber::DefaultGuard) {
+            let log = Self::default();
+            let writer = log.clone();
+            let subscriber = tracing_subscriber::fmt()
+                .with_writer(move || writer.clone())
+                .finish();
+            (log, tracing::subscriber::set_default(subscriber))
+        }
+
         fn has(&self, text: &str) -> bool {
-            String::from_utf8_lossy(&self.0.lock().unwrap()).contains(text)
+            self.times(text) > 0
+        }
+
+        /// How often `text` was logged.
+        pub fn times(&self, text: &str) -> usize {
+            String::from_utf8_lossy(&self.0.lock().unwrap())
+                .matches(text)
+                .count()
         }
     }
 

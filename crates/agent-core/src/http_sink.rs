@@ -101,7 +101,7 @@ pub struct Endpoint {
 impl fmt::Debug for Endpoint {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("Endpoint")
-            .field("url", &without_userinfo(&self.url))
+            .field("url", &shown_url(&self.url))
             .field("auth", &self.auth)
             .finish()
     }
@@ -123,7 +123,7 @@ impl fmt::Debug for ProxySetting {
         match self {
             Self::None => f.write_str("None"),
             Self::System => f.write_str("System"),
-            Self::Url(url) => f.debug_tuple("Url").field(&without_userinfo(url)).finish(),
+            Self::Url(url) => f.debug_tuple("Url").field(&shown_url(url)).finish(),
         }
     }
 }
@@ -138,14 +138,40 @@ impl ProxySetting {
     }
 }
 
+/// Where a URL's authority ends. The parser takes a backslash as a slash.
+const AFTER_HOST: [char; 4] = ['/', '\\', '?', '#'];
+
 /// `url` with any `user:password@` left out of its authority. A proxy may have no scheme.
 pub(crate) fn without_userinfo(url: &str) -> String {
     let start = url.find("://").map_or(0, |at| at + 3);
     let (scheme, rest) = url.split_at(start);
-    let end = rest.find(['/', '?', '#']).unwrap_or(rest.len());
+    let end = rest.find(AFTER_HOST).unwrap_or(rest.len());
     let (authority, tail) = rest.split_at(end);
     let host = authority.rsplit_once('@').map_or(authority, |(_, h)| h);
     format!("{scheme}{host}{tail}")
+}
+
+/// `url` as a log or an error names it. Some receivers take their credential in the path or the
+/// query, so both are left out, and `/...` says there was a path.
+pub(crate) fn shown_url(url: &str) -> String {
+    let mut shown = without_userinfo(url);
+    let start = shown.find("://").map_or(0, |at| at + 3);
+    if let Some(at) = shown[start..].find(AFTER_HOST) {
+        // A password with one of these in it reads as a host, then a path with the `@`.
+        if shown[start + at..].contains('@') {
+            shown.truncate(start);
+            shown.push_str("...");
+            return shown;
+        }
+        let has_path = !shown[start + at..]
+            .trim_start_matches(['/', '\\'])
+            .is_empty();
+        shown.truncate(start + at);
+        if has_path {
+            shown.push_str("/...");
+        }
+    }
+    shown
 }
 
 /// TLS trust and identity.
@@ -376,7 +402,7 @@ impl HttpSink {
         let shown = config
             .endpoints
             .iter()
-            .map(|e| without_userinfo(&e.url))
+            .map(|e| shown_url(&e.url))
             .collect::<Vec<_>>()
             .join(", ");
         Ok(Self {
@@ -426,11 +452,15 @@ impl Sink for HttpSink {
                     };
                 }
             };
+            let sent = self.transport.send_batch_by(&records, deadline).await;
             let retry = |after| Delivery::Retry {
                 after,
-                reason: format!("not stored by {}", self.shown),
+                reason: self.transport.link_fault().map_or_else(
+                    || format!("not stored by {}", self.shown),
+                    |fault| format!("{}: {fault}", self.shown),
+                ),
             };
-            match self.transport.send_batch_by(&records, deadline).await {
+            match sent {
                 SendResult::Ok => Delivery::Delivered,
                 SendResult::Backpressured => retry(None),
                 SendResult::RetryAfter(after) => retry(Some(after)),
@@ -498,7 +528,7 @@ mod tests {
         for fake in ["hunter2", "pw-basic", "tok123", "key-456", "pp-proxy"] {
             assert!(!shown.contains(fake), "{fake} in {shown}");
         }
-        for kept in ["hub.example/ingest?x=1", "X-Api-Key", "proxy.example:3128"] {
+        for kept in ["hub.example/...", "X-Api-Key", "proxy.example:3128"] {
             assert!(shown.contains(kept), "{kept} missing from {shown}");
         }
         let sink = format!("{:?}", HttpSink::new(config).unwrap());
@@ -515,12 +545,28 @@ mod tests {
             ("https://u@h.example:8443", "https://h.example:8443"),
             ("https://h.example/p?q=a@b", "https://h.example/p?q=a@b"),
             ("https://u:p@ss@h.example", "https://h.example"),
+            (r"https://u:p@h.example\a@b", r"https://h.example\a@b"),
             ("u:p@proxy.example:3128", "proxy.example:3128"),
             ("proxy.example:3128", "proxy.example:3128"),
             ("not a url", "not a url"),
         ];
         for (url, want) in cases {
             assert_eq!(without_userinfo(url), want, "{url}");
+        }
+        for (url, want) in [
+            (
+                "https://u:p@h.example:8443/in/plum7?key=x",
+                "https://h.example:8443/...",
+            ),
+            ("https://h.example?key=plum7", "https://h.example/..."),
+            ("https://h.example/", "https://h.example"),
+            (r"https://h.example\in\plum7", "https://h.example/..."),
+            ("https://[::1]:443", "https://[::1]:443"),
+            ("udp://u:hunt/er2@h.example:7400", "udp://..."),
+            (r"u:hunt\er2@h.example:514", "..."),
+            ("h.example:514", "h.example:514"),
+        ] {
+            assert_eq!(shown_url(url), want, "{url}");
         }
     }
 }

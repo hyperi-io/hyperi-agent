@@ -180,6 +180,8 @@ pub(super) struct Starts {
     last: HashMap<(Cow<'static, str>, Attributes), (Number, SystemTime)>,
     /// When the last pass read.
     read: Option<SystemTime>,
+    /// The collector took that pass.
+    pub(super) taken: bool,
 }
 
 impl Starts {
@@ -200,16 +202,18 @@ impl Starts {
         boot
     }
 
-    /// Takes the counts of a pass read `now`, and gives each its start in the order they came.
+    /// Takes the counts of a pass read `now`, and puts each one's start on its point.
     ///
     /// A count runs from `boot`, one first seen in a later pass too, as all it counted was since
     /// then. With no boot known it runs from the pass that first saw it. One that went down belongs to a device that was replaced since the last pass, so it
     /// starts there. Where the source says when a count began, that wins, and a start that moves
     /// is a restart. No start is later than `now`, which a clock set back would make it.
-    fn take(&mut self, points: &mut Points, boot: SystemTime, now: SystemTime) -> Vec<SystemTime> {
+    fn take(&mut self, points: &mut Points, boot: SystemTime, now: SystemTime) {
+        if !std::mem::take(&mut self.taken) {
+            self.unsent();
+        }
         let mut next = HashMap::with_capacity(self.last.len());
         let unseen = if self.guessed { now } else { boot };
-        let mut starts = Vec::new();
         for family in points.iter_mut().filter(|f| f.instrument.counts()) {
             let is_time = family.unit == "s";
             for point in &mut family.points {
@@ -235,7 +239,7 @@ impl Starts {
                     }
                 };
                 let start = if start > now { boot } else { start };
-                starts.push(start);
+                point.from = Some(start);
                 next.insert(key, (point.value.clone(), start));
             }
         }
@@ -249,12 +253,16 @@ impl Starts {
             }
         }
         (self.last, self.read) = (next, Some(now));
-        starts
     }
 
-    /// The collector didn't take the last pass. A count that began with it has shown the reader no
-    /// total to grow from, so it begins with the next.
-    pub(super) fn unsent(&mut self) {
+    /// The collector took the last pass.
+    pub(super) const fn sent(&mut self) {
+        self.taken = true;
+    }
+
+    /// The collector didn't take the last pass, or a stop came before its answer. A count that
+    /// began with it has shown the reader no total to grow from, so it begins with the next.
+    fn unsent(&mut self) {
         if let Some(read) = self.read {
             self.last.retain(|_, (_, start)| *start < read);
         }
@@ -271,11 +279,11 @@ pub(super) fn request(
     now: SystemTime,
 ) -> Option<ExportMetricsServiceRequest> {
     let boot = starts.boot(booted, now);
-    let mut began = starts.take(&mut points, boot, now).into_iter();
+    starts.take(&mut points, boot, now);
     let metrics: Vec<Metric> = points
         .into_iter()
         .filter(|family| !family.points.is_empty())
-        .map(|family| one_metric(family, &mut began, boot, now))
+        .map(|family| one_metric(family, boot, now))
         .collect();
     if metrics.is_empty() {
         return None;
@@ -304,20 +312,15 @@ pub(super) fn request(
     })
 }
 
-fn one_metric(
-    family: Family,
-    began: &mut impl Iterator<Item = SystemTime>,
-    boot: SystemTime,
-    now: SystemTime,
-) -> Metric {
+fn one_metric(family: Family, boot: SystemTime, now: SystemTime) -> Metric {
     let instrument = family.instrument;
     let cumulative = AggregationTemporality::Cumulative.into();
     // A sum that goes down too has been running since the boot. A gauge has no start.
-    let mut start = || match instrument {
+    let start = |point: &Point| match instrument {
         Instrument::Gauge | Instrument::Rate => 0,
         Instrument::UpDownCounter => nanos(boot),
         Instrument::Counter | Instrument::Histogram | Instrument::Summary => {
-            nanos(began.next().unwrap_or(boot))
+            nanos(point.from.unwrap_or(boot))
         }
     };
     let time = nanos(now);
@@ -325,20 +328,30 @@ fn one_metric(
     let data = match instrument {
         Instrument::Histogram => metric::Data::Histogram(Histogram {
             data_points: points
-                .filter_map(|point| buckets(point, start(), time))
+                .filter_map(|point| {
+                    let start = start(&point);
+                    buckets(point, start, time)
+                })
                 .collect(),
             aggregation_temporality: cumulative,
         }),
         Instrument::Summary => metric::Data::Summary(Summary {
             data_points: points
-                .filter_map(|point| quantiles(point, start(), time))
+                .filter_map(|point| {
+                    let start = start(&point);
+                    quantiles(point, start, time)
+                })
                 .collect(),
         }),
         Instrument::Gauge | Instrument::Rate => metric::Data::Gauge(Gauge {
-            data_points: points.map(|point| number(&point, start(), time)).collect(),
+            data_points: points
+                .map(|point| number(&point, start(&point), time))
+                .collect(),
         }),
         Instrument::Counter | Instrument::UpDownCounter => metric::Data::Sum(Sum {
-            data_points: points.map(|point| number(&point, start(), time)).collect(),
+            data_points: points
+                .map(|point| number(&point, start(&point), time))
+                .collect(),
             aggregation_temporality: cumulative,
             is_monotonic: instrument == Instrument::Counter,
         }),
@@ -465,6 +478,19 @@ mod tests {
         labels: &[],
         group: "host",
     };
+
+    /// A pass the collector took.
+    fn request(
+        points: Points,
+        resource: &BTreeMap<String, String>,
+        starts: &mut Starts,
+        booted: Option<SystemTime>,
+        now: SystemTime,
+    ) -> Option<ExportMetricsServiceRequest> {
+        let request = super::request(points, resource, starts, booted, now);
+        starts.sent();
+        request
+    }
 
     fn at(seconds: u64) -> SystemTime {
         SystemTime::UNIX_EPOCH + Duration::from_secs(seconds)
@@ -706,8 +732,9 @@ mod tests {
             };
             let mut points = family(&BUSY, vec![point]);
             let boot = starts.boot(None, at(now));
-            let began = starts.take(&mut points, boot, at(now));
-            assert_eq!(began, [at(from)], "read at {now}");
+            starts.take(&mut points, boot, at(now));
+            starts.sent();
+            assert_eq!(points[0].points[0].from, Some(at(from)), "read at {now}");
             assert_eq!(points[0].points[0].value, Number::Fraction(up));
         }
     }
@@ -754,7 +781,7 @@ mod tests {
             );
             assert_eq!(starts_of(&sent.unwrap()), want, "read at {now}");
             if !taken {
-                starts.unsent();
+                starts.taken = false;
             }
         }
         // A start the boot gives doesn't hang on what the collector took.
@@ -763,7 +790,7 @@ mod tests {
             let points = traffic(&[("eth0", now)]);
             let sent = request(points, &BTreeMap::new(), &mut starts, Some(at(10)), at(now));
             assert_eq!(starts_of(&sent.unwrap()), [10], "read at {now}");
-            starts.unsent();
+            starts.taken = false;
         }
     }
 
@@ -785,11 +812,7 @@ mod tests {
             starts.take(&mut points, at(10), at(100));
         }
         // The one there now, and three gone.
-        assert!(
-            (3..=5).contains(&starts.last.len()),
-            "{}",
-            starts.last.len()
-        );
+        assert_eq!(starts.last.len(), 4);
     }
 
     #[test]
@@ -868,12 +891,15 @@ mod tests {
         let point = &data.data_points[0];
         assert_eq!((point.count, point.sum), (5, Some(9.5)));
         assert_eq!(point.bucket_counts, [3, 0, 2]);
+        assert_eq!(point.explicit_bounds, [0.1, 1.0]);
         assert_eq!(point.start_time_unix_nano, 9_000_000_000);
         let Some(metric::Data::Summary(data)) = &summary.data else {
             panic!("{summary:?}")
         };
         let point = &data.data_points[0];
-        assert_eq!((point.count, point.quantile_values[0].value), (4, 0.2));
+        assert_eq!((point.count, point.sum), (4, 1.5));
+        let first = &point.quantile_values[0];
+        assert_eq!((first.quantile, first.value), (0.5, 0.2));
     }
 
     #[test]

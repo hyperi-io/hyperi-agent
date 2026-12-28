@@ -1648,7 +1648,7 @@ fn postgresql_on_opensuse_is_checked_in_the_data_folder_its_start_script_uses() 
     );
 }
 
-/// The config is found as before, and the checks are told that it doesn't say what TLS is used.
+/// The checks are told that its config doesn't say what TLS is used, and log discovery isn't.
 #[test]
 fn postgresql_started_with_tls_options_is_told_apart() {
     // `postmaster.opts` as the server writes it, with `more` after its usual arguments.
@@ -1712,6 +1712,7 @@ fn postgresql_started_with_tls_options_is_told_apart() {
         (rhel(&[]), None),
         (rhel(&["-c", "shared_buffers=1GB", "-p", "5432"]), None),
         (rhel(&["-c", "event_source=ssl"]), None),
+        (rhel(&["-c", "ssl_audit.level=1"]), None),
         (rhel(&["-c", "cluster_name=ssl=on"]), None),
         (rhel(&["-c", standby]), None),
         (rhel(&["-k", "-l"]), None),
@@ -1772,6 +1773,20 @@ fn postgresql_settings_from_alter_system_replace_the_config_files() {
         let logs = logs_of(svc(&host.host(), "postgresql").as_ref());
         assert_eq!(shape(&logs), [("stderr", strings(&["/srv/pg/pg.log"]))]);
     }
+}
+
+#[test]
+fn postgresql_reads_a_file_each_time_it_is_included() {
+    let conf = "logging_collector = on\nlog_filename = 'pg.log'\ninclude 'dir.conf'\nlog_directory = '/srv/b'\ninclude 'dir.conf'\n";
+    let host = Fs::default()
+        .file("/etc/postgresql/16/main/postgresql.conf", conf)
+        .file(
+            "/etc/postgresql/16/main/dir.conf",
+            "log_directory = '/srv/a'\n",
+        )
+        .host();
+    let logs = logs_of(svc(&host, "postgresql").as_ref());
+    assert_eq!(shape(&logs), [("stderr", strings(&["/srv/a/pg.log"]))]);
 }
 
 #[test]
@@ -2032,6 +2047,7 @@ fn bind_reads_only_the_channels_a_category_sends_to() {
         .unit("named.service", "")
         .file("/etc/bind/named.conf", NAMED)
         .file("/etc/bind/named.conf.options", NAMED_OPTIONS)
+        .file("/etc/bind/named.conf.local", "")
         .host();
     let logs = logs_of(svc(&host, "bind").as_ref());
     assert_eq!(
@@ -2216,6 +2232,7 @@ fn discovery_names_each_found_log_and_each_skipped_service() {
     let host = Fs::default()
         .unit("nginx.service", "")
         .file("/etc/nginx/nginx.conf", NGINX)
+        .file("/etc/nginx/mime.types", "")
         .unit("squid.service", "")
         .unit("dovecot.service", "")
         .file("/etc/dovecot/dovecot.conf", DOVECOT)

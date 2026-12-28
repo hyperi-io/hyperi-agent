@@ -34,7 +34,7 @@ use crate::otlp_sink::OtlpConnection;
 use crate::pass::Pass;
 use crate::service_metrics::{
     Answer, FIND_LIMIT, MOST_ANSWER, MOST_POINTS, MOST_TARGETS, TOO_MANY, Target, Where, look,
-    scraped, unread, wanted,
+    scraped, shown_page, unread, wanted,
 };
 
 /// How long the helper has for every service.
@@ -120,7 +120,7 @@ impl Reading {
         let one = services.entry(self.name.clone()).or_default();
         if self.is_cut && !std::mem::replace(&mut one.cut, true) {
             let (service, endpoint) = &self.name;
-            tracing::warn!(%service, %endpoint, "too many metrics: past {MOST_POINTS} points, or the most sites, pools or databases, the rest are left out");
+            tracing::warn!(%service, endpoint = %shown_page(endpoint), "too many metrics: past {MOST_POINTS} points, or the most sites, pools or databases, the rest are left out");
         }
         one.totals.rates(&mut points, self.at);
         let sent = request(points, &self.resource, &mut one.starts, None, self.clock)?;
@@ -182,28 +182,14 @@ impl ServiceMetrics {
         let mut held = kept.lock().await;
         let mut tick = tokio::time::interval(period);
         tick.set_missed_tick_behavior(MissedTickBehavior::Skip);
-        self.passes(tick, &mut held, &stop).await;
+        let passes = async {
+            loop {
+                tick.tick().await;
+                self.pass(&mut held).await;
+            }
+        };
+        let _: Option<()> = stop.run_until_cancelled(passes).await;
         drop(held);
-    }
-
-    async fn passes(
-        &self,
-        mut tick: tokio::time::Interval,
-        kept: &mut Kept,
-        stop: &CancellationToken,
-    ) {
-        loop {
-            tokio::select! {
-                biased;
-                () = stop.cancelled() => return,
-                _ = tick.tick() => {}
-            }
-            tokio::select! {
-                biased;
-                () = stop.cancelled() => return,
-                () = self.pass(kept) => {}
-            }
-        }
     }
 
     async fn pass(&self, kept: &mut Kept) {
@@ -223,11 +209,11 @@ impl ServiceMetrics {
                 return;
             }
         };
-        let mut readings = Vec::new();
+        let (mut readings, mut seen) = (Vec::new(), BTreeSet::new());
         for (n, target) in targets.iter().enumerate() {
             let name = (target.service.clone(), target.endpoint.clone());
             let Some(read) = answers.remove(&n) else {
-                kept.note(&name, "it gave no answer in time");
+                kept.note(&name, "it gave no answer");
                 quiet.insert(name);
                 continue;
             };
@@ -236,10 +222,14 @@ impl ServiceMetrics {
                     if let Some(why) = &read.lacks {
                         kept.note(&name, why);
                         quiet.insert(name);
-                    } else {
+                    } else if !quiet.contains(&name) {
                         kept.answers(&name);
                     }
                     let name = (target.service.clone(), target.endpoint_of(read.page));
+                    // Two definitions can name one page, whose counts are taken once.
+                    if !seen.insert(name.clone()) {
+                        continue;
+                    }
                     readings.push(Reading {
                         resource: self.resource(&name),
                         name,
@@ -280,7 +270,7 @@ impl ServiceMetrics {
     }
 
     /// The catalogue's services here, each looked for within `limit`. One whose config can't be
-    /// read now is still read where it was last found.
+    /// read now is still read where it was last found, until its config names no page.
     async fn found(
         &self,
         kept: &mut Kept,
@@ -320,9 +310,9 @@ impl ServiceMetrics {
             if let Some(Ok(copies)) = copies {
                 let mut had = std::mem::take(&mut last.last);
                 for (copy, target) in copies {
-                    let target = target.or_else(|why| {
-                        failed.push(((id.clone(), copy.clone()), why));
-                        had.remove(&copy).ok_or(())
+                    let target = target.or_else(|none| {
+                        failed.push(((id.clone(), copy.clone()), none.why));
+                        had.remove(&copy).filter(|_| !none.is_sure).ok_or(())
                     });
                     if let Ok(target) = target {
                         last.last.insert(copy, target);
@@ -351,13 +341,12 @@ impl ServiceMetrics {
             return;
         }
         let mut down = SendResult::Ok;
-        let mut requests = requests.into_iter();
-        for (name, request) in requests.by_ref() {
+        for (name, request) in requests {
             let sent = self.connection.transport.export_metrics(request).await;
             let is_its_own = matches!(sent, SendResult::Ok | SendResult::Reject(_));
             if let Some(one) = lock(&kept.services).get_mut(&name) {
-                if !sent.is_ok() {
-                    one.starts.unsent();
+                if sent.is_ok() {
+                    one.starts.sent();
                 }
                 if is_its_own {
                     let what = format!("metrics of {}", name.0);
@@ -367,11 +356,6 @@ impl ServiceMetrics {
             if !is_its_own {
                 down = sent;
                 break;
-            }
-        }
-        for (name, _) in requests {
-            if let Some(one) = lock(&kept.services).get_mut(&name) {
-                one.starts.unsent();
             }
         }
         super::host_pass::note(&down, &mut kept.refused, "service metrics");
@@ -502,13 +486,13 @@ impl Kept {
         if self.silent.get(name).is_some_and(|last| last == why) {
             return;
         }
-        tracing::warn!(service = %name.0, endpoint = %name.1, error = %why, "some or all of this service's metrics are missing: docs/metrics.md says how to turn them on");
+        tracing::warn!(service = %name.0, endpoint = %shown_page(&name.1), error = %why, "some or all of this service's metrics are missing: docs/metrics.md says how to turn them on");
         self.silent.insert(name.clone(), why.to_owned());
     }
 
     fn answers(&mut self, name: &(String, String)) {
         if self.silent.remove(name).is_some() {
-            tracing::info!(service = %name.0, endpoint = %name.1, "its metrics are read again");
+            tracing::info!(service = %name.0, endpoint = %shown_page(&name.1), "its metrics are read again");
         }
     }
 }
@@ -599,10 +583,11 @@ pub(super) fn program() -> std::io::Result<PathBuf> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::*;
     use crate::metrics::request::{Family, Point};
     use crate::metrics::service_series as name;
+    use crate::service_metrics::NoTarget;
 
     fn family(called: &'static str, instrument: Instrument, points: &[(&str, u64)]) -> Family {
         let point = |&(label, value): &(&str, u64)| Point {
@@ -706,6 +691,13 @@ mod tests {
         let sizes: Vec<usize> = parts.iter().map(|part| part.len()).collect();
         assert_eq!(sizes, [8, 4, 4, 4, 12], "{id}");
         assert!(parts[2].starts_with('8') && parts[3].starts_with(['8', '9', 'a', 'b']));
+        for other in [
+            ["other", "nginx", "http://127.0.0.1:8081/"],
+            ["host", "apache", "http://127.0.0.1:8081/"],
+            ["host", "nginx", "http://127.0.0.1:8082/"],
+        ] {
+            assert_ne!(id, instance_id(&other));
+        }
         // The same text cut in another place is another service.
         assert_ne!(instance_id(&["ab", "c"]), instance_id(&["a", "bc"]));
     }
@@ -719,11 +711,13 @@ mod tests {
         use crate::otlp_sink::{OtlpProtocol, OtlpSinkConfig, connect};
 
         let config = OtlpSinkConfig {
+            header_files: BTreeMap::new(),
+            stored_count: None,
             endpoint,
             protocol: OtlpProtocol::Http,
             headers: Vec::new(),
             gzip: false,
-            timeout: Duration::from_secs(1),
+            timeout: Duration::from_secs(30),
             tls: crate::http_sink::TlsSettings::default(),
             proxy: crate::http_sink::ProxySetting::None,
         };
@@ -776,8 +770,12 @@ mod tests {
         }
     }
 
-    /// A service whose config can be read or not, as it is told.
-    struct Plain(std::sync::atomic::AtomicBool);
+    const NAMED: u8 = 0;
+    const UNREAD: u8 = 1;
+    const GONE: u8 = 2;
+
+    /// A service whose config names a page, can't be read or names none, as it is told.
+    struct Plain(std::sync::atomic::AtomicU8);
 
     impl Service for Plain {
         fn id(&self) -> &'static str {
@@ -807,12 +805,13 @@ mod tests {
             &self,
             _: &crate::discover::Installed,
             _: Option<&std::path::Path>,
-        ) -> Option<Result<Target, String>> {
-            let can_read = self.0.load(std::sync::atomic::Ordering::SeqCst);
-            Some(if can_read {
-                Ok(page("plain"))
-            } else {
-                Err("its config can't be read".into())
+        ) -> Option<Result<Target, NoTarget>> {
+            Some(match self.0.load(std::sync::atomic::Ordering::SeqCst) {
+                NAMED => Ok(page("plain")),
+                state => Err(NoTarget {
+                    why: "it has none".into(),
+                    is_sure: state == GONE,
+                }),
             })
         }
     }
@@ -835,7 +834,7 @@ mod tests {
             asked: std::sync::atomic::AtomicUsize::new(0),
             share: std::sync::Mutex::new(share),
         });
-        let plain = Arc::new(Plain(true.into()));
+        let plain = Arc::new(Plain(NAMED.into()));
         let services: Vec<Arc<dyn Service>> =
             vec![Arc::clone(&stuck) as _, Arc::clone(&plain) as _];
         let mut metrics = metrics("http://127.0.0.1:9".into(), services, PathBuf::new());
@@ -858,7 +857,7 @@ mod tests {
             );
         }
         // One whose config can't be read for a while is read where it was.
-        plain.0.store(false, SeqCst);
+        plain.0.store(UNREAD, SeqCst);
         let mut quiet = BTreeSet::new();
         let found = metrics.found(&mut kept, &mut quiet, limit).await;
         assert_eq!(found, [page("plain")]);
@@ -871,6 +870,20 @@ mod tests {
             1,
             "the first look holds its thread"
         );
+
+        // One whose config names no page any more is read no more, and stays that way.
+        for state in [GONE, UNREAD] {
+            // A look gives its answer just before its thread ends.
+            let key = ("plain".to_owned(), None);
+            while (kept.looks.get_mut(&key).and_then(|l| l.pass.as_mut()))
+                .is_some_and(Pass::running)
+            {
+                tokio::time::sleep(Duration::from_millis(1)).await;
+            }
+            plain.0.store(state, SeqCst);
+            let found = metrics.found(&mut kept, &mut quiet, limit).await;
+            assert_eq!(found, [], "{state}");
+        }
 
         // A reload that names another config looks again, and one without it forgets it.
         let own = crate::config::ServiceOverride {
@@ -899,7 +912,7 @@ mod tests {
     }
 
     /// Answers each request on one connection with the next of `answers`, and gives how many came.
-    async fn collector(
+    pub async fn collector(
         answers: &'static [&'static str],
     ) -> (String, tokio::task::JoinHandle<usize>) {
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -946,11 +959,15 @@ mod tests {
             let mut kept = Kept::default();
             let requests = ["one", "two", "three"].map(|service| {
                 let name = (service.to_owned(), String::new());
-                lock(&kept.services).insert(name.clone(), One::default());
-                let points = vec![family("a", Instrument::Gauge, &[("x", 1)])];
-                let now = SystemTime::now();
-                let sent = request(points, &BTreeMap::new(), &mut Starts::default(), None, now);
-                (name, sent.unwrap())
+                let reading = Reading {
+                    name,
+                    resource: BTreeMap::new(),
+                    points: vec![family("a", Instrument::Counter, &[("x", 1)])],
+                    is_cut: false,
+                    at: Instant::now(),
+                    clock: SystemTime::now(),
+                };
+                reading.request(&mut lock(&kept.services)).unwrap()
             });
             metrics.send(requests.into(), &mut kept).await;
             let is_down = want == 1;
@@ -961,6 +978,12 @@ mod tests {
                 .collect();
             let first = ("one".to_owned(), String::new());
             assert_eq!(rejected, if is_down { vec![] } else { vec![first] });
+            // The starts of a request the collector didn't take don't stand.
+            let took = ["one", "two", "three"].map(|service| {
+                let name = (service.to_owned(), String::new());
+                lock(&kept.services)[&name].starts.taken
+            });
+            assert_eq!(took, [false, !is_down, !is_down], "{answers:?}");
             drop(metrics);
             assert_eq!(served.await.unwrap(), want, "{answers:?}");
         }
@@ -986,15 +1009,18 @@ mod tests {
         assert_eq!(answers.keys().copied().collect::<Vec<_>>(), [1]);
         assert_eq!(answers[&1].points, Err("no page".to_owned()));
 
-        let name = |service: &str| (service.to_owned(), "x".to_owned());
-        let resource = metrics.resource(&name("one"));
+        let name = |service: &str, at: &str| (service.to_owned(), at.to_owned());
+        let resource = metrics.resource(&name("one", "x"));
         assert_eq!(resource["service.name"], "one");
         assert_eq!(resource["host.id"], "machine-1");
         assert!(!resource.contains_key("service.version"));
-        assert_ne!(
-            resource["service.instance.id"],
-            metrics.resource(&name("two"))["service.instance.id"]
-        );
+        for other in [name("two", "x"), name("one", "y")] {
+            let other = metrics.resource(&other);
+            assert_ne!(
+                resource["service.instance.id"],
+                other["service.instance.id"]
+            );
+        }
 
         // Each service with counters has a helper to itself, so all three are its first target.
         let counted = |name: &str| {

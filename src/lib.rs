@@ -56,6 +56,7 @@ use agent_core::source::Source;
 use agent_core::syslog_sink::SyslogSink;
 use agent_core::tags::{self, HostDetail};
 use agent_core::tap::{Request, Stage};
+use agent_core::udp_sink::UdpSink;
 use agent_core::unit_journals::UnitJournals;
 use anyhow::{Context, Result, bail};
 use clap::{Parser, Subcommand};
@@ -917,6 +918,9 @@ fn build(
         for why in &measured.refused {
             tracing::warn!("no metrics of a service whose definition can't be used: {why}");
         }
+        for why in &measured.unnamed {
+            tracing::info!("no metrics of a service: {why}");
+        }
         measured.services
     });
     // Opened and read here, so a state folder the agent can't use refuses the config naming it.
@@ -1500,10 +1504,10 @@ fn build_sink(
         }
         SinkSection::Syslog(syslog) => {
             let config = syslog.to_sink_config();
-            let built = match proven {
-                Some(proven) => SyslogSink::pinned(config, proven),
-                None => SyslogSink::new(config),
-            };
+            let built = proven.map_or_else(
+                || SyslogSink::new(&config),
+                |proven| SyslogSink::pinned(&config, proven),
+            );
             Arc::new(built.context("building the syslog sink")?)
         }
         SinkSection::Grpc(grpc) => {
@@ -1514,9 +1518,18 @@ fn build_sink(
             );
             Arc::new(built.context("building the gRPC sink")?)
         }
-        SinkSection::Otlp(otlp) => Arc::new(
-            OtlpSink::new(&otlp.to_sink_config(), host, agent).context("building the otlp sink")?,
-        ),
+        SinkSection::Otlp(otlp) => {
+            let config = otlp.to_sink_config();
+            let built = proven.map_or_else(
+                || OtlpSink::new(&config, host, agent),
+                |proven| OtlpSink::pinned(&config, proven, host, agent),
+            );
+            Arc::new(built.context("building the otlp sink")?)
+        }
+        SinkSection::Udp(udp) => {
+            let config = udp.to_sink_config(&host.name);
+            Arc::new(UdpSink::new(&config).context("building the udp sink")?)
+        }
         SinkSection::File(file) => {
             let rotation = Rotation {
                 max_bytes: file.max_bytes,

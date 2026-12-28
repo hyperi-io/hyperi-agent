@@ -74,13 +74,13 @@ pub struct Definition {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum MetricsFrom {
-    /// The `stub_status` page an nginx config serves.
+    /// The `stub_status` page an nginx config serves. Linux only, and needs `config`.
     StubStatus,
-    /// The `server-status` page an Apache config serves.
+    /// The `server-status` page an Apache config serves. Linux only, and needs `config`.
     ServerStatus,
-    /// The performance counters of IIS.
+    /// The performance counters of IIS. Windows only, without `copies`.
     Iis,
-    /// The performance counters of the SQL Server instance the copy is.
+    /// The performance counters of the SQL Server instance the copy is. Windows only, and needs `copies`.
     SqlServer,
 }
 

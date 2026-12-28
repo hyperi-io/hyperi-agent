@@ -81,7 +81,7 @@ The agent's own Windows and macOS selections can leave out events known to be no
 - A source with a `channel`, `query_list` or `predicate` of your own isn't filtered. One that names a query list the MSI installed is, until you change what that list selects.
 - Where Windows or macOS refuses the query or predicate with the drops in it, the agent logs that once and reads on from the same place without them.
 - Nobody can count what the OS left out. The heartbeat's `rules` names the drops the OS is running ([events.md](events.md)).
-- The agent drops no noise from the macOS endpoint integration's spool, as the integration leaves the same messages out before it writes them. The agent's own records and what your filters drop are still left out.
+- The agent drops no noise from the macOS endpoint integration's spool, as the integration has a noise setting and exceptions of its own. The agent's own records and what your filters drop are still left out.
 
 ## Scrubbing
 

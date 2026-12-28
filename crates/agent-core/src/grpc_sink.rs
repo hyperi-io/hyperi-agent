@@ -19,7 +19,7 @@ use scalo::tls::ClientTlsConfig;
 use scalo::transport::vector_compat::VectorCompatClient;
 use tokio::time::Instant;
 
-use crate::http_sink::{TlsSettings, without_userinfo};
+use crate::http_sink::{TlsSettings, shown_url};
 use crate::record::Record;
 use crate::route::Proven;
 use crate::sink::{Delivery, DeliveryFuture, Sink};
@@ -132,7 +132,7 @@ impl Sink for GrpcSink {
                     };
                 }
             };
-            let url = &without_userinfo(&self.config.url);
+            let url = &shown_url(&self.config.url);
             let client = match self.client() {
                 Ok(client) => client,
                 Err(reason) => {

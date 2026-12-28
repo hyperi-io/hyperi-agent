@@ -1,6 +1,6 @@
 # hyperi-agent architecture
 
-hyperi-agent tails a host's logs and masks the secrets and personal data in them by default ([filters.md](filters.md#scrubbing)). It delivers each line at least once to a receiver over HTTPS, gRPC or OTLP, within the limits [delivery.md](delivery.md) sets out, or sends it over syslog.
+hyperi-agent tails a host's logs and masks the secrets and personal data its rules find in them by default ([filters.md](filters.md#scrubbing)). It delivers each line at least once to a receiver over HTTPS, gRPC or OTLP, within the limits [delivery.md](delivery.md) sets out, or sends it over syslog or one-way UDP.
 
 ![L3 Components -- hyperi-agent](architecture.svg#gh-light-mode-only)
 ![L3 Components -- hyperi-agent](architecture-dark.svg#gh-dark-mode-only)
@@ -28,7 +28,7 @@ The boxes inside the agent in Figure 1, and the page for each:
 | Service discovery | Finds installed services and their logs, off by default | [services.md](services.md) |
 | Sources | Files, the journal, Event Log, unified log and host checks | [collection.md](collection.md), [checks.md](checks.md) |
 | Pipeline | Filters, batches, retries, rejects and cursor commits | [filters.md](filters.md) |
-| Sink | HTTPS, syslog, gRPC, OTLP or an NDJSON file | [delivery.md](delivery.md) |
+| Sink | HTTPS, syslog, gRPC, OTLP, one-way UDP or an NDJSON file | [delivery.md](delivery.md) |
 
 - Service discovery reads YAML definitions, built in from `catalogue/` or a site's own in `services.d/`, and starts a File tail, journal read or Event Log channel per log.
 - A File tail, one of the sources, keys each stream by inode or by a hash of its first 1024 bytes, and survives rename, truncation and an in-place rewrite.
@@ -37,7 +37,7 @@ The boxes inside the agent in Figure 1, and the page for each:
 
 ## External dependencies
 
-One receiver, chosen by `sink.type`: an HTTPS intake, a syslog receiver, a gRPC receiver taking Vector's `PushEvents`, an OpenTelemetry collector taking OTLP logs, or a local file. `metrics.otlp` can name a second collector for metrics. TLS trust comes from the OS certificate store. A list of routes can reach the receiver several ways, with DNS over HTTPS to catch a hijacked name ([delivery.md](delivery.md)).
+One receiver, chosen by `sink.type`: an HTTPS intake, a syslog receiver, a gRPC receiver taking Vector's `PushEvents`, an OpenTelemetry collector taking OTLP logs, a one-way UDP receiver, or a local file. `metrics.otlp` can name a second collector for metrics. TLS trust comes from the OS certificate store unless the config names a CA alone. A list of routes can reach the receiver several ways, with DNS over HTTPS to catch a hijacked name ([delivery.md](delivery.md)).
 
 ## Deployment variants
 
@@ -53,15 +53,15 @@ Each Linux, macOS and Windows release artefact has a CycloneDX 1.6 SBOM of the c
 - Disk use is bounded. There is one cursor file, with one entry a stream. A reject file takes 30 MB at most, and so does the log on Windows and macOS. The disk queue, when on, takes up to `spool.max_mb`, and the newest queue set aside as damaged stays beside it.
 - Memory is bounded when `pipeline.memory_limit_mb` is set: over it the agent pauses its reads, and drops nothing.
 - SIGHUP, or the Windows service's parameter-change control, reloads the config. A rejected config leaves the agent on the one it has. A config rejected at start runs the last one that started, kept as `last-good-config.yaml` in the platform's state folder. Another `--config` file has its copy in a `config-` folder there. Give a trial run beside the service its own `state_dir`, or it takes over the read positions and disk queue. Where the OS has a policy store, `last-good-policy.json` is kept beside it, so a bad policy value falls back too. The log says so, as Application log id 30 on Windows, or 31 for a rejected reload ([events.md](events.md)).
-- A `log.level` change applies at once, unless the checks were `untrusted` when loaded. Any other restarts the pipeline from the cursors of what it delivered, so a batch read under the old config is never acknowledged under the new. These wait for a restart: `tap.enabled`, `pipeline.cpu_cap_percent`, the connection and the interval of the agent's own metrics. Metrics turned off stop at once, and turned on again they wait too.
+- A `log.level` change applies at once, unless the checks were `untrusted` when loaded. Any other restarts the pipeline from its stored cursors, so a batch read under the old config is never acknowledged under the new. These wait for a restart: `tap.enabled`, `pipeline.cpu_cap_percent`, the connection and the interval of the agent's own metrics. Metrics turned off stop at once, and turned on again they wait too.
 - A new `state_dir` leaves the read positions and the disk queue in the old folder. What is in that queue isn't sent, so let it drain first. `hyperi-agent tap` on Linux and macOS finds the new folder after a restart.
 
 ## Why it's built this way
 
-- Every default is a trade-off between security and upkeep. We take the secure option where it needs no config, and make the rest opt-in. Over TLS the agent sends nothing until the certificate checks out, keeps its place in every log and catches up once it can. A `checked` or `static` route and plain syslog are opt-ins that weaken this.
+- Every default is a trade-off between security and upkeep. We take the secure option where it needs no config, and make the rest opt-in. Over TLS the agent sends nothing until the certificate checks out, keeps its place in every log and catches up once it can. A `checked` or `static` route, plain syslog and one-way UDP are opt-ins that weaken this.
 - The cursor moves after delivery. Losing a line is worse than sending it twice, and the stable record id lets a receiver drop the duplicate. The id hashes the install's own id, and a cloned VM gets its own once its machine id differs, so reset the machine id before cloning an image.
 - A key the config doesn't know is an error naming the file and the key. A misspelt key in a security agent's config would otherwise be ignored without a word.
-- A rejected batch is narrowed by halves, so one bad record never holds up the rest.
+- A rejected batch is narrowed by halves, so one bad record never holds up the rest, unless `stored_count` is set.
 - Discovery reads a log's location from the service's config, because services move their logs and a guessed path reads nothing. A fixed path is used only where it's the service's documented default and no config names one, such as the kubelet's `/var/log/pods`.
 
 ### Shared event rules
@@ -79,7 +79,7 @@ hyperi-agent and the Linux, Windows and macOS endpoint integrations are four pro
 
 ## What's next
 
-- For receivers, retries, TLS, routes and DNS, read [delivery](delivery.md).
+- For receivers, retries, TLS, routes and DNS, read [delivery](delivery.md). [OTLP](otlp.md) and [one-way UDP](one-way-udp.md) have pages of their own.
 - For the field a receiver routes on, read [routing tags](routing-tags.md).
 - For what the agent reads by default and the load budget, read [collection](collection.md).
 - For the checks of the host's settings, read [checks](checks.md) and [your own checks](site-checks.md).

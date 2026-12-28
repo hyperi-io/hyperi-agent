@@ -65,6 +65,7 @@ pub mod syslog_sink;
 pub mod tags;
 pub mod tap;
 mod throttle;
+pub mod udp_sink;
 pub mod unit_journals;
 
 /// The agent's version, from the workspace manifest.
