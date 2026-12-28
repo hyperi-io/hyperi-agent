@@ -111,8 +111,8 @@ pub trait Service: Send + Sync {
     /// Why it could not be found.
     fn config_of(&self, installed: &Installed) -> Result<PathBuf, String>;
 
-    /// The TLS setting this copy's start gives it over its config, or why that can't be told.
-    fn overridden(&self, _installed: &Installed) -> Option<String> {
+    /// The TLS setting this copy started with in place of `config`'s, or why that can't be told.
+    fn overridden(&self, _installed: &Installed, _config: &Path) -> Option<String> {
         None
     }
 

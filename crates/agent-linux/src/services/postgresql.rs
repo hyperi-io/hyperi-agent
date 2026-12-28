@@ -26,7 +26,7 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use agent_core::catalogue::Handler;
-use agent_core::catalogue::conf::{Item, Reader, Setting, dir_of, resolve, shell_setting, words};
+use agent_core::catalogue::conf::{Item, Reader, Setting, dir_of, resolve, shell_setting};
 use agent_core::catalogue::unit::Unit;
 use agent_core::config::{FileSection, MultilineSection};
 use agent_core::discover::{Installed, Logs, escape_glob};
@@ -177,9 +177,18 @@ fn shared_data(host: &dyn Host) -> Result<Option<PathBuf>, String> {
     if !host.exists(&config) {
         return Ok(None);
     }
+    named_data(host, &config)
+}
+
+/// The data folder `config` names.
+///
+/// # Errors
+///
+/// Why a part of it wasn't read, as that may name another.
+fn named_data(host: &dyn Host, config: &Path) -> Result<Option<PathBuf>, String> {
     let mut classify = |file: &Path, line: &str| classify(host, file, line);
     let mut reader = Reader::new(host);
-    let settings = reader.settings(&config, "#", &mut classify);
+    let settings = reader.settings(config, "#", &mut classify);
     let unread = [reader.passed.refused, reader.passed.notes].concat();
     if !unread.is_empty() {
         return Err(unread.join("; "));
@@ -187,6 +196,47 @@ fn shared_data(host: &dyn Host) -> Result<Option<PathBuf>, String> {
     let is_data = |setting: &&Setting| setting.name.eq_ignore_ascii_case("data_directory");
     let last = settings.iter().rfind(is_data);
     Ok(last.map(|setting| PathBuf::from(&setting.value)))
+}
+
+/// The arguments in `postmaster.opts`, where the server writes the command line of its last start:
+/// its program, then each argument in `"`.
+fn started_with(written: &str) -> Vec<&str> {
+    let args = written.trim_end().split_once(" \"");
+    let args = args.and_then(|(_, args)| args.strip_suffix('"'));
+    args.map_or_else(Vec::new, |args| args.split("\" \"").collect())
+}
+
+/// The server's options that take no value, which another can follow in one word.
+const FLAGS: &str = "bEeFijlnOPsT";
+
+/// Each setting the server's arguments give, as `-c name=value` or `--name=value`. `-l` is `ssl`.
+fn given(args: &[&str]) -> Vec<(String, String)> {
+    let mut found = Vec::new();
+    let mut args = args.iter();
+    while let Some(arg) = args.next() {
+        let Some(word) = arg.strip_prefix('-') else {
+            continue;
+        };
+        let option = word.trim_start_matches(|c| FLAGS.contains(c));
+        if word[..word.len() - option.len()].contains('l') {
+            found.push(("ssl".to_owned(), "on".to_owned()));
+        }
+        let mut rest = option.chars();
+        let Some(letter) = rest.next() else {
+            continue;
+        };
+        let value = match rest.as_str() {
+            "" => args.next().copied().unwrap_or_default(),
+            attached => attached,
+        };
+        if matches!(letter, 'c' | '-')
+            && let Some((name, value)) = value.split_once('=')
+        {
+            let name = name.to_ascii_lowercase().replace('-', "_");
+            found.push((name, value.to_owned()));
+        }
+    }
+    found
 }
 
 /// The units whose journal holds this copy's output.
@@ -215,18 +265,16 @@ fn unit_name(installed: &Installed) -> String {
     )
 }
 
-/// Whether the unit runs openSUSE's start script.
-fn is_suse(unit: &Unit) -> bool {
-    let command = unit.exec_start.first();
-    command.is_some_and(|command| command.ends_with("/postgresql-script"))
-}
-
-/// What openSUSE's start script takes for `name`: the unit's own setting before the file's.
+/// The data folder openSUSE's start script uses, or None for another unit.
 ///
 /// # Errors
 ///
 /// Why the script's settings can't be read.
-fn suse_setting(host: &dyn Host, unit: &Unit, name: &str) -> Result<Option<String>, String> {
+fn suse_data(host: &dyn Host, unit: &Unit) -> Result<Option<PathBuf>, String> {
+    let command = unit.exec_start.first();
+    if !command.is_some_and(|command| command.ends_with("/postgresql-script")) {
+        return Ok(None);
+    }
     let settings = Path::new(SUSE_SETTINGS);
     let text = if host.exists(settings) {
         let text = host.read_text(settings);
@@ -234,24 +282,13 @@ fn suse_setting(host: &dyn Host, unit: &Unit, name: &str) -> Result<Option<Strin
     } else {
         String::new()
     };
-    let set = shell_setting(&text, name);
+    let set = shell_setting(&text, "POSTGRES_DATADIR");
     let set = set.map_err(|_| format!("{SUSE_SETTINGS} takes a shell to read"))?;
-    let own = unit.var(name).map(str::to_owned);
-    let is_set = |value: &String| !value.is_empty();
-    Ok([own, set].into_iter().flatten().find(is_set))
-}
-
-/// The data folder openSUSE's start script uses, or None for another unit.
-///
-/// # Errors
-///
-/// Why the script's settings can't be read.
-fn suse_data(host: &dyn Host, unit: &Unit) -> Result<Option<PathBuf>, String> {
-    if !is_suse(unit) {
-        return Ok(None);
-    }
-    let set = suse_setting(host, unit, "POSTGRES_DATADIR")?;
+    let set = set.filter(|set| !set.is_empty());
     let set = set.unwrap_or_else(|| "~postgres/data".to_owned());
+    // The unit's own setting is the one the script starts with.
+    let own = unit.var("POSTGRES_DATADIR").filter(|own| !own.is_empty());
+    let set = own.map_or(set, str::to_owned);
     let home = Path::new(SUSE_HOME);
     let in_home = set.strip_prefix("~postgres/").map(|rest| home.join(rest));
     let folder = in_home.unwrap_or_else(|| PathBuf::from(&set));
@@ -295,124 +332,26 @@ fn data_of(unit: &Unit) -> Option<PathBuf> {
     named.map(PathBuf::from)
 }
 
-/// The first setting `options` give the server that `wanted` takes. It comes as `-c` or as an
+/// Whether the unit gives the server its config file apart from its data folder, as `-c` or as an
 /// option of its own, whose name takes a `-` for each `_`.
-fn given<'a>(
-    options: impl IntoIterator<Item = &'a str>,
-    wanted: impl Fn(&str) -> bool,
-) -> Option<String> {
-    let mut names = options.into_iter().filter_map(setting_name);
-    names.find(|name| wanted(name))
-}
-
-/// The options in `word`, as `pg_ctl` takes several for the server in one.
-fn options(word: &str) -> impl Iterator<Item = &str> {
-    word.split(|c: char| c.is_whitespace() || matches!(c, '\'' | '"'))
-}
-
-/// The setting an option gives a value, such as `ssl` in `-cssl=on` and `--options=--ssl=on`.
-fn setting_name(option: &str) -> Option<String> {
-    let (mut name, mut value) = option.split_once('=')?;
-    loop {
-        let plain = name.to_ascii_lowercase().replace('-', "_");
-        let setting = after_flags(&plain);
-        match value.split_once('=') {
-            Some((inner, rest)) if setting == "options" => (name, value) = (inner, rest),
-            _ => return Some(setting.to_owned()),
-        }
-    }
-}
-
-/// The rest of `option`, which has `_` for each `-`, past `--` or the flags its value is attached
-/// to: `-c`, after any flag that has no value, and `pg_ctl`'s `-o`.
-fn after_flags(mut option: &str) -> &str {
-    while let Some(flags) = option.strip_prefix('_') {
-        if let Some(long) = flags.strip_prefix('_') {
-            return long;
-        }
-        let Some(at) = flags.find(['c', '_']) else {
-            return flags;
-        };
-        if let Some(attached) = flags[at..].strip_prefix('c') {
-            return attached;
-        }
-        option = &flags[at..];
-    }
-    option
-}
-
-/// The TLS setting `args` give the server `program` starts, whose config then doesn't say what it
-/// uses. `-l` turns TLS on. `pg_ctl` has a `-l` of its own, and passes on what follows its `-o`.
-fn tls_given(program: &str, args: &[&str]) -> Option<String> {
-    let is_pg_ctl = (program.rsplit('/').next()).is_some_and(|name| name.starts_with("pg_ctl"));
-    let mut passed: Vec<&str> = Vec::new();
-    for (i, arg) in args.iter().copied().enumerate() {
-        let before = i.checked_sub(1).and_then(|i| args.get(i));
-        if !is_pg_ctl {
-            passed.push(arg);
-        } else if matches!(before, Some(&("-o" | "--options"))) {
-            passed.extend(options(arg));
-        } else if let Some(attached) =
-            (arg.strip_prefix("--options=")).or_else(|| arg.strip_prefix("-o"))
-        {
-            passed.extend(options(attached));
-        }
-    }
-    let is_tls = |name: &str| name == "ssl" || name.starts_with("ssl_");
-    let turns_on = || passed.iter().any(|option| has_l(option));
-    given(passed.iter().copied(), is_tls).or_else(|| turns_on().then(|| "-l".to_owned()))
-}
-
-/// Whether `option` holds `-l` among its flags with no value, as `-Fl` does.
-fn has_l(option: &str) -> bool {
-    let flags = option.strip_prefix('-').unwrap_or_default();
-    flags
-        .chars()
-        .take_while(|c| BARE.contains(c))
-        .any(|c| c == 'l')
-}
-
-/// The TLS setting a unit's command gives the server, or the settings of openSUSE's start script.
-///
-/// # Errors
-///
-/// Why the script's settings can't be read.
-fn tls_in_unit(host: &dyn Host, unit: &Unit) -> Result<Option<String>, String> {
-    if is_suse(unit) {
-        let options = suse_setting(host, unit, "POSTGRES_OPTIONS")?;
-        return Ok(options.and_then(|options| tls_given("pg_ctl", &["-o", &options])));
-    }
+fn names_config(unit: &Unit) -> bool {
     let args = unit.args();
-    let args: Vec<&str> = args.iter().flatten().map(String::as_str).collect();
-    let program = unit.exec_start.first().map_or("", String::as_str);
-    Ok(tls_given(program, &args))
-}
-
-/// The TLS setting a Debian cluster's start gives its server: the options in the `pg_ctl.conf`
-/// beside its config, or those of its unit.
-///
-/// # Errors
-///
-/// Why `pg_ctl.conf` can't be read.
-fn tls_in_cluster(
-    host: &dyn Host,
-    folder: &Path,
-    instance: &str,
-) -> Result<Option<String>, String> {
-    let file = folder.join("pg_ctl.conf");
-    if host.exists(&file) {
-        let text = host.read_text(&file);
-        let text = text.map_err(|why| format!("{}: {why}", file.display()))?;
-        let set = text.lines().filter_map(|line| setting(line.trim_start()));
-        let set = set.rev().find(|(name, _)| name == "pg_ctl_options");
-        let args = set.map_or_else(Vec::new, |(_, value)| words(&value));
-        let args: Vec<&str> = args.iter().map(String::as_str).collect();
-        if let Some(given) = tls_given("pg_ctl", &args) {
-            return Ok(Some(given));
-        }
-    }
-    let unit = Unit::read(host, &format!("postgresql@{instance}.service"));
-    unit.map_or(Ok(None), |unit| tls_in_unit(host, &unit))
+    let mut words = unit.exec_start.iter().chain(args.iter().flatten());
+    words.any(|word| {
+        let mut options = word.split(|c: char| c.is_whitespace() || matches!(c, '\'' | '"'));
+        options.any(|option| {
+            let option = option.to_ascii_lowercase().replace('-', "_");
+            let Some((before, _)) = option.split_once("config_file=") else {
+                return false;
+            };
+            // `pg_ctl` and the server's own `-c` and `-o` take it attached to their name.
+            let in_flags = || {
+                let flags = before.strip_prefix('_').and_then(|f| f.strip_suffix('c'));
+                flags.is_some_and(|flags| flags.chars().all(|c| c.is_ascii_alphabetic()))
+            };
+            before.is_empty() || before.ends_with("__") || before.ends_with("_c") || in_flags()
+        })
+    })
 }
 
 impl Handler for PostgreSql {
@@ -436,27 +375,41 @@ impl Handler for PostgreSql {
         })
     }
 
-    fn overridden(&self, host: &dyn Host, installed: &Installed) -> Option<String> {
+    fn overridden(&self, host: &dyn Host, installed: &Installed, config: &Path) -> Option<String> {
         if *self == Self::ForLogs {
             return None;
         }
-        let given = match installed.instance.as_deref().and_then(cluster_of) {
-            Some((version, cluster)) => {
-                let folder = Path::new(CLUSTERS).join(version).join(cluster);
-                tls_in_cluster(host, &folder, &format!("{version}-{cluster}"))
-            }
-            None => tls_in_unit(host, &unit_of(host, &unit_name(installed))?),
+        let named = match named_data(host, config) {
+            Ok(named) => named,
+            Err(why) => return Some(why),
         };
-        match given {
-            Ok(given) => given.map(|name| format!("its start gives {name}")),
-            Err(why) => Some(why),
+        let folder = named
+            .or_else(|| alpine_version(host, installed).map(data_folder))
+            .unwrap_or_else(|| dir_of(config).to_owned());
+        let file = folder.join("postmaster.opts");
+        // A server that never started has none.
+        if !host.exists(&file) {
+            return None;
         }
+        let written = match host.read_text(&file) {
+            Ok(written) => written,
+            Err(why) => return Some(format!("{}: {why}", file.display())),
+        };
+        let mut given = given(&started_with(&written)).into_iter();
+        let over = given.find(|(name, value)| match name.as_str() {
+            "config_file" => Path::new(value) != config,
+            name => name == "ssl" || name.starts_with("ssl_"),
+        });
+        over.map(|(name, _)| format!("it started with {name}"))
     }
 
     fn config_of(&self, host: &dyn Host, installed: &Installed) -> Option<Result<PathBuf, String>> {
         if let Some((version, cluster)) = installed.instance.as_deref().and_then(cluster_of) {
-            let folder = Path::new(CLUSTERS).join(version).join(cluster);
-            return Some(Ok(folder.join("postgresql.conf")));
+            let conf = Path::new(CLUSTERS)
+                .join(version)
+                .join(cluster)
+                .join("postgresql.conf");
+            return Some(Ok(conf));
         }
         let unit_name = unit_name(installed);
         let Some(unit) = unit_of(host, &unit_name) else {
@@ -471,13 +424,7 @@ impl Handler for PostgreSql {
                 return Some(Err(unread.join("; ")));
             }
         }
-        let args = unit.args();
-        let all = unit.exec_start.iter().chain(args.iter().flatten());
-        if given(all.flat_map(|word| options(word)), |name| {
-            name == "config_file"
-        })
-        .is_some()
-        {
+        if names_config(&unit) {
             return Some(Err(format!(
                 "unit {unit_name} sets config_file, which is not followed"
             )));

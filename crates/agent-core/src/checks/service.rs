@@ -489,14 +489,6 @@ impl OnHost<'_> {
                     is_overridden: false,
                 };
             }
-            let overridden = one.overridden(&copy);
-            if let Some(why) = &overridden {
-                tracing::debug!(
-                    service = service.id,
-                    why,
-                    "a service's config is overridden"
-                );
-            }
             let config = given.map_or_else(|| one.config_of(&copy), |path| Ok(path.clone()));
             let config = config.map_err(|why| {
                 tracing::debug!(
@@ -506,6 +498,15 @@ impl OnHost<'_> {
                 );
                 Unreadable::NotFound
             });
+            let found = config.as_deref().ok();
+            let overridden = found.and_then(|config| one.overridden(&copy, config));
+            if let Some(why) = &overridden {
+                tracing::debug!(
+                    service = service.id,
+                    why,
+                    "a service's config is overridden"
+                );
+            }
             FoundCopy {
                 instance: copy.instance,
                 config,
@@ -557,7 +558,7 @@ struct FoundCopy {
     instance: Option<String>,
     /// Its config, or why that can't be told.
     config: Result<PathBuf, Unreadable>,
-    /// Whether its start gives it TLS settings over those in its config.
+    /// Whether it started with TLS settings in place of its config's.
     is_overridden: bool,
 }
 

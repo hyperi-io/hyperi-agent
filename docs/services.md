@@ -113,7 +113,7 @@ icacls "$env:SystemDrive\inetpub\logs\LogFiles" /grant "${agent}:(OI)(CI)(RX)" /
 
 ## SQL Server
 
-SQL Server opens its startup settings in the registry and its log folder to administrators and its own accounts, so the agent finds neither. Failed logins, setting changes and SQL Server's audit records are in the Application log, which it reads without this. To read each instance's `ERRORLOG` as well, give the agent's account read access from an administrator's PowerShell:
+SQL Server opens its startup settings in the registry and its log folder to administrators and its own accounts, so the agent finds neither. Failed logins and setting changes are in the Application log, which it reads without this, and so are the records of an audit set to write there. To read each instance's `ERRORLOG` as well, give the agent's account read access from an administrator's PowerShell:
 
 ```powershell
 $agent = 'NT SERVICE\HyperIAgent'
@@ -124,8 +124,8 @@ foreach ($id in $ids) {
     $acl = Get-Acl $key
     $acl.AddAccessRule([Security.AccessControl.RegistryAccessRule]::new($agent, 'ReadKey', 'Allow'))
     Set-Acl $key $acl
-    $log = (Get-Item $key).GetValueNames() | ForEach-Object { Get-ItemPropertyValue $key $_ } | Where-Object { $_ -clike '-e*' }
-    icacls (Split-Path $log.Substring(2)) /grant "${agent}:(OI)(CI)(RX)" /T
+    $log = (Get-Item $key).GetValueNames() -match '^SQLArg\d+$' | ForEach-Object { Get-ItemPropertyValue $key $_ } | Where-Object { $_ -clike '-e*' } | Select-Object -First 1
+    icacls (Split-Path ([Environment]::ExpandEnvironmentVariables($log.Substring(2)))) /grant "${agent}:(OI)(CI)(RX)" /T
 }
 ```
 

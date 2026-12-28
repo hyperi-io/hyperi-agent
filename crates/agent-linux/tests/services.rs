@@ -1651,88 +1651,77 @@ fn postgresql_on_opensuse_is_checked_in_the_data_folder_its_start_script_uses() 
 /// The config is found as before, and the checks are told that it doesn't say what TLS is used.
 #[test]
 fn postgresql_started_with_tls_options_is_told_apart() {
-    let server = |args: &str| {
-        let unit =
-            format!("[Service]\nEnvironmentFile=/etc/sysconfig/pg\nExecStart=/usr/bin/{args}\n");
-        Fs::default()
-            .unit("postgresql.service", &unit)
-            .file("/etc/sysconfig/pg", "OPTS=-c ssl=off\n")
-            .file("/real/postgresql.conf", PG_RHEL)
+    // `postmaster.opts` as the server writes it, with `more` after its usual arguments.
+    let opts = |program: &str, usual: &[&str], more: &[&str]| {
+        let args = usual.iter().chain(more).map(|arg| format!(" \"{arg}\""));
+        format!("{program}{}\n", args.collect::<String>())
     };
-    let debian = |options: &str, command: &str| {
-        let unit = format!("[Service]\nExecStart=-/usr/bin/pg_ctlcluster {command}\n");
+    let stopped = Fs::default()
+        .unit(
+            "postgresql.service",
+            "[Service]\nExecStart=/usr/bin/postgres -D /real\n",
+        )
+        .file("/real/postgresql.conf", PG_RHEL);
+    let rhel = |more: &[&str]| {
+        let written = opts("/usr/bin/postgres", &["-D", "/real"], more);
+        (stopped.clone()).file("/real/postmaster.opts", &written)
+    };
+    let debian = |more: &[&str]| {
+        let data = "/var/lib/postgresql/16/main";
+        let written = opts("/usr/lib/postgresql/16/bin/postgres", &["-D", data], more);
         Fs::default()
             .file("/etc/postgresql/16/main/postgresql.conf", PG_DEBIAN)
-            .file("/etc/postgresql/16/main/pg_ctl.conf", options)
-            .unit("postgresql@.service", &unit)
+            .file("/etc/postgresql/16/main/conf.d/none.conf", "")
+            .file(&format!("{data}/postmaster.opts"), &written)
     };
-    let suse = |options: &str| {
-        let settings = format!("POSTGRES_DATADIR=/real\nPOSTGRES_OPTIONS=\"{options}\"\n");
-        let unit = "[Service]\nExecStart=/usr/share/postgresql/postgresql-script start\n";
+    let alpine = |more: &[&str]| {
+        let data = "/var/lib/postgresql/18/data";
+        let named = format!("--data-directory={data}");
+        let usual = ["-D", "/etc/postgresql", &named];
+        let written = opts("/usr/libexec/postgresql18/postgres", &usual, more);
         Fs::default()
-            .unit("postgresql.service", unit)
-            .file("/etc/sysconfig/postgresql", &settings)
-            .file("/real/postgresql.conf", PG_RHEL)
+            .file(&format!("{data}/PG_VERSION"), "18\n")
+            .file(&format!("{data}/postmaster.opts"), &written)
+            .file("/etc/postgresql18/postgresql.conf", PG_RHEL)
     };
-    let standby = "-c \"primary_conninfo=host=a ssl_min_protocol_version=TLSv1.2\"";
-    let stock = "--skip-systemctl-redirect %i start";
+    let own = "config_file=/etc/postgresql/16/main/postgresql.conf";
+    // What a standby asks of its primary is not what it offers.
+    let standby = "primary_conninfo=host=a ssl_min_protocol_version=TLSv1.2";
+    let oldest = "ssl_min_protocol_version=TLSv1";
     for (host, given) in [
-        (server("postgres -D /real"), None),
-        (server("postgres -D /real -c shared_buffers=1GB"), None),
-        (server("postgres -D /real -c event_source=ssl"), None),
-        (server("postgres -D /real -c cluster_name=ssl=on"), None),
-        // What a standby asks of its primary is not what it offers.
-        (server(&format!("postgres -D /real {standby}")), None),
-        (server("postgres -c ssl=on -D /real"), Some("ssl")),
+        (stopped.clone(), None),
+        (rhel(&[]), None),
+        (rhel(&["-c", "shared_buffers=1GB", "-p", "5432"]), None),
+        (rhel(&["-c", "event_source=ssl"]), None),
+        (rhel(&["-c", "cluster_name=ssl=on"]), None),
+        (rhel(&["-c", standby]), None),
+        (rhel(&["-k", "-l"]), None),
+        (rhel(&["-c", "ssl=off"]), Some("ssl")),
+        (rhel(&["--ssl-ciphers=A"]), Some("ssl_ciphers")),
+        (rhel(&["-cSSL_groups=A"]), Some("ssl_groups")),
+        (rhel(&["-Fcssl_ciphers=A"]), Some("ssl_ciphers")),
+        (rhel(&["-l"]), Some("ssl")),
+        (rhel(&["-Fl"]), Some("ssl")),
+        (rhel(&["--config-file=/other.conf"]), Some("config_file")),
+        (debian(&["-c", own]), None),
         (
-            server("postgres -D /real --ssl-ciphers=A"),
+            debian(&["-c", own, "-c", "ssl_ciphers=A"]),
             Some("ssl_ciphers"),
         ),
         (
-            server("postgres -D /real -cssl_groups=A"),
-            Some("ssl_groups"),
+            debian(&["-c", "config_file=/srv/pg.conf"]),
+            Some("config_file"),
         ),
-        (
-            server("postgres -D /real -Fcssl_ciphers=A"),
-            Some("ssl_ciphers"),
-        ),
-        (server("postgres -D /real $OPTS"), Some("ssl")),
-        (server("env postgres -D /real -c ssl=on"), Some("ssl")),
-        (server("postgres -D /real -l"), Some("-l")),
-        (server("postgres -D /real -Fl"), Some("-l")),
-        // `pg_ctl` has a `-l` of its own, for its log.
-        (server("pg_ctl start -D /real -l /log -o -i"), None),
-        (server("pg_ctl start -D /real -o '-i -l'"), Some("-l")),
-        (server("pg_ctl start -D /real -o-l"), Some("-l")),
-        (
-            server("pg_ctl start -D /real --options=--ssl=off"),
-            Some("ssl"),
-        ),
-        (server("pg_ctl start -D /real -o '-c ssl=off'"), Some("ssl")),
-        (debian("", stock), None),
-        (debian("pg_ctl_options = ''\n", stock), None),
-        (debian("pg_ctl_options = '-l /pg.log -t 60'\n", stock), None),
-        (debian("# pg_ctl_options = '-o -l'\n", stock), None),
-        (
-            debian("pg_ctl_options = '-o \"-c ssl=off\"'\n", stock),
-            Some("ssl"),
-        ),
-        (debian("pg_ctl_options='-t 9 -o -l'\n", stock), Some("-l")),
-        (
-            debian("", "%i start -o '-c ssl_ciphers=A'"),
-            Some("ssl_ciphers"),
-        ),
-        (suse(""), None),
-        (suse("-i"), None),
-        (suse("-c ssl_ciphers=A"), Some("ssl_ciphers")),
+        (alpine(&[]), None),
+        (alpine(&["-c", oldest]), Some("ssl_min_protocol_version")),
     ] {
         let host = host.host();
         let service = checked_postgresql(&host);
         let copy = service.installed().unwrap().remove(0);
-        assert!(service.config_of(&copy).is_ok(), "{given:?}");
-        let told = given.map(|name| format!("its start gives {name}"));
-        assert_eq!(service.overridden(&copy), told);
-        assert_eq!(svc(&host, "postgresql").overridden(&copy), None);
+        let config = service.config_of(&copy).unwrap();
+        let told = given.map(|name| format!("it started with {name}"));
+        assert_eq!(service.overridden(&copy, &config), told);
+        assert_eq!(svc(&host, "postgresql").overridden(&copy, &config), None);
     }
 }
 
