@@ -9,7 +9,7 @@
 //! Each part of a service definition against a host held in memory. A case whose paths are
 //! Linux paths runs on Unix, where `Path` reads them as absolute.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -37,6 +37,8 @@ struct Mem {
     /// The account that owns a distrusted path, which passes when that account is trusted.
     owners: BTreeMap<String, String>,
     keys: BTreeMap<String, BTreeMap<String, Reg>>,
+    /// Registry keys the agent's account is refused.
+    denied: BTreeSet<String>,
     vars: BTreeMap<String, String>,
 }
 
@@ -72,6 +74,12 @@ impl Mem {
 
     fn key(self, key: &str) -> Self {
         self.reg(key, "", Reg::Number(0))
+    }
+
+    #[cfg(unix)]
+    fn denied(mut self, key: &str) -> Self {
+        self.denied.insert(key.into());
+        self
     }
 
     fn var(mut self, name: &str, value: &str) -> Self {
@@ -145,6 +153,10 @@ impl Probe for Mem {
 
     fn key_exists(&self, key: &str) -> bool {
         self.keys.contains_key(key)
+    }
+
+    fn is_key_denied(&self, key: &str) -> bool {
+        self.denied.contains(key)
     }
 
     fn string(&self, key: &str, name: &str) -> Option<String> {
@@ -325,6 +337,9 @@ logs: [{ part: p, file: /v/p.log }]";
         run(none, &host),
         Err(&["no file matches /srv/*/x.conf"]),
     );
+    let refused = host.clone().denied(r"R\inst-b");
+    let denied: &[&str] = &[r"the agent's account can't open HKLM\R\inst-b"];
+    check("one key denied", run(values, &refused), Err(denied));
     let host = host.key(r"R\inst-b");
     let both: &[&str] = &[r"A/p D:\inst-a\x.log", r"B/p D:\inst-b\x.log"];
     check("registry values", run(values, &host), Ok(both));

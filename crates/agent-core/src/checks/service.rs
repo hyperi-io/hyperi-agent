@@ -28,7 +28,7 @@ use super::openssl::{MAX_WORDS, OpenSsl};
 use super::{Shared, Version};
 use crate::catalogue::conf::shell_setting;
 use crate::config::ServiceOverride;
-use crate::discover::Service as Discovered;
+use crate::discover::{self, Service as Discovered};
 
 /// What `range` counts between, in order.
 const VERSIONS: [&str; 4] = ["TLSv1", "TLSv1.1", "TLSv1.2", "TLSv1.3"];
@@ -426,10 +426,10 @@ impl OnHost<'_> {
         for (service, copies) in installed {
             // Another program can listen where a stopped service would.
             let is_asked = self.live && service.live.is_some() && (self.is_running)(service);
-            for (instance, config) in &copies {
+            for found in &copies {
                 let copy = Copied {
-                    instance: instance.as_deref(),
-                    config: config.as_deref().map_err(|why| *why),
+                    instance: found.instance.as_deref(),
+                    config: found.config.as_deref().map_err(|why| *why),
                 };
                 let files = Snapshot::new(self.files, self.ends);
                 let mut told = self::facts(service, shared, &files, copy, &packages, &library);
@@ -440,6 +440,11 @@ impl OnHost<'_> {
                     let version = version.and_then(Version::new);
                     let doors = service.doors(shared, &files, config, version.as_ref(), &own);
                     told.extend(live::facts(shared, &told, &doors, started + live::SCAN));
+                }
+                if found.is_overridden {
+                    for fact in told.iter_mut().filter(|fact| fact.method != Method::Live) {
+                        fact.found = Found::Unreadable(Unreadable::Error);
+                    }
                 }
                 facts.append(&mut told);
             }
@@ -466,13 +471,23 @@ impl OnHost<'_> {
         let given = site.and_then(|site| site.config.as_ref());
         let Ok(copies) = one.installed() else {
             let is_running = (self.is_running)(service);
-            let config = given.cloned().ok_or(Unreadable::NotFound);
-            return is_running.then(|| vec![(None, config)]);
+            return is_running.then(|| {
+                let config = given.cloned().ok_or(Unreadable::NotFound);
+                let copy = discover::Installed {
+                    instance: None,
+                    detail: String::new(),
+                };
+                vec![found_copy(service, one.as_ref(), copy, config)]
+            });
         };
         let copies = copies.into_iter().take(MAX_COPIES + 1).enumerate();
         let copies = copies.map(|(number, copy)| {
             if number == MAX_COPIES {
-                return (copy.instance, Err(Unreadable::TooLarge));
+                return FoundCopy {
+                    instance: copy.instance,
+                    config: Err(Unreadable::TooLarge),
+                    is_overridden: false,
+                };
             }
             let config = given.map_or_else(|| one.config_of(&copy), |path| Ok(path.clone()));
             let config = config.map_err(|why| {
@@ -483,7 +498,7 @@ impl OnHost<'_> {
                 );
                 Unreadable::NotFound
             });
-            (copy.instance, config)
+            found_copy(service, one.as_ref(), copy, config)
         });
         Some(copies.collect())
     }
@@ -504,12 +519,15 @@ impl OnHost<'_> {
         let Some(copies) = self.copies(service) else {
             return (values, Some(Unreadable::NotFound));
         };
-        for (_, config) in copies {
+        for copy in copies {
             if let Err(why) = self.files.in_time() {
                 unread = unread.or(Some(why));
                 break;
             }
-            match config {
+            if copy.is_overridden {
+                unread = unread.or(Some(Unreadable::Error));
+            }
+            match copy.config {
                 Ok(config) => {
                     let (given, why) = service.setting(self.files, &config, section, key);
                     values.extend(given);
@@ -522,8 +540,37 @@ impl OnHost<'_> {
     }
 }
 
-/// A copy's instance, and its config or why that can't be told.
-type FoundCopy = (Option<String>, Result<PathBuf, Unreadable>);
+/// `copy` with its config, and whether it started with other settings.
+fn found_copy(
+    service: &Service,
+    one: &dyn Discovered,
+    copy: discover::Installed,
+    config: Result<PathBuf, Unreadable>,
+) -> FoundCopy {
+    let found = config.as_deref().ok();
+    let overridden = found.and_then(|config| one.overridden(&copy, config));
+    if let Some(why) = &overridden {
+        tracing::debug!(
+            service = service.id,
+            why,
+            "a service's config is overridden"
+        );
+    }
+    FoundCopy {
+        instance: copy.instance,
+        config,
+        is_overridden: overridden.is_some(),
+    }
+}
+
+/// A copy discovery found.
+struct FoundCopy {
+    instance: Option<String>,
+    /// Its config, or why that can't be told.
+    config: Result<PathBuf, Unreadable>,
+    /// Whether it started with TLS settings in place of its config's.
+    is_overridden: bool,
+}
 
 /// What the host's OpenSSL uses, by check, where one fact alone says so. With two of them
 /// installed, nobody can say which one a service loads.

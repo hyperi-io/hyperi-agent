@@ -289,7 +289,11 @@ impl DefinedService {
             } => {
                 let key = fill(key);
                 let Some(raw) = probe.string(&key, name) else {
-                    return Step::Missed(format!("HKLM\\{key} has no {name}"));
+                    return Step::Missed(if probe.is_key_denied(&key) {
+                        format!("the agent's account can't open HKLM\\{key}")
+                    } else {
+                        format!("HKLM\\{key} has no {name}")
+                    });
                 };
                 match expand_percent(&raw, &|v| probe.var(v)) {
                     Ok(path) => named(
@@ -303,6 +307,8 @@ impl DefinedService {
                 let key = fill(key);
                 if probe.key_exists(&key) {
                     Step::Found(PathBuf::from(format!("HKLM\\{key}")))
+                } else if probe.is_key_denied(&key) {
+                    Step::Missed(format!("the agent's account can't open HKLM\\{key}"))
                 } else {
                     Step::Missed(format!("HKLM\\{key} is absent"))
                 }
@@ -475,6 +481,11 @@ impl Service for DefinedService {
                     .map_or_else(|| how.clone(), |d| format!("{d}; {how}")),
             })
             .collect())
+    }
+
+    fn overridden(&self, installed: &Installed, config: &Path) -> Option<String> {
+        let handler = self.handler.as_ref()?;
+        handler.overridden(self.probe.as_ref(), installed, config)
     }
 
     fn config_of(&self, installed: &Installed) -> Result<PathBuf, String> {

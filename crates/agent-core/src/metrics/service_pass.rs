@@ -889,7 +889,13 @@ mod tests {
             tokio::time::sleep(Duration::from_millis(5)).await;
         }
         assert!(is_done(), "the new config was never looked for");
-        assert!(!kept.looks.contains_key(&("plain".to_owned(), None)));
+        // Its last look can be ending still, and goes at the next pass.
+        let plain = ("plain".to_owned(), None);
+        while kept.looks.contains_key(&plain) && Instant::now() < until {
+            let limit = Duration::from_millis(50);
+            metrics.found(&mut kept, &mut quiet, limit).await;
+        }
+        assert!(!kept.looks.contains_key(&plain));
     }
 
     /// Answers each request on one connection with the next of `answers`, and gives how many came.

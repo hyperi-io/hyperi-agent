@@ -1406,6 +1406,13 @@ fn postgresql_rhel_finds_the_config_through_the_units_pgdata() {
             None,
             None,
         ),
+        // Names inside a value set nothing.
+        (
+            " -D /real -c cluster_name=config_file=/x",
+            "",
+            Some("/real"),
+            Some("/real"),
+        ),
         // Nothing gives the server this one.
         (
             " -D /real",
@@ -1639,6 +1646,108 @@ fn postgresql_on_opensuse_is_checked_in_the_data_folder_its_start_script_uses() 
         why.contains("/etc/sysconfig/postgresql: cannot be read"),
         "{why}"
     );
+}
+
+/// The config is found as before, and the checks are told that it doesn't say what TLS is used.
+#[test]
+fn postgresql_started_with_tls_options_is_told_apart() {
+    // `postmaster.opts` as the server writes it, with `more` after its usual arguments.
+    let opts = |program: &str, usual: &[&str], more: &[&str]| {
+        let args = usual.iter().chain(more).map(|arg| format!(" \"{arg}\""));
+        format!("{program}{}\n", args.collect::<String>())
+    };
+    let stopped = Fs::default()
+        .unit(
+            "postgresql.service",
+            "[Service]\nExecStart=/usr/bin/postgres -D /real\n",
+        )
+        .file("/real/postgresql.conf", PG_RHEL);
+    let rhel = |more: &[&str]| {
+        let written = opts("/usr/bin/postgres", &["-D", "/real"], more);
+        (stopped.clone()).file("/real/postmaster.opts", &written)
+    };
+    let debian = |more: &[&str]| {
+        let data = "/var/lib/postgresql/16/main";
+        let written = opts("/usr/lib/postgresql/16/bin/postgres", &["-D", data], more);
+        Fs::default()
+            .file("/etc/postgresql/16/main/postgresql.conf", PG_DEBIAN)
+            .file("/etc/postgresql/16/main/conf.d/none.conf", "")
+            .file(&format!("{data}/postmaster.opts"), &written)
+    };
+    let alpine = |more: &[&str]| {
+        let data = "/var/lib/postgresql/18/data";
+        let named = format!("--data-directory={data}");
+        let usual = ["-D", "/etc/postgresql", &named];
+        let written = opts("/usr/libexec/postgresql18/postgres", &usual, more);
+        Fs::default()
+            .file(&format!("{data}/PG_VERSION"), "18\n")
+            .file(&format!("{data}/postmaster.opts"), &written)
+            .file("/etc/postgresql18/postgresql.conf", PG_RHEL)
+    };
+    // Its unit names the data folder, and its config doesn't.
+    let apart = Fs::default()
+        .unit(
+            "postgresql.service",
+            "[Service]\nExecStart=/usr/bin/postgres -D /real --data-directory=/data\n",
+        )
+        .file("/real/postgresql.conf", PG_RHEL)
+        .file(
+            "/data/postmaster.opts",
+            &opts("/usr/bin/postgres", &["-D", "/real"], &["-c", "ssl=off"]),
+        );
+    let bare = (stopped.clone()).file("/real/postmaster.opts", "/usr/bin/postgres\n");
+    let own = "config_file=/etc/postgresql/16/main/postgresql.conf";
+    // What a standby asks of its primary is not what it offers.
+    let standby = "primary_conninfo=host=a ssl_min_protocol_version=TLSv1.2";
+    let oldest = "ssl_min_protocol_version=TLSv1";
+    for (host, given) in [
+        (stopped.clone(), None),
+        (bare, None),
+        (apart, Some("ssl")),
+        // The checks of the config tell of the include that isn't there.
+        (
+            rhel(&[]).file("/real/postgresql.conf", "ssl = on\ninclude 'gone.conf'\n"),
+            None,
+        ),
+        (rhel(&[]), None),
+        (rhel(&["-c", "shared_buffers=1GB", "-p", "5432"]), None),
+        (rhel(&["-c", "event_source=ssl"]), None),
+        (rhel(&["-c", "cluster_name=ssl=on"]), None),
+        (rhel(&["-c", standby]), None),
+        (rhel(&["-k", "-l"]), None),
+        (rhel(&["-c", "ssl=off"]), Some("ssl")),
+        (rhel(&["--ssl-ciphers=A"]), Some("ssl_ciphers")),
+        (rhel(&["-cSSL_groups=A"]), Some("ssl_groups")),
+        (rhel(&["-Fcssl_ciphers=A"]), Some("ssl_ciphers")),
+        (rhel(&["-l"]), Some("ssl")),
+        (rhel(&["-Fl"]), Some("ssl")),
+        (rhel(&["--config-file=/other.conf"]), Some("config_file")),
+        (debian(&["-c", own]), None),
+        (
+            debian(&["-c", own, "-c", "ssl_ciphers=A"]),
+            Some("ssl_ciphers"),
+        ),
+        (
+            debian(&["-c", "config_file=/srv/pg.conf"]),
+            Some("config_file"),
+        ),
+        (alpine(&[]), None),
+        (alpine(&["-c", oldest]), Some("ssl_min_protocol_version")),
+    ] {
+        let host = host.host();
+        let service = checked_postgresql(&host);
+        let copy = service.installed().unwrap().remove(0);
+        let config = service.config_of(&copy).unwrap();
+        let told = given.map(|name| format!("it started with {name}"));
+        assert_eq!(service.overridden(&copy, &config), told);
+        assert_eq!(svc(&host, "postgresql").overridden(&copy, &config), None);
+    }
+
+    let half = (stopped.file("/real/postmaster.opts", "/usr/bin/postgres \"-c\" \"ss")).host();
+    let service = checked_postgresql(&half);
+    let copy = service.installed().unwrap().remove(0);
+    let told = service.overridden(&copy, Path::new("/real/postgresql.conf"));
+    assert_eq!(told.as_deref(), Some("/real/postmaster.opts is cut short"));
 }
 
 #[test]

@@ -177,9 +177,18 @@ fn shared_data(host: &dyn Host) -> Result<Option<PathBuf>, String> {
     if !host.exists(&config) {
         return Ok(None);
     }
+    named_data(host, &config)
+}
+
+/// The data folder `config` names.
+///
+/// # Errors
+///
+/// Why a part of it wasn't read, as that may name another.
+fn named_data(host: &dyn Host, config: &Path) -> Result<Option<PathBuf>, String> {
     let mut classify = |file: &Path, line: &str| classify(host, file, line);
     let mut reader = Reader::new(host);
-    let settings = reader.settings(&config, "#", &mut classify);
+    let settings = reader.settings(config, "#", &mut classify);
     let unread = [reader.passed.refused, reader.passed.notes].concat();
     if !unread.is_empty() {
         return Err(unread.join("; "));
@@ -187,6 +196,49 @@ fn shared_data(host: &dyn Host) -> Result<Option<PathBuf>, String> {
     let is_data = |setting: &&Setting| setting.name.eq_ignore_ascii_case("data_directory");
     let last = settings.iter().rfind(is_data);
     Ok(last.map(|setting| PathBuf::from(&setting.value)))
+}
+
+/// The arguments in `postmaster.opts`, where the server writes the command line of its last start:
+/// its program, then each argument in `"`. None for a line it hasn't finished.
+fn started_with(written: &str) -> Option<Vec<&str>> {
+    let line = written.strip_suffix('\n')?;
+    let Some((_, args)) = line.split_once(" \"") else {
+        return Some(Vec::new());
+    };
+    Some(args.strip_suffix('"')?.split("\" \"").collect())
+}
+
+/// The server's options that take no value, which another can follow in one word.
+const FLAGS: &str = "bEeFijlnOPsT";
+
+/// Each setting the server's arguments give, as `-c name=value` or `--name=value`. `-l` is `ssl`.
+fn given(args: &[&str]) -> Vec<(String, String)> {
+    let mut found = Vec::new();
+    let mut args = args.iter();
+    while let Some(arg) = args.next() {
+        let Some(word) = arg.strip_prefix('-') else {
+            continue;
+        };
+        let option = word.trim_start_matches(|c| FLAGS.contains(c));
+        if word[..word.len() - option.len()].contains('l') {
+            found.push(("ssl".to_owned(), "on".to_owned()));
+        }
+        let mut rest = option.chars();
+        let Some(letter) = rest.next() else {
+            continue;
+        };
+        let value = match rest.as_str() {
+            "" => args.next().copied().unwrap_or_default(),
+            attached => attached,
+        };
+        if matches!(letter, 'c' | '-')
+            && let Some((name, value)) = value.split_once('=')
+        {
+            let name = name.to_ascii_lowercase().replace('-', "_");
+            found.push((name, value.to_owned()));
+        }
+    }
+    found
 }
 
 /// The units whose journal holds this copy's output.
@@ -323,6 +375,42 @@ impl Handler for PostgreSql {
         } else {
             Ok(copies)
         })
+    }
+
+    fn overridden(&self, host: &dyn Host, installed: &Installed, config: &Path) -> Option<String> {
+        if *self == Self::ForLogs {
+            return None;
+        }
+        // The checks of the config tell of a part that wasn't read.
+        let named = named_data(host, config).ok().flatten();
+        let unit = unit_of(host, &unit_name(installed));
+        let args = unit.map_or_else(Vec::new, |unit| unit.args());
+        let args: Vec<&str> = args.iter().flatten().map(String::as_str).collect();
+        let mut at_start = given(&args).into_iter();
+        let at_start = at_start.rfind(|(name, _)| name == "data_directory");
+        let folder = at_start
+            .map(|(_, folder)| PathBuf::from(folder))
+            .or(named)
+            .or_else(|| alpine_version(host, installed).map(data_folder))
+            .unwrap_or_else(|| dir_of(config).to_owned());
+        let file = folder.join("postmaster.opts");
+        // A server that never started has none.
+        if !host.exists(&file) {
+            return None;
+        }
+        let written = match host.read_text(&file) {
+            Ok(written) => written,
+            Err(why) => return Some(format!("{}: {why}", file.display())),
+        };
+        let Some(args) = started_with(&written) else {
+            return Some(format!("{} is cut short", file.display()));
+        };
+        let mut given = given(&args).into_iter();
+        let over = given.find(|(name, value)| match name.as_str() {
+            "config_file" => Path::new(value) != config,
+            name => name == "ssl" || name.starts_with("ssl_"),
+        });
+        over.map(|(name, _)| format!("it started with {name}"))
     }
 
     fn config_of(&self, host: &dyn Host, installed: &Installed) -> Option<Result<PathBuf, String>> {
