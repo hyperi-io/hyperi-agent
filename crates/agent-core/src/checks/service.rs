@@ -28,7 +28,7 @@ use super::openssl::{MAX_WORDS, OpenSsl};
 use super::{Shared, Version};
 use crate::catalogue::conf::shell_setting;
 use crate::config::ServiceOverride;
-use crate::discover::Service as Discovered;
+use crate::discover::{self, Service as Discovered};
 
 /// What `range` counts between, in order.
 const VERSIONS: [&str; 4] = ["TLSv1", "TLSv1.1", "TLSv1.2", "TLSv1.3"];
@@ -471,13 +471,13 @@ impl OnHost<'_> {
         let given = site.and_then(|site| site.config.as_ref());
         let Ok(copies) = one.installed() else {
             let is_running = (self.is_running)(service);
-            let config = given.cloned().ok_or(Unreadable::NotFound);
             return is_running.then(|| {
-                vec![FoundCopy {
+                let config = given.cloned().ok_or(Unreadable::NotFound);
+                let copy = discover::Installed {
                     instance: None,
-                    config,
-                    is_overridden: false,
-                }]
+                    detail: String::new(),
+                };
+                vec![found_copy(service, one.as_ref(), copy, config)]
             });
         };
         let copies = copies.into_iter().take(MAX_COPIES + 1).enumerate();
@@ -498,20 +498,7 @@ impl OnHost<'_> {
                 );
                 Unreadable::NotFound
             });
-            let found = config.as_deref().ok();
-            let overridden = found.and_then(|config| one.overridden(&copy, config));
-            if let Some(why) = &overridden {
-                tracing::debug!(
-                    service = service.id,
-                    why,
-                    "a service's config is overridden"
-                );
-            }
-            FoundCopy {
-                instance: copy.instance,
-                config,
-                is_overridden: overridden.is_some(),
-            }
+            found_copy(service, one.as_ref(), copy, config)
         });
         Some(copies.collect())
     }
@@ -550,6 +537,29 @@ impl OnHost<'_> {
             }
         }
         (values, unread)
+    }
+}
+
+/// `copy` with its config, and whether it started with other settings.
+fn found_copy(
+    service: &Service,
+    one: &dyn Discovered,
+    copy: discover::Installed,
+    config: Result<PathBuf, Unreadable>,
+) -> FoundCopy {
+    let found = config.as_deref().ok();
+    let overridden = found.and_then(|config| one.overridden(&copy, config));
+    if let Some(why) = &overridden {
+        tracing::debug!(
+            service = service.id,
+            why,
+            "a service's config is overridden"
+        );
+    }
+    FoundCopy {
+        instance: copy.instance,
+        config,
+        is_overridden: overridden.is_some(),
     }
 }
 

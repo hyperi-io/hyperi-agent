@@ -199,11 +199,13 @@ fn named_data(host: &dyn Host, config: &Path) -> Result<Option<PathBuf>, String>
 }
 
 /// The arguments in `postmaster.opts`, where the server writes the command line of its last start:
-/// its program, then each argument in `"`.
-fn started_with(written: &str) -> Vec<&str> {
-    let args = written.trim_end().split_once(" \"");
-    let args = args.and_then(|(_, args)| args.strip_suffix('"'));
-    args.map_or_else(Vec::new, |args| args.split("\" \"").collect())
+/// its program, then each argument in `"`. None for a line it hasn't finished.
+fn started_with(written: &str) -> Option<Vec<&str>> {
+    let line = written.strip_suffix('\n')?;
+    let Some((_, args)) = line.split_once(" \"") else {
+        return Some(Vec::new());
+    };
+    Some(args.strip_suffix('"')?.split("\" \"").collect())
 }
 
 /// The server's options that take no value, which another can follow in one word.
@@ -379,11 +381,16 @@ impl Handler for PostgreSql {
         if *self == Self::ForLogs {
             return None;
         }
-        let named = match named_data(host, config) {
-            Ok(named) => named,
-            Err(why) => return Some(why),
-        };
-        let folder = named
+        // The checks of the config tell of a part that wasn't read.
+        let named = named_data(host, config).ok().flatten();
+        let unit = unit_of(host, &unit_name(installed));
+        let args = unit.map_or_else(Vec::new, |unit| unit.args());
+        let args: Vec<&str> = args.iter().flatten().map(String::as_str).collect();
+        let mut at_start = given(&args).into_iter();
+        let at_start = at_start.rfind(|(name, _)| name == "data_directory");
+        let folder = at_start
+            .map(|(_, folder)| PathBuf::from(folder))
+            .or(named)
             .or_else(|| alpine_version(host, installed).map(data_folder))
             .unwrap_or_else(|| dir_of(config).to_owned());
         let file = folder.join("postmaster.opts");
@@ -395,7 +402,10 @@ impl Handler for PostgreSql {
             Ok(written) => written,
             Err(why) => return Some(format!("{}: {why}", file.display())),
         };
-        let mut given = given(&started_with(&written)).into_iter();
+        let Some(args) = started_with(&written) else {
+            return Some(format!("{} is cut short", file.display()));
+        };
+        let mut given = given(&args).into_iter();
         let over = given.find(|(name, value)| match name.as_str() {
             "config_file" => Path::new(value) != config,
             name => name == "ssl" || name.starts_with("ssl_"),

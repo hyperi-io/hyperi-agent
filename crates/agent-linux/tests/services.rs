@@ -1684,12 +1684,31 @@ fn postgresql_started_with_tls_options_is_told_apart() {
             .file(&format!("{data}/postmaster.opts"), &written)
             .file("/etc/postgresql18/postgresql.conf", PG_RHEL)
     };
+    // Its unit names the data folder, and its config doesn't.
+    let apart = Fs::default()
+        .unit(
+            "postgresql.service",
+            "[Service]\nExecStart=/usr/bin/postgres -D /real --data-directory=/data\n",
+        )
+        .file("/real/postgresql.conf", PG_RHEL)
+        .file(
+            "/data/postmaster.opts",
+            &opts("/usr/bin/postgres", &["-D", "/real"], &["-c", "ssl=off"]),
+        );
+    let bare = (stopped.clone()).file("/real/postmaster.opts", "/usr/bin/postgres\n");
     let own = "config_file=/etc/postgresql/16/main/postgresql.conf";
     // What a standby asks of its primary is not what it offers.
     let standby = "primary_conninfo=host=a ssl_min_protocol_version=TLSv1.2";
     let oldest = "ssl_min_protocol_version=TLSv1";
     for (host, given) in [
         (stopped.clone(), None),
+        (bare, None),
+        (apart, Some("ssl")),
+        // The checks of the config tell of the include that isn't there.
+        (
+            rhel(&[]).file("/real/postgresql.conf", "ssl = on\ninclude 'gone.conf'\n"),
+            None,
+        ),
         (rhel(&[]), None),
         (rhel(&["-c", "shared_buffers=1GB", "-p", "5432"]), None),
         (rhel(&["-c", "event_source=ssl"]), None),
@@ -1723,6 +1742,12 @@ fn postgresql_started_with_tls_options_is_told_apart() {
         assert_eq!(service.overridden(&copy, &config), told);
         assert_eq!(svc(&host, "postgresql").overridden(&copy, &config), None);
     }
+
+    let half = (stopped.file("/real/postmaster.opts", "/usr/bin/postgres \"-c\" \"ss")).host();
+    let service = checked_postgresql(&half);
+    let copy = service.installed().unwrap().remove(0);
+    let told = service.overridden(&copy, Path::new("/real/postgresql.conf"));
+    assert_eq!(told.as_deref(), Some("/real/postmaster.opts is cut short"));
 }
 
 #[test]
