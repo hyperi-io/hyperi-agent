@@ -3,6 +3,14 @@
 Rendered by CI and committed back at the end of a release -- do not edit by
 hand. Release notes also appear on the GitHub Releases page, one per tag.
 
+## [0.5.1](https://github.com/hyperi-io/hyperi-agent/compare/v0.5.0...v0.5.1) (2026-12-28)
+
+### Bug Fixes
+
+* check integration copy workflow against its pin ([3627953](https://github.com/hyperi-io/hyperi-agent/commit/36279530ca73040b463c3ab7e7034e3b1c08f8a5))
+* leave out trustd's routine lines on macOS ([2b30803](https://github.com/hyperi-io/hyperi-agent/commit/2b308034ef4b2d596a14f8698938dbf6884c7a70))
+* trust more than one extra CA on an OTLP sink ([db06e24](https://github.com/hyperi-io/hyperi-agent/commit/db06e245a3952cd9b79aff7243867aa349c8892e))
+
 ## [0.5.0](https://github.com/hyperi-io/hyperi-agent/compare/v0.4.2...v0.5.0) (2026-12-27)
 
 ### Features
