@@ -213,12 +213,13 @@ pub trait Handler: Send + Sync {
         None
     }
 
-    /// The TLS setting the copy started with in place of `config`'s, or why that can't be told.
+    /// What [`Service::overridden`] gives.
     fn overridden(
         &self,
         _probe: &dyn Probe,
         _installed: &Installed,
         _config: &Path,
+        _setting: Option<&str>,
     ) -> Option<String> {
         None
     }

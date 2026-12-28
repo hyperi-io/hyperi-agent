@@ -29,7 +29,7 @@ pub fn event(data: &[u8]) {
     let mut stamps = Stamps::new(stamp("fuzz", &host, &agent));
     match parse(&xml) {
         Ok(event) => {
-            assert_eq!(event.body["system"]["record_id"], event.record_id);
+            assert_eq!(event.body["system"]["record_id"].as_u64(), event.record_id);
             assert_eq!(event.body["system"]["channel"], event.channel.as_str());
             assert_eq!(event.body["system"]["computer"], event.computer.as_str());
             for subscribed in ["Security", FORWARDED] {

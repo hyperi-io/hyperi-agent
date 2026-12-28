@@ -2096,17 +2096,24 @@ fn a_service_found_on_the_host_sends_its_metrics() {
 #[test]
 fn a_bad_definition_with_metrics_costs_that_service_alone() {
     const OS: &str = std::env::consts::OS;
-    let (built_in, metrics, at) = if cfg!(windows) {
-        ("iis", "iis", r"C:\app")
+    let (built_in, metrics) = if cfg!(windows) {
+        ("iis", "iis")
     } else {
-        ("nginx", "stub_status", "/opt/app")
+        ("nginx", "stub_status")
     };
-    let bad = format!("metrics: {metrics}\nhandler: nope\n");
-    let logs = format!("logs: [{{ part: access, file: '{at}' }}]\n");
     let dir = tempfile::tempdir().unwrap();
     let dir = dir.path();
+    let at = dir.join("app").display().to_string();
+    let bad = format!("metrics: {metrics}\nhandler: nope\n");
+    let logs = format!("logs: [{{ part: access, file: '{at}' }}]\n");
     let mut definitions = Vec::new();
-    for (id, rest) in [("odd", &bad), ("left-out", &bad), (built_in, &logs)] {
+    let good = format!("metrics: {metrics}\n{logs}");
+    for (id, rest) in [
+        ("odd", &bad),
+        ("left-out", &bad),
+        (built_in, &logs),
+        ("away", &good),
+    ] {
         let path = dir.join(format!("{id}.yaml"));
         let text = format!(
             "id: {id}\nname: {id}\nos: {OS}\n{rest}installed: [{{ file: '{at}' }}]\nconfig: [{{ file: '{at}' }}]\n"
@@ -2134,6 +2141,8 @@ fn a_bad_definition_with_metrics_costs_that_service_alone() {
         assert!(said.contains(&line), "{line} in {said}");
     }
     assert!(!said.contains("left-out"), "{said}");
+    let away = format!("no metrics: away: none of {at} is present");
+    assert!(said.contains(&away), "{away} in {said}");
 
     let mut agent = start_agent(dir, &config);
     let logged = || fs::read_to_string(dir.join("agent.stderr")).unwrap_or_default();

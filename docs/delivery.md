@@ -59,7 +59,7 @@ A batch the receiver rejects is split in halves until the one rejected record is
 
 A log renamed in its folder is read to its end. With `start: now` that holds across a stop too, except on Windows, on network mounts and for a log with no text yet. One rewritten in place repeatedly is read less often, so lines can be missed.
 
-The start record goes alone first after every start, so a receiver that rejects the agent's envelope is found before a real record could be rejected.
+The start record goes alone first after every start, so a receiver that rejects the agent's envelope never gets a real record. A new route gets the waiting batch first. If it rejects that, the start record goes before any record is written to the reject file.
 
 ## Disk queue
 

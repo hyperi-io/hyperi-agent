@@ -287,7 +287,7 @@ impl ServiceMetrics {
             } else {
                 let (tell, told) = oneshot::channel();
                 last.pass = Some(look(service, config, move |copies| {
-                    let _ = tell.send(copies);
+                    let _ = tell.send(copies.unwrap_or_default());
                 }));
                 Some(told)
             };

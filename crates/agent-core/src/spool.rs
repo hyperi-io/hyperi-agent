@@ -189,7 +189,9 @@ impl SinkSender {
                 tracing::warn!(local_only = true, %reason, "start record not delivered; the spool holds the records");
                 Some(self.failed(after, &reason))
             }
-            Delivery::Hold { reason } | Delivery::Reject { reason } => {
+            Delivery::Hold { reason }
+            | Delivery::Reject { reason }
+            | Delivery::Unconfirmed { reason } => {
                 tracing::error!(local_only = true, %reason, "endpoint refuses the agent's start record: check the sink's envelope, URL and credentials");
                 Some(self.failed(Some(self.parts.backoff_max), &reason))
             }
@@ -297,6 +299,14 @@ impl SinkSender {
                     self.parts.stats.note_retry();
                     tracing::error!(local_only = true, %reason, records = take, "sink refuses the batch: check its URL, credentials and TLS settings; the spool holds the records");
                     return self.failed(Some(self.parts.backoff_max), &reason);
+                }
+                Delivery::Unconfirmed { reason } => {
+                    again();
+                    tracing::warn!(local_only = true, %reason, "a receiver that has taken nothing yet refused a batch; sending it the start record");
+                    self.state().confirmed = false;
+                    if let Some(failed) = self.probe(deadline).await {
+                        return failed;
+                    }
                 }
                 Delivery::Reject { reason } => {
                     self.state().sink_down.note_delivered();
@@ -640,21 +650,22 @@ async fn copy_counts(
     stop: CancellationToken,
 ) {
     let mut clear_at = Instant::now();
-    loop {
-        if Instant::now() >= clear_at {
-            clear_at = Instant::now() + SET_ASIDE_CHECK;
-            let dir = dir.clone();
-            let _ = tokio::task::spawn_blocking(move || clear_set_aside(&dir)).await;
+    let copying = async {
+        loop {
+            if Instant::now() >= clear_at {
+                clear_at = Instant::now() + SET_ASIDE_CHECK;
+                let dir = dir.clone();
+                let _ = tokio::task::spawn_blocking(move || clear_set_aside(&dir)).await;
+            }
+            let Some(held) = tiered.upgrade().map(|t| t.spool_state()) else {
+                return;
+            };
+            stats.note_spool(Some(held));
+            tokio::time::sleep(GAUGE_EVERY).await;
         }
-        let Some(held) = tiered.upgrade().map(|t| t.spool_state()) else {
-            return;
-        };
-        stats.note_spool(Some(held));
-        tokio::select! {
-            () = stop.cancelled() => return,
-            () = tokio::time::sleep(GAUGE_EVERY) => {}
-        }
-    }
+    };
+    // A deletion under way is left to end, as the sink closes after this.
+    stop.run_until_cancelled(copying).await;
 }
 
 /// A batch sent and not yet settled, with the cursors it moves.
@@ -1146,6 +1157,34 @@ mod tests {
             left.sort();
             assert_eq!(left, ["0.q", "corrupt-0-a-file", names[2], "other"]);
         }
+    }
+
+    #[test]
+    fn a_stop_never_waits_on_the_deletion_of_an_old_spool() {
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_time()
+            .max_blocking_threads(1)
+            .build()
+            .unwrap();
+        let (free, held) = std::sync::mpsc::channel::<()>();
+        // Holds the one thread a deletion can run on.
+        runtime.spawn_blocking(move || held.recv());
+        let stopped = runtime.block_on(async {
+            let stop = CancellationToken::new();
+            let stats = Arc::new(PipelineStats::default());
+            let mut copying = tokio::spawn(copy_counts(
+                Weak::new(),
+                stats,
+                PathBuf::new(),
+                stop.clone(),
+            ));
+            let waited = tokio::time::timeout(Duration::from_millis(50), &mut copying).await;
+            assert!(waited.is_err(), "it never waited on the deletion");
+            stop.cancel();
+            tokio::time::timeout(Duration::from_secs(5), copying).await
+        });
+        drop(free);
+        stopped.unwrap().unwrap();
     }
 
     fn cursor(stream: &str, at: u8) -> HashMap<StreamId, Cursor> {

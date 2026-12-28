@@ -170,13 +170,20 @@ struct Recorder {
     batches: AtomicUsize,
     /// Answers at the deadline, as a collector that takes too long does.
     hangs: AtomicBool,
+    refuses: AtomicBool,
 }
 
 impl Sink for Recorder {
     fn deliver<'a>(&'a self, _: &'a [Record], deadline: Instant) -> DeliveryFuture<'a> {
         self.batches.fetch_add(1, Ordering::SeqCst);
         let hangs = self.hangs.load(Ordering::SeqCst);
+        let refuses = self.refuses.load(Ordering::SeqCst);
         Box::pin(async move {
+            if refuses {
+                return Delivery::Reject {
+                    reason: "400".into(),
+                };
+            }
             if hangs {
                 tokio::time::sleep_until(deadline).await;
                 return Delivery::Retry {
@@ -421,6 +428,25 @@ async fn the_external_route_is_chosen_when_the_internal_proof_fails() {
     assert_eq!(rig.send().await, Delivery::Delivered);
     assert_eq!(rig.sent(), (0, 1));
     assert_eq!(rig.state("route"), "external");
+}
+
+#[tokio::test]
+async fn a_route_that_has_taken_nothing_says_so_when_it_refuses_a_batch() {
+    let rig = Rig::new().await;
+    rig.dns("internal.test", Some("internal"));
+    rig.dns("external.test", Some("external"));
+    rig.external.refuses.store(true, Ordering::SeqCst);
+    assert_eq!(rig.send().await, Delivery::Delivered);
+    rig.dns("internal.test", None);
+    rig.network_changed().await;
+    let reason = || "400".to_owned();
+    let new = Delivery::Unconfirmed { reason: reason() };
+    assert_eq!(rig.send().await, new);
+    assert_eq!(rig.send().await, new, "until it takes one");
+    rig.external.refuses.store(false, Ordering::SeqCst);
+    assert_eq!(rig.send().await, Delivery::Delivered);
+    rig.external.refuses.store(true, Ordering::SeqCst);
+    assert_eq!(rig.send().await, Delivery::Reject { reason: reason() });
 }
 
 #[tokio::test]

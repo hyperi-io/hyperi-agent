@@ -211,7 +211,25 @@ fn started_with(written: &str) -> Option<Vec<&str>> {
 /// The server's options that take no value, which another can follow in one word.
 const FLAGS: &str = "bEeFijlnOPsT";
 
-/// Each setting the server's arguments give, as `-c name=value` or `--name=value`. `-l` is `ssl`.
+/// The setting's name since PostgreSQL 18, which takes the old one too.
+fn current(name: &str) -> &str {
+    if name == "ssl_ecdh_curve" {
+        "ssl_groups"
+    } else {
+        name
+    }
+}
+
+/// What the server's `-d` sets, by its level.
+const DEBUG: [&str; 4] = [
+    "log_min_messages",
+    "log_connections",
+    "log_disconnections",
+    "log_statement",
+];
+
+/// Each setting the server's arguments give, as `-c name=value`, `--name=value` or an option of
+/// its own.
 fn given(args: &[&str]) -> Vec<(String, String)> {
     let mut found = Vec::new();
     let mut args = args.iter();
@@ -220,8 +238,15 @@ fn given(args: &[&str]) -> Vec<(String, String)> {
             continue;
         };
         let option = word.trim_start_matches(|c| FLAGS.contains(c));
-        if word[..word.len() - option.len()].contains('l') {
-            found.push(("ssl".to_owned(), "on".to_owned()));
+        for flag in word[..word.len() - option.len()].chars() {
+            let (name, value) = match flag {
+                'l' => ("ssl", "on"),
+                'i' => ("listen_addresses", "*"),
+                'F' => ("fsync", "off"),
+                'E' => ("log_statement", "all"),
+                _ => continue,
+            };
+            found.push((name.to_owned(), value.to_owned()));
         }
         let mut rest = option.chars();
         let Some(letter) = rest.next() else {
@@ -231,9 +256,22 @@ fn given(args: &[&str]) -> Vec<(String, String)> {
             "" => args.next().copied().unwrap_or_default(),
             attached => attached,
         };
-        if matches!(letter, 'c' | '-')
-            && let Some((name, value)) = value.split_once('=')
-        {
+        if letter == 'd' {
+            for name in DEBUG {
+                found.push((name.to_owned(), value.to_owned()));
+            }
+        }
+        let named = match letter {
+            'c' | '-' => value.split_once('='),
+            'p' => Some(("port", value)),
+            'h' => Some(("listen_addresses", value)),
+            'k' => Some(("unix_socket_directories", value)),
+            'B' => Some(("shared_buffers", value)),
+            'N' => Some(("max_connections", value)),
+            'S' => Some(("work_mem", value)),
+            _ => None,
+        };
+        if let Some((name, value)) = named {
             let name = name.to_ascii_lowercase().replace('-', "_");
             found.push((name, value.to_owned()));
         }
@@ -377,7 +415,13 @@ impl Handler for PostgreSql {
         })
     }
 
-    fn overridden(&self, host: &dyn Host, installed: &Installed, config: &Path) -> Option<String> {
+    fn overridden(
+        &self,
+        host: &dyn Host,
+        installed: &Installed,
+        config: &Path,
+        setting: Option<&str>,
+    ) -> Option<String> {
         if *self == Self::ForLogs {
             return None;
         }
@@ -408,8 +452,11 @@ impl Handler for PostgreSql {
         let mut given = given(&args).into_iter();
         let over = given.find(|(name, value)| match name.as_str() {
             "config_file" => Path::new(value) != config,
-            // An extension's own setting has a dot.
-            name => name == "ssl" || (name.starts_with("ssl_") && !name.contains('.')),
+            name => setting.map_or_else(
+                // An extension's own setting has a dot.
+                || name == "ssl" || (name.starts_with("ssl_") && !name.contains('.')),
+                |setting| current(&setting.to_ascii_lowercase()) == current(name),
+            ),
         });
         over.map(|(name, _)| format!("it started with {name}"))
     }

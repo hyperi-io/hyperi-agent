@@ -21,7 +21,7 @@
 //! the order the batches left. A batch the spool could not keep sends its streams back to their
 //! stored cursors.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::future::Future;
 use std::hash::{BuildHasher, RandomState};
 use std::io::Write;
@@ -448,6 +448,7 @@ impl Pipeline {
                     unsettled: Unsettled::default(),
                     restart,
                     floor: 0,
+                    waiting: HashSet::new(),
                 }),
             );
             let sending = async {
@@ -598,11 +599,13 @@ pub(crate) async fn supervise(source: Arc<dyn Source>, shared: Supervisor) {
     let mut backoff = registry.backoff();
     loop {
         restarts.borrow_and_update();
+        // Taken first, so what a start sends from cursors read before the sources went back is
+        // dropped.
+        let start_no = registry.next_start();
         let cursors = acked.matching(|stream| source.owns(stream)).await;
         if shutdown.is_cancelled() {
             return;
         }
-        let start_no = registry.next_start();
         let run = shutdown.child_token();
         let ctx = SourceCtx {
             cursors,
@@ -689,8 +692,8 @@ struct Batcher<'p> {
     latest_start: HashMap<StreamId, u32>,
     /// Cursors and record numbers a failed write left out, which the next commit stores.
     unstored: (HashMap<StreamId, Cursor>, HashMap<StreamId, u64>),
-    /// Where each new stream starts, until it has a stored cursor. Kept only with a spool, which
-    /// can lose the batch a start waits in.
+    /// Where each new stream starts, when that couldn't be stored at once. Kept only with a
+    /// spool, which can lose the batch a start waits in.
     starts: HashMap<StreamId, Cursor>,
     confirmed: bool,
     rejects_in_a_row: u32,
@@ -717,6 +720,8 @@ struct Spooling<'p> {
     /// Envelopes from a start at or below this number were read before a restart, and are
     /// read again after it.
     floor: u32,
+    /// The streams of a batch waiting for room, which is neither pending nor unsettled.
+    waiting: HashSet<StreamId>,
 }
 
 /// How long the sink has been failing, and when that was last said.
@@ -914,31 +919,16 @@ impl<'p> Batcher<'p> {
         paused
     }
 
-    /// Stores a new stream's starting position at once, without a spool, and adds anything else
-    /// to the batch. The positions waiting behind it in `rx` go to the store in the same write,
-    /// as a first listing sends one for every file.
+    /// Stores a new stream's starting position at once and adds anything else to the batch. The
+    /// positions waiting behind it in `rx` go to the store in the same write, as a first listing
+    /// sends one for every file.
     async fn accept(&mut self, envelope: Envelope, rx: &mut mpsc::Receiver<Envelope>) {
         let mut next = Some(envelope);
         while let Some(envelope) = next.take() {
             if let Some(record) = &envelope.record {
                 self.left_channel(&record.stamp.source.name);
             }
-            if self
-                .spooling
-                .as_ref()
-                .is_some_and(|s| envelope.start_no <= s.floor)
-            {
-                continue;
-            }
-            // Through the spool it waits its turn, or it could pass a batch not yet settled.
-            if self.spooling.is_some() {
-                if !self.latest_start.contains_key(&envelope.stream)
-                    && self.is_start_marker(&envelope)
-                {
-                    self.starts
-                        .insert(envelope.stream.clone(), envelope.cursor.clone());
-                }
-                self.push(envelope);
+            if self.is_read_again(&envelope) {
                 continue;
             }
             if !self.is_start_marker(&envelope) {
@@ -959,7 +949,10 @@ impl<'p> Batcher<'p> {
                 .map(|(stream, marker)| (stream.clone(), marker.cursor.clone()))
                 .collect();
             if !self.commit(cursors, HashMap::new()).await {
-                for marker in markers.into_values() {
+                for (stream, marker) in markers {
+                    if self.spooling.is_some() {
+                        self.starts.insert(stream, marker.cursor.clone());
+                    }
                     self.push(marker);
                 }
             }
@@ -973,9 +966,19 @@ impl<'p> Batcher<'p> {
             .is_some_and(|latest| envelope.start_no < *latest)
     }
 
-    /// A position with no record, for a stream that has no stored cursor and nothing waiting.
+    /// Whether it was read before the sources went back to their stored cursors.
+    fn is_read_again(&self, envelope: &Envelope) -> bool {
+        (self.spooling.as_ref()).is_some_and(|s| envelope.start_no <= s.floor)
+    }
+
+    /// A position with no record, for a stream that has no stored cursor and nothing waiting, in
+    /// the spool either.
     fn is_start_marker(&self, envelope: &Envelope) -> bool {
+        let is_spooled =
+            self.spooling.is_some() && self.latest_start.contains_key(&envelope.stream);
         envelope.record.is_none()
+            && !is_spooled
+            && !self.is_read_again(envelope)
             && !envelope.cursor.is_forget()
             && !self.acked.lock().contains_key(&envelope.stream)
             && !self.pending.iter().any(|e| e.stream == envelope.stream)
@@ -1170,10 +1173,14 @@ impl<'p> Batcher<'p> {
                     tracing::info!("the spool has room again; reading resumes");
                 }
                 self.backoff.reset();
+                if let Some(spooling) = &mut self.spooling {
+                    spooling.waiting.clear();
+                }
                 return Ok(());
             };
             if let Some(spooling) = &mut self.spooling {
                 spooling.unsettled.abandon(id);
+                spooling.waiting = cursors.keys().cloned().collect();
             }
             self.stats.note_retry();
             match e {
@@ -1230,7 +1237,11 @@ impl<'p> Batcher<'p> {
         let starts = std::mem::take(&mut self.starts);
         // What a failed write left behind is read again too, and numbered again as it is.
         self.unstored = (HashMap::new(), HashMap::new());
-        self.commit(starts, HashMap::new()).await;
+        if !self.commit(starts.clone(), HashMap::new()).await {
+            self.acked.lock().extend(starts.clone());
+            self.starts = starts;
+        }
+        self.latest_start.clear();
         let store = self.store.clone();
         match tokio::task::spawn_blocking(move || store.sequences()).await {
             Ok(Ok(stored)) => self.sequences = stored,
@@ -1242,6 +1253,7 @@ impl<'p> Batcher<'p> {
             }
         }
         if let Some(spooling) = &mut self.spooling {
+            spooling.waiting.clear();
             spooling.floor = self.stats.sources.last_start();
             spooling.restart.send_modify(|n| *n += 1);
         }
@@ -1308,6 +1320,11 @@ impl<'p> Batcher<'p> {
                         self.sink_failed(&reason);
                         self.pause(Some(self.config.backoff_max), None).await?;
                     }
+                    // The start record goes there next, and says whether the batch is at fault.
+                    Delivery::Unconfirmed { reason } => {
+                        tracing::warn!(local_only = true, %reason, "a receiver that has taken nothing yet refused a batch; sending it the start record");
+                        self.confirmed = false;
+                    }
                     Delivery::Reject { reason } => {
                         self.sink_delivered();
                         if end - start == 1 {
@@ -1356,7 +1373,9 @@ impl<'p> Batcher<'p> {
                     self.sink_failed(&reason);
                     self.pause(after, rx.as_deref_mut()).await?;
                 }
-                Delivery::Hold { reason } | Delivery::Reject { reason } => {
+                Delivery::Hold { reason }
+                | Delivery::Reject { reason }
+                | Delivery::Unconfirmed { reason } => {
                     tracing::error!(local_only = true, %reason, "endpoint refuses the agent's start record: check the sink's envelope, URL and credentials");
                     self.sink_failed(&reason);
                     self.pause(Some(self.config.backoff_max), rx.as_deref_mut())
@@ -1523,8 +1542,8 @@ impl<'p> Batcher<'p> {
             self.starts.remove(&stream);
             if cursor.is_forget() {
                 acked.remove(&stream);
-                let is_spooled =
-                    (self.spooling.as_ref()).is_some_and(|s| s.unsettled.holds(&stream));
+                let is_spooled = (self.spooling.as_ref())
+                    .is_some_and(|s| s.unsettled.holds(&stream) || s.waiting.contains(&stream));
                 if !is_spooled && !self.pending.iter().any(|e| e.stream == stream) {
                     self.latest_start.remove(&stream);
                 }
@@ -2391,6 +2410,7 @@ mod tests {
                 unsettled: Unsettled::default(),
                 restart,
                 floor: 0,
+                waiting: HashSet::new(),
             }),
         );
         let at = |n: u8| {
@@ -2443,6 +2463,7 @@ mod tests {
                     unsettled: Unsettled::default(),
                     restart: watch::channel(0_u64).0,
                     floor: 0,
+                    waiting: HashSet::new(),
                 }),
             );
             let spooling = batcher.spooling.as_mut().unwrap();
@@ -2547,6 +2568,7 @@ mod tests {
                 unsettled: Unsettled::default(),
                 restart: watch::channel(0_u64).0,
                 floor: 0,
+                waiting: HashSet::new(),
             }),
         );
         let cursor = |at: &'static [u8]| Cursor(bytes::Bytes::from_static(at));
@@ -2568,11 +2590,14 @@ mod tests {
         ] {
             batcher.accept(envelope, &mut rx).await;
         }
+        // A start is stored before anything after it leaves, so a kill here loses no line.
+        let stored = CursorStore::open(dir.path().join("cursors")).unwrap();
+        let starts = ["settled", "lost"].map(|name| (StreamId(name.into()), cursor(b"start")));
+        assert_eq!(stored.load().unwrap(), HashMap::from(starts));
         let settled = HashMap::from([(StreamId("settled".into()), cursor(b"sent"))]);
         assert!(batcher.commit(settled, HashMap::new()).await);
 
         batcher.read_again(DeliveryStatus::Errored).await;
-        let stored = CursorStore::open(dir.path().join("cursors")).unwrap();
         let want = HashMap::from([
             (StreamId("settled".into()), cursor(b"sent")),
             (StreamId("lost".into()), cursor(b"start")),

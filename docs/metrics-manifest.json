@@ -437,7 +437,7 @@
     {
       "name": "agent_tls_client_cert_expiry_timestamp_seconds",
       "type": "gauge",
-      "description": "Unix time the first of the client certificates stops being valid, as loaded. Absent when there are none, and 0 once a reload removes the last",
+      "description": "Unix time the first of the client certificates stops being valid, as loaded. Absent when there are none, and 0 once a reload leaves none with readable dates",
       "unit": "seconds",
       "labels": [],
       "group": "app"

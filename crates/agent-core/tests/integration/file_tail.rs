@@ -1321,6 +1321,34 @@ async fn a_file_whose_device_number_changed_reads_on_from_where_it_was() {
         let (device, inode): (u64, u128) = (device.parse().unwrap(), inode.parse().unwrap());
         let key = |(d, i): (u64, u128)| format!("file:logs:{}-{}", device + d, inode + i);
 
+        if name == "moved" {
+            // Two of the five lines read haven't settled, so the file reads on from the third.
+            let old = StreamId(key((1, 0)));
+            let at = |n: usize| Cursors::from([(old.clone(), cursors[n].1.clone())]);
+            let (out, mut sent) = tokio::sync::mpsc::channel(16);
+            let source = FileTailSource::new(tail.clone());
+            let shutdown = tokio_util::sync::CancellationToken::new();
+            let task = source.spawn(SourceCtx {
+                cursors: at(1),
+                stored: StoredCursors::shared(Arc::new(Mutex::new(at(0)))),
+                out,
+                shutdown: shutdown.clone(),
+                start_no: 1,
+                registry: Arc::default(),
+            });
+            let mut read = Vec::new();
+            while read.len() < 2 {
+                let envelope = tokio::time::timeout(WAIT, sent.recv()).await.unwrap();
+                let envelope = envelope.expect("the source stopped");
+                let record = envelope.record.filter(|_| envelope.stream == own);
+                read.extend(record.map(|r| r.event["message"].as_str().unwrap().to_owned()));
+            }
+            assert_eq!(read, lines("line", 3..5));
+            shutdown.cancel();
+            drop(sent);
+            task.await.unwrap().unwrap();
+        }
+
         let store = CursorStore::open(fixture.dir.path().join("state").join("cursors")).unwrap();
         store.remove(&own).unwrap();
         for s in &before {

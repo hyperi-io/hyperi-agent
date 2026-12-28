@@ -1999,7 +1999,7 @@ impl Tail {
     /// back with its inode under a new device. A stored stream of that inode on another device,
     /// named by no listed path, whose head and tail checks the file passes, was this file. The
     /// file's stream takes the furthest of those positions and its own, and those streams are
-    /// dropped.
+    /// dropped. A position counts as stored, as lines read past it may not have settled.
     fn take_moved(
         &mut self,
         stream: &StreamId,
@@ -2034,8 +2034,9 @@ impl Tail {
                 .map(|p| p.offset)
         };
         let mut found: Vec<(StreamId, u64)> = Vec::new();
+        let stored_at = |id: &StreamId| self.ctx.stored.lock().get(id).cloned();
         for other in others {
-            let Some(offset) = self.ctx.cursors.get(&other).and_then(&mut offset_here) else {
+            let Some(offset) = stored_at(&other).as_ref().and_then(&mut offset_here) else {
                 continue;
             };
             let id = other.0.strip_prefix(&self.prefix).unwrap_or_default();
@@ -2049,7 +2050,7 @@ impl Tail {
             return Ok(());
         };
         if own.is_none_or(|own| own < *at)
-            && let Some(cursor) = self.ctx.cursors.get(furthest).cloned()
+            && let Some(cursor) = stored_at(furthest)
         {
             tracing::info!(path = %path.display(), from = %furthest, to = %stream, "the file's device number changed; reading on from its stored position");
             self.ctx.cursors.insert(stream.clone(), cursor.clone());

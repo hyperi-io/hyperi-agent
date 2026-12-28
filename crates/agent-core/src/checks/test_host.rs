@@ -31,8 +31,14 @@ impl discover::Service for Nginx {
         Ok(PathBuf::from("/etc/nginx/nginx.conf"))
     }
 
-    fn overridden(&self, _: &discover::Installed, _: &Path) -> Option<String> {
-        self.0.then(String::new)
+    /// Of its TLS settings alone.
+    fn overridden(
+        &self,
+        _: &discover::Installed,
+        _: &Path,
+        setting: Option<&str>,
+    ) -> Option<String> {
+        (self.0 && setting.is_none_or(|name| name.starts_with("ssl_"))).then(String::new)
     }
 
     fn logs_from(&self, _: &discover::Installed, _: &Path) -> Result<discover::Logs, String> {

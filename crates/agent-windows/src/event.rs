@@ -30,8 +30,18 @@ pub const FORWARDED: &str = "ForwardedEvents";
 const MAX_HOSTS: usize = 16_384;
 /// The longest DNS name, so a host name kept with a stamp has a bounded size.
 const MAX_HOST_NAME: usize = 255;
-/// The host name of a forwarded event whose own host has no stamp.
+/// The host name of a forwarded event that names no host, or whose host has no stamp.
 const UNKNOWN_FORWARDER: &str = "unknown-forwarder";
+/// The elements of an event the schema names.
+const NAMED: [&str; 7] = [
+    "System",
+    "EventData",
+    "UserData",
+    "RenderingInfo",
+    "DebugData",
+    "BinaryEventData",
+    "ProcessingErrorData",
+];
 /// How deep an event's own elements are read as JSON. Deeper ones are kept as their XML, so a
 /// forwarded event can't exhaust the stack.
 const MAX_DEPTH: usize = 32;
@@ -39,8 +49,8 @@ const MAX_DEPTH: usize = 32;
 /// One event, parsed from the XML `EvtRender` returns.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Event {
-    /// `EventRecordID`, which a cleared log starts again.
-    pub record_id: u64,
+    /// `EventRecordID`, which a cleared log starts again. A collector's own events have none.
+    pub record_id: Option<u64>,
     /// `TimeCreated/@SystemTime` as written.
     pub time_created: String,
     /// The channel the event was first written to.
@@ -60,9 +70,9 @@ pub struct EventError(String);
 ///
 /// # Errors
 ///
-/// Returns [`EventError`] for XML that does not parse, or an event with no `System`
-/// element or no `EventRecordID`. A character XML forbids, such as a control character a
-/// command line held, is read as U+FFFD rather than failing the event.
+/// Returns [`EventError`] for XML that does not parse, or an event with no `System` element, an
+/// `EventRecordID` that isn't a number, or neither that nor an `EventID`. A character XML forbids,
+/// such as a control character a command line held, is read as U+FFFD rather than failing the event.
 pub fn parse(xml: &str) -> Result<Event, EventError> {
     match parse_document(xml) {
         Err(e) => without_forbidden_chars(xml).map_or(Err(e), |safe| parse_document(&safe)),
@@ -113,9 +123,13 @@ fn parse_document(xml: &str) -> Result<Event, EventError> {
     let text = |name: &str| child(system, name).and_then(|n| n.text()).map(str::trim);
     let attr = |name: &str, key: &str| child(system, name).and_then(|n| n.attribute(key));
 
-    let record_id: u64 = text("EventRecordID")
-        .and_then(|t| t.parse().ok())
-        .ok_or_else(|| EventError("no EventRecordID".into()))?;
+    let record_id: Option<u64> = text("EventRecordID")
+        .map(str::parse)
+        .transpose()
+        .map_err(|_| EventError("EventRecordID is not a number".into()))?;
+    if record_id.is_none() && text("EventID").is_none() {
+        return Err(EventError("no EventRecordID and no EventID".into()));
+    }
     let channel = text("Channel").unwrap_or_default().to_owned();
     let computer = text("Computer").unwrap_or_default().to_owned();
     let time_created = attr("TimeCreated", "SystemTime")
@@ -146,7 +160,7 @@ fn parse_document(xml: &str) -> Result<Event, EventError> {
         put(key, text(name).map(number));
     }
     put("time_created", Some(Value::from(time_created.as_str())));
-    put("record_id", Some(Value::from(record_id)));
+    put("record_id", record_id.map(Value::from));
     put(
         "activity_id",
         attr("Correlation", "ActivityID").map(Value::from),
@@ -182,7 +196,7 @@ fn parse_document(xml: &str) -> Result<Event, EventError> {
     if let Some(user) = child(root, "UserData") {
         body.insert("user_data".into(), element(user, MAX_DEPTH));
     }
-    // The last is what the Event Log puts in place of a payload it could not decode.
+    // ProcessingErrorData is what the Event Log puts in place of a payload it could not decode.
     for (key, name) in [
         ("debug_data", "DebugData"),
         ("binary_event_data", "BinaryEventData"),
@@ -190,6 +204,19 @@ fn parse_document(xml: &str) -> Result<Event, EventError> {
     ] {
         if let Some(data) = child(root, name) {
             body.insert(key.into(), element(data, MAX_DEPTH));
+        }
+    }
+    // A collector's own events hold their data under a name of their own.
+    if record_id.is_none() {
+        let mut other = Map::new();
+        for data in root.children().filter(Node::is_element) {
+            let name = data.tag_name().name();
+            if !NAMED.contains(&name) {
+                self::put(&mut other, name, element(data, MAX_DEPTH));
+            }
+        }
+        if !other.is_empty() {
+            body.insert("other".into(), Value::Object(other));
         }
     }
     if let Some(message) = rendering
@@ -304,10 +331,12 @@ fn keep_forwarder(local: Interned<Stamp>, computer: &str) -> Option<Interned<Sta
 /// that host.
 #[must_use]
 pub fn to_record(event: Event, subscribed: &str, stamps: &mut Stamps) -> Record {
-    let stamp = if subscribed.eq_ignore_ascii_case(FORWARDED) && !event.computer.is_empty() {
-        stamps.forwarded(&event.computer)
-    } else {
+    let stamp = if !subscribed.eq_ignore_ascii_case(FORWARDED) {
         stamps.local
+    } else if event.computer.is_empty() {
+        stamps.forwarded(UNKNOWN_FORWARDER)
+    } else {
+        stamps.forwarded(&event.computer)
     };
     let origin: &str = if event.computer.is_empty() {
         &stamps.local.host.name
@@ -319,11 +348,20 @@ pub fn to_record(event: Event, subscribed: &str, stamps: &mut Stamps) -> Record 
     } else {
         &event.channel
     };
+    // With no number the content tells two events of one moment apart.
+    let (number, content);
+    let own: &[u8] = if let Some(id) = event.record_id {
+        number = id.to_le_bytes();
+        &number
+    } else {
+        content = event.body.to_string();
+        content.as_bytes()
+    };
     Record {
         id: derive_id(&[
             origin.as_bytes(),
             channel.as_bytes(),
-            &event.record_id.to_le_bytes(),
+            own,
             event.time_created.as_bytes(),
         ]),
         time: OffsetDateTime::parse(&event.time_created, &Rfc3339).ok(),
@@ -542,7 +580,7 @@ mod tests {
     #[test]
     fn system_fields_and_event_data_come_out_by_name() {
         let event = parse(LOGON).unwrap();
-        assert_eq!(event.record_id, 123_456);
+        assert_eq!(event.record_id, Some(123_456));
         assert_eq!(event.channel, "Security");
         assert_eq!(
             event.body,
@@ -681,11 +719,52 @@ mod tests {
         for (xml, wanted) in [
             ("<Event", "event XML"),
             ("<Event/>", "no System element"),
-            ("<Event><System/></Event>", "no EventRecordID"),
+            (
+                "<Event><System/></Event>",
+                "no EventRecordID and no EventID",
+            ),
+            (
+                "<Event><System><EventID>1</EventID><EventRecordID>x</EventRecordID></System></Event>",
+                "EventRecordID is not a number",
+            ),
         ] {
             let error = parse(xml).unwrap_err().to_string();
             assert!(error.contains(wanted), "{xml}: {error}");
         }
+    }
+
+    #[test]
+    fn a_collectors_own_event_has_no_number_and_is_read_as_any_other() {
+        let bookmark = |subscription: &str| {
+            let xml = format!(
+                "<Event xmlns='http://schemas.microsoft.com/win/2004/08/events/event'><System>\
+                 <Provider Name='Microsoft-Windows-EventForwarder'/><EventID>111</EventID>\
+                 <TimeCreated SystemTime='2026-12-25T02:11:01.271Z'/>\
+                 <Computer>ws1.corp.example</Computer></System><SubscriptionBookmarkEvent>\
+                 <SubscriptionId>{subscription}</SubscriptionId></SubscriptionBookmarkEvent></Event>"
+            );
+            to_record(parse(&xml).unwrap(), FORWARDED, &mut Stamps::new(local()))
+        };
+        let one = bookmark("logons");
+        assert_eq!(
+            one.event,
+            json!({
+                "system": {
+                    "provider": "Microsoft-Windows-EventForwarder", "event_id": 111,
+                    "time_created": "2026-12-25T02:11:01.271Z", "channel": "",
+                    "computer": "ws1.corp.example",
+                },
+                "other": { "SubscriptionBookmarkEvent": { "SubscriptionId": "logons" } },
+            })
+        );
+        assert_eq!(one.stamp.host.name, "ws1.corp.example");
+        assert_eq!(one.id, bookmark("logons").id);
+        assert_ne!(one.id, bookmark("other").id);
+
+        let nameless = parse("<Event><System><EventID>1</EventID></System></Event>").unwrap();
+        let record = to_record(nameless, FORWARDED, &mut Stamps::new(local()));
+        assert_eq!(record.stamp.host.name, super::UNKNOWN_FORWARDER);
+        assert_eq!(record.stamp.host.via, Some(host().name));
     }
 
     #[test]

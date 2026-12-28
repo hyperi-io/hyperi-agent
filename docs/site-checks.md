@@ -50,7 +50,7 @@ A JSON file with a key twice in one object is `error` whole, whichever key the c
 
 On Linux a `setting` can name `nginx`, `httpd` or `postgresql` in place of a file. The check gets every value that key has in the service's config and what it includes. One directive is one value, so `ssl_protocols TLSv1.2 TLSv1.3;` gives `TLSv1.2 TLSv1.3` and `none_of: [TLSv1.2]` passes it. [The TLS checks](checks.md) look at each version.
 
-`section` keeps to the blocks of that name, such as `server` or `VirtualHost`. It is `error` for PostgreSQL, which has none.
+`section` keeps to the blocks of that name, such as `server` or `VirtualHost`. It is `error` for PostgreSQL, which has none. A key that PostgreSQL was given on its command line is `error` too.
 
 ```yaml
 read:

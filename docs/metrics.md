@@ -246,7 +246,7 @@ The pipeline series come from the counts the heartbeat reports, so a counter and
 - `pipeline_retries_total` has `stage` `source` for source restarts and `sink` for delivery attempts answered with a retry or a hold.
 - `agent_pipeline_oldest_unread_age_seconds` counts a record in the disk queue from when it was queued.
 - `agent_source_undecodable_total` counts records from a file source with bytes that didn't decode in the file's encoding, each written as U+FFFD.
-- `agent_tls_client_cert_expiry_timestamp_seconds` covers the certificates the agent loaded for its sink, or for each route, and not the one `metrics.otlp` uses. It's absent with none, and 0 after a reload removes the last, so an expiry alert needs `> 0`.
+- `agent_tls_client_cert_expiry_timestamp_seconds` covers the certificates the agent loaded for its sink, or for each route, and not the one `metrics.otlp` uses. It's absent with none, and 0 once a reload leaves none with readable dates, so an expiry alert needs `> 0`.
 - `agent_scrub_findings_total` kinds are `redacted`, `observed`, `allowlisted_value`, `excepted_field`, `low_entropy`, `malformed` and `log_fp`. `log_fp` is a log value such as a millisecond timestamp that a check would wrongly take for PII or a secret, left alone. `skipped_rule` is 1 for a rule the scrubber left out. `rule` is a gitleaks or grippo rule id, `credential-field` or a personal data check, so the series are bounded by the rule set.
 
 Counters hold the agent's running totals since it started. A config reload keeps them. OpenTelemetry has no metric for a certificate's expiry, only the `tls.client.not_after` attribute, so that series takes the Prometheus name.

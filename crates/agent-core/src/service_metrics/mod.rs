@@ -405,14 +405,14 @@ pub(crate) fn wanted<'a>(
     })
 }
 
-/// What `service` has to read on this host.
-fn copies_of(service: &dyn Service, config: Option<&Path>) -> Copies {
-    let copies = service.installed().unwrap_or_default().into_iter();
+/// What `service` has to read on this host, or why none of it was found.
+fn copies_of(service: &dyn Service, config: Option<&Path>) -> Result<Copies, String> {
+    let copies = service.installed()?.into_iter();
     let one = |copy: crate::discover::Installed| {
         let target = service.metrics(&copy, config)?.and_then(checked);
         Some((copy.instance.unwrap_or_default(), target))
     };
-    copies.filter_map(one).collect()
+    Ok(copies.filter_map(one).collect())
 }
 
 /// `target`, unless a page's address can't be asked for or logged.
@@ -435,7 +435,7 @@ fn checked(target: Target) -> Result<Target, NoTarget> {
 pub(crate) fn look(
     service: &Arc<dyn Service>,
     config: Option<PathBuf>,
-    tell: impl FnOnce(Copies) + Send + 'static,
+    tell: impl FnOnce(Result<Copies, String>) + Send + 'static,
 ) -> Pass {
     let service = Arc::clone(service);
     Pass::spawn("service-metrics", move || {
@@ -483,6 +483,10 @@ pub fn explain(
             without.push(format!("no metrics: {id}: {}", unread()));
             continue;
         };
+        let copies = copies.unwrap_or_else(|why| {
+            without.push(format!("no metrics: {id}: {why}"));
+            Copies::new()
+        });
         for (_, target) in copies {
             match target {
                 Ok(target) => lines.push(read(&target)),

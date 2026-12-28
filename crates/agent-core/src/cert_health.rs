@@ -621,7 +621,7 @@ pub(crate) mod tests {
     }
 
     /// A certificate file only its owner can read, as the agent wants one.
-    fn write_pem(path: &Path, not_after: i64) {
+    pub fn write_pem(path: &Path, not_after: i64) {
         std::fs::write(path, pem_valid(at(0), at(not_after))).unwrap();
         #[cfg(unix)]
         {

@@ -398,6 +398,7 @@ fn the_service_check_in_the_docs_works_as_printed() {
     let shared = Shared::built_in().unwrap();
     let read = &printed(1)["read"];
     let nginx: [std::sync::Arc<dyn discover::Service>; 1] = [std::sync::Arc::new(Nginx(false))];
+    let started: [std::sync::Arc<dyn discover::Service>; 1] = [std::sync::Arc::new(Nginx(true))];
     let set =
         "http { server { ssl_protocols TLSv1.2 TLSv1.3; } server { ssl_protocols TLSv1.3; } }";
     let given = |read: Value, services: &[_], text| {
@@ -422,6 +423,12 @@ fn the_service_check_in_the_docs_works_as_printed() {
     );
     let one = |text: &str| vec![text.to_owned()];
     assert_eq!(given(read.clone(), &[], set).0, one("!not_found"));
+    // Started with TLS settings of its own, which leaves its other settings as they are.
+    assert_eq!(given(read.clone(), &started, set).0, one("!error"));
+    let mut other = read.clone();
+    other["setting"]["key"] = json!("server_tokens");
+    let hidden = "http { server { server_tokens off; } }";
+    assert_eq!(given(other, &started, hidden).0, one("off"));
     let mut read = read.clone();
     read["setting"]["default"] = json!("TLSv1.2");
     let unset = given(read.clone(), &nginx, "http { server { } }");

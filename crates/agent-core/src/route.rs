@@ -24,7 +24,7 @@ use std::io;
 use std::mem::DropGuard;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 use std::time::{Duration, SystemTime};
 
@@ -443,6 +443,8 @@ struct Route {
     fallback: Vec<Url>,
     proven: Option<Proven>,
     sink: Arc<dyn Sink>,
+    /// Its receiver has taken a batch.
+    confirmed: AtomicBool,
 }
 
 impl Route {
@@ -528,6 +530,7 @@ impl RoutedSink {
                 fallback,
                 sink: build(&route.sink, proven.clone()).map_err(fail)?,
                 proven,
+                confirmed: AtomicBool::new(false),
             });
         }
         let (tx, choice) = watch::channel(Choice::default());
@@ -657,7 +660,16 @@ impl Sink for RoutedSink {
                 }
                 self.shared.recheck.notify_one();
             }
-            answer
+            match answer {
+                Delivery::Reject { reason } if !route.confirmed.load(Ordering::Relaxed) => {
+                    Delivery::Unconfirmed { reason }
+                }
+                Delivery::Delivered => {
+                    route.confirmed.store(true, Ordering::Relaxed);
+                    Delivery::Delivered
+                }
+                other => other,
+            }
         })
     }
 
@@ -1293,7 +1305,7 @@ impl State {
                 self.hold_wait = self.hold_first;
                 false
             }
-            Delivery::Reject { .. } => false,
+            Delivery::Reject { .. } | Delivery::Unconfirmed { .. } => false,
             Delivery::Retry { .. } | Delivery::Hold { .. } => {
                 self.health[i].fails += 1;
                 if self.health[i].fails >= FAILS_TO_DROP {

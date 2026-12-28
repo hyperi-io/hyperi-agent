@@ -905,6 +905,7 @@ mod tests {
                     "reject"
                 }
                 Delivery::Hold { .. } => "hold",
+                Delivery::Unconfirmed { .. } => "unconfirmed",
             };
             assert_eq!(got, want, "{label}");
         }
