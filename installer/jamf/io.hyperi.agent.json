@@ -390,7 +390,7 @@
         },
         "exclude": {
           "title": "Services to leave out",
-          "description": "With all: the ids to leave out.",
+          "description": "With all: the ids to leave out. metrics.services leaves them out too.",
           "property_order": 15,
           "type": "array",
           "items": {
@@ -1331,11 +1331,11 @@
         },
         "interval_secs": {
           "title": "Metrics interval",
-          "description": "Seconds between samples, of the host and of the agent's counts, and between pushes to the collector. At least 10. Default: 60",
+          "description": "Seconds between samples, of the host and of the agent's counts, and between pushes to the collector. At least 10, and at most 86400. Default: 60",
           "property_order": 22,
           "type": "integer",
           "minimum": 10,
-          "maximum": 4294967295,
+          "maximum": 86400,
           "options": {
             "infoText": "Config key: metrics.interval_secs"
           }

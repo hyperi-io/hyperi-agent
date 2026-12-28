@@ -26,10 +26,11 @@ use agent_core::catalogue::Catalogue;
 use agent_core::cert_health::{CertWatch, ExplainTls};
 use agent_core::checks::source::{ChecksSource, Settings as ChecksSettings};
 use agent_core::config::{
-    AgentConfig, FilterSection, LogLevel, MetricsSection, Origin, SinkSection, SourceSection,
+    AgentConfig, DiscoverSection, FilterSection, LogLevel, MetricsSection, Origin, SinkSection,
+    SourceSection,
 };
 use agent_core::cursor::{CursorStore, replace_private_file};
-use agent_core::discover::{self, BuildFilter, BuildSource, ServicesSource};
+use agent_core::discover::{self, BuildFilter, BuildSource, Service, ServicesSource};
 use agent_core::file_sink::{FileSink, NdjsonFile, Rotation};
 use agent_core::file_tail::FileTailSource;
 use agent_core::filter::{FilteredSink, FilteredSource, RecordFilter, Scrubbing};
@@ -49,6 +50,7 @@ use agent_core::reload::ReloadRequest;
 use agent_core::route::{Net, Proven, RoutedSink, Timing};
 use agent_core::rules::NoiseFilter;
 use agent_core::scrub::Scrubbers;
+use agent_core::service_metrics::{self, Measured};
 use agent_core::sink::Sink;
 use agent_core::source::Source;
 use agent_core::syslog_sink::SyslogSink;
@@ -59,6 +61,9 @@ use anyhow::{Context, Result, bail};
 use clap::{Parser, Subcommand};
 use tokio::time::Instant;
 use tracing::Level;
+
+/// How long the service metrics helper runs with nothing to stop it. The agent stops it sooner.
+const HELPER_LIMIT: Duration = Duration::from_secs(25);
 
 pub mod logging;
 
@@ -135,6 +140,9 @@ pub enum Command {
         #[arg(short, long)]
         config: Option<PathBuf>,
     },
+    /// Read the figures of the services on this host once. The agent runs this itself each interval.
+    #[command(hide = true)]
+    ServiceMetrics,
     /// List the service catalogue, or print one service's definition.
     Services {
         /// What to print.
@@ -150,7 +158,10 @@ impl Command {
     pub const fn default_log_level(&self) -> Level {
         match self {
             Self::Run { .. } => Level::INFO,
-            Self::Validate { .. } | Self::Tap { .. } | Self::Services { .. } => Level::WARN,
+            Self::Validate { .. }
+            | Self::Tap { .. }
+            | Self::ServiceMetrics
+            | Self::Services { .. } => Level::WARN,
         }
     }
 
@@ -275,6 +286,14 @@ pub async fn dispatch(args: Args) -> Result<()> {
                     }
                 }
             }
+            let measured = &setup.config.metrics;
+            if explain && measured.is_on() && measured.services.enabled {
+                let discover = &setup.config.discover;
+                let found = Measured::of(platform.as_ref(), &setup.config.catalogue, discover);
+                for line in service_metrics::explain(&measured.services, &found, discover) {
+                    say(format_args!("{line}\n"))?;
+                }
+            }
             let heartbeat = match setup.config.pipeline.heartbeat_secs {
                 0 => String::new(),
                 secs => format!(", plus a heartbeat every {secs}s"),
@@ -287,6 +306,16 @@ pub async fn dispatch(args: Args) -> Result<()> {
             Ok(())
         }
         Command::Services { action } => services(platform.as_ref(), action),
+        Command::ServiceMetrics => {
+            let read = service_metrics::helper(platform, io::stdin(), io::stdout());
+            // Past the agent's own limit, it was killed and can't end this.
+            let code = match tokio::time::timeout(HELPER_LIMIT, read).await {
+                Ok(Ok(())) => 0,
+                _ => 1,
+            };
+            // A counter's DLL that never returns would hold the end of the runtime.
+            std::process::exit(code)
+        }
         Command::Tap {
             before_filter,
             filter,
@@ -850,6 +879,8 @@ struct Built {
     scrubbers: Arc<Scrubbers>,
     /// What the sources label with, when `attack_labels` is on.
     tables: Option<Arc<Tables>>,
+    /// The services to read metrics from, when that is on.
+    measured: Option<Vec<Arc<dyn Service>>>,
     store: CursorStore,
 }
 
@@ -879,6 +910,15 @@ fn build(
     let cert = (!identities.is_empty()).then(|| Arc::new(CertWatch::new(identities)));
     let sink: Arc<dyn Sink> = Arc::new(ExplainTls::new(sink, cert.clone()));
     let metrics_otlp = metrics_destination(&setup)?;
+    let metrics = &setup.config.metrics;
+    let measured = (metrics.is_on() && metrics.services.enabled).then(|| {
+        let (catalogue, discover) = (&setup.config.catalogue, &setup.config.discover);
+        let measured = Measured::of(platform.as_ref(), catalogue, discover);
+        for why in &measured.refused {
+            tracing::warn!("no metrics of a service whose definition can't be used: {why}");
+        }
+        measured.services
+    });
     // Opened and read here, so a state folder the agent can't use refuses the config naming it.
     let store = CursorStore::open(AgentConfig::cursor_dir(&setup.state_dir))
         .context("opening the cursor store")?;
@@ -891,6 +931,7 @@ fn build(
         cert,
         level,
         metrics_otlp,
+        measured,
         scrubbers: filtering.scrubbers,
         tables: filtering.tables,
     })
@@ -942,6 +983,9 @@ struct Current {
     cert: Option<Arc<CertWatch>>,
     /// What the sources label with, part of which comes from a file the config doesn't name.
     tables: Option<Arc<Tables>>,
+    /// The services metrics are read from, and the config's word on where they are. None when
+    /// `metrics.services` is off.
+    services: Option<(Vec<Arc<dyn Service>>, DiscoverSection)>,
 }
 
 impl Current {
@@ -986,6 +1030,7 @@ impl Current {
             otlp: None,
             cert: None,
             tables: None,
+            services: None,
         }
     }
 
@@ -1011,6 +1056,7 @@ impl Current {
             otlp,
             cert: built.cert.clone(),
             tables: built.tables.clone(),
+            services: (built.measured.clone()).map(|services| (services, config.discover.clone())),
             ..Self::of(&built.setup)
         }
     }
@@ -1355,6 +1401,8 @@ async fn run_pipelines(
                     destination: running.destination.as_ref(),
                     cert: running.cert.as_ref(),
                     platform: Some(platform),
+                    services: (running.services.as_ref())
+                        .map(|(services, discover)| (services.clone(), discover)),
                 },
                 counts,
                 stop.clone(),
@@ -1864,6 +1912,7 @@ mod tests {
                 otlp: None,
                 cert: None,
                 tables,
+                services: None,
             }
         };
         let running = current(LogLevel::Info, Some("one"));

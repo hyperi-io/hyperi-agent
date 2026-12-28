@@ -18,11 +18,16 @@ dependencies = [
  "glob",
  "hickory-proto",
  "hostname",
+ "http-body-util",
+ "hyper",
+ "hyper-util",
  "ipnet",
  "libc",
  "memchr",
  "metrics",
  "opentelemetry",
+ "opentelemetry-proto",
+ "opentelemetry_sdk",
  "pwd-grp",
  "ratelimit",
  "regex",
@@ -59,6 +64,7 @@ dependencies = [
  "netlink-packet-route",
  "netlink-sys",
  "rusqlite",
+ "rustix",
  "serde_json",
  "time",
  "tokio",
@@ -76,7 +82,9 @@ dependencies = [
  "dispatch2",
  "libc",
  "mach2",
+ "objc2-core-foundation",
  "objc2-io-kit",
+ "rustix",
  "serde_json",
  "time",
  "tokio",
@@ -3249,9 +3257,9 @@ checksum = "cf54715a573b99ac80df0bc206da022bcd442c974952c7b9720069370852e21f"
 
 [[package]]
 name = "scalo"
-version = "2.14.89"
+version = "2.14.91"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "3656ffae3e9996f81a81fe1d374ac10fff9d0e2ab33d56507898d092fd036d62"
+checksum = "95211a7597ea743714720c5dd83089b27447d4b496f44e5f993e8a249112987e"
 dependencies = [
  "arc-swap",
  "backon",
@@ -3322,6 +3330,7 @@ dependencies = [
  "tracing-throttle",
  "windows 0.101.0",
  "windows-registry",
+ "x509-parser",
  "zeroize",
  "zstd",
 ]

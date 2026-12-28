@@ -260,6 +260,8 @@ pub struct Entry {
     pub origin: Origin,
     /// The built-in a site definition replaced.
     pub replaces: Option<Origin>,
+    /// The built-in it replaced says what its metrics are read from, and it doesn't.
+    pub loses_metrics: bool,
     /// The definition.
     pub definition: Arc<Definition>,
     /// The definition's YAML as written, comments kept.
@@ -399,6 +401,7 @@ impl Catalogue {
             name: definition.name.clone(),
             origin,
             replaces: None,
+            loses_metrics: false,
             definition: Arc::new(definition),
             source,
         };
@@ -414,7 +417,10 @@ impl Catalogue {
             });
         }
         let replaced = std::mem::replace(&mut self.entries[at], entry);
-        self.entries[at].replaces = Some(replaced.origin);
+        let entry = &mut self.entries[at];
+        entry.loses_metrics =
+            replaced.definition.metrics.is_some() && entry.definition.metrics.is_none();
+        entry.replaces = Some(replaced.origin);
         Ok(())
     }
 
@@ -430,6 +436,15 @@ impl Catalogue {
             Origin::Site(path) => Some(path.as_path()),
             Origin::BuiltIn(_) => None,
         })
+    }
+
+    /// The definition of `id` alone, so another that can't be used costs it nothing.
+    #[must_use]
+    pub fn only(&self, id: &str) -> Self {
+        let entries = self.entries.iter().filter(|entry| entry.id == id);
+        Self {
+            entries: entries.cloned().collect(),
+        }
     }
 
     /// The entry for `id`.
@@ -532,6 +547,29 @@ pub fn parse(text: &str, origin: &str) -> Result<Definition, ConfigError> {
     Ok(loaded.value)
 }
 
+/// Why `def` has nowhere to read the metrics it names.
+fn check_metrics(def: &Definition) -> Result<(), &'static str> {
+    use definition::MetricsFrom::{Iis, ServerStatus, SqlServer, StubStatus};
+    match def.metrics {
+        Some(Iis | SqlServer) if def.os != Os::Windows => {
+            Err("its performance counters are on Windows alone")
+        }
+        Some(Iis) if def.copies.is_some() => {
+            Err("its counters are the host's own, so each copy would send them again")
+        }
+        Some(SqlServer) if def.copies.is_none() => {
+            Err("each instance has its own counters: give `copies`")
+        }
+        Some(StubStatus | ServerStatus) if def.os != Os::Linux => {
+            Err("its page is found by a Linux config")
+        }
+        Some(StubStatus | ServerStatus) if def.config.is_empty() => {
+            Err("its page is found by its config: give `config`")
+        }
+        _ => Ok(()),
+    }
+}
+
 /// What a definition's types cannot say, as the failing key and why.
 fn check(def: &Definition) -> Result<(), (String, String)> {
     let named_ok = !def.id.is_empty()
@@ -600,6 +638,7 @@ fn check(def: &Definition) -> Result<(), (String, String)> {
             ));
         }
     }
+    check_metrics(def).map_err(|why| ("metrics".to_owned(), why.to_owned()))?;
     if def.config.is_empty() && def.format != ConfigFormat::None {
         return Err((
             "format".into(),

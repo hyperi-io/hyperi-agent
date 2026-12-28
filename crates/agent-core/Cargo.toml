@@ -28,16 +28,21 @@ file-id.workspace = true
 glob.workspace = true
 hickory-proto.workspace = true
 hostname.workspace = true
+http-body-util.workspace = true
+hyper.workspace = true
+hyper-util.workspace = true
 ipnet.workspace = true
 memchr.workspace = true
 metrics.workspace = true
 opentelemetry.workspace = true
+opentelemetry-proto.workspace = true
+opentelemetry_sdk.workspace = true
 ratelimit.workspace = true
 regex.workspace = true
 reqwest.workspace = true
 roxmltree.workspace = true
 schemars.workspace = true
-scalo = { workspace = true, features = ["config", "expression", "grippo-decode-text", "grippo-format-csv", "grippo-scrub", "grippo-scrub-json", "logger", "memory", "otel-metrics", "tiered-sink", "transport-grpc-vector-compat", "transport-http", "transport-otlp", "transport-syslog", "yaml"] }
+scalo = { workspace = true, features = ["config", "expression", "grippo-decode-text", "grippo-format-csv", "grippo-format-prometheus", "grippo-scrub", "grippo-scrub-json", "logger", "memory", "otel-metrics", "tiered-sink", "transport-grpc-vector-compat", "transport-http", "transport-otlp", "transport-syslog", "yaml"] }
 serde.workspace = true
 serde_json.workspace = true
 serde_ignored.workspace = true
@@ -45,7 +50,7 @@ sha2.workspace = true
 sysinfo.workspace = true
 thiserror.workspace = true
 time.workspace = true
-tokio = { workspace = true, features = ["net", "io-util"] }
+tokio = { workspace = true, features = ["net", "io-util", "process"] }
 tokio-rustls.workspace = true
 tokio-util.workspace = true
 tonic.workspace = true
@@ -69,7 +74,6 @@ rustix = { workspace = true, features = ["process"] }
 axum.workspace = true
 flate2.workspace = true
 metrics-util.workspace = true
-opentelemetry-proto.workspace = true
 proptest.workspace = true
 prost.workspace = true
 rcgen.workspace = true

@@ -80,41 +80,75 @@
       "default": {
         "enabled": null,
         "host": {
+          "disks": {
+            "exclude": [],
+            "include": []
+          },
           "enabled": true,
           "filesystems": {
             "exclude_mountpoints": [
               "/var/lib/kubelet/*",
               "/var/lib/containerd/*",
+              "/var/lib/containers/*",
+              "/var/lib/docker/*",
+              "/run/containers/*",
               "/snap/*",
               "/media/*",
               "/run/media/*",
-              "/Volumes/*"
+              "/Volumes/*",
+              "/System/Volumes/[!D]*",
+              "/Library/Developer/CoreSimulator/*"
             ],
             "exclude_types": [
+              "9p",
+              "afpfs",
+              "afs",
               "autofs",
+              "beegfs",
               "binfmt_misc",
               "bpf",
               "cgroup",
+              "ceph",
               "cgroup2",
+              "cifs",
               "configfs",
               "debugfs",
               "devfs",
               "devpts",
               "devtmpfs",
               "efivarfs",
+              "erofs",
+              "fuse",
+              "fuse.*",
               "fusectl",
+              "glusterfs",
+              "gpfs",
               "hugetlbfs",
+              "iso9660",
+              "lustre",
+              "macfuse",
               "mqueue",
+              "nfs",
+              "nfs4",
+              "nfsd",
               "nsfs",
+              "nullfs",
               "overlay",
               "proc",
               "pstore",
               "ramfs",
+              "rpc_pipefs",
               "securityfs",
+              "selinuxfs",
+              "smb3",
+              "smbfs",
               "squashfs",
               "sysfs",
               "tmpfs",
-              "tracefs"
+              "tracefs",
+              "udf",
+              "virtiofs",
+              "webdav"
             ],
             "include_mountpoints": [],
             "include_types": []
@@ -124,20 +158,34 @@
               "lo",
               "lo0",
               "Loopback*",
+              "veth[0-9]*",
               "veth[0-9a-f][0-9a-f][0-9a-f]*",
               "docker*",
+              "podman*",
+              "vnet*",
+              "virbr*",
               "br-*",
+              "eni*",
               "cni*",
               "flannel*",
               "cali*",
               "cilium*",
-              "lxc*"
+              "lxc*",
+              "anpi*",
+              "awdl*",
+              "llw*"
             ],
             "include": []
-          }
+          },
+          "per_cpu": false,
+          "pressure": false
         },
         "interval_secs": 60,
-        "otlp": null
+        "otlp": null,
+        "services": {
+          "enabled": false,
+          "scrape": []
+        }
       }
     },
     "noise_filter": {
@@ -598,7 +646,7 @@
           }
         },
         "exclude": {
-          "description": "With `all`: the ids to leave out.",
+          "description": "With `all`: the ids to leave out. `metrics.services` leaves them out too.",
           "type": "array",
           "default": [],
           "items": {
@@ -624,6 +672,29 @@
           "description": "`none`, `all`, or a list of catalogue ids.",
           "$ref": "#/$defs/ServiceSelection",
           "default": "none"
+        }
+      },
+      "additionalProperties": false
+    },
+    "DiskMetricsSection": {
+      "description": "Which disks are reported: those that pass both lists.",
+      "type": "object",
+      "properties": {
+        "exclude": {
+          "description": "Disk name patterns to leave out.",
+          "type": "array",
+          "default": [],
+          "items": {
+            "type": "string"
+          }
+        },
+        "include": {
+          "description": "Disk name patterns to report, `*` standing for any run of characters. Empty reports every whole disk the exclude list leaves. A logical volume, an encrypted volume, a RAID array or a mounted disk image is reported only when a pattern here names it, as the disks under it count the same work.",
+          "type": "array",
+          "default": [],
+          "items": {
+            "type": "string"
+          }
         }
       },
       "additionalProperties": false
@@ -803,48 +874,78 @@
       "type": "object",
       "properties": {
         "exclude_mountpoints": {
-          "description": "Mount point patterns to leave out. The default is pod and CSI volumes under `/var/lib/kubelet` and `/var/lib/containerd`, snap mounts, and removable media under `/media`, `/run/media` and `/Volumes`, which have pod ids, user names and volume names in their paths. Setting it replaces that list.",
+          "description": "Mount point patterns to leave out. The default is what Kubernetes, containerd, Docker and Podman mount for each container, snap mounts, removable media under `/media`, `/run/media` and `/Volumes`, and on a Mac the parts of the system volume other than its data. Setting it replaces that list.",
           "type": "array",
           "default": [
             "/var/lib/kubelet/*",
             "/var/lib/containerd/*",
+            "/var/lib/containers/*",
+            "/var/lib/docker/*",
+            "/run/containers/*",
             "/snap/*",
             "/media/*",
             "/run/media/*",
-            "/Volumes/*"
+            "/Volumes/*",
+            "/System/Volumes/[!D]*",
+            "/Library/Developer/CoreSimulator/*"
           ],
           "items": {
             "type": "string"
           }
         },
         "exclude_types": {
-          "description": "Filesystem types to leave out, matched without regard to case. The default is the kernel, memory and container filesystems, such as tmpfs, overlay, proc and sysfs. Setting it replaces that list.",
+          "description": "Filesystem type patterns to leave out, matched without regard to case. The default is the kernel, memory and container filesystems, such as tmpfs, overlay, proc and sysfs, the network and FUSE ones, such as nfs, cifs and `fuse.*`, and read-only images, such as squashfs and iso9660. Setting it replaces that list.",
           "type": "array",
           "default": [
+            "9p",
+            "afpfs",
+            "afs",
             "autofs",
+            "beegfs",
             "binfmt_misc",
             "bpf",
             "cgroup",
+            "ceph",
             "cgroup2",
+            "cifs",
             "configfs",
             "debugfs",
             "devfs",
             "devpts",
             "devtmpfs",
             "efivarfs",
+            "erofs",
+            "fuse",
+            "fuse.*",
             "fusectl",
+            "glusterfs",
+            "gpfs",
             "hugetlbfs",
+            "iso9660",
+            "lustre",
+            "macfuse",
             "mqueue",
+            "nfs",
+            "nfs4",
+            "nfsd",
             "nsfs",
+            "nullfs",
             "overlay",
             "proc",
             "pstore",
             "ramfs",
+            "rpc_pipefs",
             "securityfs",
+            "selinuxfs",
+            "smb3",
+            "smbfs",
             "squashfs",
             "sysfs",
             "tmpfs",
-            "tracefs"
+            "tracefs",
+            "udf",
+            "virtiofs",
+            "webdav"
           ],
           "items": {
             "type": "string"
@@ -859,7 +960,7 @@
           }
         },
         "include_types": {
-          "description": "Filesystem types to report, such as `ext4`, `apfs` or `NTFS`, matched without regard to case. Empty reports every type the other lists leave.",
+          "description": "Filesystem type patterns to report, such as `ext4`, `apfs` or `NTFS`, matched without regard to case. Empty reports every type the other lists leave.",
           "type": "array",
           "default": [],
           "items": {
@@ -1060,9 +1161,17 @@
       ]
     },
     "HostMetricsSection": {
-      "description": "The host's CPU, memory, filesystems and network.",
+      "description": "The host's CPU, memory, disks, filesystems, network and processes.",
       "type": "object",
       "properties": {
+        "disks": {
+          "description": "Which disks are reported.",
+          "$ref": "#/$defs/DiskMetricsSection",
+          "default": {
+            "exclude": [],
+            "include": []
+          }
+        },
         "enabled": {
           "description": "Measures the host each interval, with names and attributes from the OpenTelemetry system metric conventions. Off, the agent still counts its records.",
           "type": "boolean",
@@ -1075,60 +1184,108 @@
             "exclude_mountpoints": [
               "/var/lib/kubelet/*",
               "/var/lib/containerd/*",
+              "/var/lib/containers/*",
+              "/var/lib/docker/*",
+              "/run/containers/*",
               "/snap/*",
               "/media/*",
               "/run/media/*",
-              "/Volumes/*"
+              "/Volumes/*",
+              "/System/Volumes/[!D]*",
+              "/Library/Developer/CoreSimulator/*"
             ],
             "exclude_types": [
+              "9p",
+              "afpfs",
+              "afs",
               "autofs",
+              "beegfs",
               "binfmt_misc",
               "bpf",
               "cgroup",
+              "ceph",
               "cgroup2",
+              "cifs",
               "configfs",
               "debugfs",
               "devfs",
               "devpts",
               "devtmpfs",
               "efivarfs",
+              "erofs",
+              "fuse",
+              "fuse.*",
               "fusectl",
+              "glusterfs",
+              "gpfs",
               "hugetlbfs",
+              "iso9660",
+              "lustre",
+              "macfuse",
               "mqueue",
+              "nfs",
+              "nfs4",
+              "nfsd",
               "nsfs",
+              "nullfs",
               "overlay",
               "proc",
               "pstore",
               "ramfs",
+              "rpc_pipefs",
               "securityfs",
+              "selinuxfs",
+              "smb3",
+              "smbfs",
               "squashfs",
               "sysfs",
               "tmpfs",
-              "tracefs"
+              "tracefs",
+              "udf",
+              "virtiofs",
+              "webdav"
             ],
             "include_mountpoints": [],
             "include_types": []
           }
         },
         "interfaces": {
-          "description": "Which network interfaces are reported.",
+          "description": "Which network interfaces are reported. One with no traffic since the host started never is.",
           "$ref": "#/$defs/InterfaceMetricsSection",
           "default": {
             "exclude": [
               "lo",
               "lo0",
               "Loopback*",
+              "veth[0-9]*",
               "veth[0-9a-f][0-9a-f][0-9a-f]*",
               "docker*",
+              "podman*",
+              "vnet*",
+              "virbr*",
               "br-*",
+              "eni*",
               "cni*",
               "flannel*",
               "cali*",
               "cilium*",
-              "lxc*"
+              "lxc*",
+              "anpi*",
+              "awdl*",
+              "llw*"
             ],
             "include": []
           }
+        },
+        "per_cpu": {
+          "description": "Reports CPU time for each logical CPU on Linux and Windows, with its number, in place of the host's total. macOS sends the total alone. A host with many CPUs sends that many times the series.",
+          "type": "boolean",
+          "default": false
+        },
+        "pressure": {
+          "description": "Reports how long work waited for CPU, memory and I/O, and for interrupts where the kernel has it, from Linux's pressure stall figures. Other systems have none.",
+          "type": "boolean",
+          "default": false
         }
       },
       "additionalProperties": false
@@ -1169,24 +1326,32 @@
       ]
     },
     "InterfaceMetricsSection": {
-      "description": "Which network interfaces are reported: those that pass both lists.",
+      "description": "Which network interfaces are reported: those that pass both lists and have had traffic since the host started.",
       "type": "object",
       "properties": {
         "exclude": {
-          "description": "Interface name patterns to leave out. The default is the loopback on Linux, macOS and Windows, and the interfaces container runtimes make: `veth` and hex digits, `docker*`, `br-*`, `cni*`, `flannel*`, `cali*`, `cilium*` and `lxc*`. Setting it replaces that list.",
+          "description": "Interface name patterns to leave out. The default is the loopback on Linux, macOS and Windows, and the interfaces container runtimes and libvirt make: `veth` and hex digits, `docker*`, `podman*`, `vnet*`, `virbr*`, `br-*`, `eni*`, `cni*`, `flannel*`, `cali*`, `cilium*` and `lxc*`, and on a Mac `anpi*`, `awdl*` and `llw*`, which are Apple's own links. Setting it replaces that list.",
           "type": "array",
           "default": [
             "lo",
             "lo0",
             "Loopback*",
+            "veth[0-9]*",
             "veth[0-9a-f][0-9a-f][0-9a-f]*",
             "docker*",
+            "podman*",
+            "vnet*",
+            "virbr*",
             "br-*",
+            "eni*",
             "cni*",
             "flannel*",
             "cali*",
             "cilium*",
-            "lxc*"
+            "lxc*",
+            "anpi*",
+            "awdl*",
+            "llw*"
           ],
           "items": {
             "type": "string"
@@ -1298,44 +1463,78 @@
           "default": null
         },
         "host": {
-          "description": "The host's CPU, memory, filesystems and network.",
+          "description": "The host's CPU, memory, disks, filesystems, network and processes.",
           "$ref": "#/$defs/HostMetricsSection",
           "default": {
+            "disks": {
+              "exclude": [],
+              "include": []
+            },
             "enabled": true,
             "filesystems": {
               "exclude_mountpoints": [
                 "/var/lib/kubelet/*",
                 "/var/lib/containerd/*",
+                "/var/lib/containers/*",
+                "/var/lib/docker/*",
+                "/run/containers/*",
                 "/snap/*",
                 "/media/*",
                 "/run/media/*",
-                "/Volumes/*"
+                "/Volumes/*",
+                "/System/Volumes/[!D]*",
+                "/Library/Developer/CoreSimulator/*"
               ],
               "exclude_types": [
+                "9p",
+                "afpfs",
+                "afs",
                 "autofs",
+                "beegfs",
                 "binfmt_misc",
                 "bpf",
                 "cgroup",
+                "ceph",
                 "cgroup2",
+                "cifs",
                 "configfs",
                 "debugfs",
                 "devfs",
                 "devpts",
                 "devtmpfs",
                 "efivarfs",
+                "erofs",
+                "fuse",
+                "fuse.*",
                 "fusectl",
+                "glusterfs",
+                "gpfs",
                 "hugetlbfs",
+                "iso9660",
+                "lustre",
+                "macfuse",
                 "mqueue",
+                "nfs",
+                "nfs4",
+                "nfsd",
                 "nsfs",
+                "nullfs",
                 "overlay",
                 "proc",
                 "pstore",
                 "ramfs",
+                "rpc_pipefs",
                 "securityfs",
+                "selinuxfs",
+                "smb3",
+                "smbfs",
                 "squashfs",
                 "sysfs",
                 "tmpfs",
-                "tracefs"
+                "tracefs",
+                "udf",
+                "virtiofs",
+                "webdav"
               ],
               "include_mountpoints": [],
               "include_types": []
@@ -1345,24 +1544,35 @@
                 "lo",
                 "lo0",
                 "Loopback*",
+                "veth[0-9]*",
                 "veth[0-9a-f][0-9a-f][0-9a-f]*",
                 "docker*",
+                "podman*",
+                "vnet*",
+                "virbr*",
                 "br-*",
+                "eni*",
                 "cni*",
                 "flannel*",
                 "cali*",
                 "cilium*",
-                "lxc*"
+                "lxc*",
+                "anpi*",
+                "awdl*",
+                "llw*"
               ],
               "include": []
-            }
+            },
+            "per_cpu": false,
+            "pressure": false
           }
         },
         "interval_secs": {
-          "description": "Seconds between samples, of the host and of the agent's counts, and between pushes to the collector. At least 10.",
+          "description": "Seconds between samples, of the host and of the agent's counts, and between pushes to the collector. At least 10, and at most 86400.",
           "type": "integer",
           "format": "uint64",
           "default": 60,
+          "maximum": 86400,
           "minimum": 10
         },
         "otlp": {
@@ -1376,6 +1586,14 @@
             }
           ],
           "default": null
+        },
+        "services": {
+          "description": "The services on this host, such as nginx or IIS.",
+          "$ref": "#/$defs/ServiceMetricsSection",
+          "default": {
+            "enabled": false,
+            "scrape": []
+          }
         }
       },
       "additionalProperties": false
@@ -1746,6 +1964,28 @@
         "sink"
       ]
     },
+    "ScrapeSection": {
+      "description": "A Prometheus endpoint on this host.",
+      "type": "object",
+      "properties": {
+        "name": {
+          "description": "What its metrics' `service.name` is: lower case letters, digits and hyphens, at most 64. `host`, `agent` and `hyperi-agent` are taken.",
+          "type": "string",
+          "maxLength": 64,
+          "pattern": "^[a-z0-9]([a-z0-9-]*[a-z0-9])?$"
+        },
+        "url": {
+          "description": "The page, such as `http://127.0.0.1:8405/metrics`. Only `http://` on `localhost` or a loopback address is read, with no user, password or token in it, as the log names the page. At most 2,000 characters.",
+          "type": "string",
+          "maxLength": 2000
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "name",
+        "url"
+      ]
+    },
     "ScrubModeSection": {
       "description": "What a scrub does.",
       "oneOf": [
@@ -1864,6 +2104,27 @@
           "const": "all"
         }
       ]
+    },
+    "ServiceMetricsSection": {
+      "description": "The services on this host, such as nginx or IIS.",
+      "type": "object",
+      "properties": {
+        "enabled": {
+          "description": "Measures the services found on this host each interval: nginx and Apache on Linux from the status page their own config serves, IIS and SQL Server on Windows from their performance counters, and each endpoint in `scrape`. Off by default, and metrics have to be on. macOS has none, so true is a config error there. The agent never changes a service's config, and one that offers no figures is named once in the log.",
+          "type": "boolean",
+          "default": false
+        },
+        "scrape": {
+          "description": "Prometheus endpoints on this host to read, such as those of `haproxy`, etcd or an exporter. At most 20.",
+          "type": "array",
+          "default": [],
+          "items": {
+            "$ref": "#/$defs/ScrapeSection"
+          },
+          "maxItems": 20
+        }
+      },
+      "additionalProperties": false
     },
     "ServiceOverride": {
       "description": "Fixed places for one service, used instead of what discovery reads.",

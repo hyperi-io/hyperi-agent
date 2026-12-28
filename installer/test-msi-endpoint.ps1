@@ -107,8 +107,7 @@ Check (Select-String -Path 'install-bad-endpoint.log' -SimpleMatch -Pattern 'gra
 Check ((IisEntries) -eq 0) "the failed install took that access back (found $(IisEntries))"
 Check (-not (Get-Service $Service -ErrorAction SilentlyContinue)) 'the failed install left no service'
 Check (-not (Get-ScheduledTask -TaskPath '\HyperI\' -TaskName 'Agent update' -ErrorAction SilentlyContinue)) 'the failed install left no update task'
-$members = Get-LocalGroupMember -SID $EventLogReaders | ForEach-Object { $_.SID.Value }
-Check (-not ($members -contains $ServiceSid)) 'the failed install left Event Log Readers'
+Check ((ReaderGroupsJoined) -eq 0) 'the failed install left both groups'
 foreach ($name in $Channels) { Check ((ChannelAccess $name) -eq $OriginalAccess[$name]) "the failed install restored the access on $name" }
 foreach ($name in $ShippedOff) { Check ((ChannelOn $name) -eq $OriginalOn[$name]) "the failed install left $name as it was" }
 

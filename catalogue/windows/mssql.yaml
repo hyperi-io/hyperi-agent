@@ -16,6 +16,7 @@ copies:
   registry_values: 'SOFTWARE\Microsoft\Microsoft SQL Server\Instance Names\SQL'
 config:
   - registry_key: 'SOFTWARE\Microsoft\Microsoft SQL Server\{copy}\MSSQLServer\Parameters'
+metrics: sql_server
 logs:
   - part: errorlog
     each:

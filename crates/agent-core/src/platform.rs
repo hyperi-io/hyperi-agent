@@ -19,10 +19,12 @@ use crate::checks::facts::{Fact, FactRequest, Unreadable};
 use crate::checks::service::Packages;
 use crate::config::{CollectionSection, ConfigError, SourceSection};
 use crate::discover::Service;
+use crate::host::{Disk, Extras, HostReading, Mount, Space};
 use crate::record::{AgentInfo, Host};
 use crate::route::{Net, NoGateway};
 use crate::rules::NoiseFilter;
 use crate::secret::{self, Untrusted};
+use crate::service_metrics::counters::CounterValue;
 use crate::source::Source;
 
 /// Facts about this host, read once at start.
@@ -142,81 +144,6 @@ pub enum BuildError {
     },
 }
 
-/// A `cpu.mode` of the OpenTelemetry system conventions.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum CpuMode {
-    /// Running user code, guests included.
-    User,
-    /// Running user code at a lowered priority.
-    Nice,
-    /// Running kernel code.
-    System,
-    /// Doing nothing.
-    Idle,
-    /// Waiting on disk or network I/O.
-    Iowait,
-    /// Serving hardware and software interrupts.
-    Interrupt,
-    /// Held back by the hypervisor for another guest.
-    Steal,
-}
-
-impl CpuMode {
-    /// The attribute value.
-    #[must_use]
-    pub const fn as_str(self) -> &'static str {
-        match self {
-            Self::User => "user",
-            Self::Nice => "nice",
-            Self::System => "system",
-            Self::Idle => "idle",
-            Self::Iowait => "iowait",
-            Self::Interrupt => "interrupt",
-            Self::Steal => "steal",
-        }
-    }
-}
-
-/// CPU time since boot, summed over every logical CPU, in the OS's own unit. A mode the OS has
-/// no figure for is absent, and the modes listed add up to all the time there is.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct CpuTimes {
-    modes: Vec<(CpuMode, u64)>,
-}
-
-impl CpuTimes {
-    /// Adds `time` to `mode`, so two OS counters that share a mode, such as hardware and
-    /// software interrupts, are one figure.
-    pub fn add(&mut self, mode: CpuMode, time: u64) {
-        match self.modes.iter_mut().find(|(m, _)| *m == mode) {
-            Some((_, total)) => *total = total.saturating_add(time),
-            None => self.modes.push((mode, time)),
-        }
-    }
-
-    /// The time in `mode`, or None where the OS has no figure for it.
-    #[must_use]
-    pub fn get(&self, mode: CpuMode) -> Option<u64> {
-        self.modes.iter().find(|(m, _)| *m == mode).map(|(_, t)| *t)
-    }
-
-    /// Every mode with its time.
-    pub fn iter(&self) -> impl Iterator<Item = (CpuMode, u64)> + '_ {
-        self.modes.iter().copied()
-    }
-}
-
-/// Packets an interface dropped with no error, since the host started.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct InterfaceDrops {
-    /// The name the OS gives the interface, the one the interface filters match.
-    pub name: String,
-    /// Dropped on receive.
-    pub received: u64,
-    /// Dropped on transmit. None where the OS has no such count.
-    pub transmitted: Option<u64>,
-}
-
 /// Everything OS-shaped the core needs.
 pub trait Platform: Send + Sync {
     /// Facts about this host.
@@ -292,14 +219,33 @@ pub trait Platform: Send + Sync {
         Arc::new(NoGateway)
     }
 
-    /// CPU time by mode, read natively because the host metrics' crate gives none by mode.
-    /// None where it can't be read.
-    fn cpu_times(&self) -> Option<CpuTimes> {
-        None
+    /// Reads the host's figures for the host metrics, all but its disks and filesystems. Empty
+    /// where this OS has no reader.
+    fn read_host(&self, _extras: Extras) -> HostReading {
+        HostReading::default()
     }
 
-    /// Dropped packets per interface, read natively. Empty where they can't be read.
-    fn interface_drops(&self) -> Vec<InterfaceDrops> {
+    /// The work of each disk, and why each of the others gives none.
+    fn read_disks(&self) -> (Vec<Disk>, Vec<String>) {
+        (Vec::new(), Vec::new())
+    }
+
+    /// The values of each performance counter at `paths`, in that order, and why one of them
+    /// couldn't be read. One this host doesn't have gives none.
+    ///
+    /// # Errors
+    ///
+    /// Why none could be read.
+    fn counters(
+        &self,
+        _paths: &[String],
+    ) -> Result<(Vec<Vec<CounterValue>>, Option<String>), String> {
+        Err("only Windows has performance counters".into())
+    }
+
+    /// Where the host's filesystems are mounted, with nothing on them read. One mounted in several
+    /// places is there for each, the best to name it by first.
+    fn mounts(&self) -> Vec<Mount> {
         Vec::new()
     }
 
@@ -338,6 +284,15 @@ pub trait Platform: Send + Sync {
     /// Why not, and the part of the path that failed.
     fn check_admin_only(&self, path: &Path) -> Result<(), Untrusted> {
         secret::check_admin_only(path)
+    }
+
+    /// The room on the filesystem at `path`, which can wait for good on a dead one.
+    ///
+    /// # Errors
+    ///
+    /// Returns why the OS doesn't say.
+    fn space(&self, _path: &Path) -> std::io::Result<Space> {
+        Err(std::io::ErrorKind::Unsupported.into())
     }
 }
 

@@ -36,6 +36,8 @@ pub mod links;
 #[cfg(windows)]
 pub mod net;
 #[cfg(windows)]
+pub mod pdh;
+#[cfg(windows)]
 pub mod priority;
 pub mod query;
 #[cfg(any(windows, test))]
@@ -171,13 +173,37 @@ impl Platform for WindowsPlatform {
     }
 
     #[cfg(windows)]
-    fn cpu_times(&self) -> Option<agent_core::platform::CpuTimes> {
-        host::cpu_times()
+    fn read_host(&self, extras: agent_core::host::Extras) -> agent_core::host::HostReading {
+        host::read(extras)
     }
 
     #[cfg(windows)]
-    fn interface_drops(&self) -> Vec<agent_core::platform::InterfaceDrops> {
-        host::interface_drops()
+    fn read_disks(&self) -> (Vec<agent_core::host::Disk>, Vec<String>) {
+        host::read_disks()
+    }
+
+    #[cfg(windows)]
+    fn counters(
+        &self,
+        paths: &[String],
+    ) -> Result<
+        (
+            Vec<Vec<agent_core::service_metrics::counters::CounterValue>>,
+            Option<String>,
+        ),
+        String,
+    > {
+        pdh::counters(paths)
+    }
+
+    #[cfg(windows)]
+    fn mounts(&self) -> Vec<agent_core::host::Mount> {
+        host::mounts()
+    }
+
+    #[cfg(windows)]
+    fn space(&self, path: &std::path::Path) -> std::io::Result<agent_core::host::Space> {
+        host::space(path)
     }
 
     #[cfg(windows)]
@@ -488,6 +514,25 @@ mod tests {
         let id = WindowsPlatform.host().id.unwrap();
         assert_eq!(id.len(), 36, "{id}");
         assert_eq!(id.matches('-').count(), 4, "{id}");
+    }
+
+    /// Each has a default that gives nothing, which a platform that lost its own would fall to.
+    #[cfg(windows)]
+    #[test]
+    fn the_platform_reads_the_hosts_metrics() {
+        let host = WindowsPlatform.read_host(agent_core::host::Extras::default());
+        assert!(host.cpus.is_some());
+        let (disks, lacks) = WindowsPlatform.read_disks();
+        assert!(!disks.is_empty() || !lacks.is_empty());
+        let mounts = WindowsPlatform.mounts();
+        assert!(
+            mounts
+                .iter()
+                .any(|one| WindowsPlatform.space(&one.path).is_ok())
+        );
+        let memory = [r"\Memory\Available Bytes".to_owned()];
+        let (values, lacks) = WindowsPlatform.counters(&memory).unwrap();
+        assert_eq!((values[0].len(), lacks), (1, None));
     }
 
     #[test]

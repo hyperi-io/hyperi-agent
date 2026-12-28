@@ -926,6 +926,26 @@ fn a_definition_that_breaks_a_check_is_refused_naming_its_key() {
             "config[0]",
         ),
         (
+            format!("{ok}metrics: iis\n{LOG}"),
+            "metrics: its performance counters are on Windows alone",
+        ),
+        (
+            format!("{windows}metrics: sql_server\n{LOG}"),
+            "metrics: each instance has its own counters: give `copies`",
+        ),
+        (
+            format!("{windows}metrics: iis\ncopies: {{ registry_values: 'HKLM\\a' }}\n{LOG}"),
+            "metrics: its counters are the host's own",
+        ),
+        (
+            format!("{windows}metrics: stub_status\n{LOG}"),
+            "metrics: its page is found by a Linux config",
+        ),
+        (
+            format!("{ok}metrics: server_status\n{LOG}"),
+            "metrics: its page is found by its config: give `config`",
+        ),
+        (
             format!("{ok}format: ini\n{LOG}"),
             "format: there is no config to parse",
         ),

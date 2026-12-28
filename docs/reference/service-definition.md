@@ -27,6 +27,10 @@ decides. Default: `[]`.
   - <a id="properties/installed/items"></a>**Items**: Refer to *[#/$defs/InstallCheck](#-defs/InstallCheck)*.
 - <a id="properties/logs"></a>**`logs`** *(array)*: Step 3: the logs. Needed unless `handler` is given, and left out when it is. Default: `[]`.
   - <a id="properties/logs/items"></a>**Items**: Refer to *[#/$defs/Log](#-defs/Log)*.
+- <a id="properties/metrics"></a>**`metrics`**: Where its metrics are read, when `metrics.services.enabled` is on. Left out, it has none. Default: `null`.
+  - **Any of**
+    - <a id="properties/metrics/anyOf/0"></a>: Refer to *[#/$defs/MetricsFrom](#-defs/MetricsFrom)*.
+    - <a id="properties/metrics/anyOf/1"></a>*null*
 - <a id="properties/name"></a>**`name`** *(string, required)*: For people.
 - <a id="properties/os"></a>**`os`** *(required)*: The OS that runs it. Refer to *[#/$defs/Os](#-defs/Os)*.
 - <a id="properties/values"></a>**`values`** *(object)*: Values read once per copy, used as `{name}` in templates. A template also has `{value}`,
@@ -343,6 +347,12 @@ value that starts with a `strip_prefix` is kept too. Default: `[]`.
       - <a id="-defs/Lookup/properties/variables/anyOf/1"></a>*null*
   - <a id="-defs/Lookup/properties/word"></a>**`word`** *(integer or null, format: uint)*: Keep only this word of the value, counting from 1 and honouring quotes. A value with
 fewer words becomes empty. Minimum: `1`.
+- <a id="-defs/MetricsFrom"></a>**`MetricsFrom`**: Where a service's metrics are read.
+  - **One of**
+    - <a id="-defs/MetricsFrom/oneOf/0"></a>*string*: The `stub_status` page an nginx config serves. Must be: `"stub_status"`.
+    - <a id="-defs/MetricsFrom/oneOf/1"></a>*string*: The `server-status` page an Apache config serves. Must be: `"server_status"`.
+    - <a id="-defs/MetricsFrom/oneOf/2"></a>*string*: The performance counters of IIS. Must be: `"iis"`.
+    - <a id="-defs/MetricsFrom/oneOf/3"></a>*string*: The performance counters of the SQL Server instance the copy is. Must be: `"sql_server"`.
 - <a id="-defs/MultilineSection"></a>**`MultilineSection`** *(object)*: Lines joined into one record. A line matching `start` begins a record, and the lines after
 it that do not match join it.<br>  A record is cut to the source's `max_line_bytes`, with `truncated` set. One held in memory
 keeps the stored position at its first line, so a restart sends it whole. Cannot contain additional properties.

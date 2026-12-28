@@ -73,6 +73,18 @@
         "$ref": "#/$defs/Log"
       }
     },
+    "metrics": {
+      "description": "Where its metrics are read, when `metrics.services.enabled` is on. Left out, it has none.",
+      "anyOf": [
+        {
+          "$ref": "#/$defs/MetricsFrom"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null
+    },
     "name": {
       "description": "For people.",
       "type": "string"
@@ -1285,6 +1297,31 @@
         }
       },
       "additionalProperties": false
+    },
+    "MetricsFrom": {
+      "description": "Where a service's metrics are read.",
+      "oneOf": [
+        {
+          "description": "The `stub_status` page an nginx config serves.",
+          "type": "string",
+          "const": "stub_status"
+        },
+        {
+          "description": "The `server-status` page an Apache config serves.",
+          "type": "string",
+          "const": "server_status"
+        },
+        {
+          "description": "The performance counters of IIS.",
+          "type": "string",
+          "const": "iis"
+        },
+        {
+          "description": "The performance counters of the SQL Server instance the copy is.",
+          "type": "string",
+          "const": "sql_server"
+        }
+      ]
     },
     "MultilineSection": {
       "description": "Lines joined into one record. A line matching `start` begins a record, and the lines after\nit that do not match join it.\n\nA record is cut to the source's `max_line_bytes`, with `truncated` set. One held in memory\nkeeps the stored position at its first line, so a restart sends it whole.",

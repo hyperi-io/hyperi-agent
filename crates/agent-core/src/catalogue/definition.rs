@@ -65,6 +65,23 @@ pub struct Definition {
     /// The profile a part's `profiles` apply when `discover.overrides.<id>.profile` names none.
     #[serde(default)]
     pub default_profile: Option<String>,
+    /// Where its metrics are read, when `metrics.services.enabled` is on. Left out, it has none.
+    #[serde(default)]
+    pub metrics: Option<MetricsFrom>,
+}
+
+/// Where a service's metrics are read.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum MetricsFrom {
+    /// The `stub_status` page an nginx config serves.
+    StubStatus,
+    /// The `server-status` page an Apache config serves.
+    ServerStatus,
+    /// The performance counters of IIS.
+    Iis,
+    /// The performance counters of the SQL Server instance the copy is.
+    SqlServer,
 }
 
 impl Definition {

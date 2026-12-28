@@ -44,3 +44,11 @@ macOS doesn't compare the opened path, so a watched folder's fixed part there sh
 ## Credentials in events
 
 Every source is [scrubbed](filters.md#scrubbing) for credentials and personal data by default. On Windows the default selection also masks passwords and tokens in process command lines and PowerShell script blocks before a record leaves the source. It masks both the event's fields and its rendered `message`, and [filters](filters.md#masks-on-the-windows-default) lists what it matches. `collection.keep_credentials: true` turns those masks off and leaves the scrub on.
+
+## Service metrics
+
+With `metrics.services` on, the agent asks the services on its host for their own figures. A loopback port belongs to whoever took it first, so any account on the host can answer in a stopped service's place. The figures are therefore as trustworthy as the least trusted account on the host, and no password or token is ever sent for them.
+
+- A separate process reads them, `hyperi-agent service-metrics`, ended after 20 seconds. Windows loads each counter's DLL into the process that reads it, so one that crashes or hangs takes that process and not the agent.
+- It connects to a loopback address alone, follows no redirect and uses no proxy. A page over 1 MiB is left out whole.
+- A label can't replace the service, host or agent the agent names itself, and a value with a credential in it is left out.

@@ -43,9 +43,4 @@ impl Pass {
             Err(oneshot::error::TryRecvError::Empty)
         )
     }
-
-    /// Waits for the job to return.
-    pub async fn finished(self) {
-        let _ = self.done.await;
-    }
 }

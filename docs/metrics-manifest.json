@@ -7,19 +7,52 @@
   "registered_at": "",
   "metrics": [
     {
-      "name": "system.cpu.utilization",
-      "type": "gauge",
-      "description": "Fraction of the host's CPU time spent in each mode over the last interval, 0 to 1. The modes the OS reports add up to 1",
-      "unit": "",
+      "name": "system.cpu.time",
+      "type": "counter",
+      "description": "CPU time in each mode, over every logical CPU or by logical CPU number. The modes add up to all the time there was",
+      "unit": "seconds",
       "labels": [
+        "cpu.logical_number",
         "cpu.mode"
       ],
       "group": "host"
     },
     {
+      "name": "system.cpu.logical.count",
+      "type": "gauge",
+      "description": "Logical CPUs in use",
+      "unit": "{cpu}",
+      "labels": [],
+      "group": "host"
+    },
+    {
+      "name": "system.cpu.load_average.1m",
+      "type": "gauge",
+      "description": "Threads running or waiting, averaged over 1 minute",
+      "unit": "{thread}",
+      "labels": [],
+      "group": "host"
+    },
+    {
+      "name": "system.cpu.load_average.5m",
+      "type": "gauge",
+      "description": "Threads running or waiting, averaged over 5 minutes",
+      "unit": "{thread}",
+      "labels": [],
+      "group": "host"
+    },
+    {
+      "name": "system.cpu.load_average.15m",
+      "type": "gauge",
+      "description": "Threads running or waiting, averaged over 15 minutes",
+      "unit": "{thread}",
+      "labels": [],
+      "group": "host"
+    },
+    {
       "name": "system.memory.usage",
       "type": "gauge",
-      "description": "Memory in bytes by state: available, and used as the total less available",
+      "description": "Memory by state: available to a program, and used as the total less available",
       "unit": "bytes",
       "labels": [
         "system.memory.state"
@@ -37,9 +70,62 @@
       "group": "host"
     },
     {
+      "name": "system.paging.usage",
+      "type": "gauge",
+      "description": "Swap, or the pagefile on Windows, by state: used and free",
+      "unit": "bytes",
+      "labels": [
+        "system.paging.state"
+      ],
+      "group": "host"
+    },
+    {
+      "name": "system.disk.io",
+      "type": "counter",
+      "description": "Bytes read from and written to a disk",
+      "unit": "bytes",
+      "labels": [
+        "disk.io.direction",
+        "system.device.name"
+      ],
+      "group": "host"
+    },
+    {
+      "name": "system.disk.operations",
+      "type": "counter",
+      "description": "Reads and writes a disk finished",
+      "unit": "{operation}",
+      "labels": [
+        "disk.io.direction",
+        "system.device.name"
+      ],
+      "group": "host"
+    },
+    {
+      "name": "system.disk.operation_time",
+      "type": "counter",
+      "description": "Time each read or write took, added up. Divided by the operations it is the average wait",
+      "unit": "seconds",
+      "labels": [
+        "disk.io.direction",
+        "system.device.name"
+      ],
+      "group": "host"
+    },
+    {
+      "name": "system.disk.io_time",
+      "type": "counter",
+      "description": "Time a disk had work to do",
+      "unit": "seconds",
+      "labels": [
+        "system.device.name"
+      ],
+      "group": "host"
+    },
+    {
       "name": "system.filesystem.usage",
       "type": "gauge",
-      "description": "Filesystem bytes by state: free to unprivileged users, and used as the size less free",
+      "description": "Filesystem bytes by state: used, free to any account, and reserved for root",
       "unit": "bytes",
       "labels": [
         "system.device.name",
@@ -53,8 +139,21 @@
     {
       "name": "system.filesystem.utilization",
       "type": "gauge",
-      "description": "Fraction of the filesystem's bytes used, 0 to 1",
+      "description": "Fraction of the bytes an account can use that are used, 0 to 1, as df reckons it",
       "unit": "",
+      "labels": [
+        "system.device.name",
+        "system.filesystem.mode",
+        "system.filesystem.mountpoint",
+        "system.filesystem.type"
+      ],
+      "group": "host"
+    },
+    {
+      "name": "system.filesystem.inodes.usage",
+      "type": "gauge",
+      "description": "Files a filesystem holds and could still hold, by state: used and free",
+      "unit": "{inode}",
       "labels": [
         "system.device.name",
         "system.filesystem.mode",
@@ -67,7 +166,7 @@
     {
       "name": "system.network.io",
       "type": "counter",
-      "description": "Bytes received and transmitted by an interface since the host started",
+      "description": "Bytes an interface received and transmitted",
       "unit": "bytes",
       "labels": [
         "network.interface.name",
@@ -76,9 +175,20 @@
       "group": "host"
     },
     {
+      "name": "system.network.packet.count",
+      "type": "counter",
+      "description": "Packets an interface received and transmitted",
+      "unit": "{packet}",
+      "labels": [
+        "network.io.direction",
+        "system.device.name"
+      ],
+      "group": "host"
+    },
+    {
       "name": "system.network.errors",
       "type": "counter",
-      "description": "Receive and transmit errors on an interface since the host started",
+      "description": "Receive and transmit errors on an interface",
       "unit": "{error}",
       "labels": [
         "network.interface.name",
@@ -89,7 +199,7 @@
     {
       "name": "system.network.packet.dropped",
       "type": "counter",
-      "description": "Packets an interface dropped with no error since the host started. macOS has no transmit count",
+      "description": "Packets an interface dropped with no error. macOS has no transmit count",
       "unit": "{packet}",
       "labels": [
         "network.interface.name",
@@ -98,21 +208,69 @@
       "group": "host"
     },
     {
+      "name": "system.process.count",
+      "type": "gauge",
+      "description": "Processes, by state on Linux",
+      "unit": "{process}",
+      "labels": [
+        "process.state"
+      ],
+      "group": "host"
+    },
+    {
       "name": "system.uptime",
       "type": "gauge",
-      "description": "Seconds the host has been running",
+      "description": "Time the host has been up",
       "unit": "seconds",
       "labels": [],
       "group": "host"
     },
     {
-      "name": "system.paging.usage",
-      "type": "gauge",
-      "description": "Swap, or the pagefile on Windows, in bytes by state: free, and used as the total less free",
-      "unit": "bytes",
-      "labels": [
-        "system.paging.state"
-      ],
+      "name": "system.cpu.linux.pressure.some_time",
+      "type": "counter",
+      "description": "Time some work waited for a CPU",
+      "unit": "seconds",
+      "labels": [],
+      "group": "host"
+    },
+    {
+      "name": "system.memory.linux.pressure.some_time",
+      "type": "counter",
+      "description": "Time some work waited for memory",
+      "unit": "seconds",
+      "labels": [],
+      "group": "host"
+    },
+    {
+      "name": "system.memory.linux.pressure.full_time",
+      "type": "counter",
+      "description": "Time all work waited for memory",
+      "unit": "seconds",
+      "labels": [],
+      "group": "host"
+    },
+    {
+      "name": "system.io.linux.pressure.some_time",
+      "type": "counter",
+      "description": "Time some work waited for I/O",
+      "unit": "seconds",
+      "labels": [],
+      "group": "host"
+    },
+    {
+      "name": "system.io.linux.pressure.full_time",
+      "type": "counter",
+      "description": "Time all work waited for I/O",
+      "unit": "seconds",
+      "labels": [],
+      "group": "host"
+    },
+    {
+      "name": "system.irq.linux.pressure.full_time",
+      "type": "counter",
+      "description": "Time all work waited for interrupts",
+      "unit": "seconds",
+      "labels": [],
       "group": "host"
     },
     {
@@ -189,7 +347,7 @@
       "name": "agent_source_queue_depth",
       "type": "gauge",
       "description": "Records a source has sent into the pipeline's channel and the pipeline has not taken out yet",
-      "unit": "",
+      "unit": "{record}",
       "labels": [
         "source"
       ],
@@ -215,7 +373,7 @@
       "name": "agent_pipeline_memory_paused",
       "type": "gauge",
       "description": "1 while reading is paused because process memory reached pipeline.memory_limit_mb, else 0",
-      "unit": "",
+      "unit": "{state}",
       "labels": [],
       "group": "app"
     },
@@ -266,6 +424,17 @@
       "group": "app"
     },
     {
+      "name": "agent_service_metrics_dropped_total",
+      "type": "counter",
+      "description": "Points of services' metrics left out, by service and why",
+      "unit": "",
+      "labels": [
+        "reason",
+        "service"
+      ],
+      "group": "app"
+    },
+    {
       "name": "agent_tls_client_cert_expiry_timestamp_seconds",
       "type": "gauge",
       "description": "Unix time the first of the client certificates stops being valid, as loaded. Absent when there are none, and 0 once a reload removes the last",
@@ -284,6 +453,274 @@
         "rule"
       ],
       "group": "app"
+    },
+    {
+      "name": "nginx.requests",
+      "type": "counter",
+      "description": "Requests since nginx started",
+      "unit": "{request}",
+      "labels": [],
+      "group": "service"
+    },
+    {
+      "name": "nginx.connections_accepted",
+      "type": "counter",
+      "description": "Client connections nginx accepted",
+      "unit": "{connection}",
+      "labels": [],
+      "group": "service"
+    },
+    {
+      "name": "nginx.connections_handled",
+      "type": "counter",
+      "description": "Client connections nginx handled. Fewer than it accepted means it dropped some, as when it runs out of worker connections",
+      "unit": "{connection}",
+      "labels": [],
+      "group": "service"
+    },
+    {
+      "name": "nginx.connections_current",
+      "type": "gauge",
+      "description": "Open client connections. The active state is the reading, writing and waiting ones together",
+      "unit": "{connection}",
+      "labels": [
+        "state"
+      ],
+      "group": "service"
+    },
+    {
+      "name": "apache.request.count",
+      "type": "counter",
+      "description": "Requests since Apache started",
+      "unit": "{request}",
+      "labels": [],
+      "group": "service"
+    },
+    {
+      "name": "apache.request.time",
+      "type": "counter",
+      "description": "Time spent on requests since Apache started",
+      "unit": "milliseconds",
+      "labels": [],
+      "group": "service"
+    },
+    {
+      "name": "apache.traffic",
+      "type": "counter",
+      "description": "Bytes sent since Apache started",
+      "unit": "bytes",
+      "labels": [],
+      "group": "service"
+    },
+    {
+      "name": "apache.connection.active",
+      "type": "gauge",
+      "description": "Open connections",
+      "unit": "{connection}",
+      "labels": [],
+      "group": "service"
+    },
+    {
+      "name": "apache.connection.status",
+      "type": "gauge",
+      "description": "Connections the event module handles with no worker, by state",
+      "unit": "{connection}",
+      "labels": [
+        "apache.connection.state"
+      ],
+      "group": "service"
+    },
+    {
+      "name": "apache.worker.active",
+      "type": "gauge",
+      "description": "Workers serving a request",
+      "unit": "{worker}",
+      "labels": [],
+      "group": "service"
+    },
+    {
+      "name": "apache.worker.idle",
+      "type": "gauge",
+      "description": "Workers waiting for a request",
+      "unit": "{worker}",
+      "labels": [],
+      "group": "service"
+    },
+    {
+      "name": "apache.worker.limit",
+      "type": "gauge",
+      "description": "Workers Apache may run",
+      "unit": "{worker}",
+      "labels": [],
+      "group": "service"
+    },
+    {
+      "name": "apache.uptime",
+      "type": "counter",
+      "description": "Time since Apache started",
+      "unit": "seconds",
+      "labels": [],
+      "group": "service"
+    },
+    {
+      "name": "iis.connection.active",
+      "type": "gauge",
+      "description": "Open connections",
+      "unit": "{connection}",
+      "labels": [
+        "iis.site"
+      ],
+      "group": "service"
+    },
+    {
+      "name": "iis.connection.attempt.count",
+      "type": "counter",
+      "description": "Connections tried since the web service started",
+      "unit": "{attempt}",
+      "labels": [
+        "iis.site"
+      ],
+      "group": "service"
+    },
+    {
+      "name": "iis.network.io",
+      "type": "counter",
+      "description": "Bytes received and sent since the web service started",
+      "unit": "bytes",
+      "labels": [
+        "iis.site",
+        "network.io.direction"
+      ],
+      "group": "service"
+    },
+    {
+      "name": "iis.request.count",
+      "type": "counter",
+      "description": "Requests since the web service started",
+      "unit": "{request}",
+      "labels": [
+        "http.request.method",
+        "iis.site"
+      ],
+      "group": "service"
+    },
+    {
+      "name": "iis.uptime",
+      "type": "gauge",
+      "description": "Time since the site started",
+      "unit": "seconds",
+      "labels": [
+        "iis.site"
+      ],
+      "group": "service"
+    },
+    {
+      "name": "iis.request.queue.count",
+      "type": "gauge",
+      "description": "Requests waiting for the application pool",
+      "unit": "{request}",
+      "labels": [
+        "iis.application_pool"
+      ],
+      "group": "service"
+    },
+    {
+      "name": "iis.request.rejected",
+      "type": "counter",
+      "description": "Requests turned away from the application pool's queue",
+      "unit": "{request}",
+      "labels": [
+        "iis.application_pool"
+      ],
+      "group": "service"
+    },
+    {
+      "name": "iis.application_pool.state",
+      "type": "gauge",
+      "description": "The application pool's state: 1 uninitialised, 2 initialised, 3 running, 4 disabling, 5 disabled, 6 shutdown pending, 7 delete pending",
+      "unit": "{state}",
+      "labels": [
+        "iis.application_pool"
+      ],
+      "group": "service"
+    },
+    {
+      "name": "sqlserver.user.connection.count",
+      "type": "gauge",
+      "description": "Users connected",
+      "unit": "{connection}",
+      "labels": [],
+      "group": "service"
+    },
+    {
+      "name": "sqlserver.batch.request.rate",
+      "type": "gauge",
+      "description": "Batches received, over the interval",
+      "unit": "{request}/s",
+      "labels": [],
+      "group": "service"
+    },
+    {
+      "name": "sqlserver.batch.sql_compilation.rate",
+      "type": "gauge",
+      "description": "SQL compilations, over the interval",
+      "unit": "{compilation}/s",
+      "labels": [],
+      "group": "service"
+    },
+    {
+      "name": "sqlserver.lock.wait.rate",
+      "type": "gauge",
+      "description": "Lock requests that had to wait, over the interval",
+      "unit": "{request}/s",
+      "labels": [],
+      "group": "service"
+    },
+    {
+      "name": "sqlserver.page.buffer_cache.hit_ratio",
+      "type": "gauge",
+      "description": "Pages found in the buffer pool with no read from disk",
+      "unit": "percent",
+      "labels": [],
+      "group": "service"
+    },
+    {
+      "name": "sqlserver.page.life_expectancy",
+      "type": "gauge",
+      "description": "How long a page stays in the buffer pool",
+      "unit": "seconds",
+      "labels": [],
+      "group": "service"
+    },
+    {
+      "name": "sqlserver.page.operation.rate",
+      "type": "gauge",
+      "description": "Pages read from disk and written to it, over the interval",
+      "unit": "{operation}/s",
+      "labels": [
+        "type"
+      ],
+      "group": "service"
+    },
+    {
+      "name": "sqlserver.transaction.rate",
+      "type": "gauge",
+      "description": "Transactions started, over the interval",
+      "unit": "{transaction}/s",
+      "labels": [
+        "sqlserver.database.name"
+      ],
+      "group": "service"
+    },
+    {
+      "name": "sqlserver.transaction_log.usage",
+      "type": "gauge",
+      "description": "Share of the transaction log in use",
+      "unit": "percent",
+      "labels": [
+        "sqlserver.database.name"
+      ],
+      "group": "service"
     }
   ]
 }

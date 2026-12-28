@@ -6,52 +6,73 @@
 // License:   Apache-2.0
 // Copyright: (c) 2026 HYPERI PTY LIMITED
 
-//! Host and agent measurements, recorded through the `metrics` facade.
+//! Host and agent measurements.
 //!
-//! A value goes through `metrics::gauge!`, `counter!` and `histogram!`, so collection is
-//! apart from the exporter: [`Export`] installs scalo's OTLP push when the sink is OTLP, and
-//! with no recorder installed the facade discards each value. The gauges in `LIVE` go through
-//! `live`, as what they measure can go away. Host series follow
-//! the OpenTelemetry semantic conventions for system metrics (v1.45.0). The agent's series use
-//! scalo's `ServiceMetrics` names where scalo has one. `DESCRIPTORS` is the one list of
-//! names, units and attributes: [`describe_all`] hands it to the recorder and [`manifest`]
-//! writes it as `docs/metrics-manifest.json`.
+//! The agent's own go through `metrics::gauge!`, `counter!` and `histogram!`, so collection is
+//! apart from the exporter: [`Export`] installs scalo's OTLP push when there is an OTLP
+//! destination, and with no recorder installed the facade discards each value. They use scalo's
+//! `ServiceMetrics` names where scalo has one. The host's follow the OpenTelemetry semantic
+//! conventions for system metrics (v1.46.0) and go in requests the agent builds itself, over the
+//! same connection. `DESCRIPTORS` is the one list of names, units and attributes, which
+//! [`manifest`] writes as `docs/metrics-manifest.json`.
 
-use std::collections::{BTreeMap, HashMap};
-use std::sync::{Arc, Mutex, PoisonError};
+use std::collections::{BTreeMap, HashMap, HashSet};
+use std::sync::Arc;
 use std::time::Duration;
 
 use glob::{MatchOptions, Pattern, PatternError};
 use metrics::Unit;
+use opentelemetry::KeyValue;
 use scalo::metrics::{MetricsConfig, MetricsManager, OtelMetricsConfig};
-use serde::Serialize;
-use sysinfo::{DiskRefreshKind, Disks, MemoryRefreshKind, Networks, System};
+use serde::{Deserialize, Serialize};
 use time::OffsetDateTime;
 use tokio::task::JoinHandle;
 use tokio::time::MissedTickBehavior;
 use tokio_util::sync::CancellationToken;
 
 use crate::cert_health::{CertWatch, CertWindow};
-use crate::config::{HostMetricsSection, MIN_METRICS_INTERVAL_SECS, MetricsSection};
+use crate::config::{
+    DiscoverSection, HostMetricsSection, MIN_METRICS_INTERVAL_SECS, MetricsSection,
+};
+use crate::discover::Service;
+use crate::host::{Extras, HostReading, Mount};
 use crate::otlp_sink::{OtlpConnection, SERVICE_NAME};
-use crate::pass::Pass;
 use crate::pipeline::PipelineStats;
-use crate::platform::{CpuMode, CpuTimes, InterfaceDrops, Platform};
+use crate::platform::Platform;
 
-mod live;
+mod host_pass;
+mod host_series;
+pub(crate) mod request;
+pub(crate) mod series;
+mod service_pass;
+pub(crate) mod service_series;
 
-use live::Live;
+pub use service_pass::HELPER;
 
-const CPU_UTILIZATION: &str = "system.cpu.utilization";
+use host_pass::{HostMetrics, Kept};
+use service_pass::ServiceMetrics;
+
+const CPU_TIME: &str = "system.cpu.time";
+const CPU_COUNT: &str = "system.cpu.logical.count";
+const LOAD_1M: &str = "system.cpu.load_average.1m";
+const LOAD_5M: &str = "system.cpu.load_average.5m";
+const LOAD_15M: &str = "system.cpu.load_average.15m";
 const MEMORY_USAGE: &str = "system.memory.usage";
 const MEMORY_UTILIZATION: &str = "system.memory.utilization";
+const PAGING_USAGE: &str = "system.paging.usage";
+const DISK_IO: &str = "system.disk.io";
+const DISK_OPERATIONS: &str = "system.disk.operations";
+const DISK_TIME: &str = "system.disk.operation_time";
+const DISK_BUSY: &str = "system.disk.io_time";
 const FILESYSTEM_USAGE: &str = "system.filesystem.usage";
 const FILESYSTEM_UTILIZATION: &str = "system.filesystem.utilization";
+const INODES_USAGE: &str = "system.filesystem.inodes.usage";
 const NETWORK_IO: &str = "system.network.io";
+const NETWORK_PACKETS: &str = "system.network.packet.count";
 const NETWORK_ERRORS: &str = "system.network.errors";
 const NETWORK_DROPPED: &str = "system.network.packet.dropped";
+const PROCESS_COUNT: &str = "system.process.count";
 const UPTIME: &str = "system.uptime";
-const PAGING_USAGE: &str = "system.paging.usage";
 
 const RECORDS_RECEIVED: &str = "records_received_total";
 const RECORDS_FILTERED: &str = "records_filtered_total";
@@ -71,43 +92,50 @@ const SOURCE_UNDECODABLE: &str = "agent_source_undecodable_total";
 const HELD_DELETED: &str = "agent_held_deleted_bytes";
 const CERT_EXPIRY: &str = "agent_tls_client_cert_expiry_timestamp_seconds";
 const SCRUB_FINDINGS: &str = "agent_scrub_findings_total";
+const SERVICE_DROPPED: &str = "agent_service_metrics_dropped_total";
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Instrument {
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) enum Instrument {
     Counter,
+    /// A sum that goes down too.
+    UpDownCounter,
     Gauge,
     Histogram,
+    /// Quantiles a service worked out itself.
+    Summary,
+    /// A count read as a total and sent as a gauge of how fast it grew since the last pass.
+    Rate,
 }
 
 impl Instrument {
+    /// Whether its values only ever grow, so that each has a start.
+    const fn counts(self) -> bool {
+        matches!(self, Self::Counter | Self::Histogram | Self::Summary)
+    }
+
     const fn label(self) -> &'static str {
         match self {
             Self::Counter => "counter",
-            Self::Gauge => "gauge",
+            // The manifest's format has no sum that goes down, which Prometheus calls a gauge.
+            Self::UpDownCounter | Self::Gauge | Self::Rate => "gauge",
             Self::Histogram => "histogram",
+            Self::Summary => "summary",
         }
     }
 }
 
 /// One series name with the type, unit and attribute keys every value recorded under it has.
-struct Descriptor {
+pub(crate) struct Descriptor {
     name: &'static str,
     instrument: Instrument,
     /// None for a count, and for a fraction, which the facade has no unit for.
     unit: Option<Unit>,
     description: &'static str,
     labels: &'static [&'static str],
-    /// `host` for the system conventions, `platform` for scalo's names, `app` for the rest.
+    /// `host` for the system conventions, `service` for the services', `platform` for scalo's
+    /// names and `app` for the rest.
     group: &'static str,
 }
-
-/// The gauges of what can go away while the agent runs.
-const LIVE: &[&str] = &[
-    FILESYSTEM_USAGE,
-    FILESYSTEM_UTILIZATION,
-    PAGING_USAGE,
-    SOURCE_QUEUE_DEPTH,
-];
 
 const FILESYSTEM_LABELS: &[&str] = &[
     "system.device.name",
@@ -117,89 +145,223 @@ const FILESYSTEM_LABELS: &[&str] = &[
     "system.filesystem.type",
 ];
 
+const DISK_LABELS: &[&str] = &["disk.io.direction", "system.device.name"];
+
 const NETWORK_LABELS: &[&str] = &["network.interface.name", "network.io.direction"];
 
+/// A host series.
+const fn host(
+    name: &'static str,
+    instrument: Instrument,
+    unit: Option<Unit>,
+    labels: &'static [&'static str],
+    description: &'static str,
+) -> Descriptor {
+    Descriptor {
+        name,
+        instrument,
+        unit,
+        description,
+        labels,
+        group: "host",
+    }
+}
+
 const DESCRIPTORS: &[Descriptor] = &[
-    Descriptor {
-        name: CPU_UTILIZATION,
-        instrument: Instrument::Gauge,
-        unit: None,
-        description: "Fraction of the host's CPU time spent in each mode over the last interval, 0 to 1. The modes the OS reports add up to 1",
-        labels: &["cpu.mode"],
-        group: "host",
-    },
-    Descriptor {
-        name: MEMORY_USAGE,
-        instrument: Instrument::Gauge,
-        unit: Some(Unit::Bytes),
-        description: "Memory in bytes by state: available, and used as the total less available",
-        labels: &["system.memory.state"],
-        group: "host",
-    },
-    Descriptor {
-        name: MEMORY_UTILIZATION,
-        instrument: Instrument::Gauge,
-        unit: None,
-        description: "Fraction of memory by state, 0 to 1. Used and available add up to 1",
-        labels: &["system.memory.state"],
-        group: "host",
-    },
-    Descriptor {
-        name: FILESYSTEM_USAGE,
-        instrument: Instrument::Gauge,
-        unit: Some(Unit::Bytes),
-        description: "Filesystem bytes by state: free to unprivileged users, and used as the size less free",
-        labels: FILESYSTEM_LABELS,
-        group: "host",
-    },
-    Descriptor {
-        name: FILESYSTEM_UTILIZATION,
-        instrument: Instrument::Gauge,
-        unit: None,
-        description: "Fraction of the filesystem's bytes used, 0 to 1",
-        labels: FILESYSTEM_LABELS,
-        group: "host",
-    },
-    Descriptor {
-        name: NETWORK_IO,
-        instrument: Instrument::Counter,
-        unit: Some(Unit::Bytes),
-        description: "Bytes received and transmitted by an interface since the host started",
-        labels: NETWORK_LABELS,
-        group: "host",
-    },
-    Descriptor {
-        name: NETWORK_ERRORS,
-        instrument: Instrument::Counter,
-        unit: None,
-        description: "{error} Receive and transmit errors on an interface since the host started",
-        labels: NETWORK_LABELS,
-        group: "host",
-    },
-    Descriptor {
-        name: NETWORK_DROPPED,
-        instrument: Instrument::Counter,
-        unit: None,
-        description: "{packet} Packets an interface dropped with no error since the host started. macOS has no transmit count",
-        labels: NETWORK_LABELS,
-        group: "host",
-    },
-    Descriptor {
-        name: UPTIME,
-        instrument: Instrument::Gauge,
-        unit: Some(Unit::Seconds),
-        description: "Seconds the host has been running",
-        labels: &[],
-        group: "host",
-    },
-    Descriptor {
-        name: PAGING_USAGE,
-        instrument: Instrument::Gauge,
-        unit: Some(Unit::Bytes),
-        description: "Swap, or the pagefile on Windows, in bytes by state: free, and used as the total less free",
-        labels: &["system.paging.state"],
-        group: "host",
-    },
+    host(
+        CPU_TIME,
+        Instrument::Counter,
+        Some(Unit::Seconds),
+        &["cpu.logical_number", "cpu.mode"],
+        "CPU time in each mode, over every logical CPU or by logical CPU number. The modes add up to all the time there was",
+    ),
+    host(
+        CPU_COUNT,
+        Instrument::UpDownCounter,
+        None,
+        &[],
+        "{cpu} Logical CPUs in use",
+    ),
+    host(
+        LOAD_1M,
+        Instrument::Gauge,
+        None,
+        &[],
+        "{thread} Threads running or waiting, averaged over 1 minute",
+    ),
+    host(
+        LOAD_5M,
+        Instrument::Gauge,
+        None,
+        &[],
+        "{thread} Threads running or waiting, averaged over 5 minutes",
+    ),
+    host(
+        LOAD_15M,
+        Instrument::Gauge,
+        None,
+        &[],
+        "{thread} Threads running or waiting, averaged over 15 minutes",
+    ),
+    host(
+        MEMORY_USAGE,
+        Instrument::UpDownCounter,
+        Some(Unit::Bytes),
+        &["system.memory.state"],
+        "Memory by state: available to a program, and used as the total less available",
+    ),
+    host(
+        MEMORY_UTILIZATION,
+        Instrument::Gauge,
+        None,
+        &["system.memory.state"],
+        "Fraction of memory by state, 0 to 1. Used and available add up to 1",
+    ),
+    host(
+        PAGING_USAGE,
+        Instrument::UpDownCounter,
+        Some(Unit::Bytes),
+        &["system.paging.state"],
+        "Swap, or the pagefile on Windows, by state: used and free",
+    ),
+    host(
+        DISK_IO,
+        Instrument::Counter,
+        Some(Unit::Bytes),
+        DISK_LABELS,
+        "Bytes read from and written to a disk",
+    ),
+    host(
+        DISK_OPERATIONS,
+        Instrument::Counter,
+        None,
+        DISK_LABELS,
+        "{operation} Reads and writes a disk finished",
+    ),
+    host(
+        DISK_TIME,
+        Instrument::Counter,
+        Some(Unit::Seconds),
+        DISK_LABELS,
+        "Time each read or write took, added up. Divided by the operations it is the average wait",
+    ),
+    host(
+        DISK_BUSY,
+        Instrument::Counter,
+        Some(Unit::Seconds),
+        &["system.device.name"],
+        "Time a disk had work to do",
+    ),
+    host(
+        FILESYSTEM_USAGE,
+        Instrument::UpDownCounter,
+        Some(Unit::Bytes),
+        FILESYSTEM_LABELS,
+        "Filesystem bytes by state: used, free to any account, and reserved for root",
+    ),
+    host(
+        FILESYSTEM_UTILIZATION,
+        Instrument::Gauge,
+        None,
+        &[
+            "system.device.name",
+            "system.filesystem.mode",
+            "system.filesystem.mountpoint",
+            "system.filesystem.type",
+        ],
+        "Fraction of the bytes an account can use that are used, 0 to 1, as df reckons it",
+    ),
+    host(
+        INODES_USAGE,
+        Instrument::UpDownCounter,
+        None,
+        FILESYSTEM_LABELS,
+        "{inode} Files a filesystem holds and could still hold, by state: used and free",
+    ),
+    host(
+        NETWORK_IO,
+        Instrument::Counter,
+        Some(Unit::Bytes),
+        NETWORK_LABELS,
+        "Bytes an interface received and transmitted",
+    ),
+    host(
+        NETWORK_PACKETS,
+        Instrument::Counter,
+        None,
+        &["network.io.direction", "system.device.name"],
+        "{packet} Packets an interface received and transmitted",
+    ),
+    host(
+        NETWORK_ERRORS,
+        Instrument::Counter,
+        None,
+        NETWORK_LABELS,
+        "{error} Receive and transmit errors on an interface",
+    ),
+    host(
+        NETWORK_DROPPED,
+        Instrument::Counter,
+        None,
+        NETWORK_LABELS,
+        "{packet} Packets an interface dropped with no error. macOS has no transmit count",
+    ),
+    host(
+        PROCESS_COUNT,
+        Instrument::UpDownCounter,
+        None,
+        &["process.state"],
+        "{process} Processes, by state on Linux",
+    ),
+    host(
+        UPTIME,
+        Instrument::Gauge,
+        Some(Unit::Seconds),
+        &[],
+        "Time the host has been up",
+    ),
+    host(
+        "system.cpu.linux.pressure.some_time",
+        Instrument::Counter,
+        Some(Unit::Seconds),
+        &[],
+        "Time some work waited for a CPU",
+    ),
+    host(
+        "system.memory.linux.pressure.some_time",
+        Instrument::Counter,
+        Some(Unit::Seconds),
+        &[],
+        "Time some work waited for memory",
+    ),
+    host(
+        "system.memory.linux.pressure.full_time",
+        Instrument::Counter,
+        Some(Unit::Seconds),
+        &[],
+        "Time all work waited for memory",
+    ),
+    host(
+        "system.io.linux.pressure.some_time",
+        Instrument::Counter,
+        Some(Unit::Seconds),
+        &[],
+        "Time some work waited for I/O",
+    ),
+    host(
+        "system.io.linux.pressure.full_time",
+        Instrument::Counter,
+        Some(Unit::Seconds),
+        &[],
+        "Time all work waited for I/O",
+    ),
+    host(
+        "system.irq.linux.pressure.full_time",
+        Instrument::Counter,
+        Some(Unit::Seconds),
+        &[],
+        "Time all work waited for interrupts",
+    ),
     Descriptor {
         name: RECORDS_RECEIVED,
         instrument: Instrument::Counter,
@@ -260,7 +422,7 @@ const DESCRIPTORS: &[Descriptor] = &[
         name: SOURCE_QUEUE_DEPTH,
         instrument: Instrument::Gauge,
         unit: None,
-        description: "Records a source has sent into the pipeline's channel and the pipeline has not taken out yet",
+        description: "{record} Records a source has sent into the pipeline's channel and the pipeline has not taken out yet",
         labels: &["source"],
         group: "app",
     },
@@ -284,7 +446,7 @@ const DESCRIPTORS: &[Descriptor] = &[
         name: MEMORY_PAUSED,
         instrument: Instrument::Gauge,
         unit: None,
-        description: "1 while reading is paused because process memory reached pipeline.memory_limit_mb, else 0",
+        description: "{state} 1 while reading is paused because process memory reached pipeline.memory_limit_mb, else 0",
         labels: &[],
         group: "app",
     },
@@ -329,6 +491,14 @@ const DESCRIPTORS: &[Descriptor] = &[
         group: "app",
     },
     Descriptor {
+        name: SERVICE_DROPPED,
+        instrument: Instrument::Counter,
+        unit: None,
+        description: "Points of services' metrics left out, by service and why",
+        labels: &["reason", "service"],
+        group: "app",
+    },
+    Descriptor {
         name: CERT_EXPIRY,
         instrument: Instrument::Gauge,
         unit: Some(Unit::Seconds),
@@ -346,23 +516,28 @@ const DESCRIPTORS: &[Descriptor] = &[
     },
 ];
 
-/// Describes every series to the installed recorder, so an exporter has each one's unit and
+/// Describes the agent's series to the installed recorder, so an exporter has each one's unit and
 /// description before the first value arrives. Call it before the values are recorded.
 pub fn describe_all() {
-    for d in DESCRIPTORS.iter().filter(|d| !LIVE.contains(&d.name)) {
+    let own = |d: &&Descriptor| d.group != "host" && d.name != SOURCE_QUEUE_DEPTH;
+    for d in DESCRIPTORS.iter().filter(own) {
         match (d.instrument, d.unit) {
             (Instrument::Counter, Some(unit)) => {
                 metrics::describe_counter!(d.name, unit, d.description);
             }
             (Instrument::Counter, None) => metrics::describe_counter!(d.name, d.description),
-            (Instrument::Gauge, Some(unit)) => {
+            (Instrument::Gauge | Instrument::UpDownCounter | Instrument::Rate, Some(unit)) => {
                 metrics::describe_gauge!(d.name, unit, d.description);
             }
-            (Instrument::Gauge, None) => metrics::describe_gauge!(d.name, d.description),
-            (Instrument::Histogram, Some(unit)) => {
+            (Instrument::Gauge | Instrument::UpDownCounter | Instrument::Rate, None) => {
+                metrics::describe_gauge!(d.name, d.description);
+            }
+            (Instrument::Histogram | Instrument::Summary, Some(unit)) => {
                 metrics::describe_histogram!(d.name, unit, d.description);
             }
-            (Instrument::Histogram, None) => metrics::describe_histogram!(d.name, d.description),
+            (Instrument::Histogram | Instrument::Summary, None) => {
+                metrics::describe_histogram!(d.name, d.description);
+            }
         }
     }
 }
@@ -405,8 +580,8 @@ pub fn manifest() -> String {
         version: crate::VERSION,
         commit: "unknown",
         registered_at: "",
-        metrics: DESCRIPTORS
-            .iter()
+        metrics: (DESCRIPTORS.iter())
+            .chain(service_series::SERVICES)
             .map(|d| {
                 let (unit, description) = manifest_unit(d);
                 ManifestMetric {
@@ -427,13 +602,15 @@ pub fn manifest() -> String {
 
 /// A descriptor's unit and description as the manifest holds them, which is how scalo exports
 /// them: with no facade unit, a description that opens with an `{annotation}` gives it as the
-/// unit and loses it from the text.
+/// unit and loses it from the text. A count needs one, as Prometheus names a gauge of unit 1 a
+/// ratio.
 fn manifest_unit(d: &Descriptor) -> (String, &'static str) {
     if d.unit.is_none()
         && let Some(rest) = d.description.trim_start().strip_prefix('{')
-        && let Some((annotation, text)) = rest.split_once('}')
+        && let Some((annotation, text)) = rest.split_once(' ')
+        && annotation.contains('}')
     {
-        return (format!("{{{annotation}}}"), text.trim());
+        return (format!("{{{annotation}"), text.trim());
     }
     (
         d.unit.map_or_default(|u| u.as_str()).to_owned(),
@@ -441,13 +618,34 @@ fn manifest_unit(d: &Descriptor) -> (String, &'static str) {
     )
 }
 
-/// The filesystems and interfaces a config lets through.
+/// The unit as OTLP writes it: UCUM's, or an annotation for a count.
+fn otlp_unit(d: &Descriptor) -> String {
+    match d.unit {
+        Some(Unit::Bytes) => "By".to_owned(),
+        Some(Unit::Seconds) => "s".to_owned(),
+        Some(Unit::Milliseconds) => "ms".to_owned(),
+        Some(Unit::Percent) => "%".to_owned(),
+        _ => match manifest_unit(d).0 {
+            none if none.is_empty() => "1".to_owned(),
+            annotation => annotation,
+        },
+    }
+}
+
+/// The most disks, filesystems or interfaces reported, of each.
+const MOST_OF_A_KIND: usize = 200;
+
+const TOO_MANY: &str = "only the first 200 disks, filesystems and interfaces by name are sent, so use the filters under metrics.host to choose them";
+
+/// The disks, filesystems and interfaces a config lets through.
 #[derive(Debug)]
 pub struct HostFilters {
+    include_disks: Vec<Pattern>,
+    exclude_disks: Vec<Pattern>,
     include_mountpoints: Vec<Pattern>,
     exclude_mountpoints: Vec<Pattern>,
-    include_types: Vec<String>,
-    exclude_types: Vec<String>,
+    include_types: Vec<Pattern>,
+    exclude_types: Vec<Pattern>,
     include_interfaces: Vec<Pattern>,
     exclude_interfaces: Vec<Pattern>,
 }
@@ -456,13 +654,26 @@ fn patterns(list: &[String]) -> Result<Vec<Pattern>, PatternError> {
     list.iter().map(|p| Pattern::new(p)).collect()
 }
 
-fn lowered(list: &[String]) -> Vec<String> {
-    list.iter().map(|t| t.to_lowercase()).collect()
+/// Whether `name` passes both lists. An empty `include` lets everything through.
+fn passes(name: &str, include: &[Pattern], exclude: &[Pattern], case_sensitive: bool) -> bool {
+    let options = MatchOptions {
+        case_sensitive,
+        require_literal_separator: false,
+        require_literal_leading_dot: false,
+    };
+    let matches = |p: &Pattern| p.matches_with(name, options);
+    (include.is_empty() || include.iter().any(matches)) && !exclude.iter().any(matches)
 }
 
-/// Whether the list is empty or `hit` is true for some entry: an include list.
-fn included<T>(list: &[T], hit: impl Fn(&T) -> bool) -> bool {
-    list.is_empty() || list.iter().any(hit)
+/// Leaves the first [`MOST_OF_A_KIND`] of `all` by name, so each pass has the same ones, and says
+/// whether that left any out.
+fn cap<T>(all: &mut Vec<T>, name: impl Fn(&T) -> &str) -> bool {
+    if all.len() <= MOST_OF_A_KIND {
+        return false;
+    }
+    all.sort_by(|a, b| name(a).cmp(name(b)));
+    all.truncate(MOST_OF_A_KIND);
+    true
 }
 
 impl HostFilters {
@@ -472,90 +683,61 @@ impl HostFilters {
     ///
     /// Returns the first pattern that does not compile. The config check rejects those.
     pub fn new(section: &HostMetricsSection) -> Result<Self, PatternError> {
-        let (filesystems, interfaces) = (&section.filesystems, &section.interfaces);
+        let (disks, interfaces) = (&section.disks, &section.interfaces);
+        let filesystems = &section.filesystems;
         Ok(Self {
+            include_disks: patterns(&disks.include)?,
+            exclude_disks: patterns(&disks.exclude)?,
             include_mountpoints: patterns(&filesystems.include_mountpoints)?,
             exclude_mountpoints: patterns(&filesystems.exclude_mountpoints)?,
-            include_types: lowered(&filesystems.include_types),
-            exclude_types: lowered(&filesystems.exclude_types),
+            include_types: patterns(&filesystems.include_types)?,
+            exclude_types: patterns(&filesystems.exclude_types)?,
             include_interfaces: patterns(&interfaces.include)?,
             exclude_interfaces: patterns(&interfaces.exclude)?,
         })
     }
 
+    /// Whether the disk called `name` is reported. A `layered` one, whose work the disks under it
+    /// count too, is only when a pattern names it.
+    #[must_use]
+    pub fn disk(&self, name: &str, layered: bool) -> bool {
+        !(layered && self.include_disks.is_empty())
+            && passes(name, &self.include_disks, &self.exclude_disks, false)
+    }
+
     /// Whether the filesystem at `mountpoint` of type `fs_type` is reported.
     #[must_use]
     pub fn filesystem(&self, mountpoint: &str, fs_type: &str) -> bool {
+        let (include, exclude) = (&self.include_mountpoints, &self.exclude_mountpoints);
         // Windows drive letters differ in case between tools, and no other OS folds it.
-        let options = MatchOptions {
-            case_sensitive: !cfg!(windows),
-            require_literal_separator: false,
-            require_literal_leading_dot: false,
-        };
-        let matches = |p: &Pattern| p.matches_with(mountpoint, options);
-        let fs_type = fs_type.to_lowercase();
-        included(&self.include_mountpoints, matches)
-            && !self.exclude_mountpoints.iter().any(matches)
-            && included(&self.include_types, |t| *t == fs_type)
-            && !self.exclude_types.contains(&fs_type)
+        passes(mountpoint, include, exclude, !cfg!(windows))
+            && passes(fs_type, &self.include_types, &self.exclude_types, false)
     }
 
     /// Whether the network interface called `name` is reported.
     #[must_use]
     pub fn interface(&self, name: &str) -> bool {
-        let options = MatchOptions {
-            case_sensitive: false,
-            require_literal_separator: false,
-            require_literal_leading_dot: false,
-        };
-        let matches = |p: &Pattern| p.matches_with(name, options);
-        included(&self.include_interfaces, matches) && !self.exclude_interfaces.iter().any(matches)
+        let (include, exclude) = (&self.include_interfaces, &self.exclude_interfaces);
+        passes(name, include, exclude, false)
     }
-}
 
-/// What one pass read from the host, before any filter.
-#[derive(Debug, Default)]
-struct HostReading {
-    /// Share of CPU time in each mode, 0 to 1. Empty until two reads are an interval apart.
-    cpu: Vec<(CpuMode, f64)>,
-    memory: Option<MemoryReading>,
-    /// Swap, or the pagefile. None when the host has none.
-    paging: Option<PagingReading>,
-    /// Seconds since the host started.
-    uptime: Option<u64>,
-    interfaces: Vec<InterfaceReading>,
-    drops: Vec<InterfaceDrops>,
-}
-
-#[derive(Debug, Clone, Copy)]
-struct MemoryReading {
-    total: u64,
-    available: u64,
-}
-
-#[derive(Debug, Clone, Copy)]
-struct PagingReading {
-    total: u64,
-    free: u64,
-}
-
-#[derive(Debug)]
-struct FilesystemReading {
-    device: String,
-    mountpoint: String,
-    fs_type: String,
-    read_only: bool,
-    total: u64,
-    available: u64,
-}
-
-#[derive(Debug)]
-struct InterfaceReading {
-    name: String,
-    received: u64,
-    transmitted: u64,
-    receive_errors: u64,
-    transmit_errors: u64,
+    /// Leaves what is reported in `reading` and `mounts`, and says whether there were too many.
+    fn keep(&self, reading: &mut HostReading, mounts: &mut Vec<Mount>) -> bool {
+        // Two of one name would be one series, as an administrator can name a volume `sda`.
+        let mut names = HashSet::new();
+        (reading.disks)
+            .retain(|one| self.disk(&one.name, one.layered) && names.insert(one.name.clone()));
+        (reading.interfaces).retain(|one| self.interface(&one.name) && one.is_used());
+        mounts.retain(|one| self.filesystem(&one.mountpoint, &one.fs_type));
+        // One mounted in several places is one filesystem, and goes by its shortest path.
+        mounts.sort_by_key(|one| one.mountpoint.len());
+        let mut ids = HashSet::new();
+        mounts.retain(|one| ids.insert(one.id.clone()));
+        // Each is cut, whatever the others were.
+        cap(&mut reading.disks, |one| &one.name)
+            | cap(&mut reading.interfaces, |one| &one.name)
+            | cap(mounts, |one| &one.mountpoint)
+    }
 }
 
 /// A byte or count as a gauge value. A host's counts stay far below 2^53, where `f64` is exact.
@@ -567,292 +749,6 @@ const fn as_value(n: u64) -> f64 {
 /// `part` over `whole`, or None when there is no whole.
 fn fraction(part: u64, whole: u64) -> Option<f64> {
     (whole > 0).then(|| (as_value(part) / as_value(whole)).clamp(0.0, 1.0))
-}
-
-/// Records one pass of the host's values, those `filters` leave out excepted.
-fn record_host(reading: &HostReading, filters: &HostFilters, live: &Live) {
-    for &(mode, share) in &reading.cpu {
-        metrics::gauge!(CPU_UTILIZATION, "cpu.mode" => mode.as_str()).set(share);
-    }
-    if let Some(MemoryReading { total, available }) = reading.memory {
-        let used = total.saturating_sub(available);
-        for (state, bytes) in [("used", used), ("available", available)] {
-            metrics::gauge!(MEMORY_USAGE, "system.memory.state" => state).set(as_value(bytes));
-            if let Some(share) = fraction(bytes, total) {
-                metrics::gauge!(MEMORY_UTILIZATION, "system.memory.state" => state).set(share);
-            }
-        }
-    }
-    let paging = reading
-        .paging
-        .map_or_default(|PagingReading { total, free }| {
-            let free = free.min(total);
-            let state = |state: &str, bytes| {
-                let labels = vec![("system.paging.state", state.to_owned())];
-                (labels, as_value(bytes))
-            };
-            vec![state("used", total - free), state("free", free)]
-        });
-    live.set(PAGING_USAGE, paging);
-    if let Some(seconds) = reading.uptime {
-        metrics::gauge!(UPTIME).set(as_value(seconds));
-    }
-    for net in reading
-        .interfaces
-        .iter()
-        .filter(|net| filters.interface(&net.name))
-    {
-        record_interface(net);
-    }
-    for drops in reading
-        .drops
-        .iter()
-        .filter(|drops| filters.interface(&drops.name))
-    {
-        record_drops(drops);
-    }
-}
-
-/// Records the filesystems `filters` let through, which are then all that is reported.
-fn record_filesystems(all: &[FilesystemReading], filters: &HostFilters, live: &Live) {
-    let (mut usage, mut utilization) = (Vec::new(), Vec::new());
-    // sysinfo leaves the total at 0 when the OS gives no size, as for a share whose server died.
-    let known = all.iter().filter(|fs| fs.total > 0);
-    for fs in known.filter(|fs| filters.filesystem(&fs.mountpoint, &fs.fs_type)) {
-        let used = fs.total.saturating_sub(fs.available);
-        let mode = if fs.read_only { "ro" } else { "rw" };
-        let labels = |state: &str| {
-            vec![
-                ("system.device.name", fs.device.clone()),
-                ("system.filesystem.mode", mode.to_owned()),
-                ("system.filesystem.mountpoint", fs.mountpoint.clone()),
-                ("system.filesystem.state", state.to_owned()),
-                ("system.filesystem.type", fs.fs_type.clone()),
-            ]
-        };
-        usage.push((labels("used"), as_value(used)));
-        usage.push((labels("free"), as_value(fs.available)));
-        if let Some(share) = fraction(used, fs.total) {
-            utilization.push((labels("used"), share));
-        }
-    }
-    live.set(FILESYSTEM_USAGE, usage);
-    live.set(FILESYSTEM_UTILIZATION, utilization);
-}
-
-fn record_drops(drops: &InterfaceDrops) {
-    for (direction, count) in [
-        ("receive", Some(drops.received)),
-        ("transmit", drops.transmitted),
-    ] {
-        if let Some(count) = count {
-            metrics::counter!(
-                NETWORK_DROPPED,
-                "network.interface.name" => drops.name.clone(),
-                "network.io.direction" => direction,
-            )
-            .absolute(count);
-        }
-    }
-}
-
-fn record_interface(net: &InterfaceReading) {
-    for (direction, bytes, errors) in [
-        ("receive", net.received, net.receive_errors),
-        ("transmit", net.transmitted, net.transmit_errors),
-    ] {
-        metrics::counter!(
-            NETWORK_IO,
-            "network.interface.name" => net.name.clone(),
-            "network.io.direction" => direction,
-        )
-        .absolute(bytes);
-        metrics::counter!(
-            NETWORK_ERRORS,
-            "network.interface.name" => net.name.clone(),
-            "network.io.direction" => direction,
-        )
-        .absolute(errors);
-    }
-}
-
-/// Each mode's share of the CPU time between two reads, 0 to 1. Empty when no time passed, or
-/// when a counter went backwards, which is a reset and has no interval to measure. Linux's
-/// iowait can go backwards with no reset, and counts nothing then.
-fn cpu_shares(before: &CpuTimes, now: &CpuTimes) -> Vec<(CpuMode, f64)> {
-    let mut deltas = Vec::new();
-    for (mode, time) in now.iter() {
-        match before.get(mode) {
-            Some(was) if time >= was || mode == CpuMode::Iowait => {
-                deltas.push((mode, time.saturating_sub(was)));
-            }
-            Some(_) => return Vec::new(),
-            None => {}
-        }
-    }
-    let total: u64 = deltas.iter().map(|&(_, d)| d).sum();
-    if total == 0 {
-        return Vec::new();
-    }
-    deltas
-        .into_iter()
-        .map(|(mode, d)| (mode, as_value(d) / as_value(total)))
-        .collect()
-}
-
-/// Reads the host: memory and interfaces through sysinfo, and CPU time and dropped
-/// packets through the OS crate's [`Platform`]. CPU use is the change since the last read, so
-/// the first read after [`HostSampler::prime`] needs an interval.
-struct HostSampler {
-    system: System,
-    networks: Networks,
-    platform: Option<Arc<dyn Platform>>,
-    /// CPU time at the last read.
-    cpu: Option<CpuTimes>,
-}
-
-impl HostSampler {
-    fn new(platform: Option<Arc<dyn Platform>>) -> Result<Self, sysinfo::Error> {
-        Ok(Self {
-            system: System::new()?,
-            networks: Networks::new()?,
-            platform,
-            cpu: None,
-        })
-    }
-
-    /// Takes the CPU baseline the first utilization is taken from.
-    fn prime(&mut self) {
-        self.cpu = self.platform.as_ref().and_then(|p| p.cpu_times());
-    }
-
-    fn read(&mut self) -> HostReading {
-        let times = self.platform.as_ref().and_then(|p| p.cpu_times());
-        let cpu = match (&self.cpu, &times) {
-            (Some(before), Some(now)) => cpu_shares(before, now),
-            _ => Vec::new(),
-        };
-        self.cpu = times;
-        self.system
-            .refresh_memory_specifics(MemoryRefreshKind::nothing().with_ram().with_swap());
-        self.networks.refresh(true);
-
-        let total = self.system.total_memory();
-        HostReading {
-            cpu,
-            memory: (total > 0).then(|| MemoryReading {
-                total,
-                available: self.system.available_memory().min(total),
-            }),
-            paging: (self.system.total_swap() > 0).then(|| PagingReading {
-                total: self.system.total_swap(),
-                free: self.system.free_swap(),
-            }),
-            uptime: System::uptime().ok(),
-            interfaces: self
-                .networks
-                .iter()
-                .map(|(name, data)| InterfaceReading {
-                    name: name.to_string_lossy().into_owned(),
-                    received: data.total_received(),
-                    transmitted: data.total_transmitted(),
-                    receive_errors: data.total_errors_on_received(),
-                    transmit_errors: data.total_errors_on_transmitted(),
-                })
-                .collect(),
-            drops: self
-                .platform
-                .as_ref()
-                .map_or_default(|p| p.interface_drops()),
-        }
-    }
-}
-
-/// The mounted filesystems, from a list made afresh, as sysinfo keeps the options a mount was
-/// first seen with.
-fn read_filesystems() -> Result<Vec<FilesystemReading>, sysinfo::Error> {
-    let kind = DiskRefreshKind::nothing().with_storage();
-    let disks = Disks::new_with_refreshed_list_specifics(kind)?;
-    let read = disks.iter().map(|disk| FilesystemReading {
-        device: disk.name().to_string_lossy().into_owned(),
-        mountpoint: disk.mount_point().to_string_lossy().into_owned(),
-        fs_type: disk.file_system().to_string_lossy().into_owned(),
-        read_only: disk.is_read_only(),
-        total: disk.total_space(),
-        available: disk.available_space(),
-    });
-    Ok(read.collect())
-}
-
-/// The host half of the collector: the sampler, and the filters its readings pass.
-struct HostCollector {
-    sampler: Arc<Mutex<HostSampler>>,
-    filters: Arc<HostFilters>,
-    live: Arc<Live>,
-    /// The end of the run that reads, after which a late pass records nothing.
-    stop: CancellationToken,
-}
-
-impl HostCollector {
-    /// None, with a warning, where the OS gives sysinfo nothing to read or a pattern is bad.
-    fn new(
-        section: &HostMetricsSection,
-        platform: Option<Arc<dyn Platform>>,
-        live: Arc<Live>,
-        stop: CancellationToken,
-    ) -> Option<Self> {
-        let filters = HostFilters::new(section)
-            .inspect_err(
-                |e| tracing::warn!(error = %e, "host metrics off: a filter pattern is bad"),
-            )
-            .ok()?;
-        let sampler = HostSampler::new(platform)
-            .inspect_err(
-                |e| tracing::warn!(error = %e, "host metrics off: this host can't be read"),
-            )
-            .ok()?;
-        Some(Self {
-            sampler: Arc::new(Mutex::new(sampler)),
-            filters: Arc::new(filters),
-            live,
-            stop,
-        })
-    }
-
-    /// Takes the CPU baseline.
-    fn prime(&self) -> Pass {
-        let sampler = Arc::clone(&self.sampler);
-        Pass::spawn("host-metrics", move || {
-            let mut sampler = sampler.lock().unwrap_or_else(PoisonError::into_inner);
-            sampler.prime();
-        })
-    }
-
-    /// Reads the host, all but its filesystems, and records it.
-    fn pass(&self) -> Pass {
-        let (sampler, filters) = (Arc::clone(&self.sampler), Arc::clone(&self.filters));
-        let (live, stop) = (Arc::clone(&self.live), self.stop.clone());
-        Pass::spawn("host-metrics", move || {
-            let mut held = sampler.lock().unwrap_or_else(PoisonError::into_inner);
-            let reading = held.read();
-            drop(held);
-            live.record_until(&stop, |live| record_host(&reading, &filters, live));
-        })
-    }
-
-    /// Reads the filesystems and records them, apart from the rest as a dead mount can hold it
-    /// for good.
-    fn disk_pass(&self) -> Pass {
-        let (filters, live) = (Arc::clone(&self.filters), Arc::clone(&self.live));
-        let stop = self.stop.clone();
-        Pass::spawn("host-metrics", move || {
-            let all = read_filesystems().unwrap_or_else(|e| {
-                tracing::warn!(error = %e, "the filesystems can't be read");
-                Vec::new()
-            });
-            live.record_until(&stop, |live| record_filesystems(&all, &filters, live));
-        })
-    }
 }
 
 /// The counts whose series carry the sink's type.
@@ -927,11 +823,25 @@ fn record_agent_since(stats: &PipelineStats, transport: &'static str, since: Sin
     metrics::gauge!(LAST_DELIVERY).set(as_value(last));
 }
 
-/// Records how much waits in the channel from each source that runs.
-fn record_depths(stats: &PipelineStats, live: &Live) {
-    let depths = (stats.sources.running().into_iter())
-        .map(|source| (vec![("source", source.name)], as_value(source.depth)));
-    live.set(SOURCE_QUEUE_DEPTH, depths.collect());
+/// Has each export read how much waits in the channel from each source that runs. The facade
+/// keeps a series for good, so one of a source a reload removed would stay. Call it once the push
+/// is installed, as an earlier call reaches no exporter.
+fn export_depths(stats: &Arc<PipelineStats>) {
+    let Some(d) = DESCRIPTORS.iter().find(|d| d.name == SOURCE_QUEUE_DEPTH) else {
+        return;
+    };
+    let stats = Arc::clone(stats);
+    // The provider keeps the callback, and the handle has no other use.
+    let _ = opentelemetry::global::meter(SERVICE_NAME)
+        .u64_observable_gauge(d.name)
+        .with_unit(otlp_unit(d))
+        .with_description(manifest_unit(d).1)
+        .with_callback(move |out| {
+            for source in stats.sources.running() {
+                out.observe(source.depth, &[KeyValue::new("source", source.name)]);
+            }
+        })
+        .build();
 }
 
 /// Records when a client certificate stops being valid. A window before 1970 is left
@@ -967,16 +877,19 @@ pub struct Run<'a> {
     pub destination: Option<&'a serde_json::Value>,
     /// Watches the client certificates, whose first expiry the agent series carry.
     pub cert: Option<&'a Arc<CertWatch>>,
-    /// The OS crate, which reads CPU time by mode and dropped packets. None leaves those
-    /// series out.
+    /// The OS crate, which reads the host. None leaves the host's series out.
     pub platform: Option<&'a Arc<dyn Platform>>,
+    /// The services of the catalogue this OS can find, and the config's word on where they are.
+    /// None leaves the services' metrics out.
+    pub services: Option<(Vec<Arc<dyn Service>>, &'a DiscoverSection)>,
 }
 
 /// The metrics push of one agent process, over an OTLP connection.
 ///
 /// The global recorder installs once per process, so the push is installed by the first run
 /// with an OTLP destination and ends for good at the first later run with none, or at exit. A
-/// reload that keeps a destination keeps the connection the push started with.
+/// reload that keeps a destination keeps the connection the push started with. The host's series
+/// aren't in the push and follow each run's connection.
 #[derive(Default)]
 pub struct Export {
     /// Holds the recorder and the meter provider the push exports from.
@@ -995,14 +908,11 @@ pub struct Export {
     interval_secs: u64,
     /// The last run reported a client certificate.
     had_cert: bool,
-    /// The gauges whose series can end.
-    live: Arc<Live>,
-    /// The last read of the filesystems, which a dead mount can hold past the run that began it.
-    disks: LastPass,
+    /// What the host's passes leave for the next. The run that makes them holds it.
+    host: Arc<tokio::sync::Mutex<Kept>>,
+    /// The same for the services' passes.
+    services: Arc<tokio::sync::Mutex<service_pass::Kept>>,
 }
-
-/// The last pass of one kind, kept from one run to the next. The run that starts passes holds it.
-type LastPass = Arc<tokio::sync::Mutex<Option<Pass>>>;
 
 impl Export {
     /// Moves the sink's counts to the series of `transport`, each type's carrying on from where
@@ -1010,7 +920,6 @@ impl Export {
     fn change_transport(&mut self, transport: &'static str, stats: &PipelineStats) {
         if self.transport != transport && !self.transport.is_empty() {
             let total = SinkCounts::of(stats);
-            record_agent_since(stats, self.transport, self.elsewhere);
             self.left.insert(self.transport, total.less(self.elsewhere));
             self.elsewhere = total.less(self.left.remove(transport).unwrap_or_default());
         }
@@ -1029,6 +938,10 @@ impl Export {
         stats: &Arc<PipelineStats>,
         stop: CancellationToken,
     ) -> Option<JoinHandle<()>> {
+        // What the last run counted once its sampler had ended, by sources this one may not have.
+        if self.manager.is_some() {
+            record_agent_since(stats, self.transport, self.elsewhere);
+        }
         self.change_transport(run.transport, stats);
         if std::mem::replace(&mut self.had_cert, run.cert.is_some()) && run.cert.is_none() {
             clear_cert();
@@ -1053,42 +966,44 @@ impl Export {
             self.interval_secs = run.config.interval_secs;
             self.destination = run.destination.cloned();
             describe_all();
-            self.live.export(LIVE);
+            export_depths(stats);
         } else if self.destination.as_ref() != run.destination {
             tracing::warn!(
-                "the metrics destination changed, and the push keeps the connection the agent started with until it restarts"
+                "the metrics destination changed: the host's and the services' go to the new one now, and the agent's own to the one it started with until it restarts"
             );
         }
         if self.interval_secs != run.config.interval_secs {
             tracing::warn!(
                 running = self.interval_secs,
                 configured = run.config.interval_secs,
-                "metrics.interval_secs changed: readings follow it now, and the push keeps the interval the agent started with until it restarts"
+                "metrics.interval_secs changed: the host's and the services' metrics follow it now, and the agent's own keep the interval it started with until it restarts"
             );
         }
         let period = Duration::from_secs(run.config.interval_secs.max(MIN_METRICS_INTERVAL_SECS));
         // What the last run read isn't this one's until it has read it too, and the first
         // sample can come before the pipeline has started its sources.
         stats.sources.begin_run();
-        self.live.clear(LIVE);
-        let platform = run.platform.map(Arc::clone);
-        if run.config.host.enabled
-            && let Some(host) = HostCollector::new(
-                &run.config.host,
-                platform,
-                Arc::clone(&self.live),
-                stop.clone(),
-            )
-        {
-            tokio::spawn(sample_host(period, host, Arc::clone(&self.disks)));
+        let mut samplers = tokio::task::JoinSet::new();
+        if let Some(host) = host_metrics(run, otlp) {
+            samplers.spawn(host.run(period, Arc::clone(&self.host), stop.clone()));
         }
-        Some(tokio::spawn(sample_agent(
+        if let Some(services) = service_metrics(run, otlp) {
+            samplers.spawn(services.run(period, Arc::clone(&self.services), stop.clone()));
+        }
+        samplers.spawn(sample_agent(
             period,
             (run.transport, self.elsewhere),
             Arc::clone(stats),
             run.cert.map(Arc::clone),
-            (Arc::clone(&self.live), stop),
-        )))
+            stop,
+        ));
+        Some(tokio::spawn(async move {
+            while let Some(ended) = samplers.join_next().await {
+                if let Err(e) = ended {
+                    tracing::error!(error = %e, "some metrics have stopped until the next reload");
+                }
+            }
+        }))
     }
 
     /// Records the agent's last counts and flushes the push. Call it once the pipeline has
@@ -1096,7 +1011,6 @@ impl Export {
     pub async fn finish(&mut self, stats: &PipelineStats) {
         if self.manager.is_some() {
             record_agent_since(stats, self.transport, self.elsewhere);
-            record_depths(stats, &self.live);
         }
         self.end().await;
     }
@@ -1113,6 +1027,42 @@ impl Export {
         }
         drop(manager);
     }
+}
+
+/// The host's half of `run`, or None where it is off or there is nothing to read with.
+fn host_metrics(run: &Run<'_>, otlp: &OtlpConnection) -> Option<HostMetrics> {
+    let section = &run.config.host;
+    if !section.enabled {
+        return None;
+    }
+    let filters = HostFilters::new(section)
+        .inspect_err(|e| tracing::warn!(error = %e, "host metrics off: a filter pattern is bad"))
+        .ok()?;
+    Some(HostMetrics {
+        platform: Arc::clone(run.platform?),
+        filters: Arc::new(filters),
+        extras: Extras {
+            per_cpu: section.per_cpu,
+            pressure: section.pressure,
+        },
+        connection: otlp.clone(),
+    })
+}
+
+/// The services' half of `run`, or None where it is off.
+fn service_metrics(run: &Run<'_>, otlp: &OtlpConnection) -> Option<ServiceMetrics> {
+    let section = &run.config.services;
+    let (services, discover) = run.services.as_ref().filter(|_| section.enabled)?;
+    let program = service_pass::program()
+        .inspect_err(|e| tracing::warn!(error = %e, "service metrics off: this program's own path isn't known"))
+        .ok()?;
+    Some(ServiceMetrics {
+        services: services.clone(),
+        section: section.clone(),
+        discover: (*discover).clone(),
+        connection: otlp.clone(),
+        program,
+    })
 }
 
 /// Installs scalo's OTLP push through `otlp`: its connection, trust, proxy and headers, and
@@ -1144,102 +1094,27 @@ fn metrics_config(interval_secs: u64, resource: &BTreeMap<String, String>) -> Me
 }
 
 /// Records the agent's counts every `period`, the sink's under its type and less what went to
-/// other types. It never waits on the host's passes, so a disk or
-/// share that doesn't answer leaves the agent's series as they are.
+/// other types.
 async fn sample_agent(
     period: Duration,
     (transport, elsewhere): (&'static str, SinkCounts),
     stats: Arc<PipelineStats>,
     cert: Option<Arc<CertWatch>>,
-    (live, shutdown): (Arc<Live>, CancellationToken),
+    shutdown: CancellationToken,
 ) {
     let mut tick = tokio::time::interval(period);
     tick.set_missed_tick_behavior(MissedTickBehavior::Skip);
     loop {
         tokio::select! {
             biased;
-            // The counts since the last tick, of sources the next run may not have.
-            () = shutdown.cancelled() => return record_agent_since(&stats, transport, elsewhere),
-            _ = tick.tick() => {}
-        }
-        record_agent_since(&stats, transport, elsewhere);
-        record_depths(&stats, &live);
-        if let Some(window) = cert.as_ref().and_then(|watch| watch.window()) {
-            record_cert(&window);
-        }
-    }
-}
-
-/// Reads the host every `period`, all but the filesystems as soon as the CPU has a baseline.
-async fn sample_host(period: Duration, host: HostCollector, last_disks: LastPass) {
-    let rest = async {
-        tokio::select! {
-            () = host.stop.cancelled() => return,
-            () = host.prime().finished() => {}
-        }
-        tokio::select! {
-            () = host.stop.cancelled() => return,
-            () = tokio::time::sleep(sysinfo::MINIMUM_CPU_UPDATE_INTERVAL) => {}
-        }
-        let last = LastPass::default();
-        run_passes(period, host.stop.clone(), last, || host.pass(), || {}).await;
-    };
-    // Nobody knows how full a disk that doesn't answer is.
-    let forget = || {
-        (host.live).record_until(&host.stop, |live| {
-            record_filesystems(&[], &host.filters, live);
-        });
-    };
-    let disks = run_passes(
-        period,
-        host.stop.clone(),
-        last_disks,
-        || host.disk_pass(),
-        forget,
-    );
-    tokio::join!(rest, disks);
-}
-
-/// Starts a pass through `start` every `period` until `shutdown`, unless the last pass has not
-/// finished. A pass stuck on a dead network or FUSE mount is waited for, not stacked behind, so
-/// threads don't pile up, and one warning says so after `stuck` has run. One an earlier run left
-/// in `last` has a period to finish first. Shutdown never waits on a stuck pass.
-async fn run_passes(
-    period: Duration,
-    shutdown: CancellationToken,
-    last: LastPass,
-    mut start: impl FnMut() -> Pass,
-    stuck: impl Fn(),
-) {
-    let mut last = last.lock().await;
-    let first = if last.as_mut().is_some_and(Pass::running) {
-        tokio::time::Instant::now() + period
-    } else {
-        tokio::time::Instant::now()
-    };
-    let mut tick = tokio::time::interval_at(first, period);
-    tick.set_missed_tick_behavior(MissedTickBehavior::Skip);
-    let mut stalled = false;
-    loop {
-        tokio::select! {
-            biased;
+            // The next run records what is counted from here on.
             () = shutdown.cancelled() => return,
             _ = tick.tick() => {}
         }
-        if last.as_mut().is_some_and(Pass::running) {
-            if !stalled {
-                stalled = true;
-                stuck();
-                tracing::warn!(
-                    "host metrics skipped: the last pass is still reading, so a disk or a network share is not answering"
-                );
-            }
-            continue;
+        record_agent_since(&stats, transport, elsewhere);
+        if let Some(window) = cert.as_ref().and_then(|watch| watch.window()) {
+            record_cert(&window);
         }
-        if std::mem::take(&mut stalled) {
-            tracing::info!("host metrics read again");
-        }
-        *last = Some(start());
     }
 }
 
@@ -1247,21 +1122,23 @@ async fn run_passes(
 mod tests {
     use std::collections::BTreeSet;
     use std::path::Path;
-    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+    use std::sync::atomic::Ordering;
+    use std::time::SystemTime;
 
     use metrics_util::debugging::{DebugValue, DebuggingRecorder};
 
+    use super::request::Attribute;
     use super::*;
+    use crate::host::{CpuMode, CpuTimes, Disk, DiskWork, Interface, Space, Traffic, Used};
 
     /// Everything `work` records on this thread, after the series are described, one line a
     /// series: `name{attribute=value,...} unit value`, sorted.
-    fn recorded(work: impl FnOnce(&Live)) -> Vec<String> {
+    fn recorded(work: impl FnOnce()) -> Vec<String> {
         let recorder = DebuggingRecorder::new();
         let snapshotter = recorder.snapshotter();
-        let live = Live::default();
         metrics::with_local_recorder(&recorder, || {
             describe_all();
-            work(&live);
+            work();
         });
         let lines = snapshotter
             .snapshot()
@@ -1281,367 +1158,310 @@ mod tests {
                 let unit = unit.map_or_default(|u| u.as_str());
                 format!("{}{{{}}} {unit} {value}", key.name(), labels.join(","))
             });
-        let mut lines: Vec<String> = lines.chain(live_lines(&live)).collect();
+        let mut lines: Vec<String> = lines.collect();
         lines.sort();
         lines
-    }
-
-    /// Each series of `live`, in the lines of [`recorded`].
-    fn live_lines(live: &Live) -> Vec<String> {
-        let as_line = |d: &Descriptor, (labels, value): live::Series| {
-            let labels: Vec<String> = labels.iter().map(|(k, v)| format!("{k}={v}")).collect();
-            let unit = d.unit.map_or_default(|u| u.as_str());
-            format!("{}{{{}}} {unit} {value}", d.name, labels.join(","))
-        };
-        let gauges = DESCRIPTORS.iter().filter(|d| LIVE.contains(&d.name));
-        gauges
-            .flat_map(|d| {
-                live.series(d.name)
-                    .into_iter()
-                    .map(move |one| as_line(d, one))
-            })
-            .collect()
     }
 
     fn filters(section: &serde_json::Value) -> HostFilters {
         HostFilters::new(&serde_json::from_value(section.clone()).unwrap()).unwrap()
     }
 
-    fn mounted() -> Vec<FilesystemReading> {
-        let fs = |device: &str, mountpoint: &str, fs_type: &str| FilesystemReading {
+    fn at(seconds: u64) -> SystemTime {
+        SystemTime::UNIX_EPOCH + Duration::from_secs(seconds)
+    }
+
+    fn mount(device: &str, mountpoint: &str, fs_type: &str) -> Mount {
+        Mount {
+            id: device.into(),
             device: device.into(),
             mountpoint: mountpoint.into(),
+            path: mountpoint.into(),
             fs_type: fs_type.into(),
             read_only: false,
-            total: 1000,
-            available: 250,
+        }
+    }
+
+    fn mounted() -> Vec<(Mount, Space)> {
+        let space = Space {
+            used: 700,
+            free: 250,
+            reserved: Some(50),
+            inodes: Some(Used { used: 3, free: 97 }),
         };
-        vec![
-            fs("/dev/sda1", "/", "ext4"),
-            fs("tmpfs", "/run", "tmpfs"),
-            fs("/dev/sdb1", "/mnt/data", "xfs"),
-        ]
+        vec![(mount("/dev/sda1", "/", "EXT4"), space)]
     }
 
-    #[test]
-    fn a_filesystem_whose_size_the_os_does_not_give_is_left_out() {
-        let mut all = mounted();
-        all.push(FilesystemReading {
-            device: "files:/share".into(),
-            mountpoint: "/mnt/share".into(),
-            fs_type: "xfs".into(),
-            read_only: false,
-            total: 0,
-            available: 0,
-        });
-        let live = Live::default();
-        record_filesystems(&all, &filters(&serde_json::json!({})), &live);
-        let lines = live_lines(&live);
-        assert!(lines.iter().any(|line| line.contains("/mnt/data")));
-        assert!(
-            !lines.iter().any(|line| line.contains("/mnt/share")),
-            "{lines:?}"
-        );
-    }
-
-    #[test]
-    fn a_pass_of_a_run_that_ended_records_nothing_once_the_next_has_cleared() {
-        let live = Live::default();
-        let defaults = filters(&serde_json::json!({}));
-        let ended = CancellationToken::new();
-        let record = || {
-            live.record_until(&ended, |live| {
-                record_filesystems(&mounted(), &defaults, live);
-            });
-            live_lines(&live).len()
-        };
-        assert_ne!(record(), 0);
-        ended.cancel();
-        live.clear(LIVE);
-        assert_eq!(record(), 0);
-    }
-
+    /// A host that has a figure for everything.
     fn reading() -> HostReading {
-        let net = |name: &str| InterfaceReading {
-            name: name.into(),
-            received: 5000,
-            transmitted: 3000,
-            receive_errors: 2,
-            transmit_errors: 1,
+        let mut cpu = CpuTimes::default();
+        cpu.add(CpuMode::User, Duration::from_millis(12_500));
+        cpu.add(CpuMode::Idle, Duration::from_secs(90));
+        let way = |bytes, packets, errors, dropped| Traffic {
+            bytes,
+            packets,
+            errors,
+            dropped,
         };
-        let drops = |name: &str, received, transmitted| InterfaceDrops {
-            name: name.into(),
-            received,
-            transmitted,
+        let work = |bytes, operations, seconds| DiskWork {
+            bytes,
+            operations: Some(operations),
+            time: Some(Duration::from_secs(seconds)),
         };
         HostReading {
-            cpu: vec![
-                (CpuMode::User, 0.125),
-                (CpuMode::System, 0.125),
-                (CpuMode::Idle, 0.75),
-            ],
-            memory: Some(MemoryReading {
-                total: 8000,
-                available: 2000,
+            booted: Some(at(910)),
+            cpu: Some(cpu),
+            cpus: Some(4),
+            load: Some([0.5, 0.25, 0.125]),
+            memory: Some(Used {
+                used: 6000,
+                free: 2000,
             }),
-            paging: Some(PagingReading {
-                total: 4000,
+            paging: Some(Used {
+                used: 1000,
                 free: 3000,
             }),
-            uptime: Some(90_061),
-            interfaces: vec![net("eth0"), net("lo"), net("Loopback Pseudo-Interface 1")],
-            drops: vec![drops("eth0", 7, Some(4)), drops("lo", 1, Some(1))],
+            disks: vec![Disk {
+                name: "sda".into(),
+                layered: false,
+                read: work(512, 1, 2),
+                written: work(1024, 3, 4),
+                busy: Some(Duration::from_secs(5)),
+            }],
+            interfaces: vec![Interface {
+                name: "eth0".into(),
+                received: way(5000, 50, 2, Some(7)),
+                transmitted: way(3000, 30, 1, None),
+            }],
+            processes: vec![(Some("running"), 2), (None, 9)],
+            pressure: (DESCRIPTORS.iter())
+                .filter(|d| d.name.contains(".pressure."))
+                .map(|d| (d.name, Duration::from_secs(1)))
+                .collect(),
+            ..HostReading::default()
         }
     }
 
-    #[test]
-    fn a_host_pass_records_the_system_series_with_their_names_units_and_attributes() {
-        let defaults = filters(&serde_json::json!({}));
-        let got = recorded(|live| {
-            record_host(&reading(), &defaults, live);
-            record_filesystems(&mounted(), &defaults, live);
-        });
+    /// Each point as `name{attribute=value,...} value`.
+    fn lines(reading: &HostReading, filesystems: &[(Mount, Space)]) -> Vec<String> {
+        let mut out = Vec::new();
+        for family in host_series::points(reading, filesystems, at(1000)) {
+            for point in family.points {
+                let label = |(key, value): &(std::borrow::Cow<'_, str>, Attribute)| match value {
+                    Attribute::Text(text) => format!("{key}={text}"),
+                    Attribute::Number(n) => format!("{key}=#{n}"),
+                };
+                let labels: Vec<String> = point.attributes.iter().map(label).collect();
+                let value = match point.value {
+                    request::Number::Whole(n) => n.to_string(),
+                    request::Number::Fraction(n) => format!("{n:?}"),
+                    other => panic!("{other:?}"),
+                };
+                out.push(format!("{}{{{}}} {value}", family.name, labels.join(",")));
+            }
+        }
+        out
+    }
 
-        let fs = |device: &str, mountpoint: &str, fs_type: &str, state: &str| {
+    #[test]
+    fn a_reading_becomes_the_conventions_series() {
+        let mut want: Vec<String> = [
+            "system.cpu.time{cpu.mode=user} 12.5",
+            "system.cpu.time{cpu.mode=idle} 90.0",
+            "system.cpu.logical.count{} 4",
+            "system.cpu.load_average.1m{} 0.5",
+            "system.cpu.load_average.5m{} 0.25",
+            "system.cpu.load_average.15m{} 0.125",
+            "system.memory.usage{system.memory.state=used} 6000",
+            "system.memory.usage{system.memory.state=available} 2000",
+            "system.memory.utilization{system.memory.state=used} 0.75",
+            "system.memory.utilization{system.memory.state=available} 0.25",
+            "system.paging.usage{system.paging.state=used} 1000",
+            "system.paging.usage{system.paging.state=free} 3000",
+            "system.disk.io{disk.io.direction=read,system.device.name=sda} 512",
+            "system.disk.io{disk.io.direction=write,system.device.name=sda} 1024",
+            "system.disk.operations{disk.io.direction=read,system.device.name=sda} 1",
+            "system.disk.operations{disk.io.direction=write,system.device.name=sda} 3",
+            "system.disk.operation_time{disk.io.direction=read,system.device.name=sda} 2.0",
+            "system.disk.operation_time{disk.io.direction=write,system.device.name=sda} 4.0",
+            "system.disk.io_time{system.device.name=sda} 5.0",
+        ]
+        .map(str::to_owned)
+        .to_vec();
+        let fs = |state: &str| {
             format!(
-                "system.device.name={device},system.filesystem.mode=rw,\
-                 system.filesystem.mountpoint={mountpoint},system.filesystem.state={state},\
-                 system.filesystem.type={fs_type}"
+                "system.device.name=/dev/sda1,system.filesystem.mode=rw,\
+                 system.filesystem.mountpoint=/,{state}system.filesystem.type=ext4"
             )
         };
-        let mut want = vec![
-            "system.cpu.utilization{cpu.mode=user}  0.125".to_owned(),
-            "system.cpu.utilization{cpu.mode=system}  0.125".to_owned(),
-            "system.cpu.utilization{cpu.mode=idle}  0.75".to_owned(),
-            "system.memory.usage{system.memory.state=used} bytes 6000".to_owned(),
-            "system.memory.usage{system.memory.state=available} bytes 2000".to_owned(),
-            "system.memory.utilization{system.memory.state=used}  0.75".to_owned(),
-            "system.memory.utilization{system.memory.state=available}  0.25".to_owned(),
-            "system.paging.usage{system.paging.state=used} bytes 1000".to_owned(),
-            "system.paging.usage{system.paging.state=free} bytes 3000".to_owned(),
-            "system.uptime{} seconds 90061".to_owned(),
-        ];
-        for (device, mountpoint, fs_type) in [
-            ("/dev/sda1", "/", "ext4"),
-            ("/dev/sdb1", "/mnt/data", "xfs"),
+        let of = |state: &str| fs(&format!("system.filesystem.state={state},"));
+        for (state, bytes) in [("used", 700), ("free", 250), ("reserved", 50)] {
+            want.push(format!("system.filesystem.usage{{{}}} {bytes}", of(state)));
+        }
+        let share = 700.0 / 950.0;
+        want.push(format!(
+            "system.filesystem.utilization{{{}}} {share:?}",
+            fs("")
+        ));
+        for (state, files) in [("used", 3), ("free", 97)] {
+            let name = "system.filesystem.inodes.usage";
+            want.push(format!("{name}{{{}}} {files}", of(state)));
+        }
+        let ways = [("receive", 5000, 50, 2), ("transmit", 3000, 30, 1)];
+        for (way, bytes, _, _) in ways {
+            let net = format!("network.interface.name=eth0,network.io.direction={way}");
+            want.push(format!("system.network.io{{{net}}} {bytes}"));
+        }
+        for (way, _, _, errors) in ways {
+            let net = format!("network.interface.name=eth0,network.io.direction={way}");
+            want.push(format!("system.network.errors{{{net}}} {errors}"));
+        }
+        for line in [
+            "system.network.packet.dropped{network.interface.name=eth0,network.io.direction=receive} 7",
+            "system.network.packet.count{network.io.direction=receive,system.device.name=eth0} 50",
+            "system.network.packet.count{network.io.direction=transmit,system.device.name=eth0} 30",
+            "system.process.count{process.state=running} 2",
+            "system.process.count{} 9",
+            "system.cpu.linux.pressure.some_time{} 1.0",
+            "system.memory.linux.pressure.some_time{} 1.0",
+            "system.memory.linux.pressure.full_time{} 1.0",
+            "system.io.linux.pressure.some_time{} 1.0",
+            "system.io.linux.pressure.full_time{} 1.0",
+            "system.irq.linux.pressure.full_time{} 1.0",
+            "system.uptime{} 90.0",
         ] {
-            let at = |state| fs(device, mountpoint, fs_type, state);
-            want.push(format!(
-                "system.filesystem.usage{{{}}} bytes 750",
-                at("used")
-            ));
-            want.push(format!(
-                "system.filesystem.usage{{{}}} bytes 250",
-                at("free")
-            ));
-            want.push(format!(
-                "system.filesystem.utilization{{{}}}  0.75",
-                at("used")
-            ));
+            want.push(line.to_owned());
         }
-        for (direction, bytes, errors) in [("receive", 5000, 2), ("transmit", 3000, 1)] {
-            let net = format!("network.interface.name=eth0,network.io.direction={direction}");
-            want.push(format!("system.network.io{{{net}}} bytes {bytes}"));
-            want.push(format!("system.network.errors{{{net}}}  {errors}"));
-        }
-        for (name, direction, count) in [("eth0", "receive", 7), ("eth0", "transmit", 4)] {
-            let net = format!("network.interface.name={name},network.io.direction={direction}");
-            want.push(format!("system.network.packet.dropped{{{net}}}  {count}"));
-        }
-        want.sort();
-        assert_eq!(got, want);
+        assert_eq!(lines(&reading(), &mounted()), want);
     }
 
     #[test]
-    fn a_filesystem_swap_or_source_that_goes_away_leaves_no_series() {
-        let defaults = filters(&serde_json::json!({}));
-        let live = Live::default();
-        let record = |all: &[FilesystemReading], paging, source: &str| {
-            let reading = HostReading {
-                paging,
-                ..HostReading::default()
-            };
-            record_host(&reading, &defaults, &live);
-            record_filesystems(all, &defaults, &live);
-            let stats = PipelineStats::default();
-            stats.sources.source(source).note_read();
-            record_depths(&stats, &live);
-            live_lines(&live)
+    fn what_was_not_read_has_no_series() {
+        assert_eq!(lines(&HostReading::default(), &[]), Vec::<String>::new());
+        let unknown = (mount("files:/share", "/mnt/share", "xfs"), Space::default());
+        let no_size = lines(&HostReading::default(), &[unknown]);
+        assert_eq!(no_size, Vec::<String>::new());
+        let odd = HostReading {
+            pressure: vec![("system.no.such.metric", Duration::ZERO)],
+            ..HostReading::default()
         };
-        let has = |lines: &[String], text: &str| lines.iter().any(|line| line.contains(text));
-
-        let before = record(&mounted(), reading().paging, "app");
-        let mut left = mounted();
-        left.truncate(1);
-        left[0].read_only = true;
-        let after = record(&left, None, "web");
-        for (text, was, is) in [
-            ("mountpoint=/,", true, true),
-            ("mode=rw,", true, false),
-            ("mode=ro,", false, true),
-            ("mountpoint=/mnt/data,", true, false),
-            ("system.paging.usage", true, false),
-            ("source=app", true, false),
-            ("source=web", false, true),
-        ] {
-            assert_eq!(has(&before, text), was, "{text} before {before:?}");
-            assert_eq!(has(&after, text), is, "{text} after {after:?}");
-        }
+        assert_eq!(lines(&odd, &[]), Vec::<String>::new());
     }
 
     #[test]
-    fn an_interface_with_no_transmit_drop_count_records_receive_only() {
-        let got = recorded(|_| {
-            record_drops(&InterfaceDrops {
-                name: "en0".into(),
-                received: 9,
-                transmitted: None,
-            });
-        });
+    fn each_cpus_time_takes_the_place_of_the_total() {
+        let total = reading().cpu.unwrap();
+        let mut one = CpuTimes::default();
+        one.add(CpuMode::Idle, Duration::from_secs(45));
+        let split = HostReading {
+            cpu: Some(total),
+            cpu_from: Some(at(950)),
+            per_cpu: vec![(0, one.clone()), (11, one)],
+            ..HostReading::default()
+        };
         assert_eq!(
-            got,
+            lines(&split, &[]),
             [
-                "system.network.packet.dropped{network.interface.name=en0,network.io.direction=receive}  9"
+                "system.cpu.time{cpu.logical_number=#0,cpu.mode=idle} 45.0",
+                "system.cpu.time{cpu.logical_number=#11,cpu.mode=idle} 45.0",
             ]
         );
+        let points = host_series::points(&split, &[], at(1000));
+        let from = |point: &request::Point| point.from == Some(at(950));
+        assert!(points[0].points.iter().all(from));
     }
 
     #[test]
-    fn cpu_shares_are_each_modes_part_of_the_time_between_two_reads() {
-        type Ticks<'a> = &'a [(CpuMode, u64)];
-        type Shares<'a> = &'a [(CpuMode, f64)];
-        use CpuMode::{Idle, Interrupt, Iowait, Nice, System, User};
-        let times = |modes: &[(CpuMode, u64)]| {
-            let mut times = CpuTimes::default();
-            for &(mode, time) in modes {
-                times.add(mode, time);
-            }
-            times
-        };
-        // before, now, shares
-        let cases: [(Ticks, Ticks, Shares); 8] = [
-            (
-                &[(User, 100), (System, 50), (Idle, 850)],
-                &[(User, 150), (System, 100), (Idle, 1750)],
-                &[(User, 0.05), (System, 0.05), (Idle, 0.9)],
-            ),
-            (
-                &[(User, 0), (Nice, 0), (Iowait, 0)],
-                &[(User, 10), (Nice, 0), (Iowait, 30)],
-                &[(User, 0.25), (Nice, 0.0), (Iowait, 0.75)],
-            ),
-            // No time passed.
-            (&[(User, 5), (Idle, 5)], &[(User, 5), (Idle, 5)], &[]),
-            // A counter went backwards: a reset has no interval to measure.
-            (&[(User, 500), (Idle, 500)], &[(User, 10), (Idle, 900)], &[]),
-            (
-                &[(User, 0), (Idle, 0), (Iowait, 9)],
-                &[(User, 1), (Idle, 3), (Iowait, 7)],
-                &[(User, 0.25), (Idle, 0.75), (Iowait, 0.0)],
-            ),
-            // A mode with no earlier figure is left out until there is one.
-            (
-                &[(User, 0), (Idle, 0)],
-                &[(User, 1), (Idle, 3), (Interrupt, 9)],
-                &[(User, 0.25), (Idle, 0.75)],
-            ),
-            (&[], &[(User, 1), (Idle, 1)], &[]),
-            (&[(User, 1)], &[], &[]),
-        ];
-        for (before, now, want) in cases {
-            assert_eq!(
-                cpu_shares(&times(before), &times(now)),
-                want,
-                "{before:?} {now:?}"
-            );
-        }
-    }
-
-    #[test]
-    fn two_counters_of_one_mode_are_one_figure() {
-        let mut times = CpuTimes::default();
-        times.add(CpuMode::Interrupt, 4);
-        times.add(CpuMode::Interrupt, 6);
-        assert_eq!(times.get(CpuMode::Interrupt), Some(10));
-        assert_eq!(times.get(CpuMode::Steal), None);
-    }
-
-    #[test]
-    fn filters_leave_an_excluded_mount_and_interface_with_no_series() {
+    fn filters_choose_the_disks_mounts_and_interfaces() {
         use serde_json::json;
-        // config, mount points reported, interfaces reported
-        let cases = [
-            (json!({}), vec!["/", "/mnt/data"], vec!["eth0"]),
+        // config, disks, mount points and interfaces reported
+        type Kinds<'a> = (&'a [&'a str], &'a [&'a str], &'a [&'a str]);
+        let cases: [(serde_json::Value, Kinds); 10] = [
+            (json!({}), (&["sda", "sdb"], &["/", "/mnt/data"], &["eth0"])),
+            (
+                json!({"disks": {"include": ["vg-*"]}}),
+                (&["vg-root"], &["/", "/mnt/data"], &["eth0"]),
+            ),
+            (
+                json!({"disks": {"include": ["*"], "exclude": ["SDB"]}}),
+                (&["sda", "vg-root"], &["/", "/mnt/data"], &["eth0"]),
+            ),
             (
                 json!({"filesystems": {"exclude_mountpoints": ["/mnt/*"]}}),
-                vec!["/"],
-                vec!["eth0"],
+                (&["sda", "sdb"], &["/"], &["eth0"]),
             ),
             (
                 json!({"filesystems": {"include_mountpoints": ["/mnt/*", "/run"]}}),
-                vec!["/mnt/data"],
-                vec!["eth0"],
+                (&["sda", "sdb"], &["/mnt/data"], &["eth0"]),
             ),
             (
-                json!({"filesystems": {"include_types": ["EXT4"]}}),
-                vec!["/"],
-                vec!["eth0"],
+                json!({"filesystems": {"include_types": ["EXT*"]}}),
+                (&["sda", "sdb"], &["/"], &["eth0"]),
             ),
             (
                 json!({"filesystems": {"exclude_types": []}}),
-                vec!["/", "/run", "/mnt/data"],
-                vec!["eth0"],
+                (&["sda", "sdb"], &["/", "/run", "/mnt/data"], &["eth0"]),
             ),
             (
                 json!({"interfaces": {"exclude": []}}),
-                vec!["/", "/mnt/data"],
-                vec!["eth0", "lo", "Loopback Pseudo-Interface 1"],
+                (&["sda", "sdb"], &["/", "/mnt/data"], &["eth0", "lo"]),
             ),
             (
                 json!({"interfaces": {"include": ["ETH*"]}}),
-                vec!["/", "/mnt/data"],
-                vec!["eth0"],
+                (&["sda", "sdb"], &["/", "/mnt/data"], &["eth0"]),
             ),
             (
                 json!({"interfaces": {"exclude": ["eth*"]}}),
-                vec!["/", "/mnt/data"],
-                vec!["lo", "Loopback Pseudo-Interface 1"],
+                (&["sda", "sdb"], &["/", "/mnt/data"], &["lo"]),
             ),
         ];
-        for (section, mounts, interfaces) in cases {
-            let section_filters = filters(&json!({
-                "filesystems": section.get("filesystems").cloned().unwrap_or_else(|| json!({})),
-                "interfaces": section.get("interfaces").cloned().unwrap_or_else(|| json!({})),
-            }));
-            let got = recorded(|live| {
-                record_host(&reading(), &section_filters, live);
-                record_filesystems(&mounted(), &section_filters, live);
-            });
-            let seen = |attribute: &str| -> BTreeSet<String> {
-                got.iter()
-                    .filter_map(|line| {
-                        let labels = &line[line.find('{')? + 1..line.find('}')?];
-                        labels
-                            .split(',')
-                            .find_map(|l| l.strip_prefix(attribute)?.strip_prefix('='))
-                            .map(str::to_owned)
-                    })
-                    .collect()
+        for (section, (disks, places, names)) in cases {
+            let disk = |name: &str, layered| Disk {
+                name: name.into(),
+                layered,
+                ..Disk::default()
             };
-            let owned = |list: Vec<&str>| -> BTreeSet<String> {
-                list.into_iter().map(str::to_owned).collect()
+            let net = |name: &str| Interface {
+                name: name.into(),
+                transmitted: Traffic {
+                    packets: u64::from(name != "eth1"),
+                    ..Traffic::default()
+                },
+                ..Interface::default()
             };
-            assert_eq!(
-                seen("system.filesystem.mountpoint"),
-                owned(mounts),
-                "mount points under {section}"
-            );
-            assert_eq!(
-                seen("network.interface.name"),
-                owned(interfaces),
-                "interfaces under {section}"
-            );
+            let mut got = HostReading {
+                disks: vec![
+                    disk("sda", false),
+                    disk("sdb", false),
+                    disk("vg-root", true),
+                ],
+                interfaces: vec![net("eth0"), net("eth1"), net("lo")],
+                ..HostReading::default()
+            };
+            let mut mounts = vec![
+                mount("/dev/sda1", "/", "ext4"),
+                mount("tmpfs", "/run", "tmpfs"),
+                mount("/dev/sdb1", "/mnt/data", "xfs"),
+            ];
+            assert!(!filters(&section).keep(&mut got, &mut mounts));
+            let left: Vec<&str> = got.disks.iter().map(|one| one.name.as_str()).collect();
+            assert_eq!(left, disks, "disks under {section}");
+            let left: Vec<&str> = mounts.iter().map(|one| one.mountpoint.as_str()).collect();
+            assert_eq!(left, places, "mount points under {section}");
+            let left: Vec<&str> = got.interfaces.iter().map(|one| one.name.as_str()).collect();
+            assert_eq!(left, names, "interfaces under {section}");
         }
+    }
+
+    #[test]
+    fn a_host_with_very_many_mounts_reports_the_first_by_name() {
+        let named = |n: u32| mount(&format!("/dev/{n}"), &format!("/data/{n:04}"), "xfs");
+        let mut mounts: Vec<Mount> = (0..250).rev().map(named).collect();
+        let defaults = filters(&serde_json::json!({}));
+        assert!(defaults.keep(&mut HostReading::default(), &mut mounts));
+        assert_eq!(mounts.len(), MOST_OF_A_KIND);
+        assert_eq!(mounts[0].mountpoint, "/data/0000");
+        assert_eq!(mounts[199].mountpoint, "/data/0199");
     }
 
     #[test]
@@ -1661,6 +1481,7 @@ mod tests {
             ("/System/Volumes/Data", "apfs", true),
             ("C:\\", "NTFS", true),
             ("C:\\", "TMPFS", false),
+            ("/shared", "virtiofs", false),
             // A real disk stays, and a pod, snap or removable mount goes, by its path.
             ("/data", "ext4", true),
             ("/mnt/data", "xfs", true),
@@ -1695,6 +1516,7 @@ mod tests {
             ("lo0", false),
             ("Loopback Pseudo-Interface 1", false),
             ("veth3a1f2c9", false),
+            ("veth0", false),
             ("docker0", false),
             ("br-5c2e9a1b7d40", false),
             ("cni0", false),
@@ -1719,45 +1541,6 @@ mod tests {
     }
 
     #[test]
-    fn paging_is_used_and_free_and_a_host_with_no_swap_reports_none() {
-        // name, reading, series
-        let cases = [
-            ("no swap", None, vec![]),
-            (
-                "half used",
-                Some(PagingReading {
-                    total: 4000,
-                    free: 2000,
-                }),
-                vec![
-                    "system.paging.usage{system.paging.state=free} bytes 2000",
-                    "system.paging.usage{system.paging.state=used} bytes 2000",
-                ],
-            ),
-            (
-                "free over total is held to the total",
-                Some(PagingReading {
-                    total: 4000,
-                    free: 9000,
-                }),
-                vec![
-                    "system.paging.usage{system.paging.state=free} bytes 4000",
-                    "system.paging.usage{system.paging.state=used} bytes 0",
-                ],
-            ),
-        ];
-        let defaults = filters(&serde_json::json!({}));
-        for (name, paging, want) in cases {
-            let reading = HostReading {
-                paging,
-                ..HostReading::default()
-            };
-            let got = recorded(|live| record_host(&reading, &defaults, live));
-            assert_eq!(got, want, "{name}");
-        }
-    }
-
-    #[test]
     fn the_certificate_expiry_is_a_unix_time_and_a_date_before_1970_is_left_out() {
         let at = |secs| OffsetDateTime::from_unix_timestamp(secs).unwrap();
         // not_after, series
@@ -1777,8 +1560,8 @@ mod tests {
                 not_before: at(1_700_000_000),
                 not_after: at(not_after),
             };
-            assert_eq!(recorded(|_| record_cert(&window)), want, "{not_after}");
-            let cleared = recorded(|_| {
+            assert_eq!(recorded(|| record_cert(&window)), want, "{not_after}");
+            let cleared = recorded(|| {
                 record_cert(&window);
                 clear_cert();
             });
@@ -1816,13 +1599,6 @@ mod tests {
     }
 
     #[test]
-    fn an_empty_reading_records_nothing() {
-        let defaults = filters(&serde_json::json!({}));
-        let got = recorded(|live| record_host(&HostReading::default(), &defaults, live));
-        assert_eq!(got, Vec::<String>::new());
-    }
-
-    #[test]
     fn the_agent_series_follow_the_pipeline_counts() {
         let stats = PipelineStats::default();
         let app = stats.sources.source("app");
@@ -1846,10 +1622,7 @@ mod tests {
         stats.scrub.note("github-pat", "secret", "redacted", 2);
         stats.scrub.note("credential-field", "text", "observed", 1);
 
-        let mut got = recorded(|live| {
-            record_agent(&stats, "http");
-            record_depths(&stats, live);
-        });
+        let mut got = recorded(|| record_agent(&stats, "http"));
         let stamp = got
             .iter()
             .position(|l| l.starts_with("agent_pipeline_last_delivery_timestamp_seconds"))
@@ -1872,8 +1645,6 @@ mod tests {
                 "agent_source_errors_total{source=idle}  0",
                 "agent_source_gaps_total{source=app}  2",
                 "agent_source_gaps_total{source=idle}  0",
-                "agent_source_queue_depth{source=app}  0",
-                "agent_source_queue_depth{source=idle}  0",
                 "agent_source_undecodable_total{source=app}  1",
                 "agent_source_undecodable_total{source=idle}  0",
                 "pipeline_retries_total{stage=sink}  4",
@@ -1925,7 +1696,7 @@ mod tests {
 
     #[test]
     fn a_send_time_is_recorded_under_the_sinks_transport() {
-        let got = recorded(|_| {
+        let got = recorded(|| {
             record_send("grpc", Duration::from_millis(40));
             record_send("grpc", Duration::from_millis(60));
         });
@@ -1942,13 +1713,9 @@ mod tests {
         let stats = PipelineStats::default();
         stats.sources.source("app");
         stats.scrub.note("email", "pii", "redacted", 1);
-        let defaults = filters(&serde_json::json!({}));
-        let live = Live::default();
         metrics::with_local_recorder(&recorder, || {
             describe_all();
-            record_host(&reading(), &defaults, &live);
-            record_filesystems(&mounted(), &defaults, &live);
-            record_depths(&stats, &live);
+            service_pass::count_dropped("nginx", [("value".to_owned(), 1)].into());
             record_agent(&stats, "file");
             record_send("file", Duration::from_millis(1));
             let at = |secs| OffsetDateTime::from_unix_timestamp(secs).unwrap();
@@ -1978,14 +1745,28 @@ mod tests {
             assert_eq!(labels, d.labels, "{name}");
             seen.insert(name.to_owned());
         }
-        for d in DESCRIPTORS.iter().filter(|d| LIVE.contains(&d.name)) {
-            assert_eq!(d.instrument, Instrument::Gauge, "{}", d.name);
-            for (labels, _) in live.series(d.name) {
-                let labels: Vec<&str> = labels.iter().map(|(key, _)| *key).collect();
-                assert_eq!(labels, d.labels, "{}", d.name);
-                seen.insert(d.name.to_owned());
+        for family in host_series::points(&reading(), &mounted(), at(1000)) {
+            let d = (DESCRIPTORS.iter().find(|d| d.name == family.name)).unwrap();
+            let sent = (family.instrument, &*family.unit);
+            assert_eq!(
+                sent,
+                (d.instrument, &*request::Family::of(d).unit),
+                "{}",
+                d.name
+            );
+            for point in family.points {
+                let labels: Vec<&str> = point.attributes.iter().map(|(key, _)| &**key).collect();
+                assert!(labels.is_sorted(), "{} {labels:?}", d.name);
+                assert!(
+                    labels.iter().all(|key| d.labels.contains(key)),
+                    "{} {labels:?}",
+                    d.name
+                );
             }
+            seen.insert(d.name.to_owned());
         }
+        // Read by each export, so it reaches no facade.
+        seen.insert(SOURCE_QUEUE_DEPTH.to_owned());
         let described: BTreeSet<String> = DESCRIPTORS.iter().map(|d| d.name.to_owned()).collect();
         assert_eq!(seen, described, "a descriptor is never recorded");
     }
@@ -2003,6 +1784,7 @@ mod tests {
                 destination: None,
                 cert: None,
                 platform: None,
+                services: None,
             };
             let sampling = export.run(&run, &stats, CancellationToken::new()).await;
             assert!(sampling.is_none(), "{transport} samples nothing");
@@ -2021,12 +1803,12 @@ mod tests {
             (
                 "system.network.errors",
                 "{error}",
-                "Receive and transmit errors on an interface since the host started",
+                "Receive and transmit errors on an interface",
             ),
             (
                 "system.memory.usage",
                 "bytes",
-                "Memory in bytes by state: available, and used as the total less available",
+                "Memory by state: available to a program, and used as the total less available",
             ),
             (
                 "records_received_total",
@@ -2054,187 +1836,6 @@ mod tests {
         }
     }
 
-    /// Runs `run_passes` for `ticks` ticks of paused time and returns how many passes started.
-    /// With `hang_first` the first pass blocks until `release_before` names the tick it is freed
-    /// before, so a tick sees a stuck pass or a finished one, never a race between the two.
-    async fn passes_started(
-        hang_first: bool,
-        release_before: Option<usize>,
-        ticks: usize,
-    ) -> usize {
-        let period = Duration::from_secs(10);
-        let started = Arc::new(AtomicUsize::new(0));
-        let finished = Arc::new(AtomicUsize::new(0));
-        let release = Arc::new(AtomicBool::new(false));
-        let stop = CancellationToken::new();
-        let task = {
-            let (started, finished, release) = (
-                Arc::clone(&started),
-                Arc::clone(&finished),
-                Arc::clone(&release),
-            );
-            let start = move || {
-                let first = started.fetch_add(1, Ordering::SeqCst) == 0;
-                let (finished, release) = (Arc::clone(&finished), Arc::clone(&release));
-                Pass::spawn("host-metrics", move || {
-                    while hang_first && first && !release.load(Ordering::SeqCst) {
-                        std::thread::sleep(Duration::from_millis(1));
-                    }
-                    finished.fetch_add(1, Ordering::SeqCst);
-                })
-            };
-            let last = LastPass::default();
-            tokio::spawn(run_passes(period, stop.clone(), last, start, || {}))
-        };
-        // Lets the task run and every pass that is free to finish do so.
-        let settle = |stuck: usize| {
-            let (started, finished) = (Arc::clone(&started), Arc::clone(&finished));
-            async move {
-                for _ in 0..5000 {
-                    tokio::task::yield_now().await;
-                    if finished.load(Ordering::SeqCst) + stuck >= started.load(Ordering::SeqCst) {
-                        // A pass's handle reads finished a moment after its last line runs.
-                        std::thread::sleep(Duration::from_millis(20));
-                        return;
-                    }
-                    std::thread::sleep(Duration::from_millis(1));
-                }
-                panic!("a pass that was free to finish did not");
-            }
-        };
-        // The first tick is immediate, so a pass starts before time moves.
-        while started.load(Ordering::SeqCst) == 0 {
-            tokio::task::yield_now().await;
-            std::thread::sleep(Duration::from_millis(1));
-        }
-        for tick in 0..ticks {
-            if release_before == Some(tick) {
-                release.store(true, Ordering::SeqCst);
-                settle(0).await;
-            }
-            if tick > 0 {
-                tokio::time::advance(period).await;
-            }
-            settle(usize::from(hang_first && !release.load(Ordering::SeqCst))).await;
-        }
-        stop.cancel();
-        release.store(true, Ordering::SeqCst);
-        task.await.unwrap();
-        started.load(Ordering::SeqCst)
-    }
-
-    #[tokio::test(start_paused = true)]
-    async fn a_host_pass_that_is_stuck_is_waited_for_and_never_stacked() {
-        // name, first pass hangs, tick it is freed before, ticks, passes started
-        let cases = [
-            ("every pass finishes", false, None, 4, 4),
-            ("the first pass never finishes", true, None, 5, 1),
-            (
-                "the first pass is freed before the fourth tick",
-                true,
-                Some(3),
-                5,
-                3,
-            ),
-            (
-                "the first pass is freed before the second tick",
-                true,
-                Some(1),
-                4,
-                4,
-            ),
-        ];
-        for (name, hang_first, release_before, ticks, want) in cases {
-            assert_eq!(
-                passes_started(hang_first, release_before, ticks).await,
-                want,
-                "{name}"
-            );
-        }
-    }
-
-    #[tokio::test(start_paused = true)]
-    async fn a_pass_stuck_since_an_earlier_run_is_never_joined_by_another() {
-        let period = Duration::from_secs(10);
-        let (free, hold) = std::sync::mpsc::channel::<()>();
-        let hold = Arc::new(Mutex::new(hold));
-        let last = LastPass::default();
-        let started = Arc::new(AtomicUsize::new(0));
-        for run in 0..3 {
-            let (count, hold) = (Arc::clone(&started), Arc::clone(&hold));
-            let start = move || {
-                count.fetch_add(1, Ordering::SeqCst);
-                let hold = Arc::clone(&hold);
-                Pass::spawn("host-metrics", move || {
-                    let _ = hold.lock().unwrap().recv();
-                })
-            };
-            let stop = CancellationToken::new();
-            let passes = run_passes(period, stop.clone(), Arc::clone(&last), start, || {});
-            let task = tokio::spawn(passes);
-            tokio::time::sleep(period * 3).await;
-            stop.cancel();
-            task.await.unwrap();
-            assert_eq!(started.load(Ordering::SeqCst), 1, "run {run}");
-        }
-        drop(free);
-    }
-
-    /// What `#[tokio::main]` does at exit: the runtime drops once the agent has stopped.
-    #[test]
-    fn a_host_pass_that_never_returns_does_not_hold_the_runtime_at_shutdown() {
-        let (free, hold) = std::sync::mpsc::channel::<()>();
-        let hold = Arc::new(Mutex::new(hold));
-        let started = Arc::new(AtomicUsize::new(0));
-        let cleared = Arc::new(AtomicUsize::new(0));
-        let runtime = tokio::runtime::Builder::new_multi_thread()
-            .worker_threads(1)
-            .enable_time()
-            .build()
-            .unwrap();
-        runtime.block_on(async {
-            let stop = CancellationToken::new();
-            let (count, seen) = (Arc::clone(&started), Arc::clone(&cleared));
-            let cleared = Arc::clone(&cleared);
-            let start = move || {
-                count.fetch_add(1, Ordering::SeqCst);
-                let hold = Arc::clone(&hold);
-                Pass::spawn("host-metrics", move || {
-                    let _ = hold.lock().unwrap().recv();
-                })
-            };
-            let stuck = move || {
-                cleared.fetch_add(1, Ordering::SeqCst);
-            };
-            let period = Duration::from_millis(10);
-            let last = LastPass::default();
-            let task = tokio::spawn(run_passes(period, stop.clone(), last, start, stuck));
-            let deadline = std::time::Instant::now() + Duration::from_secs(30);
-            while seen.load(Ordering::SeqCst) == 0 && std::time::Instant::now() < deadline {
-                tokio::time::sleep(period).await;
-            }
-            // Ten more periods go by with the first pass stuck.
-            tokio::time::sleep(period * 10).await;
-            stop.cancel();
-            task.await.unwrap();
-        });
-        let (dropped, wait) = std::sync::mpsc::channel();
-        std::thread::spawn(move || {
-            drop(runtime);
-            let _ = dropped.send(());
-        });
-        let in_time = wait.recv_timeout(Duration::from_secs(5));
-        // Frees the stuck pass, so a failure here doesn't leave a thread behind.
-        let _ = free.send(());
-        assert!(in_time.is_ok(), "the runtime waited on the stuck pass");
-        assert_eq!(
-            started.load(Ordering::SeqCst),
-            1,
-            "a second pass started behind it"
-        );
-        assert_eq!(cleared.load(Ordering::SeqCst), 1, "cleared once");
-    }
-
     #[test]
     fn descriptor_labels_are_sorted_and_names_are_unique() {
         let mut names = BTreeSet::new();
@@ -2242,33 +1843,6 @@ mod tests {
             assert!(names.insert(d.name), "{} is described twice", d.name);
             assert!(d.labels.is_sorted(), "{} labels are not sorted", d.name);
         }
-    }
-
-    /// Readings from this host, held to what must be true anywhere and no more.
-    #[test]
-    fn a_read_of_this_host_stays_within_bounds() {
-        let mut sampler = HostSampler::new(None).expect("sysinfo reads this OS");
-        sampler.prime();
-        std::thread::sleep(sysinfo::MINIMUM_CPU_UPDATE_INTERVAL);
-        let reading = sampler.read();
-        assert!(
-            reading.cpu.is_empty() && reading.drops.is_empty(),
-            "no platform, no native reads"
-        );
-        let memory = reading.memory.expect("a memory reading");
-        assert!(memory.available <= memory.total);
-        assert!(reading.uptime.expect("an uptime") > 0);
-        // A host with no swap reports none, so only a reading is held to its bounds.
-        if let Some(paging) = reading.paging {
-            assert!(paging.free <= paging.total);
-        }
-        for fs in &read_filesystems().expect("sysinfo lists this OS's filesystems") {
-            assert_ne!(fs.mountpoint, "");
-        }
-        let defaults = filters(&serde_json::json!({}));
-        let got = recorded(|live| record_host(&reading, &defaults, live));
-        assert!(got.iter().any(|l| l.starts_with("system.memory.usage")));
-        assert!(got.iter().any(|l| l.starts_with("system.uptime")));
     }
 
     /// `HYPERI_AGENT_WRITE_SCHEMA=1` rewrites the committed manifest from the descriptors.
