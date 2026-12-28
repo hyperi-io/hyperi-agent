@@ -102,13 +102,23 @@ impl Platform for MacosPlatform {
     }
 
     #[cfg(target_os = "macos")]
-    fn cpu_times(&self) -> Option<agent_core::platform::CpuTimes> {
-        host::cpu_times()
+    fn read_host(&self, extras: agent_core::host::Extras) -> agent_core::host::HostReading {
+        host::read(extras)
     }
 
     #[cfg(target_os = "macos")]
-    fn interface_drops(&self) -> Vec<agent_core::platform::InterfaceDrops> {
-        host::interface_drops()
+    fn read_disks(&self) -> (Vec<agent_core::host::Disk>, Vec<String>) {
+        (host::disks(), Vec::new())
+    }
+
+    #[cfg(target_os = "macos")]
+    fn mounts(&self) -> Vec<agent_core::host::Mount> {
+        host::mounts()
+    }
+
+    #[cfg(target_os = "macos")]
+    fn space(&self, path: &Path) -> std::io::Result<agent_core::host::Space> {
+        host::space(path)
     }
 
     fn device_name(&self, name: &str) -> String {

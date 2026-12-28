@@ -25,6 +25,7 @@ config:
 format: apache
 values:
   server_root: { setting: ServerRoot, word: 1 }
+metrics: server_status
 logs:
   - part: error
     each: { setting: ErrorLog, word: 1 }

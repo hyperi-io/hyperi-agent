@@ -19,7 +19,7 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use agent_core::catalogue::Handler;
-use agent_core::catalogue::conf::{Node, walk_blocks};
+use agent_core::catalogue::conf::{Includes, Node, walk_blocks};
 use agent_core::discover::{Installed, Logs, escape_glob};
 
 use super::{Found, Host, absolute, present};
@@ -49,7 +49,7 @@ impl Handler for Bind {
         let mut channels: BTreeMap<String, Channel> = BTreeMap::new();
         let mut categories: BTreeMap<String, Vec<String>> = BTreeMap::new();
         let mut directory: Option<PathBuf> = None;
-        let passed = walk_blocks(host, config, true, &mut |node, context| {
+        let passed = walk_blocks(host, config, true, Includes::Once, &mut |node, context| {
             // Each statement in a block, those an `include` in it brings too.
             let [block] = context else {
                 return;

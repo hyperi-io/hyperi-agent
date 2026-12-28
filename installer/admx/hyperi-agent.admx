@@ -238,7 +238,7 @@
       <parentCategory ref="Metrics" />
       <supportedOn ref="SUPPORTED_HyperIAgent" />
       <elements>
-        <decimal id="MetricsIntervalSecs" valueName="interval_secs" required="true" minValue="10" maxValue="4294967295" />
+        <decimal id="MetricsIntervalSecs" valueName="interval_secs" required="true" minValue="10" maxValue="86400" />
       </elements>
     </policy>
     <policy name="MetricsOtlpEndpoint" class="Machine" displayName="$(string.MetricsOtlpEndpoint)" explainText="$(string.MetricsOtlpEndpoint_Help)" key="Software\Policies\HyperI\Agent\metrics\otlp" presentation="$(presentation.MetricsOtlpEndpoint)">

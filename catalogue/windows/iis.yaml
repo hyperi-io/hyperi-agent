@@ -16,3 +16,4 @@ installed:
 config:
   - registry: { key: 'SOFTWARE\Microsoft\InetStp', name: InstallPath }
 handler: iis
+metrics: iis

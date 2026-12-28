@@ -1932,3 +1932,232 @@ fn the_tap_shows_a_scrubbed_record_and_opens_no_socket_when_off() {
         "{stderr}"
     );
 }
+
+/// Answers each request on a port of its own with `page`, and gives what was asked. With no page
+/// it takes each connection and never answers.
+#[cfg(not(target_os = "macos"))]
+fn serve(page: Option<&'static str>) -> (std::net::SocketAddr, Asked) {
+    use std::io::{BufRead, BufReader, Read};
+
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let at = listener.local_addr().unwrap();
+    let asked = Asked::default();
+    let seen = asked.clone();
+    std::thread::spawn(move || {
+        for stream in listener.incoming().map_while(Result::ok) {
+            let Some(page) = page else {
+                // Open for as long as the test runs.
+                std::mem::forget(stream);
+                continue;
+            };
+            let seen = seen.clone();
+            std::thread::spawn(move || {
+                let mut from = BufReader::new(&stream);
+                loop {
+                    let (mut head, mut length) = (String::new(), 0);
+                    while !head.ends_with("\r\n\r\n") {
+                        let start = head.len();
+                        if from.read_line(&mut head).unwrap_or(0) == 0 {
+                            return;
+                        }
+                        let line = head[start..].to_ascii_lowercase();
+                        if let Some(n) = line.strip_prefix("content-length:") {
+                            length = n.trim().parse().unwrap();
+                        }
+                    }
+                    let mut body = vec![0; length];
+                    if from.read_exact(&mut body).is_err() {
+                        return;
+                    }
+                    let text = head + &String::from_utf8_lossy(&body);
+                    seen.0.lock().unwrap().push(text);
+                    let answer = format!(
+                        "HTTP/1.1 200 OK\r\ncontent-type: text/plain\r\ncontent-length: {}\r\n\r\n{page}",
+                        page.len()
+                    );
+                    if (&stream).write_all(answer.as_bytes()).is_err() {
+                        return;
+                    }
+                }
+            });
+        }
+    });
+    (at, asked)
+}
+
+/// Every request a [`serve`] took, its head and body.
+#[cfg(not(target_os = "macos"))]
+#[derive(Clone, Default)]
+struct Asked(std::sync::Arc<std::sync::Mutex<Vec<String>>>);
+
+#[cfg(not(target_os = "macos"))]
+impl Asked {
+    fn has(&self, text: &str) -> bool {
+        self.0.lock().unwrap().iter().any(|one| one.contains(text))
+    }
+}
+
+/// The agent runs its own binary to read a service, and one that never answers costs itself alone.
+#[cfg(not(target_os = "macos"))]
+#[test]
+fn a_services_metrics_reach_the_collector_beside_one_that_never_answers() {
+    const PAGE: &str = "# HELP app_requests_total Requests.\n# TYPE app_requests_total counter\napp_requests_total{code=\"200\"} 7\napp_info{service_name=\"sshd\"} 1\napp_dsn{url=\"postgres://app:hunter2hunter2@db/x\"} 1\n";
+    let (app, app_asked) = serve(Some(PAGE));
+    let (slow, _) = serve(None);
+    let (collector, sent) = serve(Some(""));
+    let dir = tempfile::tempdir().unwrap();
+    let dir = dir.path();
+    let config = dir.join("agent.yaml");
+    let text = format!(
+        "state_dir: '{state}'\nsources:\n{sources}sink: {{ type: file, path: '{out}' }}\nmetrics:\n  interval_secs: 10\n  otlp: {{ endpoint: 'http://{collector}', protocol: http, gzip: false }}\n  host: {{ enabled: false }}\n  services:\n    enabled: true\n    scrape:\n      - {{ name: app, url: 'http://{app}/metrics?all=1' }}\n      - {{ name: slow, url: 'http://{slow}/metrics' }}\n",
+        state = dir.join("state").display(),
+        sources = file_source(dir),
+        out = dir.join("out.ndjson").display(),
+    );
+    fs::write(&config, text).unwrap();
+    let config = config.display().to_string();
+
+    let output = agent(&["validate", "--config", &config, "--explain"]);
+    let said = String::from_utf8_lossy(&output.stdout);
+    let line = format!("metrics: app from http://{app}/metrics?all=1");
+    assert!(said.contains(&line), "{said}");
+
+    let mut agent = start_agent(dir, &config);
+    let logged = || fs::read_to_string(dir.join("agent.stderr")).unwrap_or_default();
+    let done = wait_until(WAIT, || {
+        sent.has("app_requests_total") && logged().contains("slow")
+    });
+    agent.kill().unwrap();
+    agent.wait().unwrap();
+    assert!(done, "{}", logged());
+    assert!(app_asked.has("GET /metrics?all=1 HTTP/1.1\r\n"));
+    assert!(sent.has("POST /v1/metrics"));
+    // Under the service's own name, as protobuf writes the attribute.
+    let requests = sent.0.lock().unwrap().clone();
+    let of_app = requests
+        .iter()
+        .find(|one| one.contains("app_requests_total"));
+    assert!(of_app.is_some_and(|one| one.contains("service.name\u{12}\u{5}\n\u{3}app")));
+    // What a service may not say of itself, and what holds a credential.
+    // The first with its length before it, as the host's own name may have it.
+    for never in ["\u{4}sshd", "app_info", "hunter2", "app_dsn"] {
+        assert!(!sent.has(never), "{never}");
+    }
+    assert!(!logged().contains("hunter2"));
+    // The page's own limit ends the wait, never the helper's.
+    assert!(!logged().contains("no answer in time"), "{}", logged());
+}
+
+/// A service found by its definition is read from the page its own config names.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_service_found_on_the_host_sends_its_metrics() {
+    const PAGE: &str = "Active connections: 3 \nserver accepts handled requests\n 8 7 9 \nReading: 0 Writing: 1 Waiting: 2 \n";
+    let (page, _) = serve(Some(PAGE));
+    let (collector, sent) = serve(Some(""));
+    let dir = tempfile::tempdir().unwrap();
+    let dir = dir.path();
+    let nginx = dir.join("nginx.conf");
+    let served =
+        format!("http {{ server {{ listen {page}; location = /s {{ stub_status; }} }} }}\n");
+    fs::write(&nginx, served).unwrap();
+    let definition = dir.join("web.yaml");
+    let text = format!(
+        "id: web\nname: web\nos: linux\nformat: nginx\nmetrics: stub_status\ninstalled: [{{ file: '{0}' }}]\nconfig: [{{ file: '{0}' }}]\nlogs: [{{ part: access, file: /a.log }}]\n",
+        nginx.display()
+    );
+    fs::write(&definition, text).unwrap();
+    let config = dir.join("agent.yaml");
+    let text = format!(
+        "state_dir: '{}'\nsources:\n{}sink: {{ type: file, path: '{}' }}\ndiscover: {{ definitions: ['{}'] }}\nmetrics:\n  interval_secs: 10\n  otlp: {{ endpoint: 'http://{collector}', protocol: http, gzip: false }}\n  host: {{ enabled: false }}\n  services: {{ enabled: true }}\n",
+        dir.join("state").display(),
+        file_source(dir),
+        dir.join("out.ndjson").display(),
+        definition.display(),
+    );
+    fs::write(&config, text).unwrap();
+    let config = config.display().to_string();
+
+    let output = agent(&["validate", "--config", &config, "--explain"]);
+    let said = String::from_utf8_lossy(&output.stdout);
+    let line = format!("metrics: nginx from http://{page}/s");
+    assert!(said.contains(&line), "{said}");
+
+    let mut agent = start_agent(dir, &config);
+    let logged = || fs::read_to_string(dir.join("agent.stderr")).unwrap_or_default();
+    let done = wait_until(WAIT, || sent.has("nginx.connections_handled"));
+    agent.kill().unwrap();
+    agent.wait().unwrap();
+    assert!(done, "{}", logged());
+}
+
+/// A definition that can't be used costs its own service's metrics, never the log pipeline.
+#[cfg(not(target_os = "macos"))]
+#[test]
+fn a_bad_definition_with_metrics_costs_that_service_alone() {
+    const OS: &str = std::env::consts::OS;
+    let (built_in, metrics, at) = if cfg!(windows) {
+        ("iis", "iis", r"C:\app")
+    } else {
+        ("nginx", "stub_status", "/opt/app")
+    };
+    let bad = format!("metrics: {metrics}\nhandler: nope\n");
+    let logs = format!("logs: [{{ part: access, file: '{at}' }}]\n");
+    let dir = tempfile::tempdir().unwrap();
+    let dir = dir.path();
+    let mut definitions = Vec::new();
+    for (id, rest) in [("odd", &bad), ("left-out", &bad), (built_in, &logs)] {
+        let path = dir.join(format!("{id}.yaml"));
+        let text = format!(
+            "id: {id}\nname: {id}\nos: {OS}\n{rest}installed: [{{ file: '{at}' }}]\nconfig: [{{ file: '{at}' }}]\n"
+        );
+        fs::write(&path, text).unwrap();
+        definitions.push(format!("'{}'", path.display()));
+    }
+    let definitions = definitions.join(", ");
+    let config = dir.join("agent.yaml");
+    let text = format!(
+        "state_dir: '{}'\nsources:\n{}sink: {{ type: file, path: '{}' }}\ndiscover: {{ exclude: [left-out], definitions: [{definitions}] }}\nmetrics:\n  otlp: {{ endpoint: 'http://127.0.0.1:9', protocol: http }}\n  services: {{ enabled: true }}\n",
+        dir.join("state").display(),
+        file_source(dir),
+        dir.join("out.ndjson").display(),
+    );
+    fs::write(&config, text).unwrap();
+    let config = config.display().to_string();
+
+    let output = agent(&["validate", "--config", &config, "--explain"]);
+    let said = String::from_utf8_lossy(&output.stdout);
+    let errors = String::from_utf8_lossy(&output.stderr);
+    assert!(output.status.success(), "{said}{errors}");
+    for id in ["odd", built_in] {
+        let line = format!("no metrics: {id}: ");
+        assert!(said.contains(&line), "{line} in {said}");
+    }
+    assert!(!said.contains("left-out"), "{said}");
+
+    let mut agent = start_agent(dir, &config);
+    let logged = || fs::read_to_string(dir.join("agent.stderr")).unwrap_or_default();
+    let is_running = wait_until(WAIT, || {
+        logged().contains("odd: ") && dir.join("state").exists()
+    });
+    let ended = agent.try_wait().unwrap();
+    agent.kill().unwrap();
+    agent.wait().unwrap();
+    assert!(is_running && ended.is_none(), "{}", logged());
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn service_metrics_are_refused_on_a_mac() {
+    let dir = tempfile::tempdir().unwrap();
+    let config = write_config(dir.path(), &file_source(dir.path()));
+    let mut file = fs::OpenOptions::new().append(true).open(&config).unwrap();
+    file.write_all(b"metrics: { services: { enabled: true } }\n")
+        .unwrap();
+    let output = agent(&["validate", "--config", &config]);
+    let said = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        !output.status.success() && said.contains("metrics.services.enabled"),
+        "{said}"
+    );
+}

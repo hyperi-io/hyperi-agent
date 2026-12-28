@@ -11,7 +11,7 @@
 //! The scrubber makes every decision. This module turns the `scrub` section into its build
 //! options and its report into the agent's counts, and is the only one that names its crate.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::path::Path;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -70,6 +70,32 @@ static NET_PASSWORDS: LazyLock<Result<Scrubber, String>> = LazyLock::new(|| {
 /// Why grippo's rules for them did not build.
 pub fn net_passwords() -> Result<&'static Scrubber, String> {
     NET_PASSWORDS.as_ref().map_err(Clone::clone)
+}
+
+/// Every secret rule, built once, for text no `scrub` setting covers.
+static SECRETS: LazyLock<Result<Scrubber, String>> = LazyLock::new(|| {
+    let rules = ScrubRules::builder()
+        .layers(Layers::ALL.without(Layers::PII))
+        .build(shipped()?)
+        .map_err(|e| e.to_string())?;
+    rules.policy().build().map_err(|e| e.to_string())
+});
+
+/// Which of `fields`, each a name and its text, hold a secret by either, whatever `scrub` says.
+/// Every one of them when the rules didn't build, so none goes unread.
+pub(crate) fn secret_fields(fields: BTreeSet<(String, String)>) -> BTreeSet<(String, String)> {
+    let Ok(scrubber) = SECRETS.as_ref() else {
+        return fields;
+    };
+    let one = |(name, text): &(String, String)| serde_json::json!({ name: text });
+    let mut masked = Value::Array(fields.iter().map(one).collect());
+    let (mut scratch, mut report) = (scrubber.scratch(), scrubber.report());
+    scrubber.scrub_in_place_with(&mut masked, &mut scratch, &mut report);
+    let after = masked.as_array().map_or(&[][..], Vec::as_slice);
+    (fields.into_iter().enumerate())
+        .filter(|(n, (name, text))| after.get(*n).and_then(|one| one[name].as_str()) != Some(text))
+        .map(|(_, field)| field)
+        .collect()
 }
 
 /// A hash key, which never shows in `Debug` output.

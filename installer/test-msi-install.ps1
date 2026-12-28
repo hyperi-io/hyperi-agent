@@ -20,7 +20,7 @@ sink:
 
 # A member server's Event Log Readers can hold the account before the install, from an earlier
 # install or a site's own grant. The install and every upgrade after it find it a member.
-Add-LocalGroupMember -SID $EventLogReaders -Member $ServiceSid -ErrorAction Stop
+Add-LocalGroupMember -SID $ReaderGroups[0] -Member $ServiceSid -ErrorAction Stop
 
 # What a user could leave where the state goes, before the install makes the folder its own.
 $planted = Join-Path $Data 'state\cursors'
@@ -69,8 +69,7 @@ $product = Get-ItemProperty 'HKLM:\SOFTWARE\Classes\Installer\Products\*' |
 Check ([bool]($product -and $product.PSObject.Properties['ProductIcon'])) 'Add or Remove Programs shows its icon'
 Check ([bool](& sc.exe qfailure $Service | Select-String 'RESTART')) 'a crash restarts it'
 Check ([bool](& sc.exe qfailureflag $Service | Select-String 'NONCRASH_FAILURES:\s+TRUE')) 'an error stop restarts it'
-$members = Get-LocalGroupMember -SID $EventLogReaders | ForEach-Object { $_.SID.Value }
-Check ($members -contains $ServiceSid) 'the account is in Event Log Readers'
+Check ((ReaderGroupsJoined) -eq 2) 'the account is in Event Log Readers and Performance Monitor Users'
 
 Check ((Get-Acl $Data).AreAccessRulesProtected) 'the data folder inherits nothing'
 foreach ($folder in (Split-Path $Data), $Data, (Join-Path $Data 'state')) {
@@ -123,10 +122,12 @@ $gapUser = 'hyperigap' + (Get-Random -Maximum 99999)
 & net.exe user $gapUser $password /add | Out-Null
 & net.exe user $gapUser /delete | Out-Null
 
-Check ((Get-LocalGroupMember -SID $EventLogReaders | ForEach-Object { $_.SID.Value }) -contains $ServiceSid) 'the account is already in Event Log Readers before the upgrade'
+# Out of one, as an account that an earlier release made is.
+Remove-LocalGroupMember -SID 'S-1-5-32-558' -Member $Account
+Check ((ReaderGroupsJoined) -eq 1) 'the account is in one group before the upgrade'
 Msiexec 'i' $Second 'upgrade.log'
 Check ((Get-ExeVersion) -eq $SecondVersion) "the upgrade put in the $SecondVersion exe (found $(Get-ExeVersion))"
-Check ((Get-LocalGroupMember -SID $EventLogReaders | ForEach-Object { $_.SID.Value }) -contains $ServiceSid) 'the upgrade kept the account in Event Log Readers'
+Check ((ReaderGroupsJoined) -eq 2) 'the upgrade put the account in both groups'
 WaitFor { (Get-Service $Service).Status -eq 'Running' } 60 'the service runs after the upgrade'
 Check (Test-Path (Join-Path $Data 'agent.yaml')) 'the upgrade kept the config'
 Check (Test-Path $Cursors) 'the upgrade kept the cursors'
@@ -165,7 +166,7 @@ Check ($p.ExitCode -eq 1603) "an upgrade that fails part way exits 1603 (exit $(
 Check ((Get-AgentVersion) -eq $FirstVersion) "the failed upgrade left $FirstVersion installed (found $(Get-AgentVersion))"
 Check (Test-Path $Bin) 'the failed upgrade left the binary'
 Check ((Get-CimInstance Win32_Service -Filter "Name='$Service'").StartName -eq $Account) 'the failed upgrade left the service and its account'
-Check ((Get-LocalGroupMember -SID $EventLogReaders | ForEach-Object { $_.SID.Value }) -contains $ServiceSid) 'the failed upgrade left the account in Event Log Readers'
+Check ((ReaderGroupsJoined) -eq 2) 'the failed upgrade left the account in both groups'
 Check (Test-Path $Cursors) 'the failed upgrade left the state'
 Check (-not (Test-Path (Join-Path $Data 'agent.yaml'))) 'the failed upgrade wrote no config'
 Copy-Item -LiteralPath $ConfigKeep (Join-Path $Data 'agent.yaml')
@@ -192,8 +193,7 @@ Check (-not (Get-Service $Service -ErrorAction SilentlyContinue)) 'the uninstall
 Check (-not (Test-Path $Bin)) 'the uninstall removed the binary'
 Check (-not (Test-Path (Join-Path $Data 'hyperi-wef-*.xml'))) 'the uninstall removed what it installed'
 Check (Test-Path (Join-Path $Data 'agent.yaml')) 'the uninstall left the site config'
-$members = Get-LocalGroupMember -SID $EventLogReaders | ForEach-Object { $_.SID.Value }
-Check (-not ($members -contains $ServiceSid)) 'the uninstall left Event Log Readers'
+Check ((ReaderGroupsJoined) -eq 0) 'the uninstall left both groups'
 foreach ($name in $Channels) {
     $now = ChannelAccess $name
     Check ($now -eq $OriginalAccess[$name]) "the uninstall restored the access on $name (was $($OriginalAccess[$name]), now $now)"

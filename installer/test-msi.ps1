@@ -22,7 +22,8 @@ $Second = (Resolve-Path $Second).Path
 $Service = 'HyperIAgent'
 $Account = "NT SERVICE\$Service"
 $ServiceSid = 'S-1-5-80-3245711374-147322624-2467462954-752962561-3779156915'
-$EventLogReaders = 'S-1-5-32-573'
+# Event Log Readers and Performance Monitor Users.
+$ReaderGroups = 'S-1-5-32-573', 'S-1-5-32-558'
 $Data = Join-Path $env:ProgramData 'HyperI\Agent'
 $Out = Join-Path $Data 'state\out.ndjson'
 $Bin = Join-Path $env:ProgramFiles 'HyperI\Agent\hyperi-agent.exe'
@@ -30,6 +31,13 @@ $Bin = Join-Path $env:ProgramFiles 'HyperI\Agent\hyperi-agent.exe'
 function Check([bool] $ok, [string] $what) {
     if (-not $ok) { throw "FAILED: $what" }
     Write-Host "ok: $what"
+}
+
+# How many of the two groups hold the service's account.
+function ReaderGroupsJoined {
+    @($ReaderGroups | Where-Object {
+        (Get-LocalGroupMember -SID $_ | ForEach-Object { $_.SID.Value }) -contains $ServiceSid
+    }).Count
 }
 
 # Runs `$file` and waits at most `$seconds`, so a hung installer fails the step with its name.

@@ -20,6 +20,8 @@ use std::sync::{Arc, LazyLock};
 use std::time::Duration;
 
 use bytes::Bytes;
+use opentelemetry_sdk::Resource;
+use opentelemetry_sdk::resource::{EnvResourceDetector, ResourceDetector};
 use reqwest::Url;
 use scalo::compression::{Codec, Compression};
 use scalo::sensitive::SensitiveString;
@@ -92,7 +94,8 @@ pub struct OtlpSinkError(String);
 pub struct OtlpConnection {
     /// The transport, with the endpoint, trust, proxy and headers of the collector's config.
     pub transport: Arc<OtlpTransport>,
-    /// The resource attributes the sink's logs have, so metrics name the same host and agent.
+    /// The resource attributes the sink's logs have, with those scalo adds to the logs itself, so
+    /// metrics name the same host and agent.
     pub resource: BTreeMap<String, String>,
 }
 
@@ -127,10 +130,17 @@ impl OtlpSink {
     ) -> Result<Self, OtlpSinkError> {
         Ok(Self {
             connection: connect(config, host, agent)?,
-            endpoint: without_userinfo(&config.endpoint),
+            endpoint: shown(&config.endpoint),
             host: host.clone(),
         })
     }
+}
+
+/// `endpoint` as a reason names it, without the parts that can hold a credential.
+fn shown(endpoint: &str) -> String {
+    let mut shown = without_userinfo(endpoint);
+    shown.truncate(shown.find(['?', '#']).unwrap_or(shown.len()));
+    shown
 }
 
 /// The connection to the collector `config` names, with `host` and `agent` on its resource. A
@@ -146,10 +156,29 @@ pub fn connect(
 ) -> Result<OtlpConnection, OtlpSinkError> {
     let settings = transport_config(config, host, agent)?;
     let transport = OtlpTransport::new(&settings).map_err(|e| OtlpSinkError(e.to_string()))?;
+    let from_env = EnvResourceDetector::new().detect();
     Ok(OtlpConnection {
         transport: Arc::new(transport),
-        resource: settings.resource_attributes,
+        resource: full_resource(&from_env, settings.resource_attributes),
     })
+}
+
+/// `own` over what scalo gives the logs' resource: `from_env`, which is
+/// `OTEL_RESOURCE_ATTRIBUTES`, the app's environment and the host's architecture.
+fn full_resource(from_env: &Resource, own: BTreeMap<String, String>) -> BTreeMap<String, String> {
+    let mut resource =
+        BTreeMap::from([("host.arch".to_owned(), std::env::consts::ARCH.to_owned())]);
+    resource.extend(
+        from_env
+            .iter()
+            .map(|(key, value)| (key.to_string(), value.to_string())),
+    );
+    resource.insert(
+        "deployment.environment.name".to_owned(),
+        scalo::env::get_app_env(),
+    );
+    resource.extend(own);
+    resource
 }
 
 /// The transport settings for `config`: the connection, trust and resource, with no log mapping.
@@ -817,6 +846,49 @@ mod tests {
         );
         assert!(built.tls.is_none(), "plain http takes no TLS settings");
         assert_eq!(built.compression, Compression::new(Codec::Gzip));
+    }
+
+    #[test]
+    fn metrics_have_the_resource_the_logs_have() {
+        use opentelemetry::KeyValue;
+        let own = |pairs: &[(&str, &str)]| -> BTreeMap<String, String> {
+            (pairs
+                .iter()
+                .map(|(k, v)| ((*k).to_owned(), (*v).to_owned())))
+            .collect()
+        };
+        let from_env = Resource::builder_empty()
+            .with_attributes([
+                KeyValue::new("team", "data"),
+                KeyValue::new("host.name", "pinned"),
+                KeyValue::new("host.arch", "z80"),
+            ])
+            .build();
+        let got = full_resource(&from_env, own(&[("host.name", "web1")]));
+        let env = scalo::env::get_app_env();
+        let want = [
+            ("deployment.environment.name", env.as_str()),
+            ("host.arch", "z80"),
+            ("host.name", "web1"),
+            ("team", "data"),
+        ];
+        assert_eq!(got, own(&want));
+        let got = full_resource(&Resource::builder_empty().build(), BTreeMap::new());
+        assert_eq!(got["host.arch"], std::env::consts::ARCH);
+    }
+
+    #[test]
+    fn a_reason_leaves_out_what_can_hold_a_credential() {
+        for (endpoint, want) in [
+            (
+                "https://u:pw@otlp.example:4318/x?api_key=abc",
+                "https://otlp.example:4318/x",
+            ),
+            ("https://otlp.example#token", "https://otlp.example"),
+            ("http://otlp.example:4317", "http://otlp.example:4317"),
+        ] {
+            assert_eq!(shown(endpoint), want);
+        }
     }
 
     #[test]

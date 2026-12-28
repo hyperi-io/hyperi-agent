@@ -22,6 +22,7 @@ config:
   - file: /usr/local/nginx/conf/nginx.conf
   - file: /usr/local/etc/nginx/nginx.conf
 format: nginx
+metrics: stub_status
 # The defaults are the paths distribution packages build in.
 logs:
   - part: error

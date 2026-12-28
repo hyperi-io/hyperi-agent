@@ -45,6 +45,7 @@ use crate::platform::Role;
 use crate::record::{AgentInfo, Host, Interned, Labels};
 use crate::route::{self, ProofLevel, RoutesSection};
 use crate::secret::{Readers, SecretFileError, file_text, read_secret_file, read_trusted_file};
+use crate::service_metrics::loopback_pages;
 use crate::spool::{SEGMENT_BYTES, SpoolConfig};
 use crate::syslog_sink::SyslogSinkConfig;
 use crate::tags::{self, Dataset, Tagging, check_site_dataset};
@@ -62,6 +63,9 @@ const MIN_BACKOFF_MAX_SECS: u64 = 1;
 const MIN_POLL_MS: u64 = 10;
 /// Shortest wait between metric samples, in seconds.
 pub(crate) const MIN_METRICS_INTERVAL_SECS: u64 = 10;
+
+/// Longest wait between metric samples, in seconds, as a counter can wrap twice in more.
+const MAX_METRICS_INTERVAL_SECS: u64 = 24 * 60 * 60;
 
 /// Shortest wait between two scans of the host's settings, in seconds.
 const MIN_CHECKS_INTERVAL_SECS: u64 = 300;
@@ -239,11 +243,13 @@ impl Default for TapSection {
 pub struct MetricsSection {
     /// Turns metrics on or off. Left out, metrics are on when `otlp` is set and off otherwise. True sends them to `otlp` when that is set, else over the OTLP log sink's connection, and true with neither is a config error. False turns them off even with `otlp` set, so a site can switch them off and keep the destination. An OTLP log sink alone sends none.
     pub enabled: Option<bool>,
-    /// Seconds between samples, of the host and of the agent's counts, and between pushes to the collector. At least 10.
-    #[schemars(range(min = MIN_METRICS_INTERVAL_SECS))]
+    /// Seconds between samples, of the host and of the agent's counts, and between pushes to the collector. At least 10, and at most 86400.
+    #[schemars(range(min = MIN_METRICS_INTERVAL_SECS, max = MAX_METRICS_INTERVAL_SECS))]
     pub interval_secs: u64,
-    /// The host's CPU, memory, filesystems and network.
+    /// The host's CPU, memory, disks, filesystems, network and processes.
     pub host: HostMetricsSection,
+    /// The services on this host, such as nginx or IIS.
+    pub services: ServiceMetricsSection,
     /// A collector to send metrics to over OTLP, whatever the sink is. Setting it turns metrics on, unless `enabled` is false. It takes the keys of `sink.type: otlp`, `filters` excepted. Left out, `enabled: true` sends metrics over the sink's connection when the sink is OTLP.
     pub otlp: Option<OtlpSection>,
 }
@@ -266,20 +272,82 @@ impl Default for MetricsSection {
             enabled: None,
             interval_secs: 60,
             host: HostMetricsSection::default(),
+            services: ServiceMetricsSection::default(),
             otlp: None,
         }
     }
 }
 
-/// The host's CPU, memory, filesystems and network.
+/// Whether a secret rule finds one in `url`'s path or query, however they are escaped.
+pub(crate) fn holds_a_secret(url: &str) -> bool {
+    let Ok(url) = reqwest::Url::parse(url) else {
+        return false;
+    };
+    let field = |name: &str, value: &str| (name.to_owned(), value.to_owned());
+    let mut fields: BTreeSet<(String, String)> = BTreeSet::new();
+    // Some rules know a parameter by the `?` or `&` before it.
+    fields.insert(field("url", url.as_str()));
+    // Only a query's pairs are unescaped, so the path is read as one.
+    let mut path = url.clone();
+    let escaped = url.path().replace('&', "%26").replace('+', "%2B");
+    path.set_query(Some(&format!("path={escaped}")));
+    fields.extend(path.query_pairs().map(|(name, text)| field(&name, &text)));
+    for (name, value) in url.query_pairs() {
+        fields.insert(field("query", &name));
+        // snmp_exporter's `auth` is the name of a section of its config.
+        let name = if name == "auth" { "query" } else { &*name };
+        fields.insert(field(name, &value));
+    }
+    !crate::scrub::secret_fields(fields).is_empty()
+}
+
+/// The most endpoints `metrics.services.scrape` may name.
+const MOST_SCRAPED: usize = 20;
+
+/// The most characters of an endpoint's url.
+use crate::service_metrics::MOST_URL;
+
+/// The most characters of an endpoint's name.
+const MOST_NAME: usize = 64;
+
+/// The services on this host, such as nginx or IIS.
+#[derive(Debug, Clone, Default, Deserialize, Serialize, JsonSchema)]
+#[serde(default, deny_unknown_fields)]
+pub struct ServiceMetricsSection {
+    /// Measures the services found on this host each interval: nginx and Apache on Linux from the status page their own config serves, IIS and SQL Server on Windows from their performance counters, and each endpoint in `scrape`. Off by default, and metrics have to be on. macOS has none, so true is a config error there. The agent never changes a service's config, and one that offers no figures is named once in the log.
+    pub enabled: bool,
+    /// Prometheus endpoints on this host to read, such as those of `haproxy`, etcd or an exporter. At most 20.
+    #[schemars(length(max = MOST_SCRAPED))]
+    pub scrape: Vec<ScrapeSection>,
+}
+
+/// A Prometheus endpoint on this host.
+#[derive(Debug, Clone, Deserialize, Serialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ScrapeSection {
+    /// What its metrics' `service.name` is: lower case letters, digits and hyphens, at most 64. `host`, `agent` and `hyperi-agent` are taken.
+    #[schemars(regex(pattern = r"^[a-z0-9]([a-z0-9-]*[a-z0-9])?$"), length(max = MOST_NAME))]
+    pub name: String,
+    /// The page, such as `http://127.0.0.1:8405/metrics`. Only `http://` on `localhost` or a loopback address is read, with no user, password or token in it, as the log names the page. At most 2,000 characters.
+    #[schemars(length(max = MOST_URL))]
+    pub url: String,
+}
+
+/// The host's CPU, memory, disks, filesystems, network and processes.
 #[derive(Debug, Clone, Deserialize, Serialize, JsonSchema)]
 #[serde(default, deny_unknown_fields)]
 pub struct HostMetricsSection {
     /// Measures the host each interval, with names and attributes from the OpenTelemetry system metric conventions. Off, the agent still counts its records.
     pub enabled: bool,
+    /// Reports CPU time for each logical CPU on Linux and Windows, with its number, in place of the host's total. macOS sends the total alone. A host with many CPUs sends that many times the series.
+    pub per_cpu: bool,
+    /// Reports how long work waited for CPU, memory and I/O, and for interrupts where the kernel has it, from Linux's pressure stall figures. Other systems have none.
+    pub pressure: bool,
+    /// Which disks are reported.
+    pub disks: DiskMetricsSection,
     /// Which filesystems are reported.
     pub filesystems: FilesystemMetricsSection,
-    /// Which network interfaces are reported.
+    /// Which network interfaces are reported. One with no traffic since the host started never is.
     pub interfaces: InterfaceMetricsSection,
 }
 
@@ -287,66 +355,121 @@ impl Default for HostMetricsSection {
     fn default() -> Self {
         Self {
             enabled: true,
+            per_cpu: false,
+            pressure: false,
+            disks: DiskMetricsSection::default(),
             filesystems: FilesystemMetricsSection::default(),
             interfaces: InterfaceMetricsSection::default(),
         }
     }
 }
 
-/// Filesystem types that are the kernel's, memory's or a container layer's, never storage an administrator sizes.
-pub const PSEUDO_FILESYSTEMS: &[&str] = &[
+/// Which disks are reported: those that pass both lists.
+#[derive(Debug, Clone, Default, Deserialize, Serialize, JsonSchema)]
+#[serde(default, deny_unknown_fields)]
+pub struct DiskMetricsSection {
+    /// Disk name patterns to report, `*` standing for any run of characters. Empty reports every whole disk the exclude list leaves. A logical volume, an encrypted volume, a RAID array or a mounted disk image is reported only when a pattern here names it, as the disks under it count the same work.
+    pub include: Vec<String>,
+    /// Disk name patterns to leave out.
+    pub exclude: Vec<String>,
+}
+
+/// Filesystem types left out by default.
+///
+/// They are the kernel's, memory's or a container layer's, or a read-only image, which is always
+/// full. A network or FUSE filesystem is another host's or a program's, and can stop answering.
+pub const DEFAULT_EXCLUDED_FILESYSTEMS: &[&str] = &[
+    "9p",
+    "afpfs",
+    "afs",
     "autofs",
+    "beegfs",
     "binfmt_misc",
     "bpf",
     "cgroup",
+    "ceph",
     "cgroup2",
+    "cifs",
     "configfs",
     "debugfs",
     "devfs",
     "devpts",
     "devtmpfs",
     "efivarfs",
+    "erofs",
+    "fuse",
+    "fuse.*",
     "fusectl",
+    "glusterfs",
+    "gpfs",
     "hugetlbfs",
+    "iso9660",
+    "lustre",
+    "macfuse",
     "mqueue",
+    "nfs",
+    "nfs4",
+    "nfsd",
     "nsfs",
+    "nullfs",
     "overlay",
     "proc",
     "pstore",
     "ramfs",
+    "rpc_pipefs",
     "securityfs",
+    "selinuxfs",
+    "smb3",
+    "smbfs",
     "squashfs",
     "sysfs",
     "tmpfs",
     "tracefs",
+    "udf",
+    "virtiofs",
+    "webdav",
 ];
 
-/// Mount points that come and go with each pod, snap or removable disk.
+/// Mount points that come and go with each container, snap or removable disk, and the parts of
+/// a Mac's system volume.
 ///
-/// Their paths hold pod ids, user names or volume names, so each would add a series. One list
-/// serves every OS, and a pattern for another OS's folder matches nothing.
+/// Their paths hold container ids, user names or volume names, so each would add a series. One
+/// list serves every OS, and a pattern for another OS's folder matches nothing.
 pub const DEFAULT_EXCLUDED_MOUNTPOINTS: &[&str] = &[
     "/var/lib/kubelet/*",
     "/var/lib/containerd/*",
+    "/var/lib/containers/*",
+    "/var/lib/docker/*",
+    "/run/containers/*",
     "/snap/*",
     "/media/*",
     "/run/media/*",
     "/Volumes/*",
+    "/System/Volumes/[!D]*",
+    "/Library/Developer/CoreSimulator/*",
 ];
 
-/// The loopback on Linux, macOS and Windows, and the per-container interfaces Docker and Kubernetes CNIs create and remove with each container, which would otherwise add new series without bound. `veth` takes hex after it, so Hyper-V's `vEthernet` stays in.
+/// The loopback on Linux, macOS and Windows, and the interfaces Docker, Podman, libvirt and Kubernetes CNIs create and remove with each container or VM, which would otherwise add new series without bound. `veth` takes a digit or hex after it, so Hyper-V's `vEthernet` stays in.
 pub const DEFAULT_EXCLUDED_INTERFACES: &[&str] = &[
     "lo",
     "lo0",
     "Loopback*",
+    "veth[0-9]*",
     "veth[0-9a-f][0-9a-f][0-9a-f]*",
     "docker*",
+    "podman*",
+    "vnet*",
+    "virbr*",
     "br-*",
+    "eni*",
     "cni*",
     "flannel*",
     "cali*",
     "cilium*",
     "lxc*",
+    "anpi*",
+    "awdl*",
+    "llw*",
 ];
 
 /// Which filesystems are reported: those that pass every list that is set.
@@ -355,11 +478,11 @@ pub const DEFAULT_EXCLUDED_INTERFACES: &[&str] = &[
 pub struct FilesystemMetricsSection {
     /// Mount point patterns to report, `*` standing for any run of characters. Empty reports every mount point the other lists leave.
     pub include_mountpoints: Vec<String>,
-    /// Mount point patterns to leave out. The default is pod and CSI volumes under `/var/lib/kubelet` and `/var/lib/containerd`, snap mounts, and removable media under `/media`, `/run/media` and `/Volumes`, which have pod ids, user names and volume names in their paths. Setting it replaces that list.
+    /// Mount point patterns to leave out. The default is what Kubernetes, containerd, Docker and Podman mount for each container, snap mounts, removable media under `/media`, `/run/media` and `/Volumes`, and on a Mac the parts of the system volume other than its data. Setting it replaces that list.
     pub exclude_mountpoints: Vec<String>,
-    /// Filesystem types to report, such as `ext4`, `apfs` or `NTFS`, matched without regard to case. Empty reports every type the other lists leave.
+    /// Filesystem type patterns to report, such as `ext4`, `apfs` or `NTFS`, matched without regard to case. Empty reports every type the other lists leave.
     pub include_types: Vec<String>,
-    /// Filesystem types to leave out, matched without regard to case. The default is the kernel, memory and container filesystems, such as tmpfs, overlay, proc and sysfs. Setting it replaces that list.
+    /// Filesystem type patterns to leave out, matched without regard to case. The default is the kernel, memory and container filesystems, such as tmpfs, overlay, proc and sysfs, the network and FUSE ones, such as nfs, cifs and `fuse.*`, and read-only images, such as squashfs and iso9660. Setting it replaces that list.
     pub exclude_types: Vec<String>,
 }
 
@@ -372,18 +495,21 @@ impl Default for FilesystemMetricsSection {
                 .map(|p| (*p).to_owned())
                 .collect(),
             include_types: Vec::new(),
-            exclude_types: PSEUDO_FILESYSTEMS.iter().map(|t| (*t).to_owned()).collect(),
+            exclude_types: DEFAULT_EXCLUDED_FILESYSTEMS
+                .iter()
+                .map(|t| (*t).to_owned())
+                .collect(),
         }
     }
 }
 
-/// Which network interfaces are reported: those that pass both lists.
+/// Which network interfaces are reported: those that pass both lists and have had traffic since the host started.
 #[derive(Debug, Clone, Deserialize, Serialize, JsonSchema)]
 #[serde(default, deny_unknown_fields)]
 pub struct InterfaceMetricsSection {
     /// Interface name patterns to report, `*` standing for any run of characters and case ignored. Empty reports every interface the exclude list leaves.
     pub include: Vec<String>,
-    /// Interface name patterns to leave out. The default is the loopback on Linux, macOS and Windows, and the interfaces container runtimes make: `veth` and hex digits, `docker*`, `br-*`, `cni*`, `flannel*`, `cali*`, `cilium*` and `lxc*`. Setting it replaces that list.
+    /// Interface name patterns to leave out. The default is the loopback on Linux, macOS and Windows, and the interfaces container runtimes and libvirt make: `veth` and hex digits, `docker*`, `podman*`, `vnet*`, `virbr*`, `br-*`, `eni*`, `cni*`, `flannel*`, `cali*`, `cilium*` and `lxc*`, and on a Mac `anpi*`, `awdl*` and `llw*`, which are Apple's own links. Setting it replaces that list.
     pub exclude: Vec<String>,
 }
 
@@ -722,7 +848,7 @@ impl SourceSection {
 pub struct DiscoverSection {
     /// `none`, `all`, or a list of catalogue ids.
     pub services: ServiceSelection,
-    /// With `all`: the ids to leave out.
+    /// With `all`: the ids to leave out. `metrics.services` leaves them out too.
     pub exclude: Vec<String>,
     /// Seconds between looks for services installed, changed or removed since the last. At least 10.
     #[schemars(range(min = 10))]
@@ -3002,6 +3128,19 @@ impl AgentConfig {
                 is_https(&otlp.endpoint),
             ));
         }
+        let services = &self.metrics.services;
+        if !services.enabled && !services.scrape.is_empty() {
+            found.push(
+                "metrics.services.scrape: no endpoint is read without metrics.services.enabled"
+                    .to_owned(),
+            );
+        }
+        if services.enabled && !self.metrics.is_on() {
+            found.push(
+                "metrics.services.enabled: no service is measured, as metrics are off: set metrics.enabled to true"
+                    .to_owned(),
+            );
+        }
         self.sink_warnings("sink", &self.sink, &mut found);
         found.extend(self.checks.mistakes());
         found.extend(
@@ -3423,6 +3562,11 @@ impl AgentConfig {
             m.interval_secs,
             MIN_METRICS_INTERVAL_SECS,
         )?;
+        if m.interval_secs > MAX_METRICS_INTERVAL_SECS {
+            let secs = m.interval_secs;
+            let why = format!("{secs} is above the maximum, {MAX_METRICS_INTERVAL_SECS}");
+            return Err(check.invalid("metrics.interval_secs", why));
+        }
         if let Some(otlp) = &m.otlp {
             Self::validate_otlp(check, "metrics.otlp", otlp)?;
             if !otlp.filters.is_empty() {
@@ -3439,8 +3583,11 @@ impl AgentConfig {
                 "metrics have nowhere to go: set metrics.otlp to a collector, or make the sink an OTLP sink with sink.type: otlp",
             ));
         }
+        Self::validate_services(check, &m.services)?;
         let (filesystems, interfaces) = (&m.host.filesystems, &m.host.interfaces);
         for (key, patterns) in [
+            ("metrics.host.disks.include", &m.host.disks.include),
+            ("metrics.host.disks.exclude", &m.host.disks.exclude),
             (
                 "metrics.host.filesystems.include_mountpoints",
                 &filesystems.include_mountpoints,
@@ -3449,12 +3596,77 @@ impl AgentConfig {
                 "metrics.host.filesystems.exclude_mountpoints",
                 &filesystems.exclude_mountpoints,
             ),
+            (
+                "metrics.host.filesystems.include_types",
+                &filesystems.include_types,
+            ),
+            (
+                "metrics.host.filesystems.exclude_types",
+                &filesystems.exclude_types,
+            ),
             ("metrics.host.interfaces.include", &interfaces.include),
             ("metrics.host.interfaces.exclude", &interfaces.exclude),
         ] {
             for (j, pattern) in patterns.iter().enumerate() {
                 glob::Pattern::new(pattern)
                     .map_err(|e| check.invalid(format!("{key}[{j}]"), e.to_string()))?;
+            }
+        }
+        Ok(())
+    }
+
+    fn validate_services(
+        check: &Checker<'_>,
+        services: &ServiceMetricsSection,
+    ) -> Result<(), ConfigError> {
+        if services.enabled && cfg!(target_os = "macos") {
+            return Err(check.invalid(
+                "metrics.services.enabled",
+                "the agent reads no service's metrics on macOS",
+            ));
+        }
+        if services.scrape.len() > MOST_SCRAPED {
+            return Err(check.invalid(
+                "metrics.services.scrape",
+                format!("at most {MOST_SCRAPED} endpoints"),
+            ));
+        }
+        let mut names = HashSet::new();
+        for (n, one) in services.scrape.iter().enumerate() {
+            let key = |leaf| format!("metrics.services.scrape[{n}].{leaf}");
+            let name = one.name.as_str();
+            let fits = |c: char| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-';
+            if name.is_empty()
+                || !name.chars().all(fits)
+                || name.starts_with('-')
+                || name.ends_with('-')
+            {
+                let why = "lower case letters, digits and hyphens, with no hyphen first or last";
+                return Err(check.invalid(key("name"), why));
+            }
+            if matches!(name, "host" | "agent" | crate::otlp_sink::SERVICE_NAME) {
+                return Err(check.invalid(key("name"), format!("`{name}` is the agent's own")));
+            }
+            if !names.insert(name) {
+                return Err(check.invalid(key("name"), format!("`{name}` is there twice")));
+            }
+            if name.len() > MOST_NAME {
+                let why = format!("at most {MOST_NAME} characters");
+                return Err(check.invalid(key("name"), why));
+            }
+            let fields = BTreeSet::from([("name".to_owned(), name.to_owned())]);
+            if !crate::scrub::secret_fields(fields).is_empty() {
+                let why = "it is a credential, and every figure is sent with it";
+                return Err(check.invalid(key("name"), why));
+            }
+            if one.url.chars().count() > MOST_URL {
+                let why = format!("at most {MOST_URL} characters");
+                return Err(check.invalid(key("url"), why));
+            }
+            loopback_pages(&one.url).map_err(|why| check.invalid(key("url"), why))?;
+            if holds_a_secret(&one.url) {
+                let why = "it holds a credential, and the log names the page: serve it without one";
+                return Err(check.invalid(key("url"), why));
             }
         }
         Ok(())
@@ -5207,8 +5419,36 @@ sink:
                 "metrics.host.interfaces.exclude[0]",
             ),
             (
+                &GOOD.replace(
+                    "state_dir:",
+                    "metrics: { host: { disks: { include: ['[bad'] } } }\nstate_dir:",
+                ),
+                "metrics.host.disks.include[0]",
+            ),
+            (
+                &GOOD.replace(
+                    "state_dir:",
+                    "metrics: { host: { disks: { exclude: ['[bad'] } } }\nstate_dir:",
+                ),
+                "metrics.host.disks.exclude[0]",
+            ),
+            (
+                &GOOD.replace(
+                    "state_dir:",
+                    "metrics: { host: { filesystems: { include_types: ['[bad'] } } }\nstate_dir:",
+                ),
+                "metrics.host.filesystems.include_types[0]",
+            ),
+            (
+                &GOOD.replace(
+                    "state_dir:",
+                    "metrics: { host: { filesystems: { exclude_types: ['[bad'] } } }\nstate_dir:",
+                ),
+                "metrics.host.filesystems.exclude_types[0]",
+            ),
+            (
                 &GOOD.replace("state_dir:", "metrics: { host: { cpu: true } }\nstate_dir:"),
-                "unknown field `cpu`, expected one of enabled, filesystems, interfaces",
+                "unknown field `cpu`, expected one of enabled, per_cpu, pressure, disks, filesystems, interfaces",
             ),
             (
                 &GOOD.replace("'^debug']", "'^debug']\n    multiline: { start: '(unclosed' }"),
@@ -5561,7 +5801,7 @@ sink:
             ),
         )
         .unwrap();
-        let cases: [(String, &[&str]); 40] = [
+        let cases: [(String, &[&str]); 42] = [
             (
                 GOOD.replace(
                     "state_dir:",
@@ -5705,6 +5945,29 @@ sink:
                 ),
                 &["metrics.otlp.proxy: the value has no `http://`"],
             ),
+            (
+                GOOD.replace(
+                    "state_dir:",
+                    "metrics: { services: { scrape: [{ name: a, url: 'http://127.0.0.1/m' }] } }\nstate_dir:",
+                ),
+                &["metrics.services.scrape: no endpoint is read"],
+            ),
+            (
+                // On macOS it is an error and no warning.
+                GOOD.replace(
+                    "state_dir:",
+                    if cfg!(target_os = "macos") {
+                        "state_dir:"
+                    } else {
+                        "metrics: { services: { enabled: true } }\nstate_dir:"
+                    },
+                ),
+                if cfg!(target_os = "macos") {
+                    &[]
+                } else {
+                    &["metrics.services.enabled: no service is measured"]
+                },
+            ),
             (route("{ expression: 'event.a == 1' }"), &[]),
             (
                 route("{ expression: 'event.a == 1' }, { expression: 'event.a ==' }"),
@@ -5725,6 +5988,92 @@ sink:
                 assert!(!warning.contains("S3cret"), "{warning}");
             }
         }
+    }
+
+    #[test]
+    fn a_scraped_endpoint_is_named_once_and_holds_no_credential() {
+        let one = |name: &str, url: &str| format!("{{ name: '{name}', url: '{url}' }}");
+        let page = "http://127.0.0.1:9100/metrics";
+        let many: Vec<String> = (0..=MOST_SCRAPED)
+            .map(|n| one(&format!("a{n}"), page))
+            .collect();
+        for (list, key, why) in [
+            (one("A", page), "[0].name", "lower case"),
+            (one("-a", page), "[0].name", "lower case"),
+            (one("host", page), "[0].name", "the agent's own"),
+            (
+                format!("{}, {}", one("a", page), one("a", page)),
+                "[1].name",
+                "twice",
+            ),
+            (one("a", "https://127.0.0.1/m"), "[0].url", "http://"),
+            (one("a", "http://10.0.0.1/m"), "[0].url", "this host"),
+            (
+                one("a", &format!("{page}?{}", "x".repeat(MOST_URL))),
+                "[0].url",
+                "2000",
+            ),
+            (
+                one("a", &format!("{page}?token=S3cretS3cret9")),
+                "[0].url",
+                "credential",
+            ),
+            (
+                one(
+                    "a",
+                    concat!(
+                        "http://127.0.0.1/ghp",
+                        "_1234567890abcdefghijABCDEFGHIJ123456"
+                    ),
+                ),
+                "[0].url",
+                "credential",
+            ),
+            (
+                one(
+                    "a",
+                    concat!(
+                        "http://127.0.0.1/ghp%5F1234567890",
+                        "abcdefghijABCDEFGHIJ123456"
+                    ),
+                ),
+                "[0].url",
+                "credential",
+            ),
+            (
+                one("a", &format!("{page}?sig=hunter2x9")),
+                "[0].url",
+                "credential",
+            ),
+            (one("a", &format!("{page}#token")), "[0].url", "fragment"),
+            (one("hyperi-agent", page), "[0].name", "agent's own"),
+            (one("a-", page), "[0].name", "hyphen"),
+            (one(&"a".repeat(65), page), "[0].name", "64"),
+            (
+                one(concat!("glpat", "-a1b2c3d4e5f6g7h8i9j0"), page),
+                "[0].name",
+                "credential",
+            ),
+            (many.join(", "), "", "at most 20"),
+        ] {
+            let text = GOOD.replace(
+                "state_dir:",
+                &format!("metrics: {{ services: {{ scrape: [{list}] }} }}\nstate_dir:"),
+            );
+            let got = load(&text).unwrap_err().to_string();
+            assert!(
+                got.contains(&format!("metrics.services.scrape{key}")),
+                "{list}: {got}"
+            );
+            assert!(got.contains(why), "{list}: {got}");
+            assert!(!got.contains("S3cret") && !got.contains("ghp_"), "{got}");
+        }
+        let fine = one("node-1", &format!("{page}?collect[]=cpu"));
+        let text = GOOD.replace(
+            "state_dir:",
+            &format!("metrics: {{ services: {{ scrape: [{fine}] }} }}\nstate_dir:"),
+        );
+        assert_eq!(load(&text).unwrap().metrics.services.scrape.len(), 1);
     }
 
     #[test]

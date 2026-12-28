@@ -31,6 +31,7 @@ netlink-packet-core.workspace = true
 netlink-packet-route.workspace = true
 netlink-sys.workspace = true
 rusqlite.workspace = true
+rustix = { workspace = true, features = ["fs"] }
 
 [dev-dependencies]
 regex.workspace = true

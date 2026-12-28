@@ -29,6 +29,7 @@ use crate::filter::RecordFilter;
 use crate::pipeline::{Supervisor, supervise};
 use crate::platform::Detected;
 use crate::record::Interned;
+use crate::service_metrics::Target;
 use crate::source::{Source, SourceCtx, SourceError};
 use crate::tags::{self, Dataset};
 use crate::unit_journals::{Entries, UnitJournal, UnitJournals, WHOLE_JOURNAL};
@@ -120,6 +121,17 @@ pub trait Service: Send + Sync {
     /// The dataset of the log labelled `part`.
     fn dataset_of(&self, part: &str) -> Interned<Dataset> {
         tags::service_or_custom(self.id(), part)
+    }
+
+    /// Where this copy's metrics are read, from its config or the one at `config` in its place.
+    /// None when the agent reads no metrics from this service, and an error says why this copy
+    /// offers none.
+    fn metrics(
+        &self,
+        _installed: &Installed,
+        _config: Option<&Path>,
+    ) -> Option<Result<Target, String>> {
+        None
     }
 
     /// The filter rules of `log` under the named profile, or `None` when the service has no

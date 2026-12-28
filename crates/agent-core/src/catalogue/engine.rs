@@ -14,9 +14,9 @@ use std::sync::Arc;
 
 use super::Handler;
 use super::conf::{
-    Apache, Item, Passed, Reader, Setting, Unset, dir_of, documented_default, fold, has_extension,
-    json_settings, name_value, natural_key, resolve, substitute, walk_blocks, words, xml_settings,
-    yaml_settings,
+    Apache, Includes, Item, Passed, Reader, Setting, Unset, dir_of, documented_default, fold,
+    has_extension, json_settings, name_value, natural_key, resolve, substitute, walk_blocks, words,
+    xml_settings, yaml_settings,
 };
 use super::definition::{
     ConfigFormat, ConfigLookup, Copies, Definition, EventLog, HostName, InstallCheck, Is, Log,
@@ -31,6 +31,7 @@ use crate::config::{
 };
 use crate::discover::{Installed, LogSource, Logs, Service, escape_glob};
 use crate::record::Interned;
+use crate::service_metrics::{Target, target_of};
 use crate::tags::{self, Dataset};
 
 /// A service a [`Definition`] describes.
@@ -509,6 +510,17 @@ impl Service for DefinedService {
         named.map_or_else(|| tags::service_or_custom(self.id(), part), Dataset::named)
     }
 
+    fn metrics(
+        &self,
+        installed: &Installed,
+        config: Option<&Path>,
+    ) -> Option<Result<Target, String>> {
+        let from = self.definition.metrics?;
+        let config = || config.map_or_else(|| self.config_of(installed), |own| Ok(own.to_owned()));
+        let instance = installed.instance.as_deref();
+        Some(target_of(from, self.probe.as_ref(), instance, config))
+    }
+
     fn filters_for(&self, log: &LogSource, profile: &str) -> Option<Vec<FilterSection>> {
         self.resolve_filters(log, Some(profile))
     }
@@ -774,13 +786,19 @@ impl Scope<'_> {
             ConfigFormat::None => return Passed::default(),
             ConfigFormat::Nginx => {
                 let entries = &mut self.entries;
-                let passed = walk_blocks(probe, self.config, false, &mut |node, around| {
-                    entries.push(Entry {
-                        name: node.name.clone(),
-                        args: node.args.clone(),
-                        context: around.to_vec(),
-                    });
-                });
+                let passed = walk_blocks(
+                    probe,
+                    self.config,
+                    false,
+                    Includes::Once,
+                    &mut |node, around| {
+                        entries.push(Entry {
+                            name: node.name.clone(),
+                            args: node.args.clone(),
+                            context: around.to_vec(),
+                        });
+                    },
+                );
                 // A main config that doesn't parse names no directive, so no default stands in.
                 let own = format!("{}: ", self.config.display());
                 self.broken = passed.notes.iter().find(|n| n.starts_with(&own)).cloned();

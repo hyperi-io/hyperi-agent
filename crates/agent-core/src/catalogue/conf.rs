@@ -12,7 +12,7 @@
 //! `include` followed in place so a later file can override an earlier one. Brace formats
 //! (nginx, BIND) are read as a tree by [`parse_blocks`].
 
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, HashMap};
 use std::path::{Component, Path, PathBuf};
 
 use super::probe::{Probe, Unread};
@@ -29,6 +29,8 @@ pub(crate) const MAX_MATCHES: usize = 2000;
 const MAX_LISTINGS: usize = 2000;
 /// Deepest block nesting parsed.
 pub(crate) const MAX_BLOCK_DEPTH: usize = 64;
+/// Most characters of an Apache `Define`, as each can hold several of the one before.
+const MAX_DEFINE: usize = 4096;
 /// Lines of a `TAG:` block searched for its `Default:`.
 const TAG_LINES: usize = 400;
 
@@ -70,12 +72,24 @@ pub struct Passed {
     pub refused: Vec<String>,
 }
 
+/// How often a file that several others include is read.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Includes {
+    /// The first time alone, as what it holds is wanted once.
+    Once,
+    /// Each time, as what it holds belongs to the block that includes it.
+    EachTime,
+}
+
 /// Reads a config and the files it includes.
 pub struct Reader<'a> {
     host: &'a dyn Probe,
-    seen: HashSet<PathBuf>,
+    /// Each file opened or tried, with its text where it is read each time and can be.
+    seen: HashMap<PathBuf, Option<String>>,
+    includes: Includes,
+    /// The text given so far, a repeated file's counted each time.
     bytes: usize,
-    /// Whether a file passed the total, so no more are opened.
+    /// Whether a cap is reached, so no more are opened.
     full: bool,
     /// Folder listings left to the config's includes.
     listings: usize,
@@ -89,12 +103,20 @@ impl<'a> Reader<'a> {
     pub fn new(host: &'a dyn Probe) -> Self {
         Self {
             host,
-            seen: HashSet::new(),
+            seen: HashMap::new(),
+            includes: Includes::Once,
             bytes: 0,
             full: false,
             listings: MAX_LISTINGS,
             passed: Passed::default(),
         }
+    }
+
+    /// Reads a file each time it is included.
+    #[must_use]
+    pub const fn each_time(mut self) -> Self {
+        self.includes = Includes::EachTime;
+        self
     }
 
     /// The settings of `root` and its includes. `classify` reads each logical line, given the
@@ -133,6 +155,7 @@ impl<'a> Reader<'a> {
         for line in logical_lines(&text, comments) {
             match classify(path, &line) {
                 Item::Skip => {}
+                Item::Include { .. } if self.full => {}
                 Item::Section(name) => section = name,
                 Item::Setting(name, value) => out.push(Setting {
                     section: section.clone(),
@@ -178,23 +201,34 @@ impl<'a> Reader<'a> {
         Vec::new()
     }
 
-    /// The text of `path`, once: a file already read, over the cap, unreadable or failing the
-    /// file trust check is `None`.
+    /// The text of `path`: a file already read where each is read once, over the cap,
+    /// unreadable or failing the file trust check is `None`.
     pub fn read_once(&mut self, path: &Path) -> Option<String> {
-        if self.full || !self.seen.insert(path.to_path_buf()) {
+        if self.full {
             return None;
         }
-        if self.seen.len() > MAX_FILES {
+        let had = self.seen.get(path);
+        if had.is_none() && self.seen.len() >= MAX_FILES {
+            self.full = true;
             // One note for them all: each is logged.
-            if self.seen.len() == MAX_FILES + 1 {
-                self.passed.notes.push(format!(
-                    "more than {MAX_FILES} files included: {} and those after it not read",
-                    path.display()
-                ));
-            }
+            self.passed.notes.push(format!(
+                "more than {MAX_FILES} files included: {} and those after it not read",
+                path.display()
+            ));
             return None;
         }
-        match self.host.read_text(path) {
+        let read = match had {
+            Some(None) => return None,
+            Some(Some(text)) => Ok(text.clone()),
+            None => {
+                let read = self.host.read_text(path);
+                let kept = read.as_ref().ok().cloned();
+                let kept = kept.filter(|_| self.includes == Includes::EachTime);
+                self.seen.insert(path.to_path_buf(), kept);
+                read
+            }
+        };
+        match read {
             Ok(text) if self.bytes + text.len() > MAX_TOTAL_BYTES => {
                 self.full = true;
                 self.passed.notes.push(format!(
@@ -1029,9 +1063,11 @@ pub fn walk_blocks(
     host: &dyn Probe,
     root: &Path,
     c_comments: bool,
+    includes: Includes,
     visit: &mut dyn FnMut(&Node, &[String]),
 ) -> Passed {
     let mut reader = Reader::new(host);
+    reader.includes = includes;
     let base = root
         .parent()
         .map_or_else(|| PathBuf::from("/"), Path::to_path_buf);
@@ -1142,19 +1178,27 @@ impl<'a> Apache<'a> {
         }
     }
 
+    /// `text` with each `${NAME}` the config or `envvars` has set by now filled in.
+    #[must_use]
+    pub fn filled(&self, text: &str) -> String {
+        fill(text, &self.defines, Unset::Keep)
+    }
+
     /// What one logical line of the config is.
     pub fn classify(&mut self, line: &str) -> Item {
         if line.starts_with('<') {
             return Item::Skip;
         }
         let (name, rest) = line.split_once(char::is_whitespace).unwrap_or((line, ""));
-        let rest = fill(rest.trim(), &self.defines, Unset::Keep);
+        let rest = self.filled(rest.trim());
         let args = words(&rest);
         match name.to_ascii_lowercase().as_str() {
             "define" => {
                 if let Some(key) = args.first() {
                     let value = args.get(1).cloned().unwrap_or_default();
-                    self.defines.insert(key.clone(), value);
+                    if value.len() <= MAX_DEFINE {
+                        self.defines.insert(key.clone(), value);
+                    }
                 }
                 Item::Skip
             }

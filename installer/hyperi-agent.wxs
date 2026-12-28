@@ -20,7 +20,8 @@
   <?define ServiceName = "HyperIAgent" ?>
   <!-- NT SERVICE\HyperIAgent: S-1-5-80 then the SHA-1 of the upper-cased name as five words. -->
   <?define ServiceSid = "S-1-5-80-3245711374-147322624-2467462954-752962561-3779156915" ?>
-  <?define EventLogReaders = "S-1-5-32-573" ?>
+  <!-- Event Log Readers, and Performance Monitor Users. -->
+  <?define ReaderGroups = "'S-1-5-32-573','S-1-5-32-558'" ?>
   <!-- Free space the state folder's drive needs beyond the program files, reserved on the
        StateFolder component. The state is the cursors, the reject files and the agent log, 30 MB
        each at most, and 200 MB leaves room for all three. InstallValidate refuses a drive with
@@ -253,19 +254,19 @@
     <CustomAction Id="RestartOnErrorStop" BinaryRef="Wix4UtilCA_$(sys.BUILDARCHSHORT)"
                   DllEntry="WixQuietExec" Execute="deferred" Return="check" Impersonate="no" />
 
-    <!-- The Security channel grants read to Event Log Readers. Its name is localised, its SID
-         is not. An upgrade finds the account a member already, which Add-LocalGroupMember
+    <!-- The Security channel grants read to Event Log Readers, and Windows gives performance
+         counters to Performance Monitor Users. A group's name is localised, its SID is not. An upgrade finds the account a member already, which Add-LocalGroupMember
          reports as MemberExists. powershell -Command exits 1 after that caught error unless the
          command exits itself, so every path ends in an explicit exit. A domain controller has no
          local groups, and a service account cannot join an AD group, so there the join is
          skipped. -->
-    <SetProperty Id="JoinEventLogReaders" Sequence="execute" Before="JoinEventLogReaders"
-                 Value="&quot;[System64Folder]WindowsPowerShell\v1.0\powershell.exe&quot; -NoProfile -NonInteractive -Command &quot;if (Get-LocalGroup -SID $(EventLogReaders) -ErrorAction SilentlyContinue) { try { Add-LocalGroupMember -SID $(EventLogReaders) -Member '$(ServiceSid)' -ErrorAction Stop } catch { if ($_.FullyQualifiedErrorId -notlike 'MemberExists,*') { Write-Host $_.Exception.Message; exit 1 } } }; exit 0&quot;" />
-    <CustomAction Id="JoinEventLogReaders" BinaryRef="Wix4UtilCA_$(sys.BUILDARCHSHORT)"
+    <SetProperty Id="JoinReaderGroups" Sequence="execute" Before="JoinReaderGroups"
+                 Value="&quot;[System64Folder]WindowsPowerShell\v1.0\powershell.exe&quot; -NoProfile -NonInteractive -Command &quot;foreach ($sid in $(ReaderGroups)) { if (Get-LocalGroup -SID $sid -ErrorAction SilentlyContinue) { try { Add-LocalGroupMember -SID $sid -Member '$(ServiceSid)' -ErrorAction Stop } catch { if ($_.FullyQualifiedErrorId -notlike 'MemberExists,*') { Write-Host $_.Exception.Message; exit 1 } } } }; exit 0&quot;" />
+    <CustomAction Id="JoinReaderGroups" BinaryRef="Wix4UtilCA_$(sys.BUILDARCHSHORT)"
                   DllEntry="WixQuietExec" Execute="deferred" Return="check" Impersonate="no" />
-    <SetProperty Id="LeaveEventLogReaders" Sequence="execute" Before="LeaveEventLogReaders"
-                 Value="&quot;[System64Folder]WindowsPowerShell\v1.0\powershell.exe&quot; -NoProfile -NonInteractive -Command &quot;Remove-LocalGroupMember -SID $(EventLogReaders) -Member '$(ServiceSid)' -ErrorAction SilentlyContinue&quot;" />
-    <CustomAction Id="LeaveEventLogReaders" BinaryRef="Wix4UtilCA_$(sys.BUILDARCHSHORT)"
+    <SetProperty Id="LeaveReaderGroups" Sequence="execute" Before="LeaveReaderGroups"
+                 Value="&quot;[System64Folder]WindowsPowerShell\v1.0\powershell.exe&quot; -NoProfile -NonInteractive -Command &quot;foreach ($sid in $(ReaderGroups)) { Remove-LocalGroupMember -SID $sid -Member '$(ServiceSid)' -ErrorAction SilentlyContinue }&quot;" />
+    <CustomAction Id="LeaveReaderGroups" BinaryRef="Wix4UtilCA_$(sys.BUILDARCHSHORT)"
                   DllEntry="WixQuietExec" Execute="deferred" Return="ignore" Impersonate="no" />
 
     <!-- CAPI2, SMBClient, IIS-Configuration and, on a domain controller, Security deny Event Log
@@ -315,9 +316,9 @@
 
     <!-- What a failed install puts back. In an upgrade the old product still needs the first
          three, and the update task gets back the settings it replaced. -->
-    <SetProperty Id="UndoJoinEventLogReaders" Sequence="execute" Before="UndoJoinEventLogReaders"
-                 Value="[LeaveEventLogReaders]" />
-    <CustomAction Id="UndoJoinEventLogReaders" BinaryRef="Wix4UtilCA_$(sys.BUILDARCHSHORT)"
+    <SetProperty Id="UndoJoinReaderGroups" Sequence="execute" Before="UndoJoinReaderGroups"
+                 Value="[LeaveReaderGroups]" />
+    <CustomAction Id="UndoJoinReaderGroups" BinaryRef="Wix4UtilCA_$(sys.BUILDARCHSHORT)"
                   DllEntry="WixQuietExec" Execute="rollback" Return="ignore" Impersonate="no" />
     <SetProperty Id="UndoGrantChannelAccess" Sequence="execute" Before="UndoGrantChannelAccess"
                  Value="[RevokeChannelAccess]" />
@@ -341,12 +342,12 @@
       <Custom Action="SetAsideState" After="CreateFolders" Condition="$(FirstInstall)" />
       <Custom Action="WaitForExe" After="StopServices"
               Condition="$Binary &gt; 1 AND NOT ($(FirstInstall)) AND NOT UPGRADINGPRODUCTCODE" />
-      <Custom Action="UndoJoinEventLogReaders" Before="JoinEventLogReaders" Condition="$(FirstInstall)" />
+      <Custom Action="UndoJoinReaderGroups" Before="JoinReaderGroups" Condition="$(FirstInstall)" />
       <Custom Action="UndoGrantChannelAccess" Before="GrantChannelAccess" Condition="$(FirstInstall)" />
       <Custom Action="UndoRegisterUpdateTask" Before="RegisterUpdateTask" Condition="&amp;UpdateTask=3" />
       <Custom Action="RestartOnErrorStop" After="InstallServices" Condition="NOT REMOVE" />
-      <Custom Action="JoinEventLogReaders" After="InstallServices" Condition="NOT REMOVE" />
-      <Custom Action="LeaveEventLogReaders" Before="DeleteServices"
+      <Custom Action="JoinReaderGroups" After="InstallServices" Condition="NOT REMOVE" />
+      <Custom Action="LeaveReaderGroups" Before="DeleteServices"
               Condition="REMOVE~=&quot;ALL&quot; AND NOT UPGRADINGPRODUCTCODE" />
       <Custom Action="GrantChannelAccess" After="InstallServices" Condition="NOT REMOVE" />
       <Custom Action="UndoGrantIisAccess" Before="GrantIisAccess" Condition="IISACCESS = &quot;1&quot; AND $(FirstInstall)" />
