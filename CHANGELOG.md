@@ -3,6 +3,12 @@
 Rendered by CI and committed back at the end of a release -- do not edit by
 hand. Release notes also appear on the GitHub Releases page, one per tag.
 
+## [0.5.2](https://github.com/hyperi-io/hyperi-agent/compare/v0.5.1...v0.5.2) (2026-12-28)
+
+### Bug Fixes
+
+* drop Windows firewall service app blocks ([a5509f1](https://github.com/hyperi-io/hyperi-agent/commit/a5509f198169ae0d417ec04b97e495d0df325a55))
+
 ## [0.5.1](https://github.com/hyperi-io/hyperi-agent/compare/v0.5.0...v0.5.1) (2026-12-28)
 
 ### Bug Fixes
