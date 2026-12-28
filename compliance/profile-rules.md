@@ -10,7 +10,7 @@ extends: cnsa2
 groups:
   allow: x25519
   until:
-    - { name: secp256r1, date: "2027-06-30" }
+    - { name: secp256r1, date: "2033-12-31" }
 ```
 
 This adds `x25519` to `cnsa2` and lets `secp256r1` pass until its date. What the base says of `MLKEM1024` still holds.
@@ -40,6 +40,6 @@ This adds `x25519` to `cnsa2` and lets `secp256r1` pass until its date. What the
 
 ## Hash and mistakes
 
-- The hash in each record covers the profile's name, version, lists and own names, as `Profile.digest` in `scripts/compliance.py` writes them. A site's records have the hash of its checks.
+- The hash in each record covers the profile's name, version, lists and own names, as `Profile.digest` in hyperi-agent's `scripts/compliance.py` writes them. A site's records have the hash of its checks.
 - A mistake in a profile or a site's check file stops the check. The reporter carries on. One summary goes out at high severity as `profile_error` or `checks_error`. The state stays as it was.
 - Of several mistakes it names one, in the order `schema/profile.schema.json` gives. A built-in's name comes right after `name`.

@@ -418,6 +418,16 @@ def test_another_repos_labels_file_is_checked_beside_these() -> None:
     assert any("T1562.001 is now" in n for n in rules.notes(FILES, {"x.json": retired}))
 
 
+def test_a_reason_that_would_end_an_xml_comment_fails() -> None:
+    """The integrations write each reason in a query list's comments, a part's as well."""
+    for part, key in ((None, "why"), (0, "why"), (0, "hides")):
+        files = with_collect()
+        rule = files["rules/collect/windows.json"]["rules"][-1]
+        (rule if part is None else rule["suppress"][part])[key] = "a -- b"
+        (found,) = rules.faults(files)
+        assert f"`--` in `{key}` ends an XML comment" in found
+
+
 def test_the_report_puts_lost_collection_first_and_asks_why() -> None:
     """A removed, narrowed or raised query needs its reason, and a wider one doesn't."""
     extra = {"channel": "System", "xpath": "*[System[(EventID=1)]]"}
@@ -710,6 +720,33 @@ def test_a_folder_is_copied_whole(tmp_path: Path) -> None:
     for bad in ("../x", "./compliance/cases", "compliance//cases", "."):
         with pytest.raises(ValueError, match="outside"):
             list(shared_files.pin_faults(shared(tmp_path, folders=[bad])))
+
+
+def test_a_named_file_that_is_gone_leaves_the_copy(tmp_path: Path) -> None:
+    """It fails no update, which says so, and a pin that names it at that commit is wrong."""
+    page = "compliance/old.json"
+    held = copied(with_collect()) | {page: b"{}"}
+    hashes = {name: shared_files.digest(body) for name, body in held.items()}
+    path = shared(tmp_path, files=hashes)
+    shared_files.write(tmp_path, {page: b"{}"})
+    get = Repo(with_collect())
+    (wrong,) = shared_files.upstream_faults(path, get)
+    assert f"only the pin has {page}" in wrong
+    text = shared_files.update(path, None, get)
+    assert text is not None
+    assert f"- `{page}`, which is gone\n" in text
+    assert page not in shared_files.read_pin(path)["files"]
+    assert not (tmp_path / page).exists()
+    assert list(shared_files.pin_faults(path)) == []
+    assert list(shared_files.upstream_faults(path, get)) == []
+
+    get.is_cut = True
+    with pytest.raises(ValueError, match="only part"):
+        shared_files.update(shared(tmp_path, files=hashes), None, get)
+    get.is_cut = False
+    misspelled = shared(tmp_path, files=hashes | {"rules/noise/window.json": ""})
+    with pytest.raises(ValueError, match="has no rules/noise/window.json at"):
+        shared_files.update(misspelled, None, get)
 
 
 def test_a_folder_moves_whole_or_not_at_all(tmp_path: Path) -> None:

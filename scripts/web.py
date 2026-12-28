@@ -5,6 +5,7 @@
 #
 # License:   Apache-2.0
 # Copyright: (c) 2026 HYPERI PTY LIMITED
+"""Read a URL for the scripts beside this one, trying again after a fault that may pass."""
 
 import http.client
 import json

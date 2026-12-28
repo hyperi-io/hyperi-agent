@@ -10,6 +10,7 @@ One shared set of rules for hyperi-agent and the Linux, Windows and macOS endpoi
 | `samples/` | Records each drop is tested on |
 | `schema.json`, `fields.json` | The form of a rule, and the fields a rule may test |
 | `workflow/shared-files.yml` | The workflow an integration copies |
+| `collect/LICENSE-MICROSOFT.txt` | The licence of Microsoft's sample subscriptions |
 
 The labels of the macOS endpoint integration's audit keys are in its own repo. `../attack/` holds MITRE's own table and `../compliance/` the TLS profiles.
 
@@ -61,12 +62,14 @@ A copy is a folder, `shared/`, with the same paths inside and a pin beside them:
 ```
 
 1. Copy `scripts/rules.py`, `scripts/shared_files.py` and `scripts/web.py` to `shared/scripts/`.
-2. Write `shared/pin.json` with the version and commit to start from, and under `files` an empty hash for each file to copy: those three, `rules/schema.json`, `rules/fields.json`, `rules/workflow/shared-files.yml`, `attack/attack.json`, `attack/LICENSE-MITRE.txt`, the `rules/` files the repo uses, `rules/samples/` with any `noise/` file, and any `compliance/` file. A folder in `folders` is copied whole, so a file added or removed there comes with an update. Its files need no line in `files`.
+2. Write `shared/pin.json` with the version and commit to start from, and under `files` an empty hash for each file to copy: those three, `rules/schema.json`, `rules/fields.json`, `rules/workflow/shared-files.yml`, `attack/attack.json`, `attack/LICENSE-MITRE.txt`, the `rules/` files the repo uses, `rules/collect/LICENSE-MICROSOFT.txt` with `collect/windows.json`, `rules/samples/` with any `noise/` file, and any `compliance/` file. A folder in `folders` is copied whole, so a file added or removed there comes with an update. Its files need no line in `files`.
 3. Fetch them all with `uv run shared/scripts/shared_files.py update shared/pin.json --commit <sha> --report report.md`.
 4. Copy `shared/rules/workflow/shared-files.yml` to `.github/workflows/`, and again when a pull request changes it. The check fails while the two differ.
+5. Keep Renovate off the copies, or it changes an action in one and the check fails: `{"matchFileNames": [".github/workflows/shared-files.yml", "shared/**"], "enabled": false}` in `packageRules`.
+6. gitleaks reads a hash in the pin as a key where the file's name has `key` or `secret` in it. Allow `shared/pin.json` in the allowlist of that one gitleaks rule.
 
-On a pull request the workflow holds every copy to its hash, and reads the pin's commit and files in this repo to prove them: the commit has to be the one the release tag points at, or that many past it on main. A file in `shared/` that no pin lists fails, though a page may stay outside the folders copied whole. A file missing from one of those folders fails too.
+On a pull request the workflow holds every copy to its hash, and reads the pin's commit and files in this repo to prove them: the commit has to be the one the release tag points at, or that many past it on main. A file in `shared/` that no pin lists fails, though a page may stay outside the folders copied whole. A file missing from one of those folders fails too, and so does one the pin names that isn't there at its commit.
 
-Each week it takes the newest release and opens a pull request that says what changes on a host. The new files have to pass the checks that come with them, or nothing changes. Run by hand it takes any commit on main since that release. `scripts/regenerate-shared.sh`, where the repo has one, writes the files made from the copy. The pull request is a `fix(rules):`, unless only the checks changed.
+Each week it takes the newest release and opens a pull request that says what changes on a host. A file that is gone from this repo goes from the copy, and the pull request names it. The new files have to pass the checks that come with them, or nothing changes. Run by hand it takes any commit on main since that release. `scripts/regenerate-shared.sh`, where the repo has one, writes the files made from the copy. The pull request is a `fix(rules):`, unless only the checks changed.
 
 Never edit a copy. To leave a bad drop out, put its id in `hold`, which the repo's own build reads.
