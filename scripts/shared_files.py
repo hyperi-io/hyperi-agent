@@ -122,23 +122,22 @@ def is_under(name: str, folder: str) -> bool:
 
 
 def listed(pin: Pin, commit: str, get: Fetch) -> set[str]:
-    """Return every file the pin copies at a commit: those it names, and all in its folders."""
-    named = {name for name in pin["files"] if not is_in_folders(pin, name)}
-    if not pin["folders"]:
-        return named
+    """Return the files at a commit that the pin copies: those it names, and all in its folders."""
     url = f"https://api.github.com/repos/{pin['from']}/git/trees/{commit}?recursive=1"
     tree = json.loads(get(url))
     if tree["truncated"]:
         raise ValueError(f"GitHub lists only part of {commit}")
     there = {row["path"]: row["mode"] for row in tree["tree"] if row["type"] != "tree"}
-    there = {name: mode for name, mode in there.items() if is_in_folders(pin, name)}
-    for name, mode in there.items():
-        if mode != PLAIN or not is_inside(name):
+    copied = {
+        name for name in there if name in pin["files"] or is_in_folders(pin, name)
+    }
+    for name in copied:
+        if there[name] != PLAIN or not is_inside(name):
             raise ValueError(f"{name!r} at {commit} is not a plain file")
     for one in pin["folders"]:
-        if not any(is_under(name, one) for name in there):
+        if not any(is_under(name, one) for name in copied):
             raise ValueError(f"{one} has no file at {commit}")
-    return named | there.keys()
+    return copied
 
 
 def pin_faults(path: Path) -> Iterator[str]:
@@ -193,7 +192,7 @@ def upstream_faults(path: Path, get: Fetch) -> Iterator[str]:
     if apart := sorted(listed(pin, commit, get) ^ pin["files"].keys()):
         for name in apart:
             holder = "the pin" if name in pin["files"] else pin["from"]
-            yield f"{path}: only {holder} has {name}, in a folder copied whole"
+            yield f"{path}: only {holder} has {name}"
         return
     for name, want in pin["files"].items():
         if digest(get(raw_url(pin, commit, name))) != want:
@@ -312,6 +311,9 @@ def update(path: Path, commit: str | None, get: Fetch) -> str | None:
     moved = [f"`{name}`" for name in names if name in was and files[name] != was[name]]
     moved += [f"`{name}`, which is new" for name in names if name not in was]
     gone = sorted(was.keys() - files.keys())
+    # An empty hash is a file not copied yet, so its name is wrong.
+    if never := [name for name in gone if not was[name]]:
+        raise ValueError(f"{pin['from']} has no {', '.join(never)} at {sha}")
     moved += [f"`{name}`, which is gone" for name in gone]
     if not moved:
         return None

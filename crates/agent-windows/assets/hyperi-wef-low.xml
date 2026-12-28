@@ -47,7 +47,7 @@
     <Select Path="Security">*[System[(EventID=4756)]]</Select>
   </Query>
   <Query Id="28" Path="Security">
-    <!-- win-administrators-member-removed: User removed from local Administrators group. -->
+    <!-- win-administrators-member-removed: User removed from local Administrators group, by its SID as Windows translates the group's name. -->
     <Select Path="Security">*[System[(EventID=4733)]] and (*[EventData[Data[@Name="TargetSid"]="S-1-5-32-544"]])</Select>
   </Query>
   <Query Id="31" Path="Security">

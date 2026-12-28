@@ -27,7 +27,7 @@ A fact names a target, a check and how it was read. It has values, `off` or the 
 
 ## Defaults
 
-- A default comes from `defaults/` by the version of the OS, or of the library where `by` says so. That row is for that exact version. No row is `not_set`.
+- A default comes from `defaults/` by the version of the OS, or of the library where `by` says so. Outside Linux that row is for that exact version. No row is `not_set`.
 - On Linux it's by both and by the config it was measured with ([OpenSSL's own config](services/README.md#openssls-own-config)). Those rows match number by number: `9` fits 9.9 and not 90.
 - Windows has no file in `defaults/`. Its reporter holds the TLS versions by build number. The suites, groups and signatures come from the registry. A list that isn't there is `not_set`.
 

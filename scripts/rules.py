@@ -136,8 +136,8 @@ def load_at(root: Path, ref: str) -> Files:
     """Return what load does, as the files were at a git ref."""
 
     def git(*args: str) -> str:
-        done = subprocess.run(
-            ["git", "-C", str(root), *args],
+        done = subprocess.run(  # noqa: S603
+            ["git", "-C", str(root), *args],  # noqa: S607
             check=True,
             capture_output=True,
             encoding="utf-8",
@@ -421,8 +421,10 @@ def form_faults(name: str, file: Any, schema: Rule) -> Iterator[str]:
         if "]]>" in json.dumps(rule):
             yield f"{name}: {rule['id']}: `]]>` ends an XML text"
         # A query list's comments hold each rule's reason.
-        if "collect" in rule and "--" in rule["why"]:
-            yield f"{name}: {rule['id']}: `--` in `why` ends an XML comment"
+        for part in [rule, *rule.get("suppress", ())] if "collect" in rule else ():
+            for key in ("why", "hides"):
+                if "--" in part.get(key, ""):
+                    yield f"{name}: {rule['id']}: `--` in `{key}` ends an XML comment"
 
 
 def faults(files: Files, extra: Files | None = None) -> list[str]:

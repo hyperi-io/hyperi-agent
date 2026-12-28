@@ -1,5 +1,8 @@
 {
   "windows-event": {
+    "ModifyingUser": {"type": "sid", "ignore_case": true, "fixed_in": ["microsoft-windows-windows firewall with advanced security/firewall"], "element": "EventData", "test": "Data[@Name=\"ModifyingUser\"]{}"},
+    "Action": {"type": "text", "ignore_case": true, "element": "EventData", "test": "Data[@Name=\"Action\"]{}"},
+    "Protocol": {"type": "text", "ignore_case": true, "element": "EventData", "test": "Data[@Name=\"Protocol\"]{}"},
     "UserID": {"type": "sid", "ignore_case": true, "fixed_in": ["*/*"], "of_anyone": ["S-1-0-0", "S-1-5-7"], "element": "System", "test": "Security[@UserID{}]"},
     "SubjectUserSid": {"type": "sid", "ignore_case": true, "fixed_in": ["security"], "of_anyone": ["S-1-0-0", "S-1-5-7"], "element": "EventData", "test": "Data[@Name=\"SubjectUserSid\"]{}"},
     "TargetUserSid": {"type": "sid", "ignore_case": true, "fixed_in": ["security"], "fixed_on": [4624, 4634, 4647], "of_anyone": ["S-1-0-0", "S-1-5-7"], "element": "EventData", "test": "Data[@Name=\"TargetUserSid\"]{}"},
