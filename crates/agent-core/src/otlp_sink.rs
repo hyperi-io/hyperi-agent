@@ -195,8 +195,8 @@ pub fn transport_config(
 
 /// The client TLS for an `https://` endpoint, and none for any other.
 ///
-/// With no CA file, it trusts through the OS verifier, as every sink does. The sink takes one CA
-/// file and one file for the client certificate and key.
+/// With no CA file, it trusts through the OS verifier, as every sink does. The client certificate
+/// and its key are in one file.
 fn tls_config(config: &OtlpSinkConfig) -> Result<Option<ClientTlsConfig>, OtlpSinkError> {
     let endpoint = Url::parse(&config.endpoint)
         .map_err(|e| OtlpSinkError(format!("`{}`: {e}", without_userinfo(&config.endpoint))))?;
@@ -204,11 +204,6 @@ fn tls_config(config: &OtlpSinkConfig) -> Result<Option<ClientTlsConfig>, OtlpSi
         return Ok(None);
     }
     let tls = &config.tls;
-    if tls.extra_ca.len() > 1 {
-        return Err(OtlpSinkError(
-            "takes at most one `extra_ca` file: put the roots in one PEM file".into(),
-        ));
-    }
     if tls.exclusive && tls.extra_ca.is_empty() {
         return Err(OtlpSinkError(
             "`exclusive` trusts nothing without an `extra_ca` file".into(),
@@ -854,28 +849,27 @@ mod tests {
         let trust = |protocol, tls: TlsSettings| {
             let mut c = config("https://c.example:4317", protocol);
             c.tls = tls;
-            tls_config(&c).map(|t| t.map(|t| (t.trust, !t.ca_paths.is_empty())))
+            tls_config(&c).map(|t| t.map(|t| (t.trust, t.ca_paths.len())))
         };
         let got =
-            |r: Result<Option<(TrustChoice, bool)>, OtlpSinkError>| r.map_err(|e| e.to_string());
+            |r: Result<Option<(TrustChoice, usize)>, OtlpSinkError>| r.map_err(|e| e.to_string());
         assert_eq!(
             got(trust(OtlpProtocol::Grpc, tls(vec![], false))),
-            Ok(Some((TrustChoice::Platform, false)))
+            Ok(Some((TrustChoice::Platform, 0)))
         );
         assert_eq!(
             got(trust(OtlpProtocol::Http, tls(vec![], false))),
-            Ok(Some((TrustChoice::Platform, false)))
+            Ok(Some((TrustChoice::Platform, 0)))
         );
         assert_eq!(
-            got(trust(OtlpProtocol::Grpc, tls(vec![&ca], false))),
-            Ok(Some((TrustChoice::Platform, true)))
+            got(trust(OtlpProtocol::Grpc, tls(vec![&ca, &other], false))),
+            Ok(Some((TrustChoice::Platform, 2)))
         );
         assert_eq!(
             got(trust(OtlpProtocol::Http, tls(vec![&ca], true))),
-            Ok(Some((TrustChoice::Bundle, true)))
+            Ok(Some((TrustChoice::Bundle, 1)))
         );
         for (settings, text) in [
-            (tls(vec![&ca, &other], false), "at most one"),
             (tls(vec![], true), "trusts nothing"),
             (tls(vec![Path::new("/no/such/ca.pem")], false), "ca.pem"),
         ] {

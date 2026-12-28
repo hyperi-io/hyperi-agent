@@ -293,10 +293,8 @@ Not configured or Disabled leaves the config file's value.
 Registry: HKLM\Software\Policies\HyperI\Agent\metrics\otlp, value protocol (REG_SZ). Config key: metrics.otlp.protocol.</string>
       <string id="MetricsOtlpProtocol_grpc">grpc</string>
       <string id="MetricsOtlpProtocol_http">http</string>
-      <string id="MetricsOtlpTlsExtraCa">Extra trusted CA file for metrics</string>
+      <string id="MetricsOtlpTlsExtraCa">Extra trusted CA files for metrics</string>
       <string id="MetricsOtlpTlsExtraCa_Help">Absolute paths of PEM files with roots added to the OS's. Each holds a certificate.
-
-Takes at most one file.
 
 One per line.
 
@@ -305,7 +303,7 @@ Example: C:\ProgramData\HyperI\Agent\collector-ca.pem
 Not configured or Disabled leaves the config file's value.
 
 Registry: HKLM\Software\Policies\HyperI\Agent\metrics\otlp\tls, value extra_ca (REG_MULTI_SZ). Config key: metrics.otlp.tls.extra_ca.</string>
-      <string id="MetricsOtlpTlsExclusive">Trust only the metrics CA file</string>
+      <string id="MetricsOtlpTlsExclusive">Trust only the metrics CA files</string>
       <string id="MetricsOtlpTlsExclusive_Help">Trust only extra_ca, which then needs at least one file.
 
 Default: false
@@ -544,7 +542,7 @@ Registry: HKLM\Software\Policies\HyperI\Agent\checks, value interval_secs (REG_D
         <dropdownList refId="MetricsOtlpProtocol" noSort="true" defaultItem="0">Protocol</dropdownList>
       </presentation>
       <presentation id="MetricsOtlpTlsExtraCa">
-        <multiTextBox refId="MetricsOtlpTlsExtraCa">CA file</multiTextBox>
+        <multiTextBox refId="MetricsOtlpTlsExtraCa">CA files</multiTextBox>
       </presentation>
       <presentation id="MetricsOtlpTlsClientIdentity">
         <textBox refId="MetricsOtlpTlsClientIdentity"><label>PEM file</label></textBox>

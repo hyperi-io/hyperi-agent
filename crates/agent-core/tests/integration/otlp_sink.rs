@@ -720,7 +720,8 @@ async fn a_collector_over_tls_is_trusted_by_its_ca_file_and_asked_for_the_client
             OtlpSink::new(&c, &host(), &agent()).unwrap()
         };
         let trusting = TlsSettings {
-            extra_ca: vec![ca],
+            // The one that vouches for the collector is the second.
+            extra_ca: vec![wrong_ca.clone(), ca],
             exclusive: true,
             client_identity: Some(identity.clone()),
             ..TlsSettings::default()

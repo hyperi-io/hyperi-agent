@@ -1375,20 +1375,19 @@
               "type": "object",
               "properties": {
                 "extra_ca": {
-                  "title": "Extra trusted CA file for metrics",
-                  "description": "Absolute paths of PEM files with roots added to the OS's. Each holds a certificate. Takes at most one file.",
+                  "title": "Extra trusted CA files for metrics",
+                  "description": "Absolute paths of PEM files with roots added to the OS's. Each holds a certificate.",
                   "property_order": 25,
                   "type": "array",
                   "items": {
                     "type": "string"
                   },
-                  "maxItems": 1,
                   "options": {
                     "infoText": "Config key: metrics.otlp.tls.extra_ca"
                   }
                 },
                 "exclusive": {
-                  "title": "Trust only the metrics CA file",
+                  "title": "Trust only the metrics CA files",
                   "description": "Trust only extra_ca, which then needs at least one file. Default: false",
                   "property_order": 26,
                   "type": "boolean",

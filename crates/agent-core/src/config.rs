@@ -1796,7 +1796,7 @@ pub struct OtlpSection {
     #[serde(default = "default_otlp_timeout_ms")]
     #[schemars(range(min = 100))]
     pub timeout_ms: u64,
-    /// Trust and identity, for an `https://` endpoint. `extra_ca` takes at most one file.
+    /// Trust and identity, for an `https://` endpoint.
     #[serde(default)]
     pub tls: TlsSection,
     /// `none`, `system`, or a proxy URL.
@@ -3576,12 +3576,6 @@ impl AgentConfig {
         match Url::parse(&o.endpoint) {
             Ok(url) if url.scheme() == "https" && url.host_str().is_some() => {
                 check.tls(&format!("{sink}.tls"), &o.tls)?;
-                if o.tls.extra_ca.len() > 1 {
-                    return Err(check.invalid(
-                        format!("{sink}.tls.extra_ca"),
-                        "an OTLP destination takes at most one CA file: put the roots in one PEM file",
-                    ));
-                }
             }
             Ok(url) if url.scheme() == "http" && is_loopback(&url) => {
                 if !o.tls.is_default() {
@@ -4605,9 +4599,8 @@ sink:
                 list.join(", ")
             )
         };
-        load(&otlp(&ca(&[&one]))).unwrap();
+        load(&otlp(&ca(&[&one, &two]))).unwrap();
         for (rest, key) in [
-            (ca(&[&one, &two]), "sink.tls.extra_ca"),
             (
                 "  endpoint: https://c.example\n  tls: { exclusive: true }\n".to_owned(),
                 "sink.tls.exclusive",
