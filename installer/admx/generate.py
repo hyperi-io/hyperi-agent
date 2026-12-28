@@ -216,13 +216,12 @@ CHOICES = (
     Choice(
         "metrics.otlp.tls.extra_ca",
         "MetricsTls",
-        "Extra trusted CA file for metrics",
-        "CA file",
+        "Extra trusted CA files for metrics",
+        "CA files",
         example="C:\\ProgramData\\HyperI\\Agent\\collector-ca.pem",
-        note="Takes at most one file.",
     ),
     Choice(
-        "metrics.otlp.tls.exclusive", "MetricsTls", "Trust only the metrics CA file"
+        "metrics.otlp.tls.exclusive", "MetricsTls", "Trust only the metrics CA files"
     ),
     Choice(
         "metrics.otlp.tls.client_identity",
@@ -288,7 +287,6 @@ NOT_ON_MACOS = {"windows_event_log", "journald"}
 # How many entries the agent takes in a list, where the schema doesn't say.
 ENTRIES = {
     "sources": {"minItems": 1},
-    "metrics.otlp.tls.extra_ca": {"maxItems": 1},
 }
 
 # Text read as a list or section, so its explanation says how to write one.

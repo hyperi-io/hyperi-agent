@@ -1497,7 +1497,7 @@
           "minimum": 100
         },
         "tls": {
-          "description": "Trust and identity, for an `https://` endpoint. `extra_ca` takes at most one file.",
+          "description": "Trust and identity, for an `https://` endpoint.",
           "$ref": "#/$defs/TlsSection",
           "default": {
             "client_identity": null,
@@ -2217,7 +2217,7 @@
               "minimum": 100
             },
             "tls": {
-              "description": "Trust and identity, for an `https://` endpoint. `extra_ca` takes at most one file.",
+              "description": "Trust and identity, for an `https://` endpoint.",
               "$ref": "#/$defs/TlsSection",
               "default": {
                 "client_identity": null,

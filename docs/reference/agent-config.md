@@ -278,7 +278,7 @@ preferences reject header values, so set them in the config file. Can contain ad
   - <a id="-defs/OtlpSection/properties/protocol"></a>**`protocol`**: `grpc` or `http`. Refer to *[#/$defs/OtlpProtocolSection](#-defs/OtlpProtocolSection)*. Default: `"grpc"`.
   - <a id="-defs/OtlpSection/properties/proxy"></a>**`proxy`** *(string)*: `none`, `system`, or a proxy URL. Default: `"none"`.
   - <a id="-defs/OtlpSection/properties/timeout_ms"></a>**`timeout_ms`** *(integer, format: uint64)*: How long one export may take, connect and TLS handshake included. At least 100. Minimum: `100`. Default: `10000`.
-  - <a id="-defs/OtlpSection/properties/tls"></a>**`tls`**: Trust and identity, for an `https://` endpoint. `extra_ca` takes at most one file. Refer to *[#/$defs/TlsSection](#-defs/TlsSection)*. Default: `{"client_identity": null, "exception": null, "exclusive": false, "extra_ca": [], "profile": "cnsa2"}`.
+  - <a id="-defs/OtlpSection/properties/tls"></a>**`tls`**: Trust and identity, for an `https://` endpoint. Refer to *[#/$defs/TlsSection](#-defs/TlsSection)*. Default: `{"client_identity": null, "exception": null, "exclusive": false, "extra_ca": [], "profile": "cnsa2"}`.
 - <a id="-defs/Overlay"></a>**`Overlay`**: Extra rules for a host role, on top of the level.
   - **One of**
     - <a id="-defs/Overlay/oneOf/0"></a>*string*: Domain controllers. Must be: `"dc"`.
@@ -417,7 +417,7 @@ preferences reject header values, so set them in the config file. Can contain ad
       - <a id="-defs/SinkSection/oneOf/3/properties/protocol"></a>**`protocol`**: `grpc` or `http`. Refer to *[#/$defs/OtlpProtocolSection](#-defs/OtlpProtocolSection)*. Default: `"grpc"`.
       - <a id="-defs/SinkSection/oneOf/3/properties/proxy"></a>**`proxy`** *(string)*: `none`, `system`, or a proxy URL. Default: `"none"`.
       - <a id="-defs/SinkSection/oneOf/3/properties/timeout_ms"></a>**`timeout_ms`** *(integer, format: uint64)*: How long one export may take, connect and TLS handshake included. At least 100. Minimum: `100`. Default: `10000`.
-      - <a id="-defs/SinkSection/oneOf/3/properties/tls"></a>**`tls`**: Trust and identity, for an `https://` endpoint. `extra_ca` takes at most one file. Refer to *[#/$defs/TlsSection](#-defs/TlsSection)*. Default: `{"client_identity": null, "exception": null, "exclusive": false, "extra_ca": [], "profile": "cnsa2"}`.
+      - <a id="-defs/SinkSection/oneOf/3/properties/tls"></a>**`tls`**: Trust and identity, for an `https://` endpoint. Refer to *[#/$defs/TlsSection](#-defs/TlsSection)*. Default: `{"client_identity": null, "exception": null, "exclusive": false, "extra_ca": [], "profile": "cnsa2"}`.
       - <a id="-defs/SinkSection/oneOf/3/properties/type"></a>**`type`** *(string, required)*: Must be: `"otlp"`.
     - <a id="-defs/SinkSection/oneOf/4"></a>**`type: file`** *object*: NDJSON file. Cannot contain additional properties.
       - <a id="-defs/SinkSection/oneOf/4/properties/filters"></a>**`filters`** *(array)*: Filter rules, each dropping, masking, scrubbing or keeping a matching record, run before it is sent, whichever source read it. Default: `[]`.
