@@ -183,6 +183,21 @@ pub trait Service: Send + Sync {
     }
 }
 
+/// A copy of a service, or all of them where `copy` is `None`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Owner {
+    /// The catalogue id.
+    pub service: String,
+    /// The copy's instance name.
+    pub copy: Option<String>,
+}
+
+impl Owner {
+    fn holds(&self, other: &Self) -> bool {
+        self.service == other.service && (self.copy.is_none() || self.copy == other.copy)
+    }
+}
+
 /// What one pass over the selected services found.
 #[derive(Debug, Default)]
 pub struct Report {
@@ -192,9 +207,11 @@ pub struct Report {
     pub skipped: Vec<String>,
     /// One line per selected service a site definition defines, naming its file.
     pub defined: Vec<String>,
-    /// How the source names open of each service or copy that couldn't be looked at, or whose
-    /// config gave no log. A source of one that is already running reads on.
-    pub unsure: Vec<String>,
+    /// Whose source each one in `found` is, in the same order.
+    pub owners: Vec<Owner>,
+    /// Each service or copy that couldn't be looked at, or whose config gave no log. A source of
+    /// one that is already running reads on.
+    pub unsure: Vec<Owner>,
 }
 
 /// Runs the three steps for every selected service this OS can find, and names the selected
@@ -293,7 +310,10 @@ fn find(
             let said = if is_sure { NOT_INSTALLED } else { "" };
             report.skipped.push(format!("{id}{said}: {why}"));
             if !is_sure {
-                report.unsure.push(format!("{id}-"));
+                report.unsure.push(Owner {
+                    service: id.to_owned(),
+                    copy: None,
+                });
             }
             return;
         }
@@ -314,6 +334,11 @@ fn find(
         if let Some(dataset) = dataset {
             section.set_dataset(Dataset::named(dataset));
         }
+        let owner = Owner {
+            service: id.to_owned(),
+            copy: None,
+        };
+        report.owners.push(owner);
         report.found.push(Detected {
             section,
             reason: format!("{}; paths from discover.overrides.{id}", details.join("; ")),
@@ -329,6 +354,10 @@ fn find(
             .instance
             .as_ref()
             .map_or_else(|| id.to_owned(), |instance| format!("{id}-{instance}"));
+        let owner = Owner {
+            service: id.to_owned(),
+            copy: copy.instance.clone(),
+        };
         let config = overrides
             .and_then(|o| o.config.clone())
             .map_or_else(|| service.config_of(&copy), Ok);
@@ -338,7 +367,7 @@ fn find(
                 report.skipped.push(format!(
                     "{base}: installed, but its config was not found: {why}"
                 ));
-                report.unsure.push(format!("{base}-"));
+                report.unsure.push(owner);
                 continue;
             }
         };
@@ -377,6 +406,7 @@ fn find(
                         ));
                         continue;
                     }
+                    report.owners.push(owner.clone());
                     report.found.push(Detected {
                         section,
                         reason: format!("{}; {} names its {what}", copy.detail, config.display()),
@@ -397,7 +427,7 @@ fn find(
                     config.display()
                 ));
                 if !is_sure {
-                    report.unsure.push(format!("{base}-"));
+                    report.unsure.push(owner);
                 }
             }
         }
@@ -506,12 +536,12 @@ impl ServicesSource {
 }
 
 /// The journals to leave to the source of the whole journal: those `found` now, and each one of
-/// `kept` a look missed, as a config broken for a moment would lose what its service logs then.
+/// `kept` a look missed, as what its service logged before may still be read and needs its masks.
 /// A source of its own in `wanted` takes its journal's place.
 fn keep_journals(
     kept: &mut BTreeMap<String, Detected>,
     found: Vec<(String, Detected)>,
-    wanted: &HashMap<String, Detected>,
+    wanted: &HashMap<String, Wanted>,
 ) -> Vec<(String, Detected)> {
     kept.extend(found);
     kept.retain(|name, _| !wanted.contains_key(name));
@@ -581,11 +611,16 @@ fn leave_journals(found: Vec<(String, Detected)>, journals: &UnitJournals, filte
     }
 }
 
-/// A discovered source under its supervisor, the section it was built from and its own stop.
+/// A source to run and whose it is.
+struct Wanted {
+    found: Detected,
+    owner: Owner,
+}
+
+/// A discovered source under its supervisor, what it was built from and its own stop.
 struct Child {
     task: JoinHandle<()>,
-    section: serde_json::Value,
-    is_journal: bool,
+    from: Wanted,
     stop: CancellationToken,
 }
 
@@ -650,12 +685,14 @@ impl Source for ServicesSource {
                 let report = tokio::task::spawn_blocking(look).await;
                 let mut unsure = Vec::new();
                 // `None` when looking failed, which says nothing of the services found before.
-                let mut wanted: Option<HashMap<String, Detected>> = match report {
+                let mut wanted: Option<HashMap<String, Wanted>> = match report {
                     Ok(report) => {
                         say_skipped(report.skipped, &said, &ctx);
                         unsure = report.unsure;
-                        let named = report.found.into_iter();
-                        let named = named.map(|found| (found.section.name().to_owned(), found));
+                        let named = report.found.into_iter().zip(report.owners);
+                        let named = named.map(|(found, owner)| {
+                            (found.section.name().to_owned(), Wanted { found, owner })
+                        });
                         Some(named.collect())
                     }
                     Err(e) => {
@@ -667,24 +704,20 @@ impl Source for ServicesSource {
                 };
                 // Seen even where looking failed, or its change would start the next look at once.
                 let has_reader = *whole.borrow_and_update();
-                let left = wanted.as_mut().map(|wanted| {
-                    let is_left = |_: &String, found: &mut Detected| {
-                        has_reader && is_unit_journal(&found.section)
-                    };
-                    wanted
-                        .extract_if(is_left)
-                        .collect::<Vec<(String, Detected)>>()
+                let is_left = |from: &Wanted| has_reader && is_unit_journal(&from.found.section);
+                let left: Option<Vec<(String, Detected)>> = wanted.as_mut().map(|wanted| {
+                    let left = wanted.extract_if(|_, from| is_left(from));
+                    left.map(|(name, from)| (name, from.found)).collect()
                 });
-                // One the look missed is left too, or both would read it.
-                let is_left = |child: &Child| has_reader && child.is_journal;
-                let is_gone = |name: &String| !unsure.iter().any(|at| name.starts_with(at));
+                let is_gone = |from: &Wanted| !unsure.iter().any(|at| at.holds(&from.owner));
                 let ended: Vec<String> = children
                     .iter()
                     .filter(|(name, child)| {
                         wanted.as_ref().is_some_and(|wanted| {
+                            // One the look missed is left too, or both would read it.
                             wanted.get(*name).map_or_else(
-                                || is_left(child) || is_gone(name),
-                                |found| shape(&found.section) != child.section,
+                                || is_left(&child.from) || is_gone(&child.from),
+                                |now| shape(&now.found.section) != shape(&child.from.found.section),
                             )
                         })
                     })
@@ -694,7 +727,7 @@ impl Source for ServicesSource {
                     if let Some(child) = children.remove(&name) {
                         let why = if wanted.as_ref().is_some_and(|w| w.contains_key(&name)) {
                             "its logs changed"
-                        } else if is_left(&child) {
+                        } else if is_left(&child.from) {
                             "the source of the whole journal reads it"
                         } else {
                             "its service is gone"
@@ -702,6 +735,10 @@ impl Source for ServicesSource {
                         tracing::info!(source = %name, "stopping a discovered source: {why}");
                         child.stop.cancel();
                         let _ = child.task.await;
+                        if is_left(&child.from) {
+                            // What this look found of it takes its place.
+                            kept.insert(name, child.from.found);
+                        }
                     }
                 }
                 if let Some(left) = left
@@ -711,22 +748,21 @@ impl Source for ServicesSource {
                     let left = keep_journals(&mut kept, left, wanted);
                     leave_journals(left, &journals, &filter);
                 }
-                for (name, mut found) in wanted.into_iter().flatten() {
+                for (name, mut from) in wanted.into_iter().flatten() {
                     if children.contains_key(&name) {
                         continue;
                     }
-                    if let SourceSection::Journald(journal) = &mut found.section {
+                    if let SourceSection::Journald(journal) = &mut from.found.section {
                         journal.takes_over = vec![WHOLE_JOURNAL.to_owned()];
                     }
-                    match build(&found.section) {
+                    match build(&from.found.section) {
                         Ok(source) => {
-                            tracing::info!(source = %name, reason = %found.reason, "reading a discovered service");
+                            tracing::info!(source = %name, reason = %from.found.reason, "reading a discovered service");
                             let stop = ctx.shutdown.child_token();
                             let supervisor = Supervisor::within(&ctx, stop.clone());
                             let child = Child {
                                 task: tokio::spawn(supervise(source, supervisor)),
-                                section: shape(&found.section),
-                                is_journal: is_unit_journal(&found.section),
+                                from,
                                 stop,
                             };
                             children.insert(name, child);
@@ -759,9 +795,9 @@ mod tests {
     use super::*;
     use crate::cursor::StoredCursors;
 
-    /// One service whose journal is all it has, and that can't be looked for once it is told.
-    #[derive(Default)]
-    struct OnlyJournal(std::sync::atomic::AtomicBool);
+    /// One service whose journal is all it has, by its unit's name. Without one it can't be
+    /// looked for.
+    struct OnlyJournal(Mutex<Option<&'static str>>);
 
     impl Service for OnlyJournal {
         fn id(&self) -> &'static str {
@@ -769,7 +805,7 @@ mod tests {
         }
 
         fn installed(&self) -> Result<Vec<Installed>, Missing> {
-            if self.0.load(std::sync::atomic::Ordering::SeqCst) {
+            if self.0.lock().unwrap().is_none() {
                 return Err("its folder is closed".to_owned().into());
             }
             Ok(vec![Installed {
@@ -783,7 +819,8 @@ mod tests {
         }
 
         fn logs_from(&self, _: &Installed, _: &Path) -> Result<Logs, Missing> {
-            let section = serde_json::json!({ "name": "", "units": ["web"] });
+            let unit = self.0.lock().unwrap().unwrap();
+            let section = serde_json::json!({ "name": "", "units": [unit] });
             Ok(vec![LogSource {
                 part: "journal".into(),
                 section: SourceSection::Journald(serde_json::from_value(section).unwrap()),
@@ -835,6 +872,12 @@ mod tests {
 
     #[tokio::test]
     async fn a_services_journal_has_one_reader_as_the_source_of_the_whole_journal_comes_and_goes() {
+        for starts_with_whole in [true, false] {
+            one_reader(starts_with_whole).await;
+        }
+    }
+
+    async fn one_reader(starts_with_whole: bool) {
         let running = watch::Sender::new((0, Vec::new()));
         let counter = running.clone();
         let build: BuildSource = Arc::new(move |section| {
@@ -847,7 +890,7 @@ mod tests {
         });
         let section = serde_json::from_value(serde_json::json!({ "services": "all" })).unwrap();
         let (journals, mut whole) = (UnitJournals::default(), whole_journal());
-        let web = Arc::new(OnlyJournal::default());
+        let web = Arc::new(OnlyJournal(Mutex::new(Some("web"))));
         let source = ServicesSource::new(
             vec![Arc::clone(&web) as _],
             section,
@@ -869,7 +912,9 @@ mod tests {
         let _stop = shutdown.clone().drop_guard();
         journals.share([&mut whole]);
         let whole: Arc<dyn Source> = Arc::new(Whole);
-        journals.running(&[Arc::clone(&whole)]);
+        if starts_with_whole {
+            journals.running(&[Arc::clone(&whole)]);
+        }
         let mut follower = journals.follow();
         let _task = source.spawn(SourceCtx {
             cursors: HashMap::new(),
@@ -879,29 +924,40 @@ mod tests {
             start_no: 1,
             registry: Arc::default(),
         });
-        follower.looked().await;
-        let left = follower.now();
-        assert_eq!(left[0].name, "web-journal");
-        assert_eq!(left[0].units, ["web.service"]);
-        assert_eq!(
-            running.borrow().0,
-            0,
-            "no source of its own beside that one"
-        );
+        if starts_with_whole {
+            follower.looked().await;
+            let left = follower.now();
+            assert_eq!(left[0].name, "web-journal");
+            assert_eq!(left[0].units, ["web.service"]);
+            assert_eq!(
+                running.borrow().0,
+                0,
+                "no source of its own beside that one"
+            );
+        }
 
-        for is_shut in [false, true] {
+        // Without a look that found it beside the whole journal, the service's rules come from
+        // the source of its own.
+        let looks: &[(Option<&str>, &str)] = if starts_with_whole {
+            &[(Some("web"), "web"), (Some("web2"), "web2"), (None, "web2")]
+        } else {
+            &[(None, "web")]
+        };
+        for &(unit, read) in looks {
             // At level `low` no source reads the whole journal.
             journals.running(&[]);
             let mut starts = running.subscribe();
             let alone = starts.wait_for(|r| r.0 == 1).await.unwrap().1.clone();
             assert_eq!(alone, [WHOLE_JOURNAL], "it goes on from there");
 
-            web.0.store(is_shut, std::sync::atomic::Ordering::SeqCst);
+            *web.0.lock().unwrap() = unit;
             journals.running(&[Arc::clone(&whole)]);
             // A reader that starts now would miss the service's rules on what came before.
             let mut starting = journals.follow();
             starting.looked().await;
-            assert_eq!(starting.now().len(), 1, "it waits for a look of its own");
+            let left = starting.now();
+            assert_eq!(left.len(), 1, "it waits for a look of its own");
+            assert_eq!(left[0].units, [format!("{read}.service")], "{unit:?}");
             assert_eq!(running.borrow().0, 0, "its own source has ended first");
         }
     }
@@ -986,14 +1042,24 @@ mod tests {
             section: whole_journal(),
             reason: String::new(),
         };
-        let mut names = |found: Vec<&str>, wanted: &HashMap<String, Detected>| {
+        let mut names = |found: Vec<&str>, wanted: &HashMap<String, Wanted>| {
             let found = found.into_iter().map(|name| (name.to_owned(), web()));
             let left = keep_journals(&mut kept, found.collect(), wanted);
             left.into_iter().map(|(name, _)| name).collect::<Vec<_>>()
         };
         assert_eq!(names(vec!["b", "a"], &wanted), ["a", "b"]);
         assert_eq!(names(vec!["a"], &wanted), ["a", "b"], "one look missed b");
-        wanted.insert("b".to_owned(), web());
+        let owner = Owner {
+            service: "b".into(),
+            copy: None,
+        };
+        wanted.insert(
+            "b".to_owned(),
+            Wanted {
+                found: web(),
+                owner,
+            },
+        );
         assert_eq!(names(vec!["a"], &wanted), ["a"]);
     }
 

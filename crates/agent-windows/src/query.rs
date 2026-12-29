@@ -16,6 +16,8 @@ use std::sync::LazyLock;
 use agent_core::rules::{Filed, Line, Noise, NoiseFilter, Op};
 use serde_json::Value;
 
+use crate::event::FORWARDED;
+
 /// The most UTF-16 units of query the Event Log takes, `MAX_RPC_QUERY_LENGTH` in MS-EVEN6.
 const MAX_QUERY: usize = 1_048_576;
 
@@ -89,9 +91,19 @@ struct Group {
     parts: Vec<Part>,
 }
 
+/// `channel` as its stored position names it, however the config spells it.
+const fn spelled(channel: &str) -> &str {
+    if channel.eq_ignore_ascii_case(FORWARDED) {
+        FORWARDED
+    } else {
+        channel
+    }
+}
+
 /// The query for `channel` with `xpath` as its filter, `*` when there is none.
 #[must_use]
 pub fn from_xpath(channel: &str, xpath: Option<&str>) -> ChannelQuery {
+    let channel = spelled(channel);
     let group = Group {
         position: 0,
         query_id: "0".into(),
@@ -273,7 +285,7 @@ pub fn filtered_query_list(
                 .iter()
                 .position(|(c, _)| c.eq_ignore_ascii_case(channel))
                 .unwrap_or_else(|| {
-                    channels.push((channel.to_owned(), Vec::new()));
+                    channels.push((spelled(channel).to_owned(), Vec::new()));
                     channels.len() - 1
                 });
             let groups = &mut channels[index].1;
@@ -400,7 +412,7 @@ mod tests {
     use agent_core::tags;
 
     use super::{
-        FIELDS, comparison, filtered_query_list, from_query_list, from_xpath, merge,
+        FIELDS, FORWARDED, comparison, filtered_query_list, from_query_list, from_xpath, merge,
         unread_elements,
     };
 
@@ -446,6 +458,14 @@ mod tests {
             }
         }
         assert!(lists > 0, "no shipped list was read");
+    }
+
+    #[test]
+    fn forwarded_events_go_by_one_name_however_a_list_spells_it() {
+        let list = r#"<QueryList><Query Id="0"><Select Path="forwardedevents">*</Select></Query></QueryList>"#;
+        let queries = from_query_list(list).unwrap();
+        assert_eq!(queries[0].channel, FORWARDED);
+        assert_eq!(from_xpath("forwardedevents", None).channel, FORWARDED);
     }
 
     #[test]

@@ -1336,14 +1336,22 @@ async fn a_file_whose_device_number_changed_reads_on_from_where_it_was() {
                 start_no: 1,
                 registry: Arc::default(),
             });
-            let mut read = Vec::new();
+            let (mut read, mut first) = (Vec::new(), None);
             while read.len() < 2 {
                 let envelope = tokio::time::timeout(WAIT, sent.recv()).await.unwrap();
                 let envelope = envelope.expect("the source stopped");
+                if envelope.stream == own {
+                    first.get_or_insert_with(|| envelope.cursor.clone());
+                }
                 let record = envelope.record.filter(|_| envelope.stream == own);
                 read.extend(record.map(|r| r.event["message"].as_str().unwrap().to_owned()));
             }
             assert_eq!(read, lines("line", 3..5));
+            assert_eq!(
+                first.as_ref(),
+                Some(&cursors[0].1),
+                "a kill reads on from it"
+            );
             shutdown.cancel();
             drop(sent);
             task.await.unwrap().unwrap();

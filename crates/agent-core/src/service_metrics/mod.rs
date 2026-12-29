@@ -314,7 +314,13 @@ async fn read_pages(
         match parse(format, &text, dropped) {
             Ok(mut points) => {
                 fit(&mut points, MOST_POINTS, dropped);
-                return Ok(points);
+                if !points.is_empty() {
+                    return Ok(points);
+                }
+                let at = shown_page(&page.name());
+                why.push(format!(
+                    "{at}: its first metric has over {MOST_POINTS} points"
+                ));
             }
             Err(e) => why.push(format!("{}: {e}", shown_page(&page.name()))),
         }
@@ -716,6 +722,10 @@ pub(crate) mod tests {
         let nothing = answer("a NaN\nb NaN\n");
         let (gone, _asked) = fetch::tests::serve(gone).await;
         let (nothing, _asked) = fetch::tests::serve(nothing).await;
+        let many: Vec<String> = (0..=MOST_POINTS)
+            .map(|n| format!("m{{n=\"{n}\"}} 1\n"))
+            .collect();
+        let (many, _asked) = fetch::tests::serve(answer(&many.concat())).await;
         let (good, _asked) = fetch::tests::serve(answer("up 1\nc NaN\n")).await;
         let mut came = Came {
             page: 0,
@@ -723,10 +733,10 @@ pub(crate) mod tests {
             lacks: None,
         };
         let mut dropped = Dropped::default();
-        let pages = [gone.clone(), nothing, good];
+        let pages = [gone.clone(), nothing, many, good];
         let points = read_pages(PageFormat::Prometheus, &pages, &mut dropped, &mut came).await;
         assert_eq!(lines(&points.unwrap()), ["up{} 1.0"]);
-        assert_eq!(came.page, 2);
+        assert_eq!(came.page, 3);
         assert_eq!(dropped.0, BTreeMap::from([("value", 1)]));
 
         // Nothing listens there any more.

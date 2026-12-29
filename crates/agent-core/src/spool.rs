@@ -21,7 +21,7 @@ use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::{Path, PathBuf};
 use std::pin::pin;
 use std::sync::atomic::Ordering;
-use std::sync::{Arc, Mutex, PoisonError, Weak};
+use std::sync::{Arc, Mutex, PoisonError, TryLockError, Weak};
 use std::task::Poll;
 use std::time::Duration;
 
@@ -610,6 +610,13 @@ fn settings(config: &SpoolConfig, parts: &SenderParts) -> TieredSinkConfig {
 /// Deletes every spool scalo set aside in `dir` but the newest, so damage that keeps coming back
 /// does not fill the disk.
 fn clear_set_aside(dir: &Path) {
+    /// Held by the pass under way, which a pipeline that stops leaves behind it.
+    static CLEARING: Mutex<()> = Mutex::new(());
+    let _clearing = match CLEARING.try_lock() {
+        Ok(held) => held,
+        Err(TryLockError::Poisoned(held)) => held.into_inner(),
+        Err(TryLockError::WouldBlock) => return,
+    };
     let Ok(entries) = std::fs::read_dir(dir) else {
         return;
     };

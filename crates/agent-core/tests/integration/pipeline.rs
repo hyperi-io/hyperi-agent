@@ -299,8 +299,15 @@ async fn a_disk_queue_still_sending_at_the_stop_leaves_the_sink_time_to_close() 
         ..fixture.spooled(4096)
     };
     let shared = std::sync::Arc::clone(&sink);
-    let running = fixture.start_with(fixture.tail_config("*.log"), shared, config);
-    let asked = eventually(WAIT, || sink.asked.load(SeqCst) == 2).await;
+    let stats: std::sync::Arc<agent_core::pipeline::PipelineStats> = std::sync::Arc::default();
+    let counts = std::sync::Arc::clone(&stats);
+    let tail = agent_core::file_tail::FileTailSource::new(fixture.tail_config("*.log"));
+    let running = fixture.start_counting(vec![std::sync::Arc::new(tail)], shared, config, counts);
+    let queued = || {
+        let spool = stats.snapshot().spool;
+        sink.asked.load(SeqCst) == 2 && spool.is_some_and(|s| s.records > 0)
+    };
+    let asked = eventually(WAIT, queued).await;
     running.stop().await;
     assert!(asked, "the queue never sent what it holds");
     assert!(sink.closed.load(SeqCst), "the queue took the whole grace");
@@ -311,7 +318,8 @@ struct Second {
     inner: agent_core::file_sink::FileSink,
     has_moved: std::sync::atomic::AtomicBool,
     open: std::sync::atomic::AtomicBool,
-    refused: std::sync::atomic::AtomicUsize,
+    /// The source types in each batch it refused.
+    refused: std::sync::Mutex<Vec<Vec<String>>>,
 }
 
 impl agent_core::sink::Sink for Second {
@@ -325,7 +333,8 @@ impl agent_core::sink::Sink for Second {
         if !self.has_moved.load(SeqCst) || self.open.load(SeqCst) {
             return self.inner.deliver(batch, deadline);
         }
-        self.refused.fetch_add(1, SeqCst);
+        let kinds = batch.iter().map(|r| r.stamp.source.kind.clone());
+        self.refused.lock().unwrap().push(kinds.collect());
         Box::pin(async {
             agent_core::sink::Delivery::Unconfirmed {
                 reason: "400".into(),
@@ -355,15 +364,22 @@ async fn a_second_receiver_takes_the_start_record_before_it_can_reject_a_record(
             inner: agent_core::file_sink::FileSink::new(fixture.out_file()),
             has_moved: false.into(),
             open: false.into(),
-            refused: 0.into(),
+            refused: std::sync::Mutex::default(),
         });
-        let tail = fixture.tail_config("*.log");
-        let running = fixture.start_with(tail, std::sync::Arc::clone(&sink) as _, config);
+        let figures: std::sync::Arc<agent_core::pipeline::PipelineStats> =
+            std::sync::Arc::default();
+        let counts = std::sync::Arc::clone(&figures);
+        let tail = agent_core::file_tail::FileTailSource::new(fixture.tail_config("*.log"));
+        let to = std::sync::Arc::clone(&sink) as _;
+        let running = fixture.start_counting(vec![std::sync::Arc::new(tail)], to, config, counts);
         assert!(eventually(WAIT, || fixture.delivered().len() == 3).await);
 
         sink.has_moved.store(true, SeqCst);
         append(&log, &lines("b", 0..40));
-        let refusals = || sink.refused.load(SeqCst) >= 5;
+        let refusals = || {
+            let is_queued = figures.snapshot().spool.is_some_and(|s| s.records > 0);
+            sink.refused.lock().unwrap().len() >= 5 && is_queued == spool
+        };
         assert!(eventually(WAIT, refusals).await, "spool: {spool}");
         sink.open.store(true, SeqCst);
         let all = [lines("a", 0..3), lines("b", 0..40)].concat();
@@ -373,6 +389,11 @@ async fn a_second_receiver_takes_the_start_record_before_it_can_reject_a_record(
 
         assert_eq!(fixture.delivered(), all, "spool: {spool}");
         assert!(!fixture.rejects().exists(), "spool: {spool}");
+        let refused = sink.refused.lock().unwrap().clone();
+        assert!(
+            refused[1..].iter().all(|kinds| kinds == &["agent"]),
+            "once refused, the start record goes alone, spool: {spool}: {refused:?}"
+        );
         let records = crate::common::read_records(&fixture.out());
         let kinds: Vec<&str> = records.iter().map(|r| &*r.stamp.source.kind).collect();
         let starts: Vec<usize> = (0..kinds.len()).filter(|&i| kinds[i] == "agent").collect();

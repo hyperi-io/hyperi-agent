@@ -17,7 +17,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 use serde::Serialize;
-use tokio::sync::mpsc;
+use tokio::sync::mpsc::{self, error::TrySendError};
 
 use crate::pipeline::{Backoff, PipelineConfig};
 use crate::source::Envelope;
@@ -110,11 +110,33 @@ impl SourceStats {
         out: &mpsc::Sender<Envelope>,
         envelope: Envelope,
     ) -> Result<(), PipelineClosed> {
+        self.send_blocking_after(out, envelope, || ())
+    }
+
+    /// [`Self::send_blocking`], running `before_wait` first where the channel is full, as the wait
+    /// lasts for as long as the receiver is down.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`PipelineClosed`] when the pipeline has closed the channel.
+    pub fn send_blocking_after(
+        &self,
+        out: &mpsc::Sender<Envelope>,
+        envelope: Envelope,
+        before_wait: impl FnOnce(),
+    ) -> Result<(), PipelineClosed> {
         let is_gap = envelope.record.as_ref().map(|r| r.event["gap"] == true);
         if is_gap.is_some() {
             self.queued.fetch_add(1, Ordering::Relaxed);
         }
-        let sent = out.blocking_send(envelope);
+        let sent = match out.try_send(envelope) {
+            Ok(()) => Ok(()),
+            Err(TrySendError::Full(envelope)) => {
+                before_wait();
+                out.blocking_send(envelope).map_err(|_| PipelineClosed)
+            }
+            Err(TrySendError::Closed(_)) => Err(PipelineClosed),
+        };
         match (&sent, is_gap) {
             (Err(_), Some(_)) => {
                 self.queued.fetch_sub(1, Ordering::Relaxed);
@@ -122,7 +144,7 @@ impl SourceStats {
             (Ok(()), Some(true)) => self.note_gap(),
             _ => {}
         }
-        sent.map_err(|_| PipelineClosed)
+        sent
     }
 
     /// The counts as they stand, listed under `name`.

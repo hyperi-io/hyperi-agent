@@ -464,8 +464,8 @@ async fn with_neither_proven_the_agent_holds_and_sends_nothing() {
     assert_eq!(rig.state("holds"), 1);
 }
 
-/// The proof handshakes on the sink's own TLS profile: `cnsa2` refuses the collector's P-256
-/// certificate that `standard` accepts.
+/// The proof handshakes on the sink's own TLS profile: `cnsa2` rejects the collector's P-256
+/// certificate without an exception for it.
 #[tokio::test]
 async fn the_tls_proof_uses_the_sinks_profile() {
     let exception = serde_json::json!({ "name": "p256", "reason": "P-256 collector", "signatures": "public_pki" });
