@@ -881,7 +881,16 @@ impl Reader {
         event::gap_record(channel, reason, lost, self.stamps.local())
     }
 
-    fn send(&self, stream: &StreamId, record: Option<Record>, cursor: Bytes) -> Result<(), Stop> {
+    fn send(
+        &mut self,
+        stream: &StreamId,
+        record: Option<Record>,
+        cursor: Bytes,
+    ) -> Result<(), Stop> {
+        // With the receiver down this can wait for hours, and open tables hold message files.
+        if self.ctx.out.capacity() == 0 {
+            self.publishers.clear();
+        }
         let envelope = Envelope {
             stream: stream.clone(),
             record,
@@ -1079,6 +1088,30 @@ mod tests {
         let mut left: Vec<&str> = known.keys().map(String::as_str).collect();
         left.sort_unstable();
         assert_eq!(left, ["New", "None"]);
+    }
+
+    #[test]
+    fn a_reader_that_waits_for_the_pipeline_holds_no_message_file() {
+        let (mut reader, mut received) = system_reader(query::from_xpath("System", None));
+        let stream = StreamId("s".into());
+        let provider = "Microsoft-Windows-Security-Auditing";
+        for left in (0..reader.ctx.out.max_capacity()).rev() {
+            let tables = Publisher {
+                english: open_publisher(provider, ffi::EN_US),
+                ..no_tables(Instant::now())
+            };
+            reader.publishers.insert(provider.to_owned(), tables);
+            assert!(reader.send(&stream, None, Bytes::new()).is_ok());
+            assert_eq!(reader.publishers.len(), 1, "{left} places left");
+        }
+        let room = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(50));
+            received.blocking_recv();
+            received
+        });
+        assert!(reader.send(&stream, None, Bytes::new()).is_ok());
+        assert!(reader.publishers.is_empty());
+        room.join().unwrap();
     }
 
     /// A reader of the System log, which always holds events, and which no test clears.
