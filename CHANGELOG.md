@@ -3,6 +3,18 @@
 Rendered by CI and committed back at the end of a release -- do not edit by
 hand. Release notes also appear on the GitHub Releases page, one per tag.
 
+## [0.6.0](https://github.com/hyperi-io/hyperi-agent/compare/v0.5.2...v0.6.0) (2026-12-29)
+
+### Features
+
+* send host and service metrics ([5185548](https://github.com/hyperi-io/hyperi-agent/commit/5185548e81c642fdd56229cafc18d6dc4d883afb))
+* send over one-way UDP and use OTLP in routes ([69b83ab](https://github.com/hyperi-io/hyperi-agent/commit/69b83abc3a10c211d821c4ea6d98627578b09a4f))
+
+### Bug Fixes
+
+* check PostgreSQL TLS against its startup settings ([87e7e3d](https://github.com/hyperi-io/hyperi-agent/commit/87e7e3d2fd3716f0cb9e88d13ac1ba061657bc22))
+* leave out two more routine messages from macOS's privacy service ([198b4d4](https://github.com/hyperi-io/hyperi-agent/commit/198b4d491ff1bbd0342a5f45b1b3c7cc4016998c))
+
 ## [0.5.2](https://github.com/hyperi-io/hyperi-agent/compare/v0.5.1...v0.5.2) (2026-12-28)
 
 ### Bug Fixes
