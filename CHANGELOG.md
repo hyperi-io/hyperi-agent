@@ -3,6 +3,13 @@
 Rendered by CI and committed back at the end of a release -- do not edit by
 hand. Release notes also appear on the GitHub Releases page, one per tag.
 
+## [0.6.3](https://github.com/hyperi-io/hyperi-agent/compare/v0.6.2...v0.6.3) (2026-12-29)
+
+### Bug Fixes
+
+* keep each discovered log's name across restarts ([394f35e](https://github.com/hyperi-io/hyperi-agent/commit/394f35e63a25cb92e05121e0f927f90caa19e477))
+* read the right logs as services come, go and change ([98b0b15](https://github.com/hyperi-io/hyperi-agent/commit/98b0b15361bed1db0b21a50bf67478282e323af7))
+
 ## [0.6.2](https://github.com/hyperi-io/hyperi-agent/compare/v0.6.1...v0.6.2) (2026-12-29)
 
 ### Bug Fixes
