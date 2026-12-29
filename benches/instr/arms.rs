@@ -17,7 +17,7 @@ use crate::{w1, w2, w3, w4};
 /// passes 4 s. Changing one makes a new baseline for it.
 const SIZES: [(&str, usize); 16] = [
     ("W1/copy_b64", 40_000_000),
-    ("W1/split_b64", 400_000),
+    ("W1/split_b64", 1_400_000),
     ("W1/read_b64", 40_000),
     ("W2/copy_b64", 400_000),
     ("W2/secrets_b64", 17_000),
