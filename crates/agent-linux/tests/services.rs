@@ -3411,7 +3411,7 @@ fn an_include_or_a_log_folder_others_can_write_is_refused_and_named() {
                     .collect(),
                 found.refused,
             ),
-            Err(why) => (Vec::new(), vec![why]),
+            Err(none) => (Vec::new(), vec![none.why]),
         };
         let want: Vec<String> = read.iter().map(|p| tree.path(p)).collect();
         if n == 0 {

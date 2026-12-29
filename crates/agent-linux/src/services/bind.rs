@@ -20,7 +20,7 @@ use std::path::{Path, PathBuf};
 
 use agent_core::catalogue::Handler;
 use agent_core::catalogue::conf::{Includes, Node, walk_blocks};
-use agent_core::discover::{Installed, Logs, escape_glob};
+use agent_core::discover::{Installed, Logs, Missing, escape_glob};
 
 use super::{Found, Host, absolute, present};
 
@@ -45,7 +45,7 @@ impl Handler for Bind {
         host: &dyn Host,
         _installed: &Installed,
         config: &Path,
-    ) -> Result<Logs, String> {
+    ) -> Result<Logs, Missing> {
         let mut channels: BTreeMap<String, Channel> = BTreeMap::new();
         let mut categories: BTreeMap<String, Vec<String>> = BTreeMap::new();
         let mut directory: Option<PathBuf> = None;

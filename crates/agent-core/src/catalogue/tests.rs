@@ -879,8 +879,7 @@ fn a_when_reads_its_value_and_says_what_it_was_when_it_fails() {
         );
         let got = service(&body, &host, &Handlers::new()).and_then(|s| {
             let copy = s.installed()?.remove(0);
-            s.logs_from(&copy, Path::new("/x"))
-                .map(|logs| logs.sources.len())
+            Ok(s.logs_from(&copy, Path::new("/x"))?.sources.len())
         });
         let want = fails.map_or(Ok(1), |why| Err(format!("p log not read: {why}")));
         assert_eq!(got, want, "{test}");
@@ -896,7 +895,7 @@ impl Handler for Fixed {
         probe: &dyn Probe,
         _installed: &Installed,
         config: &Path,
-    ) -> Result<Logs, String> {
+    ) -> Result<Logs, Missing> {
         let mut found = found::Found::default();
         found.file("h", format!("{}.log", config.display()));
         found.done(probe, conf::Passed::default())
@@ -1346,7 +1345,7 @@ impl Handler for Listing {
         probe: &dyn Probe,
         installed: &Installed,
         config: &Path,
-    ) -> Result<Logs, String> {
+    ) -> Result<Logs, Missing> {
         Fixed.logs_from(probe, installed, config)
     }
 }
@@ -1399,7 +1398,7 @@ logs:
                 assert_eq!(logs.sources.len(), found, "{conf}");
                 assert!(logs.refused.is_empty(), "{conf}: {:?}", logs.refused);
             }
-            (Err(why), Err(needle)) => assert!(why.contains(needle), "{conf}: {why}"),
+            (Err(none), Err(needle)) => assert!(none.why.contains(needle), "{conf}: {none}"),
             (got, want) => panic!("{conf}: got {got:?}, want {want:?}"),
         }
     }

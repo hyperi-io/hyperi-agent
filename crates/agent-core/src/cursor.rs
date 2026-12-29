@@ -53,7 +53,10 @@ impl Cursor {
 pub type Cursors = HashMap<StreamId, Cursor>;
 
 /// A read-only view of the cursors the pipeline has stored, for a source that acts on what is
-/// kept rather than what it sent. A cursor shows here only once its commit to the store succeeds.
+/// kept rather than what it sent.
+///
+/// A cursor shows here once its commit to the store succeeds, and where a stream starts shows even
+/// when that commit fails.
 #[derive(Debug, Clone, Default)]
 pub struct StoredCursors {
     cursors: Arc<Mutex<Cursors>>,

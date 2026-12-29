@@ -38,7 +38,7 @@ The integration's spool cap still deletes the oldest segments when the spool is 
 
 After the clock steps back the writer can append to the newest segment, which is why the cursor file never names it. The agent reads the new lines from where it stopped.
 
-Set the integration's `outputs` to `hyperi-agent` in its config file, the `io.hyperi.audit` managed preferences, or Ansible's `hyperi_audit_outputs: [hyperi-agent]`. Then restart its forwarder, which reads its settings when it starts: `sudo launchctl kickstart -k system/io.hyperi.audit.forwarder`. It sends nothing from then on, so the agent is the one sender, at least once. The spool is root's alone, so run `sudo hyperi-agent validate --explain` to see this selection.
+Set the integration's `outputs` to `hyperi-agent` in its config file, the `io.hyperi.audit` managed preferences, or Ansible's `hyperi_audit_outputs: [hyperi-agent]`. Then restart its forwarder, so it reads them: `sudo launchctl kickstart -k system/io.hyperi.audit.forwarder`. The agent is then the one sender, at least once. The spool is root's alone, so run `sudo hyperi-agent validate --explain` to see this selection.
 
 ## macOS without the integration
 
@@ -52,7 +52,7 @@ Both sources drop the records of a root process named `hyperi-agent`, the agent'
 
 ## Windows levels and overlays
 
-The MSI installs one query list per level: `low`, `medium` and `high`, each holding the level below. An overlay adds the rules for a role the host has: `dc` on a domain controller, `webserver` where IIS is installed, and `sql` where a SQL Server instance is. In the merged list every channel but Security, System and Application is optional.
+The MSI installs one query list per level: `low`, `medium` and `high`, each holding the level below. An overlay adds the rules for a role the host has: `dc` on a domain controller, `webserver` where IIS is installed, and `sql` where a SQL Server instance is. Each channel but Security, System and Application is optional: one the host lacks or loses is looked for every 60 seconds.
 
 Each level reads `ForwardedEvents`, so a Windows Event Collector sends what other hosts forward, with the origin in `host.name` and the collector in `host.via`. To send fewer, select `ForwardedEvents` in one of the lists.
 

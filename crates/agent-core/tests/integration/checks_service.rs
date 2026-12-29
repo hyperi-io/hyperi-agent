@@ -633,7 +633,11 @@ impl discover::Service for FoundService {
         one.unwrap().1.map(PathBuf::from).map_err(str::to_owned)
     }
 
-    fn logs_from(&self, _: &discover::Installed, _: &Path) -> Result<discover::Logs, String> {
+    fn logs_from(
+        &self,
+        _: &discover::Installed,
+        _: &Path,
+    ) -> Result<discover::Logs, discover::Missing> {
         unimplemented!("a check reads no log")
     }
 }

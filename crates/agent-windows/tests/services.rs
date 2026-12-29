@@ -613,11 +613,13 @@ fn sql_server_skip_reasons_name_the_step_that_failed() {
         missing_e
             .logs_from(&copy, &config)
             .unwrap_err()
+            .why
             .contains("is not -e<path>")
     );
     let why = missing_e
         .logs_from(&copy, Path::new(r"C:\sql.conf"))
-        .unwrap_err();
+        .unwrap_err()
+        .why;
     assert!(why.contains("discover.overrides.mssql.paths"), "{why}");
 }
 

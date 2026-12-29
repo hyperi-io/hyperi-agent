@@ -216,6 +216,11 @@ fn look_again(channel: &str) -> Option<Instant> {
     (!is_on(channel)).then(|| Instant::now() + RETRY)
 }
 
+/// Whether a bookmark's XML names an event, which one that has read none doesn't.
+fn is_positioned(bookmark: &str) -> bool {
+    bookmark.contains("RecordId")
+}
+
 fn is_optional(optional: &[String], channel: &str) -> bool {
     optional.iter().any(|c| c.eq_ignore_ascii_case(channel))
 }
@@ -612,6 +617,35 @@ impl Reader {
         self.resubscribe(i)
     }
 
+    /// Moves a stream whose optional channel left the host, as during an update of its product, to
+    /// the channels waiting for a retry, which reads on from its place.
+    fn park(&mut self, i: usize, code: Code) -> Result<(), Stop> {
+        let stream = self.streams.remove(i);
+        let bookmark = ffi::render_bookmark(&stream.bookmark, &mut self.buffer).map_err(|c| {
+            self.failed(&format!("channel {}: bookmark: {c}", stream.query.channel))
+        })?;
+        let place = if is_positioned(&bookmark) {
+            Bytes::from(bookmark)
+        } else {
+            Bytes::from_static(OLDEST)
+        };
+        self.ctx.cursors.insert(stream.id, Cursor(place));
+        tracing::warn!(
+            source = %self.config.name,
+            channel = %stream.query.channel,
+            error = %code,
+            "channel gone from this host; looking again every {}s",
+            RETRY.as_secs()
+        );
+        self.pending.push(Pending {
+            query: stream.query,
+            why: Waiting::Missing,
+            next_try: Instant::now() + RETRY,
+        });
+        self.note_drops();
+        Ok(())
+    }
+
     /// Reads one batch from one stream. Returns whether there was anything to read.
     fn read_batch(&mut self, i: usize) -> Result<bool, Stop> {
         let Some(stream) = self.streams.get_mut(i) else {
@@ -629,6 +663,13 @@ impl Reader {
             Err(code) if stream.drained && code.is_caught_up() => Vec::new(),
             Err(code) if code.is_gap() => {
                 self.restart_at_oldest(i, code)?;
+                return Ok(true);
+            }
+            Err(code)
+                if code.is_missing_channel()
+                    && is_optional(&self.config.optional, &stream.query.channel) =>
+            {
+                self.park(i, code)?;
                 return Ok(true);
             }
             Err(code) => {
@@ -660,8 +701,8 @@ impl Reader {
                     &self.config.name,
                     &format!("channel {}: bookmark: {c}", stream.query.channel),
                 ))
-            })?
-            .contains("RecordId");
+            })
+            .map(|xml| is_positioned(&xml))?;
         let start = if positioned {
             StartAt::After(&stream.bookmark)
         } else {
@@ -1105,6 +1146,28 @@ mod tests {
         let (_, again) = take(&mut reader);
         assert_eq!(again, second, "the second event was passed over");
         assert_eq!(reader.streams[0].batch, 7);
+    }
+
+    #[test]
+    fn a_channel_gone_while_read_is_read_on_from_its_place_once_back() {
+        let missing = Code(15007);
+        let (mut reader, _received) = system_reader(query::from_xpath("System", None));
+        let (_, first) = take(&mut reader);
+        let back = |reader: &mut Reader| {
+            assert!(reader.park(0, missing).is_ok());
+            assert!(reader.retry_pending().is_ok());
+            assert!(reader.streams.is_empty(), "read before its time");
+            reader.pending[0].next_try = Instant::now();
+            assert!(reader.retry_pending().is_ok());
+            assert!(reader.pending.is_empty());
+            take(reader)
+        };
+        let (event, again) = back(&mut reader);
+        assert_eq!(again, first, "gone before its first event was kept");
+
+        ffi::update_bookmark(&reader.streams[0].bookmark, &event).unwrap();
+        let (_, second) = take(&mut reader);
+        assert_eq!(back(&mut reader).1, second, "gone after one");
     }
 
     /// 41 values break the Event Log's limit of 21 comparisons in one `XPath`.

@@ -157,8 +157,8 @@ pub trait Service: Send + Sync {
     ///
     /// # Errors
     ///
-    /// Why the config names none the agent can read.
-    fn logs_from(&self, installed: &Installed, config: &Path) -> Result<Logs, String>;
+    /// Why the config gives none. It is sure where a running source of it must stop.
+    fn logs_from(&self, installed: &Installed, config: &Path) -> Result<Logs, Missing>;
 
     /// The dataset of the log labelled `part`.
     fn dataset_of(&self, part: &str) -> Interned<Dataset> {
@@ -391,12 +391,14 @@ fn find(
                     .skipped
                     .extend(logs.refused.iter().map(|line| format!("{base}: {line}")));
             }
-            Err(why) => {
+            Err(Missing { why, is_sure }) => {
                 report.skipped.push(format!(
                     "{base}: no log read from {}: {why}",
                     config.display()
                 ));
-                report.unsure.push(format!("{base}-"));
+                if !is_sure {
+                    report.unsure.push(format!("{base}-"));
+                }
             }
         }
     }
@@ -780,7 +782,7 @@ mod tests {
             Ok(PathBuf::from("/etc/web.conf"))
         }
 
-        fn logs_from(&self, _: &Installed, _: &Path) -> Result<Logs, String> {
+        fn logs_from(&self, _: &Installed, _: &Path) -> Result<Logs, Missing> {
             let section = serde_json::json!({ "name": "", "units": ["web"] });
             Ok(vec![LogSource {
                 part: "journal".into(),
