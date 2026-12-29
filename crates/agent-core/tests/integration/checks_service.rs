@@ -599,6 +599,9 @@ fn package(version: &str) -> Package {
     }
 }
 
+/// A copy of a service that can't be looked for.
+pub const CLOSED: Copy = (None, Err("closed"));
+
 /// A service discovery finds, with a config or why it has none.
 pub struct FoundService(pub &'static str, pub Vec<Copy>);
 
@@ -610,13 +613,16 @@ impl discover::Service for FoundService {
         self.0
     }
 
-    fn installed(&self) -> Result<Vec<discover::Installed>, String> {
+    fn installed(&self) -> Result<Vec<discover::Installed>, discover::Missing> {
         let copy = |(instance, _): &Copy| discover::Installed {
             instance: instance.map(str::to_owned),
             detail: String::new(),
         };
         if self.1.is_empty() {
-            return Err("not here".to_owned());
+            return Err(discover::Missing::sure("not here"));
+        }
+        if self.1 == [CLOSED] {
+            return Err("its folder is closed".to_owned().into());
         }
         Ok(self.1.iter().map(copy).collect())
     }
@@ -632,8 +638,18 @@ impl discover::Service for FoundService {
     }
 }
 
-/// The facts on `found`, as `target version path check values`, with one site override for nginx.
+/// The facts on `found`, as `target version path check values`, with one site override for nginx,
+/// which runs.
 fn on_host(found: Vec<FoundService>, os: &[Fact], nginx: Option<&str>) -> Vec<String> {
+    on_host_where(true, found, os, nginx)
+}
+
+fn on_host_where(
+    runs: bool,
+    found: Vec<FoundService>,
+    os: &[Fact],
+    nginx: Option<&str>,
+) -> Vec<String> {
     let shared = Shared::built_in().unwrap();
     let conf = "http { server { listen 443 ssl; ssl_protocols TLSv1.3; } }";
     let files = json!({ "/etc/nginx/nginx.conf": conf, "/opt/nginx.conf": conf });
@@ -656,7 +672,7 @@ fn on_host(found: Vec<FoundService>, os: &[Fact], nginx: Option<&str>) -> Vec<St
                 vec![package("1.28.0")],
             )]))
         },
-        is_running: &|service| service.id == "nginx",
+        is_running: &|service| runs && service.id == "nginx",
         ends: Instant::now() + SCAN,
     };
     let facts = host.facts(&shared, os).into_iter().map(|fact| {
@@ -698,6 +714,17 @@ fn a_detected_service_has_its_config_version_and_library() {
     assert!(is_told(&facts, lost), "{facts:#?}");
     let facts = on_host(unplaced(), &[], Some("/opt/nginx.conf"));
     assert!(is_told(&facts, &versions), "{facts:#?}");
+
+    // One that can't be looked for is never taken for one that isn't there.
+    let closed = || vec![FoundService("nginx", vec![CLOSED])];
+    for runs in [true, false] {
+        let facts = on_host_where(runs, closed(), &[], None);
+        let unread = "nginx 1.28.0  tls.versions Unreadable(Error)";
+        assert!(is_told(&facts, unread), "{facts:#?}");
+        let facts = on_host_where(runs, closed(), &[], Some("/opt/nginx.conf"));
+        assert!(is_told(&facts, &versions), "{facts:#?}");
+    }
+    assert_eq!(on_host_where(false, unplaced(), &[], None), [""; 0]);
 
     // Groups that nginx leaves alone are the library's, where one fact says what those are.
     let of = |found: Found| {

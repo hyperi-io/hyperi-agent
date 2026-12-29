@@ -3737,7 +3737,7 @@ fn same_name_ignoring_case(a: &OsStr, b: &OsStr) -> bool {
 /// The name a pattern component spells when it holds no wildcard: a `*`, `?` or `[` in a
 /// class of its own (`[[]`, as `Pattern::escape` writes them) is that character. `None` when
 /// the component is a wildcard.
-fn literal_name(component: &OsStr) -> Option<OsString> {
+pub(crate) fn literal_name(component: &OsStr) -> Option<OsString> {
     let text = component.to_string_lossy();
     let mut decoded = String::with_capacity(text.len());
     let mut chars = text.chars();
@@ -4157,9 +4157,11 @@ const fn network_mounts() -> NetworkMounts {
     NetworkMounts(Vec::new())
 }
 
-/// mountinfo writes a space, tab, newline or backslash in a path as a three-digit octal escape.
+/// A path as it is, from one where mountinfo writes a space, tab, newline or backslash as a
+/// backslash and three octal digits.
 #[cfg(target_os = "linux")]
-fn unescape_mountinfo(field: &str) -> String {
+#[must_use]
+pub fn unescape_mountinfo(field: &str) -> String {
     let bytes = field.as_bytes();
     let mut out = Vec::with_capacity(bytes.len());
     let mut i = 0;

@@ -32,11 +32,11 @@ use serde::Deserialize;
 
 pub use definition::Definition;
 pub use engine::{DefinedService, expand_percent};
-pub use probe::{Probe, Unread};
+pub use probe::{Probe, Unread, unseen};
 pub use read::{open_for_check, read_config, read_for_check, read_public, read_where};
 
 use crate::config::{AgentConfig, Checker, ConfigError, FormatSection};
-use crate::discover::{Installed, Logs, Service, escape_glob};
+use crate::discover::{Installed, Logs, Missing, Service, escape_glob};
 use crate::secret::{Readers, file_text, read_trusted_file};
 use crate::tags::{self, check_site_dataset};
 use definition::{
@@ -199,7 +199,7 @@ const BUILT_IN: &[(&str, &str)] = &[
 pub trait Handler: Send + Sync {
     /// Step 1, for a service whose copies the definition's probes cannot list: `None` leaves it
     /// to the definition.
-    fn installed(&self, _probe: &dyn Probe) -> Option<Result<Vec<Installed>, String>> {
+    fn installed(&self, _probe: &dyn Probe) -> Option<Result<Vec<Installed>, Missing>> {
         None
     }
 

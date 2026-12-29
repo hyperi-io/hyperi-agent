@@ -20,7 +20,7 @@ use agent_core::config::{
 };
 use agent_core::cursor::{Cursors, StoredCursors, StreamId};
 use agent_core::discover::{
-    BuildSource, Installed, LogSource, Logs, Service, ServicesSource, discover,
+    BuildSource, Installed, LogSource, Logs, Missing, Service, ServicesSource, discover,
 };
 use agent_core::file_sink::{FileSink, NdjsonFile, Rotation};
 use agent_core::file_tail::FileTailSource;
@@ -34,7 +34,7 @@ use crate::common::{Fixture, WAIT, agent, append, eventually, host, pipeline_con
 /// each, `log_dir = <dir>` lines in that config naming where its logs go, a `part = <name>`
 /// line naming the log when it is not `main`, and a `refused = <why>` line per path the
 /// config names that the service would not read. Looking for it panics while a `panic` file is
-/// there.
+/// there, and can't tell whether it is installed while an `unsure` one is.
 struct DirService {
     root: PathBuf,
 }
@@ -44,10 +44,13 @@ impl Service for DirService {
         "testsvc"
     }
 
-    fn installed(&self) -> Result<Vec<Installed>, String> {
+    fn installed(&self) -> Result<Vec<Installed>, Missing> {
         assert!(!self.root.join("panic").exists(), "a parser gave up");
+        if self.root.join("unsure").exists() {
+            return Err("its key is closed".to_owned().into());
+        }
         let list = fs::read_to_string(self.root.join("installed"))
-            .map_err(|_| "no install marker".to_owned())?;
+            .map_err(|_| Missing::sure("no install marker"))?;
         Ok(list
             .lines()
             .filter(|l| !l.is_empty())
@@ -145,6 +148,10 @@ fn each_copy_goes_through_the_three_steps_and_a_failed_step_is_named() {
         report.skipped,
         vec!["testsvc: not installed: no install marker"]
     );
+    fs::write(root.join("unsure"), "").unwrap();
+    let report = discover(&catalogue(), &services, &listed(), &HashSet::new());
+    assert_eq!(report.skipped, ["testsvc: its key is closed"]);
+    fs::remove_file(root.join("unsure")).unwrap();
 
     fs::write(root.join("installed"), "a\nb\nc\nd\n").unwrap();
     fs::write(root.join("d.conf"), "log_dir = /x\npart = log\n").unwrap();
@@ -527,7 +534,7 @@ async fn a_child_that_fails_is_noted_at_once_and_starts_again_while_the_others_r
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn a_panic_while_looking_for_services_leaves_those_found_running() {
+async fn a_look_that_finds_out_nothing_leaves_the_services_found_running() {
     let fixture = Fixture::new();
     let root = fixture.dir.path().join("svc");
     let logs = root.join("logs");
@@ -542,13 +549,37 @@ async fn a_panic_while_looking_for_services_leaves_those_found_running() {
     let running = run(&fixture, discovering(&root));
     assert!(eventually(WAIT, || fixture.delivered() == ["before"]).await);
 
-    fs::write(root.join("panic"), "").unwrap();
-    // Several rescans pass at 50 ms each.
-    tokio::time::sleep(Duration::from_secs(1)).await;
-    append(&logs.join("app.log"), &["after".into()]);
-    assert!(eventually(WAIT, || fixture.delivered().len() >= 2).await);
+    let mut wanted = vec!["before".to_owned()];
+    let config = fs::read(root.join("default.conf")).unwrap();
+    fs::write(root.join("default.conf"), "log").unwrap();
+    for (from, to) in [
+        // Its config is half written.
+        ("installed", "nothing"),
+        ("installed", "panic"),
+        ("installed", "unsure"),
+        // Its config is gone, and nothing says that the service is.
+        ("default.conf", "moved.conf"),
+    ] {
+        if from == "installed" {
+            fs::copy(root.join(from), root.join(to)).unwrap();
+        } else {
+            fs::rename(root.join(from), root.join(to)).unwrap();
+        }
+        // Several rescans pass at 50 ms each.
+        tokio::time::sleep(Duration::from_secs(1)).await;
+        wanted.push(format!("beside {to}"));
+        append(&logs.join("app.log"), &wanted[wanted.len() - 1..]);
+        assert!(
+            eventually(WAIT, || fixture.delivered() == wanted).await,
+            "{to}"
+        );
+        if from == "installed" {
+            fs::remove_file(root.join(to)).unwrap();
+            fs::write(root.join("default.conf"), &config).unwrap();
+        }
+    }
     running.stop().await;
-    assert_eq!(fixture.delivered(), ["before", "after"]);
+    assert_eq!(fixture.delivered(), wanted);
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]

@@ -39,6 +39,8 @@ struct Mem {
     keys: BTreeMap<String, BTreeMap<String, Reg>>,
     /// Registry keys the agent's account is refused.
     denied: BTreeSet<String>,
+    /// Whether the folders `/shut` and `/units` are closed to the agent.
+    is_shut: bool,
     vars: BTreeMap<String, String>,
 }
 
@@ -155,8 +157,18 @@ impl Probe for Mem {
         self.keys.contains_key(key)
     }
 
-    fn is_key_denied(&self, key: &str) -> bool {
-        self.denied.contains(key)
+    fn unread_key(&self, key: &str) -> Option<String> {
+        let is_denied = self.denied.contains(key);
+        is_denied.then(|| format!("the agent's account can't open HKLM\\{key}"))
+    }
+
+    fn unseen(&self, path: &Path) -> Option<String> {
+        let is_shut = self.is_shut && path.starts_with("/shut");
+        is_shut.then(|| format!("{}: closed", path.display()))
+    }
+
+    fn unseen_unit(&self, name: &str) -> Option<String> {
+        self.is_shut.then(|| format!("/units/{name}: closed"))
     }
 
     fn string(&self, key: &str, name: &str) -> Option<String> {
@@ -294,15 +306,80 @@ fn each_install_probe_holds_or_the_error_names_every_one_wanted() {
     ];
     for (probes, want) in cases {
         let body = format!("os: linux\ninstalled: {probes}\n{LOG}");
-        let got = service(&body, &host, &Handlers::new()).and_then(|s| s.installed());
+        let got = service(&body, &host, &Handlers::new()).unwrap().installed();
         match (got, want) {
             (Ok(copies), Ok(detail)) => {
                 assert!(copies[0].detail.contains(detail), "{probes}: {copies:?}");
             }
-            (Err(why), Err(needle)) => assert_eq!(why, needle, "{probes}"),
+            (Err(none), Err(needle)) => assert_eq!(none, Missing::sure(needle), "{probes}"),
             (got, _) => panic!("{probes}: {got:?}"),
         }
     }
+}
+
+#[cfg(unix)]
+#[test]
+fn a_place_that_cannot_be_looked_in_never_says_that_a_service_is_not_there() {
+    let mut host = Mem::default()
+        .denied("K")
+        .denied(r"SYSTEM\CurrentControlSet\Services\X");
+    host.is_shut = true;
+    let glob = "copies: { glob: { pattern: '/shut/*/pg.conf', instance: '{1}' } }";
+    for (how, why) in [
+        (
+            "installed: [{ registry_value: { key: K, name: N } }]",
+            r"none of HKLM\K value N was found: the agent's account can't open HKLM\K",
+        ),
+        (
+            "installed: [file: /nope, registry_key: K]",
+            r"none of /nope, HKLM\K was found: the agent's account can't open HKLM\K",
+        ),
+        (
+            "installed: [service: X]",
+            r"none of service X was found: the agent's account can't open HKLM\SYSTEM\CurrentControlSet\Services\X",
+        ),
+        (
+            "installed: [file: /nope, file: /shut/f]",
+            "none of /nope, /shut/f was found: /shut/f: closed",
+        ),
+        (
+            "installed: [dir: /shut/d]",
+            "none of /shut/d was found: /shut/d: closed",
+        ),
+        (
+            "installed: [unit: a.service]",
+            "none of systemd unit a.service was found: /units/a.service: closed",
+        ),
+        (
+            "copies: { registry_values: K }",
+            r"the agent's account can't open HKLM\K",
+        ),
+        (glob, "/shut: closed"),
+    ] {
+        // The definition's own accounts put another view of the host in front of it.
+        for owners in ["", "config_owners: [web]\n"] {
+            let body = format!("os: linux\n{owners}{how}\n{LOG}");
+            let service = service(&body, &host, &Handlers::new()).unwrap();
+            let none = service.installed().unwrap_err();
+            assert!(!none.is_sure, "{how}: {none:?}");
+            assert_eq!(none.why, why, "{how}");
+        }
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn only_a_path_that_cannot_be_looked_for_is_unseen() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("file");
+    std::fs::write(&file, "").unwrap();
+    let ring = dir.path().join("ring");
+    std::os::unix::fs::symlink(&ring, &ring).unwrap();
+    for there in [&file, &file.join("below"), &dir.path().join("nope")] {
+        assert_eq!(unseen(there), None, "{}", there.display());
+    }
+    // A link to itself fails for root too, which no closed folder does.
+    assert!(unseen(&ring).unwrap().starts_with(ring.to_str().unwrap()));
 }
 
 #[cfg(unix)]
@@ -598,7 +675,7 @@ fn a_value_is_selected_defaulted_expanded_made_absolute_and_escaped() {
             registry,
             "{ const: '[old] log-%Y', variables: percent }",
             "/v/{a}",
-            Ok("/v/[[]old] log-*"),
+            Ok("/v/[[]old[]] log-*"),
         ),
         (
             file,
@@ -654,7 +731,7 @@ fn the_first_rule_that_fits_a_value_decides_and_a_skip_says_why() {
             ]),
         ),
         ("log stderr;", false, Err(&[journal])),
-        ("log /v/[x].log;", true, Ok(&["-/p /v/[[]x].log"])),
+        ("log /v/[x].log;", true, Ok(&["-/p /v/[[]x[]].log"])),
         (
             "log /v/$site/a.log;",
             true,
@@ -1247,7 +1324,7 @@ fn a_log_is_read_when_any_of_its_conditions_holds() {
 struct Listing;
 
 impl Handler for Listing {
-    fn installed(&self, probe: &dyn Probe) -> Option<Result<Vec<Installed>, String>> {
+    fn installed(&self, probe: &dyn Probe) -> Option<Result<Vec<Installed>, Missing>> {
         let listed = probe.exists(Path::new("/x"));
         Some(Ok(vec![Installed {
             instance: Some("one".into()),

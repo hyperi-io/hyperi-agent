@@ -463,23 +463,41 @@ impl OnHost<'_> {
     }
 
     /// Each installed copy of `service` with its config, or None where there is none. One that
-    /// runs and that discovery can't place has the config a site gives it, or none found. The
-    /// first past the cap says that there are more. `setting` is the one to be read, or None for
-    /// the TLS ones.
+    /// runs and that discovery can't place has the config a site gives it, or none found, and so
+    /// does one that can't be looked for. The first past the cap says that there are more.
+    /// `setting` is the one to be read, or None for the TLS ones.
     fn copies(&self, service: &Service, setting: Option<&str>) -> Option<Vec<FoundCopy>> {
         let one = self.found.iter().find(|one| one.id() == service.id)?;
         let site = self.overrides.get(&service.id);
         let given = site.and_then(|site| site.config.as_ref());
-        let Ok(copies) = one.installed() else {
-            let is_running = (self.is_running)(service);
-            return is_running.then(|| {
-                let config = given.cloned().ok_or(Unreadable::NotFound);
+        let copies = match one.installed() {
+            Ok(copies) => copies,
+            Err(none) => {
+                let why = if !none.is_sure {
+                    tracing::debug!(
+                        service = service.id,
+                        why = none.why,
+                        "a service can't be looked for"
+                    );
+                    Unreadable::Error
+                } else if (self.is_running)(service) {
+                    Unreadable::NotFound
+                } else {
+                    return None;
+                };
+                let config = given.cloned().ok_or(why);
                 let copy = discover::Installed {
                     instance: None,
                     detail: String::new(),
                 };
-                vec![found_copy(service, one.as_ref(), copy, config, setting)]
-            });
+                return Some(vec![found_copy(
+                    service,
+                    one.as_ref(),
+                    copy,
+                    config,
+                    setting,
+                )]);
+            }
         };
         let copies = copies.into_iter().take(MAX_COPIES + 1).enumerate();
         let copies = copies.map(|(number, copy)| {

@@ -22,7 +22,7 @@ use agent_core::config::{
     DiscoverSection, FormatSection, SelectionKeyword, ServiceOverride, ServiceSelection,
     SourceSection,
 };
-use agent_core::discover::{Installed, LogSource, Service, discover};
+use agent_core::discover::{Installed, LogSource, Missing, Service, discover};
 use agent_core::platform::Platform;
 use agent_linux::LinuxPlatform;
 use agent_linux::services::{FsHost, Host, Unread, catalogue, for_checks};
@@ -65,6 +65,8 @@ struct Fs {
     loose: Option<String>,
     /// Whether the unit folder can't be listed.
     is_unlisted: bool,
+    /// A path that is closed to the agent.
+    shut: Option<PathBuf>,
 }
 
 impl Fs {
@@ -113,6 +115,11 @@ impl Host for Fs {
 
     fn trust_folder(&self, _dir: &Path) -> Result<(), String> {
         Ok(())
+    }
+
+    fn unseen(&self, path: &Path) -> Option<String> {
+        let is_shut = self.shut.as_deref() == Some(path);
+        is_shut.then(|| format!("{}: closed", path.display()))
     }
 
     fn list_dir(&self, path: &Path) -> Result<Vec<String>, String> {
@@ -943,11 +950,40 @@ fn a_service_is_not_installed_without_its_unit_or_config_and_the_reason_names_bo
     wanted.sort_unstable();
     assert_eq!(sorted, wanted, "a row for every Linux service");
     for (id, needles) in rows {
-        let why = svc(&empty, id).installed().unwrap_err();
+        let none = svc(&empty, id).installed().unwrap_err();
+        assert!(none.is_sure, "{id}: {none:?}");
+        let why = none.why;
         for needle in needles {
             assert!(why.contains(needle), "{id}: `{needle}` not in: {why}");
         }
     }
+}
+
+#[test]
+fn a_postgresql_folder_that_cannot_be_listed_never_says_that_there_is_none() {
+    for folder in [
+        "/etc/postgresql",
+        "/etc/postgresql/16",
+        "/run/systemd/generator",
+    ] {
+        // A file in the folder's place can't be listed either.
+        let host = Fs::default().file(folder, "").host();
+        let none = svc(&host, "postgresql").installed().unwrap_err();
+        assert!(!none.is_sure, "{folder}: {none:?}");
+        assert_eq!(none.why, format!("{folder}: cannot be listed"));
+    }
+    let config = "/etc/postgresql/16/main/postgresql.conf";
+    let mut fs = Fs::default().file("/etc/postgresql/16/main/environment", "");
+    fs.shut = Some(config.into());
+    let none = svc(&fs.host(), "postgresql").installed().unwrap_err();
+    assert_eq!(
+        (none.why, none.is_sure),
+        (format!("{config}: closed"), false)
+    );
+
+    let host = Fs::default().file("/etc/postgresql/README", "").host();
+    let none = svc(&host, "postgresql").installed().unwrap_err();
+    assert!(none.is_sure, "{none:?}");
 }
 
 #[test]
@@ -1285,7 +1321,7 @@ fn postgresql_with_no_unit_is_found_by_its_data_folder_for_the_checks_alone() {
         assert_eq!(given, expected, "{configs:?}");
         assert_eq!(
             svc(&host, "postgresql").installed().unwrap_err(),
-            "no cluster under /etc/postgresql and no postgresql*.service unit"
+            Missing::sure("no cluster under /etc/postgresql and no postgresql*.service unit")
         );
     }
     // Of two data folders, the shared config is for the one it names.

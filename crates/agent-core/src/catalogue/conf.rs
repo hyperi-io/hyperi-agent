@@ -442,6 +442,12 @@ pub fn expand(host: &dyn Probe, pattern: &Path) -> Vec<PathBuf> {
     expand_noted(host, pattern, &mut { usize::MAX }).0
 }
 
+/// Why `pattern` can match files that [`expand`] doesn't give.
+pub(super) fn unlisted(host: &dyn Probe, pattern: &Path) -> Option<String> {
+    let (_, notes) = expand_noted(host, pattern, &mut { usize::MAX });
+    notes.into_iter().next()
+}
+
 /// What [`expand`] gives, and a note for the cap being reached or the pattern's own folder not
 /// being listed. Each folder it lists comes off `listings`, and none is listed once that is 0.
 fn expand_noted(
@@ -471,8 +477,10 @@ fn expand_noted(
                     *listings -= 1;
                     let names = host.list_dir(dir).unwrap_or_else(|why| {
                         // Under a wildcard, `dir` may as well be a file.
-                        if literal && host.exists(dir) {
-                            notes.push(format!("{}: {why}", dir.display()));
+                        if literal {
+                            let is_there = host.exists(dir);
+                            let there = || format!("{}: {why}", dir.display());
+                            notes.extend(host.unseen(dir).or_else(|| is_there.then(there)));
                         }
                         Vec::new()
                     });

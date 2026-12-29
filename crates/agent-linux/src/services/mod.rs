@@ -48,6 +48,7 @@ use postgresql::PostgreSql;
 /// What a service's discovery reads from the host.
 pub use agent_core::catalogue::Probe as Host;
 pub use agent_core::catalogue::Unread;
+use agent_core::catalogue::unseen;
 
 pub(crate) use agent_core::catalogue::found::{
     Found, glob_pattern, percent_variable, whole_segment,
@@ -77,6 +78,15 @@ pub struct FsHost;
 impl Host for FsHost {
     fn exists(&self, path: &Path) -> bool {
         path.exists()
+    }
+
+    fn unseen(&self, path: &Path) -> Option<String> {
+        unseen(path)
+    }
+
+    fn unseen_unit(&self, name: &str) -> Option<String> {
+        let mut dirs = UNIT_DIRS.iter();
+        dirs.find_map(|dir| unseen(&Path::new(dir).join(name)))
     }
 
     /// The check holds every folder and link on the way to the file to root and the agent's

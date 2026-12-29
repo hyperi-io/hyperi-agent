@@ -12,6 +12,7 @@
 //! held in memory, so every definition runs against fixtures on any OS.
 
 use std::fmt;
+use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
 
@@ -40,6 +41,15 @@ impl From<Unread> for String {
     }
 }
 
+/// Why it can't be told whether `path` is there, such as a folder above it that is closed to the
+/// agent.
+#[must_use]
+pub fn unseen(path: &Path) -> Option<String> {
+    let why = path.try_exists().err()?;
+    // A path below a plain file isn't there.
+    (why.kind() != ErrorKind::NotADirectory).then(|| format!("{}: {why}", path.display()))
+}
+
 /// What discovery reads from a host. Registry keys are under `HKEY_LOCAL_MACHINE`, or under
 /// `HKEY_USERS` when they start with `HKU\`, written with backslashes, and match without regard
 /// to case.
@@ -48,6 +58,11 @@ impl From<Unread> for String {
 pub trait Probe: Send + Sync {
     /// Whether a file or folder exists.
     fn exists(&self, path: &Path) -> bool;
+
+    /// Why it can't be told whether `path` is there, for one that [`Probe::exists`] doesn't see.
+    fn unseen(&self, _path: &Path) -> Option<String> {
+        None
+    }
 
     /// A text file. On Unix it is read only when it passes the file trust check.
     ///
@@ -94,6 +109,11 @@ pub trait Probe: Send + Sync {
         None
     }
 
+    /// Why it can't be told whether the systemd unit `name` is there.
+    fn unseen_unit(&self, _name: &str) -> Option<String> {
+        None
+    }
+
     /// Each name of the systemd unit `name`, the one its file has first, then every link to it.
     /// Defaults to `name` alone.
     ///
@@ -109,9 +129,9 @@ pub trait Probe: Send + Sync {
         false
     }
 
-    /// Whether Windows refuses the agent's account the registry key.
-    fn is_key_denied(&self, _key: &str) -> bool {
-        false
+    /// Why the registry key or its values can't be read. `None` for a missing one.
+    fn unread_key(&self, _key: &str) -> Option<String> {
+        None
     }
 
     /// A string value, not expanded. `None` for a missing key or value, or another type.
@@ -160,6 +180,14 @@ impl OwnedBy {
 impl Probe for OwnedBy {
     fn exists(&self, path: &Path) -> bool {
         self.inner.exists(path)
+    }
+
+    fn unseen(&self, path: &Path) -> Option<String> {
+        self.inner.unseen(path)
+    }
+
+    fn unseen_unit(&self, name: &str) -> Option<String> {
+        self.inner.unseen_unit(name)
     }
 
     fn read_text(&self, path: &Path) -> Result<String, Unread> {
@@ -215,8 +243,8 @@ impl Probe for OwnedBy {
         self.inner.key_exists(key)
     }
 
-    fn is_key_denied(&self, key: &str) -> bool {
-        self.inner.is_key_denied(key)
+    fn unread_key(&self, key: &str) -> Option<String> {
+        self.inner.unread_key(key)
     }
 
     fn string(&self, key: &str, name: &str) -> Option<String> {

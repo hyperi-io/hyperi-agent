@@ -1,0 +1,14 @@
+1localhost
+ServerVersion: Apache/2.4.68 (Debian)
+ServerUptimeSeconds: 60
+Total Accesses: 7
+Total kBytes: 2
+Total Duration: 15
+ReqPerSec: .1
+BusyWorkers: 1
+IdleWorkers: 49
+ConnsTotal: 3
+ConnsAsyncWriting: 0
+ConnsAsyncKeepAlive: 2
+ConnsAsyncClosing: 1
+Scoreboard: W_________....

@@ -14,10 +14,10 @@
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
 use std::path::Path;
 
-use super::NoTarget;
 use super::fetch::Page;
 use crate::catalogue::conf::{Apache, Includes, Item, Passed, Reader, walk_blocks, words};
 use crate::catalogue::probe::Probe;
+use crate::discover::Missing;
 
 /// The most pages tried for one service, each giving the same figures.
 const MOST_PAGES: usize = 4;
@@ -89,12 +89,12 @@ fn add(
 }
 
 /// `found`, or that there is `none`, with the first file that wasn't read and can hold it.
-fn or_why(found: Vec<Page>, passed: &Passed, none: &str) -> Result<Vec<Page>, NoTarget> {
+fn or_why(found: Vec<Page>, passed: &Passed, none: &str) -> Result<Vec<Page>, Missing> {
     if !found.is_empty() {
         return Ok(found);
     }
     let unread = passed.refused.first().or_else(|| passed.notes.first());
-    Err(NoTarget {
+    Err(Missing {
         why: unread.map_or_else(|| none.to_owned(), |why| format!("{none}: {why}")),
         is_sure: unread.is_none(),
     })
@@ -111,7 +111,7 @@ struct Server {
 }
 
 /// The `stub_status` pages of the nginx config at `config`.
-pub fn nginx(probe: &dyn Probe, config: &Path) -> Result<Vec<Page>, NoTarget> {
+pub fn nginx(probe: &dyn Probe, config: &Path) -> Result<Vec<Page>, Missing> {
     let mut servers: Vec<Server> = Vec::new();
     // The blocks around a statement, a location with its path when that is one to ask for.
     let mut around: Vec<Option<String>> = Vec::new();
@@ -256,7 +256,7 @@ struct Host {
 }
 
 /// The `server-status` pages of the Apache config at `config`.
-pub fn apache(probe: &dyn Probe, config: &Path) -> Result<Vec<Page>, NoTarget> {
+pub fn apache(probe: &dyn Probe, config: &Path) -> Result<Vec<Page>, Missing> {
     let mut apache = Apache::new(probe, config);
     let mut reader = Reader::new(probe).each_time();
     let mut listens: Vec<Listen> = Vec::new();
@@ -379,7 +379,7 @@ mod tests {
         }
     }
 
-    type Find = fn(&dyn Probe, &Path) -> Result<Vec<Page>, NoTarget>;
+    type Find = fn(&dyn Probe, &Path) -> Result<Vec<Page>, Missing>;
 
     fn found(find: Find, config: &'static str) -> Vec<String> {
         find(&One(config), Path::new("/etc/web.conf"))
@@ -514,7 +514,7 @@ mod tests {
             (nginx as Find, "include private;"),
             (apache, "Include private"),
         ] {
-            let NoTarget { why, is_sure } =
+            let Missing { why, is_sure } =
                 find(&One(config), Path::new("/etc/web.conf")).unwrap_err();
             assert!(!is_sure, "a file of it wasn't read");
             assert!(

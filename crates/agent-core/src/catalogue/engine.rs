@@ -29,9 +29,9 @@ use crate::config::{
     DateOrderSection, FilterSection, FormatSection, SourceSection, StartSection,
     WindowsEventLogSection,
 };
-use crate::discover::{Installed, LogSource, Logs, Service, escape_glob};
+use crate::discover::{Installed, LogSource, Logs, Missing, Service, escape_glob};
 use crate::record::Interned;
-use crate::service_metrics::{NoTarget, Target, target_of};
+use crate::service_metrics::{Target, target_of};
 use crate::tags::{self, Dataset};
 
 /// A service a [`Definition`] describes.
@@ -97,6 +97,19 @@ impl DefinedService {
             InstallCheck::RegistryValue { key, name } => (probe.string(key, name).is_some()
                 || probe.dword(key, name).is_some())
             .then(|| format!("HKLM\\{key} has {name}")),
+        }
+    }
+
+    /// Why it can't be told whether a step 1 probe holds.
+    fn unseen(&self, check: &InstallCheck) -> Option<String> {
+        let probe = self.probe.as_ref();
+        match check {
+            InstallCheck::File(path) | InstallCheck::Dir(path) => probe.unseen(Path::new(path)),
+            InstallCheck::Unit(name) => probe.unseen_unit(name),
+            InstallCheck::Service(name) => probe.unread_key(&service_key(name)),
+            InstallCheck::RegistryKey(key) | InstallCheck::RegistryValue { key, .. } => {
+                probe.unread_key(key)
+            }
         }
     }
 
@@ -289,11 +302,8 @@ impl DefinedService {
             } => {
                 let key = fill(key);
                 let Some(raw) = probe.string(&key, name) else {
-                    return Step::Missed(if probe.is_key_denied(&key) {
-                        format!("the agent's account can't open HKLM\\{key}")
-                    } else {
-                        format!("HKLM\\{key} has no {name}")
-                    });
+                    let none = || format!("HKLM\\{key} has no {name}");
+                    return Step::Missed(probe.unread_key(&key).unwrap_or_else(none));
                 };
                 match expand_percent(&raw, &|v| probe.var(v)) {
                     Ok(path) => named(
@@ -307,10 +317,9 @@ impl DefinedService {
                 let key = fill(key);
                 if probe.key_exists(&key) {
                     Step::Found(PathBuf::from(format!("HKLM\\{key}")))
-                } else if probe.is_key_denied(&key) {
-                    Step::Missed(format!("the agent's account can't open HKLM\\{key}"))
                 } else {
-                    Step::Missed(format!("HKLM\\{key} is absent"))
+                    let none = || format!("HKLM\\{key} is absent");
+                    Step::Missed(probe.unread_key(&key).unwrap_or_else(none))
                 }
             }
         }
@@ -443,7 +452,7 @@ impl Service for DefinedService {
         &self.definition.id
     }
 
-    fn installed(&self) -> Result<Vec<Installed>, String> {
+    fn installed(&self) -> Result<Vec<Installed>, Missing> {
         if let Some(handler) = &self.handler
             && let Some(found) = handler.installed(self.probe.as_ref())
         {
@@ -455,7 +464,12 @@ impl Service for DefinedService {
         } else {
             let Some(detail) = def.installed.iter().find_map(|c| self.holds(c)) else {
                 let wanted: Vec<String> = def.installed.iter().map(wanted).collect();
-                return Err(format!("none of {} is present", wanted.join(", ")));
+                let wanted = wanted.join(", ");
+                let unseen = def.installed.iter().find_map(|check| self.unseen(check));
+                return Err(unseen.map_or_else(
+                    || Missing::sure(format!("none of {wanted} is present")),
+                    |why| format!("none of {wanted} was found: {why}").into(),
+                ));
             };
             Some(detail)
         };
@@ -467,13 +481,17 @@ impl Service for DefinedService {
         };
         let found = self.copies(copies);
         if found.is_empty() {
-            return Err(match copies {
-                Copies::Glob { pattern, .. } => format!("no file matches {pattern}"),
-                Copies::RegistryValues(key) if self.probe.is_key_denied(key) => {
-                    format!("the agent's account can't open HKLM\\{key}")
-                }
-                Copies::RegistryValues(key) => format!("HKLM\\{key} lists no copy"),
-            });
+            let (unseen, none) = match copies {
+                Copies::Glob { pattern, .. } => (
+                    super::conf::unlisted(self.probe.as_ref(), Path::new(pattern)),
+                    format!("no file matches {pattern}"),
+                ),
+                Copies::RegistryValues(key) => (
+                    self.probe.unread_key(key),
+                    format!("HKLM\\{key} lists no copy"),
+                ),
+            };
+            return Err(unseen.map_or_else(|| Missing::sure(none), Missing::from));
         }
         Ok(found
             .into_iter()
@@ -533,7 +551,7 @@ impl Service for DefinedService {
         &self,
         installed: &Installed,
         config: Option<&Path>,
-    ) -> Option<Result<Target, NoTarget>> {
+    ) -> Option<Result<Target, Missing>> {
         let from = self.definition.metrics?;
         let config = || config.map_or_else(|| self.config_of(installed), |own| Ok(own.to_owned()));
         let instance = installed.instance.as_deref();

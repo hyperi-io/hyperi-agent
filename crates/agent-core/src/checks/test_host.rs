@@ -20,7 +20,7 @@ impl discover::Service for Nginx {
         "nginx"
     }
 
-    fn installed(&self) -> Result<Vec<discover::Installed>, String> {
+    fn installed(&self) -> Result<Vec<discover::Installed>, discover::Missing> {
         Ok(vec![discover::Installed {
             instance: None,
             detail: String::new(),

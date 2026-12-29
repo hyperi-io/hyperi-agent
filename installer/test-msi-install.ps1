@@ -14,9 +14,32 @@ New-Item -ItemType Directory -Force $Data | Out-Null
 sink:
   type: file
   path: '$Out'
+metrics:
+  interval_secs: 10
+  otlp:
+    endpoint: http://127.0.0.1:4318
+    protocol: http
 "@ | Set-Content -Encoding utf8 (Join-Path $Data 'agent.yaml')
 # A deployment tool runs as SYSTEM or an administrator, so its file is not a user's.
 & icacls.exe (Join-Path $Data 'agent.yaml') /setowner '*S-1-5-32-544' | Out-Null
+
+# A stand-in for a collector, which keeps the metrics it is sent.
+$Sent = Join-Path $env:TEMP 'hyperi-agent-metrics.bin'
+Remove-Item -LiteralPath $Sent -ErrorAction SilentlyContinue
+$collector = Start-Job -ArgumentList $Sent -ScriptBlock {
+    param([string] $to)
+    $listener = New-Object System.Net.HttpListener
+    $listener.Prefixes.Add('http://127.0.0.1:4318/')
+    $listener.Start()
+    while ($true) {
+        $context = $listener.GetContext()
+        $file = [IO.File]::Open($to, 'Append', 'Write', 'Read')
+        $context.Request.InputStream.CopyTo($file)
+        $file.Close()
+        $context.Response.ContentType = 'application/x-protobuf'
+        $context.Response.Close()
+    }
+}
 
 # A member server's Event Log Readers can hold the account before the install, from an earlier
 # install or a site's own grant. The install and every upgrade after it find it a member.
@@ -104,6 +127,20 @@ try {
     & wevtutil.exe qe Security /c:1 /rd:true /f:text '/q:*[System[(EventID=4720)]]'
     throw
 }
+
+# What the host's metrics are read from depends on the account, so this is the installed service's own.
+$metrics = 'system.cpu.time', 'system.memory.usage', 'system.disk.io', 'system.filesystem.usage', 'system.network.io', 'system.process.count'
+try {
+    WaitFor {
+        (Test-Path $Sent) -and -not ($metrics | Where-Object { -not (Select-String -LiteralPath $Sent -SimpleMatch -Pattern $_ -Quiet) })
+    } 60 "the service account measured $($metrics -join ', ')"
+} catch {
+    Write-Host "the stand-in collector: $($collector.State)"
+    Receive-Job $collector -ErrorAction Continue
+    throw
+}
+Stop-Job $collector
+Remove-Job $collector
 
 # The upgrade runs over cursors the service stored. An account made while the service is stopped
 # is an event it has not read, so it must arrive after the upgrade, and no record it had already

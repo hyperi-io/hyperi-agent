@@ -94,6 +94,13 @@ impl Host {
     }
 }
 
+/// Why the host has none of `service`, which has to be certain.
+fn not_there(service: &Arc<dyn Service>) -> String {
+    let none = service.installed().unwrap_err();
+    assert!(none.is_sure, "{none:?}");
+    none.why
+}
+
 impl Machine for Host {
     fn key_exists(&self, key: &str) -> bool {
         self.keys.contains_key(&key.to_lowercase())
@@ -267,8 +274,8 @@ fn iis_reads_each_sites_log_directory_from_application_host_config() {
                 vec![
                     r"C:\inetpub\logs\LogFiles\W3SVC*\ex*.log",
                     r"C:\inetpub\logs\LogFiles\W3SVC*\u_ex*.log",
-                    r"D:\weblogs [[]new]\W3SVC2\ex*.log",
-                    r"D:\weblogs [[]new]\W3SVC2\u_ex*.log",
+                    r"D:\weblogs [[]new[]]\W3SVC2\ex*.log",
+                    r"D:\weblogs [[]new[]]\W3SVC2\u_ex*.log",
                 ]
             ),
             (
@@ -437,10 +444,10 @@ fn iis_is_found_from_its_install_key_and_adds_the_http_sys_error_log() {
 #[test]
 fn iis_skip_reasons_name_the_step_that_failed() {
     let none = defined("iis", &Host::new().machine());
-    assert!(none.installed().unwrap_err().contains(INET_STP));
+    assert!(not_there(&none).contains(INET_STP));
 
     let no_path = defined("iis", &Host::new().key(INET_STP).machine());
-    assert!(no_path.installed().unwrap_err().contains("InstallPath"));
+    assert!(not_there(&no_path).contains("InstallPath"));
 
     let no_config = defined(
         "iis",
@@ -575,7 +582,7 @@ fn sql_server_startup_argument_cases() {
 #[test]
 fn sql_server_skip_reasons_name_the_step_that_failed() {
     let none = defined("mssql", &Host::new().machine());
-    assert!(none.installed().unwrap_err().contains("Instance Names"));
+    assert!(not_there(&none).contains("Instance Names"));
 
     let names = format!(r"{SQL}\Instance Names\SQL");
     let no_params = defined(
@@ -684,6 +691,7 @@ fn dhcp_audit_log_follows_the_registry_path_or_the_default() {
         dhcp(&Host::new().machine())
             .installed()
             .unwrap_err()
+            .why
             .contains("DHCPServer")
     );
     let no_params = dhcp(
@@ -743,7 +751,7 @@ fn nps_reads_the_accounting_folder_from_ias_xml_or_its_default() {
     let why = resolve(broken.as_ref()).unwrap_err();
     assert!(why.contains("is not valid XML"), "{why}");
     let absent = defined("nps", &Host::new().machine());
-    assert!(absent.installed().unwrap_err().contains("IAS"));
+    assert!(not_there(&absent).contains("IAS"));
 }
 
 #[test]
@@ -837,7 +845,7 @@ fn exchange_reads_its_install_folder_and_keeps_the_log_folders_that_exist() {
 #[test]
 fn exchange_skip_reasons_name_the_step_that_failed() {
     let none = defined("exchange", &Host::new().machine());
-    assert!(none.installed().unwrap_err().contains("MsiInstallPath"));
+    assert!(not_there(&none).contains("MsiInstallPath"));
 
     let gone = defined(
         "exchange",
@@ -896,7 +904,7 @@ fn ad_cs_and_ad_fs_read_event_channels() {
     let why = resolve(defined("adcs", &unconfigured.machine()).as_ref()).unwrap_err();
     assert!(why.contains(r"CertSvc\Configuration is absent"), "{why}");
     let absent = defined("adcs", &Host::new().machine());
-    assert!(absent.installed().unwrap_err().contains("CertSvc"));
+    assert!(not_there(&absent).contains("CertSvc"));
 
     let fs = Host::new().key(r"SYSTEM\CurrentControlSet\Services\adfssrv");
     let logs = resolve(defined("adfs", &fs.machine()).as_ref())
@@ -910,7 +918,7 @@ fn ad_cs_and_ad_fs_read_event_channels() {
     assert_eq!(admin.optional_channels, ["AD FS/Admin"]);
     assert_eq!(logs.len(), 1, "no Security selection");
     let absent = defined("adfs", &Host::new().machine());
-    assert!(absent.installed().unwrap_err().contains("adfssrv"));
+    assert!(not_there(&absent).contains("adfssrv"));
 }
 
 #[test]
@@ -962,9 +970,12 @@ fn the_registry_machine_reads_the_real_registry() {
     let machine = RegistryMachine;
     assert!(machine.key_exists(VERSION));
     assert!(!machine.key_exists(r"SOFTWARE\HyperI\NoSuchKey"));
-    assert!(!machine.is_key_denied(r"SOFTWARE\HyperI\NoSuchKey"));
+    assert_eq!(machine.unread_key(VERSION), None);
+    assert_eq!(machine.unread_key(r"SOFTWARE\HyperI\NoSuchKey"), None);
     // Windows opens this one to SYSTEM alone.
-    assert!(!machine.key_exists("SECURITY") && machine.is_key_denied("SECURITY"));
+    assert!(!machine.key_exists("SECURITY"));
+    let why = machine.unread_key("SECURITY").unwrap();
+    assert_eq!(why, r"the agent's account can't open HKLM\SECURITY");
     assert!(
         machine
             .string(VERSION, "ProductName")
@@ -1054,7 +1065,7 @@ fn dns_debug_log_follows_the_level_the_rollover_and_the_path() {
         }
     }
     let absent = defined("dns", &Host::new().machine());
-    assert!(absent.installed().unwrap_err().contains("DNS"));
+    assert!(not_there(&absent).contains("DNS"));
 }
 
 #[test]

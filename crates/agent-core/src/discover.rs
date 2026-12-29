@@ -29,7 +29,7 @@ use crate::filter::RecordFilter;
 use crate::pipeline::{Supervisor, supervise};
 use crate::platform::Detected;
 use crate::record::Interned;
-use crate::service_metrics::{NoTarget, Target};
+use crate::service_metrics::Target;
 use crate::source::{Source, SourceCtx, SourceError};
 use crate::tags::{self, Dataset};
 use crate::unit_journals::{Entries, UnitJournal, UnitJournals, WHOLE_JOURNAL};
@@ -58,6 +58,47 @@ pub struct LogSource {
     pub logs: Vec<usize>,
 }
 
+/// Why a look found nothing.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Missing {
+    /// Why, for the log.
+    pub why: String,
+    /// All it could be in was read, so there is none rather than none that could be found.
+    pub is_sure: bool,
+}
+
+impl Missing {
+    /// There is none.
+    #[must_use]
+    pub fn sure(why: impl Into<String>) -> Self {
+        Self {
+            why: why.into(),
+            is_sure: true,
+        }
+    }
+}
+
+impl From<String> for Missing {
+    fn from(why: String) -> Self {
+        Self {
+            why,
+            is_sure: false,
+        }
+    }
+}
+
+impl From<Missing> for String {
+    fn from(missing: Missing) -> Self {
+        missing.why
+    }
+}
+
+impl std::fmt::Display for Missing {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.why)
+    }
+}
+
 /// What step 3 read out of one copy's config.
 #[derive(Debug, Default)]
 pub struct Logs {
@@ -79,17 +120,7 @@ impl From<Vec<LogSource>> for Logs {
 /// `text` as a literal in a glob, so a folder named `[old]` is not read as a class.
 #[must_use]
 pub fn escape_glob(text: &str) -> String {
-    let mut out = String::with_capacity(text.len());
-    for c in text.chars() {
-        if matches!(c, '*' | '?' | '[') {
-            out.push('[');
-            out.push(c);
-            out.push(']');
-        } else {
-            out.push(c);
-        }
-    }
-    out
+    glob::Pattern::escape(text)
 }
 
 /// A service in the catalogue, as one OS finds it.
@@ -101,8 +132,8 @@ pub trait Service: Send + Sync {
     ///
     /// # Errors
     ///
-    /// Why the host has none.
-    fn installed(&self) -> Result<Vec<Installed>, String>;
+    /// Why the host has none, or why that can't be told.
+    fn installed(&self) -> Result<Vec<Installed>, Missing>;
 
     /// Step 2: where this copy's config is, read from the service's own registration.
     ///
@@ -141,7 +172,7 @@ pub trait Service: Send + Sync {
         &self,
         _installed: &Installed,
         _config: Option<&Path>,
-    ) -> Option<Result<Target, NoTarget>> {
+    ) -> Option<Result<Target, Missing>> {
         None
     }
 
@@ -161,6 +192,9 @@ pub struct Report {
     pub skipped: Vec<String>,
     /// One line per selected service a site definition defines, naming its file.
     pub defined: Vec<String>,
+    /// How the source names open of each service or copy that couldn't be looked at, or whose
+    /// config gave no log. A source of one that is already running reads on.
+    pub unsure: Vec<String>,
 }
 
 /// Runs the three steps for every selected service this OS can find, and names the selected
@@ -255,8 +289,12 @@ fn find(
             report.skipped.push(format!("{id}{NOT_INSTALLED}"));
             return;
         }
-        Err(why) => {
-            report.skipped.push(format!("{id}{NOT_INSTALLED}: {why}"));
+        Err(Missing { why, is_sure }) => {
+            let said = if is_sure { NOT_INSTALLED } else { "" };
+            report.skipped.push(format!("{id}{said}: {why}"));
+            if !is_sure {
+                report.unsure.push(format!("{id}-"));
+            }
             return;
         }
     };
@@ -300,6 +338,7 @@ fn find(
                 report.skipped.push(format!(
                     "{base}: installed, but its config was not found: {why}"
                 ));
+                report.unsure.push(format!("{base}-"));
                 continue;
             }
         };
@@ -352,10 +391,13 @@ fn find(
                     .skipped
                     .extend(logs.refused.iter().map(|line| format!("{base}: {line}")));
             }
-            Err(why) => report.skipped.push(format!(
-                "{base}: no log read from {}: {why}",
-                config.display()
-            )),
+            Err(why) => {
+                report.skipped.push(format!(
+                    "{base}: no log read from {}: {why}",
+                    config.display()
+                ));
+                report.unsure.push(format!("{base}-"));
+            }
         }
     }
 }
@@ -541,6 +583,7 @@ fn leave_journals(found: Vec<(String, Detected)>, journals: &UnitJournals, filte
 struct Child {
     task: JoinHandle<()>,
     section: serde_json::Value,
+    is_journal: bool,
     stop: CancellationToken,
 }
 
@@ -603,10 +646,12 @@ impl Source for ServicesSource {
                 let listed = Arc::clone(&taken);
                 let look = move || find_all(&services, &section, &listed);
                 let report = tokio::task::spawn_blocking(look).await;
+                let mut unsure = Vec::new();
                 // `None` when looking failed, which says nothing of the services found before.
                 let mut wanted: Option<HashMap<String, Detected>> = match report {
                     Ok(report) => {
                         say_skipped(report.skipped, &said, &ctx);
+                        unsure = report.unsure;
                         let named = report.found.into_iter();
                         let named = named.map(|found| (found.section.name().to_owned(), found));
                         Some(named.collect())
@@ -628,25 +673,26 @@ impl Source for ServicesSource {
                         .extract_if(is_left)
                         .collect::<Vec<(String, Detected)>>()
                 });
+                // One the look missed is left too, or both would read it.
+                let is_left = |child: &Child| has_reader && child.is_journal;
+                let is_gone = |name: &String| !unsure.iter().any(|at| name.starts_with(at));
                 let ended: Vec<String> = children
                     .iter()
                     .filter(|(name, child)| {
                         wanted.as_ref().is_some_and(|wanted| {
-                            wanted
-                                .get(*name)
-                                .is_none_or(|found| shape(&found.section) != child.section)
+                            wanted.get(*name).map_or_else(
+                                || is_left(child) || is_gone(name),
+                                |found| shape(&found.section) != child.section,
+                            )
                         })
                     })
                     .map(|(name, _)| name.clone())
                     .collect();
                 for name in ended {
                     if let Some(child) = children.remove(&name) {
-                        let is_left = |left: &Vec<(String, Detected)>| {
-                            left.iter().any(|(journal, _)| *journal == name)
-                        };
                         let why = if wanted.as_ref().is_some_and(|w| w.contains_key(&name)) {
                             "its logs changed"
-                        } else if left.as_ref().is_some_and(is_left) {
+                        } else if is_left(&child) {
                             "the source of the whole journal reads it"
                         } else {
                             "its service is gone"
@@ -678,6 +724,7 @@ impl Source for ServicesSource {
                             let child = Child {
                                 task: tokio::spawn(supervise(source, supervisor)),
                                 section: shape(&found.section),
+                                is_journal: is_unit_journal(&found.section),
                                 stop,
                             };
                             children.insert(name, child);
@@ -710,15 +757,19 @@ mod tests {
     use super::*;
     use crate::cursor::StoredCursors;
 
-    /// One service whose journal is all it has.
-    struct OnlyJournal;
+    /// One service whose journal is all it has, and that can't be looked for once it is told.
+    #[derive(Default)]
+    struct OnlyJournal(std::sync::atomic::AtomicBool);
 
     impl Service for OnlyJournal {
         fn id(&self) -> &'static str {
             "web"
         }
 
-        fn installed(&self) -> Result<Vec<Installed>, String> {
+        fn installed(&self) -> Result<Vec<Installed>, Missing> {
+            if self.0.load(std::sync::atomic::Ordering::SeqCst) {
+                return Err("its folder is closed".to_owned().into());
+            }
             Ok(vec![Installed {
                 instance: None,
                 detail: "always".into(),
@@ -794,8 +845,9 @@ mod tests {
         });
         let section = serde_json::from_value(serde_json::json!({ "services": "all" })).unwrap();
         let (journals, mut whole) = (UnitJournals::default(), whole_journal());
+        let web = Arc::new(OnlyJournal::default());
         let source = ServicesSource::new(
-            vec![Arc::new(OnlyJournal)],
+            vec![Arc::clone(&web) as _],
             section,
             Duration::from_secs(600),
             build,
@@ -835,18 +887,21 @@ mod tests {
             "no source of its own beside that one"
         );
 
-        // At level `low` no source reads the whole journal.
-        journals.running(&[]);
-        let mut starts = running.subscribe();
-        let alone = starts.wait_for(|r| r.0 == 1).await.unwrap().1.clone();
-        assert_eq!(alone, [WHOLE_JOURNAL], "it goes on from there");
+        for is_shut in [false, true] {
+            // At level `low` no source reads the whole journal.
+            journals.running(&[]);
+            let mut starts = running.subscribe();
+            let alone = starts.wait_for(|r| r.0 == 1).await.unwrap().1.clone();
+            assert_eq!(alone, [WHOLE_JOURNAL], "it goes on from there");
 
-        journals.running(&[whole]);
-        // A reader that starts now would miss the service's rules on what came before.
-        let mut starting = journals.follow();
-        starting.looked().await;
-        assert_eq!(starting.now().len(), 1, "it waits for a look of its own");
-        assert_eq!(running.borrow().0, 0, "its own source has ended first");
+            web.0.store(is_shut, std::sync::atomic::Ordering::SeqCst);
+            journals.running(&[Arc::clone(&whole)]);
+            // A reader that starts now would miss the service's rules on what came before.
+            let mut starting = journals.follow();
+            starting.looked().await;
+            assert_eq!(starting.now().len(), 1, "it waits for a look of its own");
+            assert_eq!(running.borrow().0, 0, "its own source has ended first");
+        }
     }
 
     #[test]
@@ -974,8 +1029,8 @@ mod tests {
     #[test]
     fn a_glob_special_in_a_path_is_escaped_on_either_os() {
         let cases = [
-            ("/v/[old]/a*b?", "/v/[[]old]/a[*]b[?]"),
-            (r"D:\[old]\a*b?", r"D:\[[]old]\a[*]b[?]"),
+            ("/v/[old]/a*b?", "/v/[[]old[]]/a[*]b[?]"),
+            (r"D:\[old]\a*b?", r"D:\[[]old[]]\a[*]b[?]"),
             ("/plain/a.log", "/plain/a.log"),
             ("", ""),
         ];
