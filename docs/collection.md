@@ -44,7 +44,7 @@ Set the integration's `outputs` to `hyperi-agent` in its config file, the `io.hy
 
 The `syslog` source runs `log stream` with the integration's predicate. It matches sshd, sudo, su, login and loginwindow, the authorization and directory services, screen sharing, syspolicyd and XProtect. It matches system extensions, installers and software update, the MDM client, TCC, the kernel, managed client and securityd. Each record has `time`, `host` and `key`, and the integration's other fields where the log has them: `process`, `pid`, `uid`, `subsystem`, `category`, `level` and `message`.
 
-After a restart `log show` reads from a second before the last record stored and skips what was sent. The 50 ms before that record can go out twice, or 30 seconds in a boot's first 3 minutes. A `lossEvent` sends a gap record ahead of it. When the live stream reports one, or more than 8 MB of it waits to be sent, the agent reads on through `log show` from the last record sent. Your `predicate` replaces the default.
+After a restart `log show` reads from a second before the last record stored and skips what was sent. The 50 ms before that record can go out twice, or 30 seconds in a boot's first 3 minutes. A `lossEvent` sends a gap record ahead of it. When the live stream reports one, or more than 8 MB of it waits to be sent, the agent reads on through `log show` from the last record sent. A `unified_log` source's `predicate` replaces the default.
 
 macOS's `log stream` leaves records out for the first seconds after a boot and reports no loss. So for a Mac's first 3 minutes the agent reads through `log show` every 10 seconds, then opens the stream.
 
@@ -54,9 +54,9 @@ Both sources drop the records of a root process named `hyperi-agent`, the agent'
 
 The MSI installs one query list per level: `low`, `medium` and `high`, each holding the level below. An overlay adds the rules for a role the host has: `dc` on a domain controller, `webserver` where IIS is installed, and `sql` where a SQL Server instance is. Each channel but Security, System and Application is optional: one the host lacks or loses is looked for every 60 seconds.
 
-Each level reads `ForwardedEvents`, so a Windows Event Collector sends what other hosts forward, with the origin in `host.name` and the collector in `host.via`. To send fewer, select `ForwardedEvents` in one of the lists.
+Each level reads `ForwardedEvents`, so a Windows Event Collector sends what other hosts forward, with the origin in `host.name` and the collector in `host.via`. To send fewer, select `ForwardedEvents` in each level's list.
 
-You can edit a list, and the agent then reads what yours selects with no [known noise](filters.md#known-noise) left out. A list that is gone, that the Event Log refuses or that others can change is replaced by the one built into the agent, with a warning.
+You can edit a list, and the agent then sends the [known noise](filters.md#known-noise) of every list. A list that is gone, that the Event Log refuses or that others can change is replaced by the one built into the agent, with a warning.
 
 The lists are written from [rules/collect/windows.json](../rules/README.md), which edge-integration-windows builds its WEF subscriptions from too. Windows ships CAPI2, DriverFrameworks-UserMode, LSA and TaskScheduler Operational off, and that repo's WEF client GPO turns the first three on. The MSI enables all four, and a full uninstall undoes that.
 

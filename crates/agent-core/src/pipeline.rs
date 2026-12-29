@@ -944,10 +944,12 @@ impl<'p> Batcher<'p> {
                 markers.insert(envelope.stream.clone(), envelope);
             }
             markers.retain(|_, marker| !self.is_stale(marker));
-            let cursors = markers
+            let cursors: HashMap<_, _> = markers
                 .iter()
                 .map(|(stream, marker)| (stream.clone(), marker.cursor.clone()))
                 .collect();
+            // Shown before the write, as a source that starts again during a failing one needs them.
+            self.acked.lock().extend(cursors.clone());
             if !self.commit(cursors, HashMap::new()).await {
                 for (stream, marker) in markers {
                     if self.spooling.is_some() {
@@ -2605,6 +2607,27 @@ mod tests {
         assert_eq!(stored.load().unwrap(), want);
         drop(batcher);
         spool.close(Duration::from_secs(5)).await;
+    }
+
+    #[tokio::test]
+    async fn a_start_the_store_failed_to_take_is_what_its_source_starts_again_from() {
+        let dir = tempfile::tempdir().unwrap();
+        // A folder where the store writes its temp file fails every commit.
+        std::fs::create_dir_all(dir.path().join("cursors").join("cursors.tmp")).unwrap();
+        let rejects = dir.path().join("rejects");
+        let pipeline = sourceless(dir.path(), rejects, PipelineConfig::default());
+        let mut batcher = batcher(&pipeline);
+        let start = Envelope {
+            stream: StreamId("file:1".into()),
+            record: None,
+            cursor: Cursor(bytes::Bytes::from_static(b"start")),
+            start_no: 1,
+        };
+        let want = HashMap::from([(start.stream.clone(), start.cursor.clone())]);
+        let (_tx, mut rx) = mpsc::channel(1);
+        batcher.accept(start, &mut rx).await;
+        assert!(pipeline.store.load().unwrap().is_empty(), "stored");
+        assert_eq!(batcher.acked.matching(|_| true).await, want);
     }
 
     /// Room in the spool and a reject file that can be written have nothing to do with the sink,

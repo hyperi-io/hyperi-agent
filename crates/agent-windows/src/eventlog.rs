@@ -617,8 +617,8 @@ impl Reader {
         self.resubscribe(i)
     }
 
-    /// Moves a stream whose optional channel left the host, as during an update of its product, to
-    /// the channels waiting for a retry, which reads on from its place.
+    /// Moves a stream that can no longer be read to the channels waiting for a retry, which reads on
+    /// from its place. An update of its product takes an optional channel off the host for a while.
     fn park(&mut self, i: usize, code: Code) -> Result<(), Stop> {
         let stream = self.streams.remove(i);
         let bookmark = ffi::render_bookmark(&stream.bookmark, &mut self.buffer).map_err(|c| {
@@ -634,16 +634,10 @@ impl Reader {
             source = %self.config.name,
             channel = %stream.query.channel,
             error = %code,
-            "channel gone from this host; looking again every {}s",
-            RETRY.as_secs()
+            "a channel being read can't be any more"
         );
-        self.pending.push(Pending {
-            query: stream.query,
-            why: Waiting::Missing,
-            next_try: Instant::now() + RETRY,
-        });
         self.note_drops();
-        Ok(())
+        self.refused(stream.query, code, None)
     }
 
     /// Reads one batch from one stream. Returns whether there was anything to read.
@@ -665,16 +659,9 @@ impl Reader {
                 self.restart_at_oldest(i, code)?;
                 return Ok(true);
             }
-            Err(code)
-                if code.is_missing_channel()
-                    && is_optional(&self.config.optional, &stream.query.channel) =>
-            {
+            Err(code) => {
                 self.park(i, code)?;
                 return Ok(true);
-            }
-            Err(code) => {
-                let message = format!("channel {}: read: {code}", stream.query.channel);
-                return Err(self.failed(&message));
             }
         };
         stream.drained = events.is_empty();
@@ -714,10 +701,7 @@ impl Reader {
         match opened {
             Ok(subscription) => stream.subscription = subscription,
             Err(code) if code.is_gap() => return self.restart_at_oldest(i, code),
-            Err(code) => {
-                let message = format!("channel {}: resubscribe: {code}", stream.query.channel);
-                return Err(self.failed(&message));
-            }
+            Err(code) => return self.park(i, code),
         }
         stream.drained = false;
         stream.off_until = look_again(&stream.query.channel);
@@ -728,7 +712,6 @@ impl Reader {
     /// Halves the stream's batch and subscribes again, since a failed read moves past the events
     /// it did not return.
     fn read_fewer(&mut self, i: usize, code: Code) -> Result<(), Stop> {
-        self.resubscribe(i)?;
         let Some(stream) = self.streams.get_mut(i) else {
             return Ok(());
         };
@@ -739,7 +722,7 @@ impl Reader {
         } else {
             tracing::warn!(%source, %channel, batch, error = %code, "events too large for one read; reading fewer at a time");
         }
-        Ok(())
+        self.resubscribe(i)
     }
 
     /// The log was cleared or wrapped under the reader: report it and start again at the
@@ -750,12 +733,10 @@ impl Reader {
         };
         let lost = ffi::render_bookmark(&stream.bookmark, &mut self.buffer).unwrap_or_default();
         let opened = self.subscriber.oldest(&stream.signal, &mut stream.query);
-        let (subscription, bookmark) = opened.map_err(|c| {
-            Stop::Failed(error(
-                &self.config.name,
-                &format!("channel {}: {c}", stream.query.channel),
-            ))
-        })?;
+        let (subscription, bookmark) = match opened {
+            Ok(opened) => opened,
+            Err(code) => return self.park(i, code),
+        };
         stream.subscription = subscription;
         stream.bookmark = bookmark;
         stream.drained = false;
@@ -1149,12 +1130,13 @@ mod tests {
     }
 
     #[test]
-    fn a_channel_gone_while_read_is_read_on_from_its_place_once_back() {
-        let missing = Code(15007);
+    fn a_channel_gone_or_closed_while_read_is_read_on_from_its_place_once_back() {
         let (mut reader, _received) = system_reader(query::from_xpath("System", None));
+        let config = Arc::get_mut(&mut reader.config).unwrap();
+        config.optional = vec!["System".into()];
         let (_, first) = take(&mut reader);
-        let back = |reader: &mut Reader| {
-            assert!(reader.park(0, missing).is_ok());
+        let back = |reader: &mut Reader, code: u32| {
+            assert!(reader.park(0, Code(code)).is_ok());
             assert!(reader.retry_pending().is_ok());
             assert!(reader.streams.is_empty(), "read before its time");
             reader.pending[0].next_try = Instant::now();
@@ -1162,12 +1144,14 @@ mod tests {
             assert!(reader.pending.is_empty());
             take(reader)
         };
-        let (event, again) = back(&mut reader);
+        let (event, again) = back(&mut reader, 15007);
         assert_eq!(again, first, "gone before its first event was kept");
 
         ffi::update_bookmark(&reader.streams[0].bookmark, &event).unwrap();
         let (_, second) = take(&mut reader);
-        assert_eq!(back(&mut reader).1, second, "gone after one");
+        assert_eq!(back(&mut reader, 15007).1, second, "gone after one");
+        assert_eq!(back(&mut reader, 5).1, second, "closed to the agent");
+        assert!(reader.park(0, Code(15001)).is_err(), "a bad query");
     }
 
     /// 41 values break the Event Log's limit of 21 comparisons in one `XPath`.
