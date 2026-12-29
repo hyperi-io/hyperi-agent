@@ -17,11 +17,12 @@
 
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::future::Future;
+use std::mem::DropGuard;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::{Path, PathBuf};
 use std::pin::pin;
 use std::sync::atomic::Ordering;
-use std::sync::{Arc, Mutex, PoisonError, TryLockError, Weak};
+use std::sync::{Arc, Mutex, PoisonError, Weak};
 use std::task::Poll;
 use std::time::Duration;
 
@@ -607,15 +608,28 @@ fn settings(config: &SpoolConfig, parts: &SenderParts) -> TieredSinkConfig {
     settings
 }
 
+/// The folders a pass is clearing. A pipeline that stops leaves its pass behind it.
+static CLEARING: Mutex<Vec<PathBuf>> = Mutex::new(Vec::new());
+
+/// Holds `dir` in [`CLEARING`] until dropped. `None` while another pass clears it.
+fn clearing(dir: &Path) -> Option<impl Drop> {
+    let under_way = || CLEARING.lock().unwrap_or_else(PoisonError::into_inner);
+    let mut held = under_way();
+    if held.iter().any(|other| other == dir) {
+        return None;
+    }
+    held.push(dir.to_owned());
+    drop(held);
+    Some(DropGuard::new(dir, move |dir| {
+        under_way().retain(|held| held != dir);
+    }))
+}
+
 /// Deletes every spool scalo set aside in `dir` but the newest, so damage that keeps coming back
 /// does not fill the disk.
 fn clear_set_aside(dir: &Path) {
-    /// Held by the pass under way, which a pipeline that stops leaves behind it.
-    static CLEARING: Mutex<()> = Mutex::new(());
-    let _clearing = match CLEARING.try_lock() {
-        Ok(held) => held,
-        Err(TryLockError::Poisoned(held)) => held.into_inner(),
-        Err(TryLockError::WouldBlock) => return,
+    let Some(_clearing) = clearing(dir) else {
+        return;
     };
     let Ok(entries) = std::fs::read_dir(dir) else {
         return;
@@ -1155,14 +1169,21 @@ mod tests {
         }
         std::fs::write(dir.path().join("0.q"), b"live").unwrap();
         std::fs::write(dir.path().join("corrupt-0-a-file"), b"live").unwrap();
-        for _ in 0..2 {
+        let newer = "corrupt-20261226-000000-000000000-0";
+        for newest in [names[2], names[2], newer] {
+            if newest == newer {
+                std::fs::create_dir(dir.path().join(newer)).unwrap();
+                let _pass = clearing(dir.path()).unwrap();
+                clear_set_aside(dir.path());
+                assert!(dir.path().join(names[2]).exists(), "one pass at a time");
+            }
             clear_set_aside(dir.path());
             let mut left: Vec<String> = std::fs::read_dir(dir.path())
                 .unwrap()
                 .map(|e| e.unwrap().file_name().into_string().unwrap())
                 .collect();
             left.sort();
-            assert_eq!(left, ["0.q", "corrupt-0-a-file", names[2], "other"]);
+            assert_eq!(left, ["0.q", "corrupt-0-a-file", newest, "other"]);
         }
     }
 

@@ -1340,16 +1340,15 @@ async fn a_file_whose_device_number_changed_reads_on_from_where_it_was() {
             while read.len() < 2 {
                 let envelope = tokio::time::timeout(WAIT, sent.recv()).await.unwrap();
                 let envelope = envelope.expect("the source stopped");
-                if envelope.stream == own {
-                    first.get_or_insert_with(|| envelope.cursor.clone());
-                }
+                let is_start = envelope.stream == own && envelope.record.is_none();
+                first.get_or_insert_with(|| (is_start, envelope.cursor.clone()));
                 let record = envelope.record.filter(|_| envelope.stream == own);
                 read.extend(record.map(|r| r.event["message"].as_str().unwrap().to_owned()));
             }
             assert_eq!(read, lines("line", 3..5));
             assert_eq!(
-                first.as_ref(),
-                Some(&cursors[0].1),
+                first,
+                Some((true, cursors[0].1.clone())),
                 "a kill reads on from it"
             );
             shutdown.cancel();

@@ -815,7 +815,7 @@ async fn an_entry_logged_while_the_first_look_is_late_is_read_once_it_ends() {
     writer.write("early");
     // The source waits 30 seconds for a look.
     sleep(Duration::from_secs(32)).await;
-    journals.set(vec!["found".into()], vec![writer.service()]);
+    journals.set(vec!["found".into()], || vec![writer.service()]);
     let back = running.next().await;
     assert!(back.record.is_none(), "the position it goes back to");
     assert_eq!(back.cursor, marker.cursor);
@@ -849,11 +849,11 @@ async fn a_services_entries_come_once_through_the_reader_of_the_whole_journal() 
     let mut running = start(whole, Cursors::new());
     let marker = running.next().await;
     assert!(marker.record.is_none(), "the start, before any look ends");
-    journals.set(Vec::new(), Vec::new());
+    journals.set(Vec::new(), Vec::new);
 
     // Left out by the whole journal's matches, and written before the service is found.
     writer.write("one");
-    journals.set(vec!["found".into()], vec![writer.service()]);
+    journals.set(vec!["found".into()], || vec![writer.service()]);
     writer.write("two");
     let mut got = Vec::new();
     let mut take = async |last: &str| {
@@ -872,7 +872,7 @@ async fn a_services_entries_come_once_through_the_reader_of_the_whole_journal() 
     // This one fits the whole journal's matches and the unit.
     writer.write("three");
     take("three").await;
-    journals.set(vec!["gone".into()], Vec::new());
+    journals.set(vec!["gone".into()], Vec::new);
     writer.write("four");
     take("four").await;
     let got: Vec<(&str, &str)> = got.iter().map(|(m, n)| (&**m, &**n)).collect();

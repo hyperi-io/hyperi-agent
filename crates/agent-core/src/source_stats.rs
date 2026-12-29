@@ -17,7 +17,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 use serde::Serialize;
-use tokio::sync::mpsc::{self, error::TrySendError};
+use tokio::sync::mpsc;
 
 use crate::pipeline::{Backoff, PipelineConfig};
 use crate::source::Envelope;
@@ -110,41 +110,34 @@ impl SourceStats {
         out: &mpsc::Sender<Envelope>,
         envelope: Envelope,
     ) -> Result<(), PipelineClosed> {
-        self.send_blocking_after(out, envelope, || ())
+        self.count_send(envelope, |envelope| {
+            out.blocking_send(envelope).map_err(|_| PipelineClosed)
+        })
     }
 
-    /// [`Self::send_blocking`], running `before_wait` first where the channel is full, as the wait
-    /// lasts for as long as the receiver is down.
+    /// Counts what `send` does with `envelope` as [`Self::send_blocking`] does.
     ///
     /// # Errors
     ///
-    /// Returns [`PipelineClosed`] when the pipeline has closed the channel.
-    pub fn send_blocking_after(
+    /// Returns [`PipelineClosed`] when `send` does.
+    pub fn count_send(
         &self,
-        out: &mpsc::Sender<Envelope>,
         envelope: Envelope,
-        before_wait: impl FnOnce(),
+        send: impl FnOnce(Envelope) -> Result<(), PipelineClosed>,
     ) -> Result<(), PipelineClosed> {
         let is_gap = envelope.record.as_ref().map(|r| r.event["gap"] == true);
         if is_gap.is_some() {
             self.queued.fetch_add(1, Ordering::Relaxed);
         }
-        let sent = match out.try_send(envelope) {
-            Ok(()) => Ok(()),
-            Err(TrySendError::Full(envelope)) => {
-                before_wait();
-                out.blocking_send(envelope).map_err(|_| PipelineClosed)
-            }
-            Err(TrySendError::Closed(_)) => Err(PipelineClosed),
-        };
-        match (&sent, is_gap) {
+        let outcome = send(envelope);
+        match (&outcome, is_gap) {
             (Err(_), Some(_)) => {
                 self.queued.fetch_sub(1, Ordering::Relaxed);
             }
             (Ok(()), Some(true)) => self.note_gap(),
             _ => {}
         }
-        sent
+        outcome
     }
 
     /// The counts as they stand, listed under `name`.

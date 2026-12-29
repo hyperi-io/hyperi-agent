@@ -30,7 +30,7 @@ logs:
 ```
 
 - `installed`: any one check that holds. `file`, `dir`, `unit` and, on Windows, `service`, `registry_key` and `registry_value`.
-- Each log becomes a source named `<id>-<part>`, here `acme-billing-app` and `acme-billing-service`. The name stays the same across restarts, so the source picks up from its stored position.
+- Each log becomes a source named `<id>-<part>`, here `acme-billing-app` and `acme-billing-service`. The name stays the same across restarts, so the source picks up from its stored position. A copy's log is `<id>-<instance>-<part>`. Where two logs would still get one name, one of them gets a number.
 - `journal: true` reads the service's systemd units from the journal. Where the [`system` source](collection.md) runs, it reads them all, at any priority, and each goes out once under this name. After a step up from the level `low`, those read at `low` go out again with the same `id`. What `system` leaves to the `auth` and `audit` sources stays with them. Where finding the services takes over 30 seconds, `system` starts without their rules, so a `mask` that must always hold goes in the top-level [`filters`](filters.md). An entry whose program has already ended has no unit in the journal, so it stays under `system`.
 - `include`, `exclude` and `multiline` work as they do on a `file` source, and `fields` takes what a file source's `format` takes.
 

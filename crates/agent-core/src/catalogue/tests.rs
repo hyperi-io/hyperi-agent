@@ -407,6 +407,17 @@ logs: [{ part: p, file: /v/p.log }]";
         "17-web/main /etc/pg/17/web/*.log",
     ];
     check("glob", run(glob, &host), Ok(both));
+    let one_name = glob.replace("{1}-{2}", "{1}");
+    let numbered: &[&str] = &[
+        "a/main /etc/pg/a/1/*.log",
+        "a-3/main /etc/pg/a/2/*.log",
+        "a-2/main /etc/pg/a-2/1/*.log",
+    ];
+    let alike = Mem::default()
+        .file("/etc/pg/a/1/pg.conf", "")
+        .file("/etc/pg/a/2/pg.conf", "")
+        .file("/etc/pg/a-2/1/pg.conf", "");
+    check("one name", run(&one_name, &alike), Ok(numbered));
     let absent: &[&str] = &[r"HKLM\R\inst-b is absent", "discover.overrides.t.config"];
     check("one key absent", run(values, &host), Err(absent));
     check(

@@ -9,6 +9,13 @@
 # A failing run reports every failure, so a Windows or macOS leg shows them all at once.
 [profile.default]
 fail-fast = false
+# Ends a test that hangs, or its output is never printed.
+slow-timeout = { period = "60s", terminate-after = 6 }
+
+# Runs for as long as SOAK_SECS says.
+[[profile.default.overrides]]
+filter = 'binary(soak)'
+slow-timeout = { period = "60s" }
 
 # The Event Log tests write to the host's Application log and register sources and logs. The
 # service tests in the smoke binary read that log, so they run one at a time with them.
