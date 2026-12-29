@@ -953,7 +953,7 @@ impl CollectionSection {
     pub fn overlays(&self, roles: &BTreeSet<Role>) -> Vec<(Overlay, &'static str)> {
         let detected = roles
             .iter()
-            .filter_map(|&role| Overlay::for_role(role).map(|o| (o, role.describe())));
+            .map(|&role| (Overlay::for_role(role), role.describe()));
         let added = self
             .overlays
             .add
@@ -1056,12 +1056,11 @@ pub enum Overlay {
 impl Overlay {
     /// The overlay a detected role turns on.
     #[must_use]
-    pub const fn for_role(role: Role) -> Option<Self> {
+    pub const fn for_role(role: Role) -> Self {
         match role {
-            Role::DomainController => Some(Self::Dc),
-            Role::Iis => Some(Self::Webserver),
-            Role::SqlServer => Some(Self::Sql),
-            Role::Sysmon | Role::EventCollector | Role::DnsServer => None,
+            Role::DomainController => Self::Dc,
+            Role::Iis => Self::Webserver,
+            Role::SqlServer => Self::Sql,
         }
     }
 }

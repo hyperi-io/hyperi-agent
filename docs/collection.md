@@ -3,7 +3,7 @@
 With no `sources` in the config, the agent picks what to read from the host. Service discovery adds the services it finds on top ([services.md](services.md)).
 
 - Linux: the auth log and auditd's log at every level, then the rest of the system log and the package manager logs from `medium`.
-- Windows: the Event Log selection for the `collection` level, plus an overlay per detected role.
+- Windows: the Event Log selection for the `collection` level, plus an overlay per detected role and `ForwardedEvents`.
 - macOS: both streams of the macOS endpoint integration's spool where its install marker is found, else the unified log through `log stream`. The level changes nothing.
 
 A journal read takes every boot the journal holds. It turns journald's `Suppressed N messages` and `Missed N kernel messages`, and the kernel's `audit_lost` total, into gap records sent ahead of the entry that reported them.
@@ -44,27 +44,31 @@ Set the integration's `outputs` to `hyperi-agent` in its config file, the `io.hy
 
 The `syslog` source runs `log stream` with the integration's predicate. It matches sshd, sudo, su, login and loginwindow, the authorization and directory services, screen sharing, syspolicyd and XProtect. It matches system extensions, installers and software update, the MDM client, TCC, the kernel, managed client and securityd. Each record has `time`, `host` and `key`, and the integration's other fields where the log has them: `process`, `pid`, `uid`, `subsystem`, `category`, `level` and `message`.
 
-After a restart `log show` reads from a second before the last record stored and skips what was sent. The 50 ms before that record can go out twice, or 30 seconds in a boot's first 3 minutes. A `lossEvent` sends a gap record ahead of it. When the live stream reports one, or more than 8 MB of it waits to be sent, the agent reads on through `log show` from the last record sent. A `unified_log` source's `predicate` replaces the default.
+After a restart `log show` reads from a second before the last record stored and skips what was sent. The 50 ms before that record can go out twice, or 30 seconds in a boot's first 3 minutes. A `lossEvent` sends a gap record ahead of it. When the live stream reports one, or more than 8 MB of it waits to be sent, the agent reads on through `log show` from the last record sent. Your `predicate` replaces the default.
 
 macOS's `log stream` leaves records out for the first seconds after a boot and reports no loss. So for a Mac's first 3 minutes the agent reads through `log show` every 10 seconds, then opens the stream.
 
 Both sources drop the records of a root process named `hyperi-agent`, the agent's TLS checks, which log through securityd.
 
-## Windows levels, overlays and the load budget
+## Windows levels and overlays
 
-The MSI installs one query list per level: `low`, `medium` and `high`, each holding the level below. An overlay adds the rules for a role the host has: `dc` on a domain controller, `webserver` where IIS is installed, and `sql` where a SQL Server instance is. They're merged into one, and every channel but Security, System and Application is optional.
+The MSI installs one query list per level: `low`, `medium` and `high`, each holding the level below. An overlay adds the rules for a role the host has: `dc` on a domain controller, `webserver` where IIS is installed, and `sql` where a SQL Server instance is. In the merged list every channel but Security, System and Application is optional.
+
+Each level reads `ForwardedEvents`, so a Windows Event Collector sends what other hosts forward, with the origin in `host.name` and the collector in `host.via`. To send fewer, select `ForwardedEvents` in one of the lists.
 
 You can edit a list, and the agent then reads what yours selects with no [known noise](filters.md#known-noise) left out. A list that is gone, that the Event Log refuses or that others can change is replaced by the one built into the agent, with a warning.
 
-The lists are written from [rules/collect/windows.json](../rules/README.md), which edge-integration-windows builds its WEF subscriptions from too. Windows ships CAPI2, DriverFrameworks-UserMode, LSA and TaskScheduler Operational off, and that repo's WEF client GPO turns the first three on. The MSI enables all four and a full uninstall disables the ones it enabled.
+The lists are written from [rules/collect/windows.json](../rules/README.md), which edge-integration-windows builds its WEF subscriptions from too. Windows ships CAPI2, DriverFrameworks-UserMode, LSA and TaskScheduler Operational off, and that repo's WEF client GPO turns the first three on. The MSI enables all four, and a full uninstall undoes that.
 
-Where the agent runs, keep edge-integration-windows' audit policy GPO and Sysmon, and keep its WEF client GPO off those hosts so each record reaches the receiver once. Put those hosts in a group and give that group a Deny "Apply group policy" entry on the WEF client GPO, in GPMC under Delegation, Advanced.
+Where the agent runs, keep edge-integration-windows' audit policy GPO and Sysmon, but keep its WEF client GPO off so each record arrives once. Put those hosts in a group with a Deny "Apply group policy" entry on the WEF client GPO, in GPMC under Delegation, Advanced.
 
 CAPI2/Operational, SMBClient/Operational and IIS-Configuration/Operational grant read to Administrators alone, and a domain controller has no local Event Log Readers group for Security. So the MSI adds a read entry for the agent's own account to each, and puts the original back on uninstall. IIS-Configuration/Operational is off on a fresh IIS host, so its config change events arrive only once a site turns it on with `wevtutil sl Microsoft-IIS-Configuration/Operational /e:true`.
 
-`collection.budget.eps` sets a budget for the default selection, measured over 5 minutes. Over it for 10 minutes, an `auto` level steps down one level, never below `low`. It steps back up after an hour under half the budget, never above `medium`. A pinned level (`collection.level: low`, `medium` or `high`) never steps.
+## The load budget
 
-Each step resumes every channel from its last position and is logged with its reason. A channel the higher level adds catches up from where it last stopped, and the two hold times damp a catch-up that goes back over budget. macOS reads the same sources at every level, so there the budget only reports.
+`collection.budget.eps` sets a budget for the default selection, measured over 5 minutes. Over it for 10 minutes, an `auto` level steps down one level, never below `low`. It steps back up after an hour under half the budget, never above `medium`. A pinned level never steps, and forwarded events don't count.
+
+Each step resumes every channel from its last position and is logged with its reason. A channel the higher level adds catches up from where it last stopped. On macOS the budget only reports.
 
 The heartbeat's `collection` field has the level, whether it's pinned, the budget, the measured rate, the 10 busiest streams and the last step.
 

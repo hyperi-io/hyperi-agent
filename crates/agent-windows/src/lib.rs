@@ -232,12 +232,7 @@ impl Platform for WindowsPlatform {
     not(windows),
     allow(dead_code, reason = "only Windows reads the registry")
 )]
-const ROLE_KEYS: [(Role, &str); 4] = [
-    (
-        Role::Sysmon,
-        r"SOFTWARE\Microsoft\Windows\CurrentVersion\WINEVT\Channels\Microsoft-Windows-Sysmon/Operational",
-    ),
-    (Role::DnsServer, r"SYSTEM\CurrentControlSet\Services\DNS"),
+const ROLE_KEYS: [(Role, &str); 2] = [
     (Role::Iis, r"SOFTWARE\Microsoft\InetStp"),
     (
         Role::SqlServer,
@@ -245,29 +240,17 @@ const ROLE_KEYS: [(Role, &str); 4] = [
     ),
 ];
 
-/// Where a Windows Event Collector keeps its subscriptions, one subkey each.
-#[cfg(windows)]
-const SUBSCRIPTIONS: &str =
-    r"SOFTWARE\Microsoft\Windows\CurrentVersion\EventCollector\Subscriptions";
-
 /// The roles from what the registry holds. A domain controller's product type is `LanmanNT`.
 #[cfg_attr(
     not(windows),
     allow(dead_code, reason = "only Windows reads the registry")
 )]
-fn roles_from(
-    has_key: impl Fn(&str) -> bool,
-    subscriptions: bool,
-    product: &str,
-) -> BTreeSet<Role> {
+fn roles_from(has_key: impl Fn(&str) -> bool, product: &str) -> BTreeSet<Role> {
     let mut roles: BTreeSet<Role> = ROLE_KEYS
         .iter()
         .filter(|(_, path)| has_key(path))
         .map(|(role, _)| *role)
         .collect();
-    if subscriptions {
-        roles.insert(Role::EventCollector);
-    }
     if product.eq_ignore_ascii_case("LanmanNT") {
         roles.insert(Role::DomainController);
     }
@@ -281,10 +264,7 @@ fn roles() -> BTreeSet<Role> {
         .open(r"SYSTEM\CurrentControlSet\Control\ProductOptions")
         .and_then(|key| key.get_string("ProductType"))
         .unwrap_or_default();
-    let subscriptions = hklm
-        .open(SUBSCRIPTIONS)
-        .is_ok_and(|key| key.keys().is_ok_and(|mut keys| keys.next().is_some()));
-    roles_from(|path| hklm.open(path).is_ok(), subscriptions, &product)
+    roles_from(|path| hklm.open(path).is_ok(), &product)
 }
 
 #[cfg(not(windows))]
@@ -440,8 +420,13 @@ const fn refused_xpath(_: &[query::ChannelQuery]) -> Result<(), String> {
 /// lack the `AppLocker` log, Sysmon or a role's log.
 const CORE_CHANNELS: [&str; 3] = ["Security", "System", "Application"];
 
-/// The Event Log source over `level`'s selection plus each overlay's, merged from the files the
-/// MSI installs in `dir`. A file that is gone or can't be used gives way to the list built in.
+/// What other hosts forward to this one, empty unless it is a Windows Event Collector. It is not
+/// in the MSI's lists, which edge-integration-windows makes subscriptions from.
+const FORWARDED_LIST: &str = r#"<QueryList><Query Id="0" Path="ForwardedEvents"><Select Path="ForwardedEvents">*</Select></Query></QueryList>"#;
+
+/// The Event Log source over `level`'s selection plus each overlay's and the forwarded events,
+/// merged from the files the MSI installs in `dir`. A file that is gone or can't be used gives
+/// way to the list built in.
 fn default_event_log(
     dir: &Path,
     level: Level,
@@ -460,9 +445,21 @@ fn default_event_log(
         on.push(format!("{overlay} ({reason})"));
     }
     let is_shipped = lists.iter().all(|list| list.is_shipped);
-    let lists: Vec<&str> = lists.iter().map(|list| list.text.as_str()).collect();
-    let parsed = query::merge(&lists)
-        .and_then(|(xml, count)| Ok((query::from_query_list(&xml)?, xml, count)));
+    let mut lists: Vec<&str> = lists.iter().map(|list| list.text.as_str()).collect();
+    let merged = |lists: &[&str]| {
+        let (xml, count) = query::merge(lists)?;
+        Ok((query::from_query_list(&xml)?, xml, count))
+    };
+    let mut parsed: Result<_, query::QueryError> = merged(&lists);
+    // A site's list that selects some of the channel decides what is read of it.
+    if let Ok((channels, ..)) = &parsed
+        && !channels
+            .iter()
+            .any(|q| q.channel.eq_ignore_ascii_case(event::FORWARDED))
+    {
+        lists.push(FORWARDED_LIST);
+        parsed = merged(&lists);
+    }
     let (channels, xml, count) = match parsed {
         Ok(parsed) => parsed,
         Err(e) => {
@@ -537,38 +534,20 @@ mod tests {
 
     #[test]
     fn roles_come_from_the_registry_keys_a_role_leaves() {
-        let dns = r"SYSTEM\CurrentControlSet\Services\DNS";
-        let sysmon = ROLE_KEYS[0].1;
-        let iis = ROLE_KEYS[2].1;
-        let sql = ROLE_KEYS[3].1;
-        // (keys present, has subscriptions, product type, roles)
-        let cases: [(&[&str], bool, &str, &[Role]); 6] = [
-            (&[], false, "ServerNT", &[]),
-            (&[], false, "LanmanNT", &[Role::DomainController]),
-            (
-                &[dns],
-                false,
-                "LanmanNT",
-                &[Role::DnsServer, Role::DomainController],
-            ),
-            (
-                &[sysmon],
-                true,
-                "WinNT",
-                &[Role::Sysmon, Role::EventCollector],
-            ),
-            (&[], false, "", &[]),
-            (
-                &[iis, sql],
-                false,
-                "ServerNT",
-                &[Role::Iis, Role::SqlServer],
-            ),
+        let [(_, iis), (_, sql)] = ROLE_KEYS;
+        // (keys present, product type, roles)
+        let cases: [(&[&str], &str, &[Role]); 6] = [
+            (&[], "ServerNT", &[]),
+            (&[], "WinNT", &[]),
+            (&[], "LanmanNT", &[Role::DomainController]),
+            (&[], "", &[]),
+            (&[iis], "LanmanNT", &[Role::Iis, Role::DomainController]),
+            (&[iis, sql], "ServerNT", &[Role::Iis, Role::SqlServer]),
         ];
-        for (keys, subscriptions, product, want) in cases {
-            let got = roles_from(|path| keys.contains(&path), subscriptions, product);
+        for (keys, product, want) in cases {
+            let got = roles_from(|path| keys.contains(&path), product);
             let want: BTreeSet<Role> = want.iter().copied().collect();
-            assert_eq!(got, want, "{keys:?} {subscriptions} {product}");
+            assert_eq!(got, want, "{keys:?} {product}");
         }
     }
 
@@ -599,6 +578,8 @@ mod tests {
         Untrusted,
         Missing,
         Edited,
+        /// It selects some of the forwarded events.
+        Forwarded,
         LineEndings,
     }
 
@@ -618,6 +599,9 @@ mod tests {
                         .to_owned()
                 }
                 Some(Change::Edited) => text.replace("</QueryList>", site),
+                Some(Change::Forwarded) => {
+                    text.replace("</QueryList>", &site.replace("System", event::FORWARDED))
+                }
                 #[cfg(windows)]
                 Some(Change::Refused) => text.replace(
                     "</QueryList>",
@@ -695,7 +679,7 @@ mod tests {
                 "{}",
                 false,
                 None,
-                Some((32, "overlays none", true)),
+                Some((33, "overlays none", true)),
             ),
             row(
                 "medium alone",
@@ -703,7 +687,7 @@ mod tests {
                 "{}",
                 false,
                 None,
-                Some((70, "overlays none", true)),
+                Some((71, "overlays none", true)),
             ),
             row(
                 "high alone",
@@ -711,7 +695,7 @@ mod tests {
                 "{}",
                 false,
                 None,
-                Some((83, "overlays none", true)),
+                Some((84, "overlays none", true)),
             ),
             row(
                 "medium on a dc",
@@ -719,7 +703,7 @@ mod tests {
                 "{}",
                 true,
                 None,
-                Some((81, "dc (this host is a domain controller)", true)),
+                Some((82, "dc (this host is a domain controller)", true)),
             ),
             row(
                 "low plus an added dc",
@@ -727,7 +711,7 @@ mod tests {
                 r#"{"overlays":{"add":["dc"]}}"#,
                 false,
                 None,
-                Some((43, "dc (added by collection.overlays.add)", true)),
+                Some((44, "dc (added by collection.overlays.add)", true)),
             ),
             row(
                 "high plus an added webserver",
@@ -735,7 +719,7 @@ mod tests {
                 r#"{"overlays":{"add":["webserver"]}}"#,
                 false,
                 None,
-                Some((87, "webserver (added by collection.overlays.add)", true)),
+                Some((88, "webserver (added by collection.overlays.add)", true)),
             ),
             row(
                 "medium plus an added sql",
@@ -743,7 +727,7 @@ mod tests {
                 r#"{"overlays":{"add":["sql"]}}"#,
                 false,
                 None,
-                Some((72, "sql (added by collection.overlays.add)", true)),
+                Some((73, "sql (added by collection.overlays.add)", true)),
             ),
             row(
                 "a remove cancels the role",
@@ -751,7 +735,7 @@ mod tests {
                 r#"{"overlays":{"remove":["dc"]}}"#,
                 true,
                 None,
-                Some((70, "overlays none", true)),
+                Some((71, "overlays none", true)),
             ),
             row(
                 "a broken overlay file",
@@ -759,7 +743,7 @@ mod tests {
                 "{}",
                 true,
                 Some((DC, Change::Broken)),
-                Some((81, ON_DC, true)),
+                Some((82, ON_DC, true)),
             ),
             row(
                 "an overlay file with a prefix",
@@ -767,7 +751,7 @@ mod tests {
                 "{}",
                 true,
                 Some((DC, Change::Prefixed)),
-                Some((81, ON_DC, true)),
+                Some((82, ON_DC, true)),
             ),
             row(
                 "a missing overlay file",
@@ -775,7 +759,7 @@ mod tests {
                 "{}",
                 true,
                 Some((DC, Change::Missing)),
-                Some((81, ON_DC, true)),
+                Some((82, ON_DC, true)),
             ),
             row(
                 "an edited overlay file",
@@ -783,7 +767,7 @@ mod tests {
                 "{}",
                 true,
                 Some((DC, Change::Edited)),
-                Some((82, ON_DC, false)),
+                Some((83, ON_DC, false)),
             ),
             row(
                 "a broken level file",
@@ -791,7 +775,7 @@ mod tests {
                 "{}",
                 false,
                 Some((LOW, Change::Broken)),
-                Some((32, "overlays none", true)),
+                Some((33, "overlays none", true)),
             ),
             #[cfg(windows)]
             row(
@@ -800,7 +784,7 @@ mod tests {
                 "{}",
                 false,
                 Some((LOW, Change::Refused)),
-                Some((32, "overlays none", true)),
+                Some((33, "overlays none", true)),
             ),
             row(
                 "a missing level file",
@@ -808,7 +792,7 @@ mod tests {
                 "{}",
                 false,
                 Some((LOW, Change::Missing)),
-                Some((32, "overlays none", true)),
+                Some((33, "overlays none", true)),
             ),
             row(
                 "an edited level file",
@@ -816,7 +800,7 @@ mod tests {
                 "{}",
                 false,
                 Some((LOW, Change::Edited)),
-                Some((33, "overlays none", false)),
+                Some((34, "overlays none", false)),
             ),
             row(
                 "a level file with other line endings",
@@ -824,7 +808,7 @@ mod tests {
                 "{}",
                 false,
                 Some((LOW, Change::LineEndings)),
-                Some((32, "overlays none", true)),
+                Some((33, "overlays none", true)),
             ),
             // The Windows binary alone sets the check there, and acl.rs tests it.
             #[cfg(unix)]
@@ -834,7 +818,7 @@ mod tests {
                 "{}",
                 false,
                 Some((LOW, Change::Untrusted)),
-                Some((32, "overlays none", true)),
+                Some((33, "overlays none", true)),
             ),
         ];
         for r in rows {
@@ -879,6 +863,8 @@ mod tests {
                             "{case}: {core}"
                         );
                     }
+                    let optional = &section.optional_channels;
+                    assert!(optional.iter().any(|c| c == event::FORWARDED), "{case}");
                 }
                 (found, _) => panic!("{case}: {:?}", found.map(|f| f.reason)),
             }
@@ -886,10 +872,19 @@ mod tests {
     }
 
     #[test]
+    fn an_edited_list_that_selects_forwarded_events_decides_which_are_read() {
+        let change = ("hyperi-wef-low.xml", Change::Forwarded);
+        let dir = installed("forwarded", &[change]);
+        let found = default_event_log(&dir, Level::Low, "test", &[], Vec::new()).unwrap();
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert!(found.reason.contains("33 queries"), "{}", found.reason);
+    }
+
+    #[test]
     fn a_host_with_no_list_files_reads_the_built_in_ones() {
         let empty =
             std::env::temp_dir().join(format!("agent-windows-empty-{}", std::process::id()));
         let found = default_event_log(&empty, Level::Medium, "test", &[], Vec::new());
-        assert!(found.unwrap().reason.contains("70 queries"), "no files");
+        assert!(found.unwrap().reason.contains("71 queries"), "no files");
     }
 }
