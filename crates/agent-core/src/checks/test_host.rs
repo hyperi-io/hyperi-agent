@@ -41,7 +41,11 @@ impl discover::Service for Nginx {
         (self.0 && setting.is_none_or(|name| name.starts_with("ssl_"))).then(String::new)
     }
 
-    fn logs_from(&self, _: &discover::Installed, _: &Path) -> Result<discover::Logs, String> {
+    fn logs_from(
+        &self,
+        _: &discover::Installed,
+        _: &Path,
+    ) -> Result<discover::Logs, discover::Missing> {
         unimplemented!("a check reads no log")
     }
 }

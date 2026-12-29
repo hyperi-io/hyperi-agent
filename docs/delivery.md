@@ -24,6 +24,24 @@ A record can arrive twice with the same `id`: after a kill, or when a source fai
 - `udp` gets no answer and a record can be lost ([one-way UDP](one-way-udp.md)).
 - `file` under systemd writes only to `/var/lib/hyperi-agent` and `/var/log/hyperi-agent`. A path under `/tmp` is a private folder's, removed when the service stops.
 
+A plain `http://` endpoint is rejected unless its host is `localhost` or a loopback address. So is syslog on `transport: tcp`, unless the sink sets `allow_insecure_transport: true` for a network that protects the traffic. Syslog has no acknowledgement, so a batch counts as delivered once it is written and flushed. A receiver that fails after that loses it.
+
+A status in `delivered_status` counts as delivered. The rest go by these rules:
+
+- 400, 413 and 422 reject the batch.
+- A redirect, or any other 4xx but 408 and 429, holds it at the longest backoff. So does a TLS certificate the sink can't trust.
+- Anything else is retried with backoff. A `Retry-After` in seconds or as a date holds for up to an hour, with up to a quarter more so a fleet doesn't return together.
+
+202 Accepted is one of those. Add it only for a receiver that stores a record before it answers, as dfe-receiver's `/ingest` does: `delivered_status: [200, 202]`.
+
+A batch the receiver rejects is split in halves until the one rejected record is left, and that record goes to the reject file, `rejects.ndjson` under `state_dir`. It holds 10 MB plus 2 rotated files, 30 MB at most, the oldest dropped first.
+
+A log renamed in its folder is read to its end. With `start: now` that holds across a stop too, except on Windows, on network mounts and for a log with no text yet. One rewritten in place repeatedly is read less often, so lines can be missed.
+
+The start record goes alone first after every start, so a receiver that rejects the agent's envelope gets no real record. An endpoint an `http` sink fails over to and a new route get the waiting batch first. If the route rejects it, the start record goes before any record reaches the reject file.
+
+## The record
+
 A line from a file source arrives as:
 
 ```json
@@ -44,22 +62,6 @@ A line from a file source arrives as:
 ```
 
 `time` is the event's own time where the source knows it, and `event` follows the source's own layout.
-
-A plain `http://` endpoint is rejected unless its host is `localhost` or a loopback address. Syslog on `transport: tcp` is rejected too, unless the sink sets `allow_insecure_transport: true` for a network that protects the traffic. Syslog has no acknowledgement, so a batch counts as delivered once it is written and flushed. A receiver that fails after that loses it.
-
-A status in `delivered_status` counts as delivered. The rest go by these rules:
-
-- 400, 413 and 422 reject the batch.
-- A redirect, or any other 4xx but 408 and 429, holds it at the longest backoff. So does a TLS certificate the sink can't trust.
-- Anything else is retried with backoff. A `Retry-After` in seconds or as a date holds for up to an hour, with up to a quarter more so a fleet doesn't return together.
-
-202 Accepted is one of those. Add it only for a receiver that stores a record before it answers, as dfe-receiver's `/ingest` does: `delivered_status: [200, 202]`.
-
-A batch the receiver rejects is split in halves until the one rejected record is left, and that record goes to the reject file, `rejects.ndjson` under `state_dir`. It holds 10 MB plus 2 rotated files, 30 MB at most, the oldest dropped first.
-
-A log renamed in its folder is read to its end. With `start: now` that holds across a stop too, except on Windows, on network mounts and for a log with no text yet. One rewritten in place repeatedly is read less often, so lines can be missed.
-
-The start record goes alone first after every start, so a receiver that rejects the agent's envelope never gets a real record. A new route gets the waiting batch first. If it rejects that, the start record goes before any record is written to the reject file.
 
 ## Disk queue
 

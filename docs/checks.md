@@ -13,7 +13,7 @@ checks:
 
 The agent checks the TLS versions, cipher suites, key exchange groups and signature algorithms of the host's TLS libraries. For nginx, Apache and PostgreSQL on Linux it checks the same, and the public keys in their certificates. Where each value comes from is in [the reference](checks-reference.md). `profile` is what they are compared with:
 
-- `cnsa2` is the default. The P-384 names, the `SecP384r1MLKEM1024` hybrid included, pass with a warning until the end of 2031. After that they fail. A host that doesn't offer `MLKEM1024` gets a warning until then and a failure after. On Windows Server 2025 build 26100.33438, plain `mlkem1024` in the "ECC Curve Order" policy stops TLS 1.3. Build 26100.34034 takes it, so update first or use `secp384r1_mlkem1024`.
+- `cnsa2` is the default. The P-384 names, the `SecP384r1MLKEM1024` hybrid included, pass with a warning until the end of 2031. After that they fail. A host that doesn't offer `MLKEM1024` gets a warning until then and a failure after. Plain `mlkem1024` in the "ECC Curve Order" policy stops TLS 1.3 on some builds of Windows Server 2025. Update Windows first or use `secp384r1_mlkem1024`.
 - `cnsa2-strict` takes the post-quantum names alone, with no classical fallback.
 - A profile of your own.
 

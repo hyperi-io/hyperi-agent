@@ -15,11 +15,12 @@ use std::io;
 use std::ptr;
 use std::time::Duration;
 
+use windows_registry::LOCAL_MACHINE;
 use windows_sys::Win32::Foundation::{
     CloseHandle, ERROR_ACCESS_DENIED, ERROR_EVT_CHANNEL_NOT_FOUND, ERROR_EVT_INVALID_CHANNEL_PATH,
     ERROR_EVT_INVALID_QUERY, ERROR_EVT_QUERY_RESULT_INVALID_POSITION, ERROR_EVT_QUERY_RESULT_STALE,
     ERROR_INSUFFICIENT_BUFFER, ERROR_INVALID_OPERATION, ERROR_NO_MORE_ITEMS, ERROR_NOT_FOUND,
-    ERROR_TIMEOUT, GetLastError, HANDLE, WAIT_FAILED, WAIT_TIMEOUT,
+    ERROR_TIMEOUT, FILETIME, GetLastError, HANDLE, WAIT_FAILED, WAIT_TIMEOUT,
 };
 use windows_sys::Win32::System::EventLog::{
     EVT_CHANNEL_CONFIG_PROPERTY_ID, EVT_HANDLE, EVT_VARIANT, EvtChannelConfigEnabled,
@@ -30,7 +31,11 @@ use windows_sys::Win32::System::EventLog::{
     EvtSubscribeStartAfterBookmark, EvtSubscribeStartAtOldestRecord, EvtSubscribeStrict,
     EvtUpdateBookmark,
 };
+use windows_sys::Win32::System::Registry::RegQueryInfoKeyW;
 use windows_sys::Win32::System::Threading::{CreateEventW, ResetEvent, WaitForMultipleObjects};
+
+/// The key with one key a channel.
+const CHANNELS: &str = r"SOFTWARE\Microsoft\Windows\CurrentVersion\WINEVT\Channels";
 
 /// The most handles one wait call takes.
 pub const MAX_WAIT: usize = 64;
@@ -281,6 +286,37 @@ pub fn is_off(channel: &str) -> Result<bool, Code> {
     // SAFETY: the enabled property is returned as an EvtVarTypeBoolean.
     let on = unsafe { value.Anonymous.BooleanVal };
     Ok(on == 0)
+}
+
+/// When `channel` was last registered or its settings changed, as the time its registry key was
+/// written. `None` for one the host lacks and for the classic logs, which have no such key.
+#[must_use]
+pub fn registered(channel: &str) -> Option<u64> {
+    let key = LOCAL_MACHINE.open(format!(r"{CHANNELS}\{channel}")).ok()?;
+    let mut written = FILETIME::default();
+    #[allow(
+        unsafe_code,
+        reason = "windows-registry has no call for a key's write time"
+    )]
+    // SAFETY: key is open, written is a writable FILETIME, and each null is an answer not wanted.
+    let failed = unsafe {
+        RegQueryInfoKeyW(
+            key.as_raw(),
+            ptr::null_mut(),
+            ptr::null_mut(),
+            ptr::null(),
+            ptr::null_mut(),
+            ptr::null_mut(),
+            ptr::null_mut(),
+            ptr::null_mut(),
+            ptr::null_mut(),
+            ptr::null_mut(),
+            ptr::null_mut(),
+            &raw mut written,
+        )
+    };
+    let time = u64::from(written.dwHighDateTime) << 32 | u64::from(written.dwLowDateTime);
+    (failed == 0).then_some(time)
 }
 
 /// `Analytic` or `Debug` for a channel of a type no subscriber can read, which `EvtQuery`

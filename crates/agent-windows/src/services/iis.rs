@@ -16,7 +16,7 @@ use std::path::{Path, PathBuf};
 
 use agent_core::catalogue::{Handler, Probe};
 use agent_core::config::{FormatSection, SourceSection};
-use agent_core::discover::{Installed, LogSource, Logs, escape_glob};
+use agent_core::discover::{Installed, LogSource, Logs, Missing, escape_glob};
 use roxmltree::{Document, Node};
 
 use super::{absolute_dir, file_log, join};
@@ -33,7 +33,7 @@ impl Handler for IisLogs {
         probe: &dyn Probe,
         _installed: &Installed,
         config: &Path,
-    ) -> Result<Logs, String> {
+    ) -> Result<Logs, Missing> {
         let env = |name: &str| probe.var(name);
         let file = PathBuf::from(join(
             &config.to_string_lossy(),
@@ -62,7 +62,7 @@ impl Handler for IisLogs {
             Err(why) => refused.push(why),
         }
         if logs.is_empty() && !refused.is_empty() {
-            return Err(refused.join("; "));
+            return Err(refused.join("; ").into());
         }
         Ok(Logs {
             sources: logs,

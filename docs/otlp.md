@@ -4,7 +4,7 @@
 
 ## How a record maps
 
-Each field of a [record](delivery.md#receivers) becomes this part of an OTLP log record, or an attribute with this name:
+Each field of a [record](delivery.md#the-record) becomes this part of an OTLP log record, or an attribute with this name:
 
 | Agent record | OTLP |
 |---|---|

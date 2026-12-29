@@ -33,7 +33,8 @@ use crate::common::{Fixture, WAIT, agent, append, eventually, host, pipeline_con
 /// A service laid out on disk: an `installed` file listing its copies, one `<copy>.conf`
 /// each, `log_dir = <dir>` lines in that config naming where its logs go, a `part = <name>`
 /// line naming the log when it is not `main`, and a `refused = <why>` line per path the
-/// config names that the service would not read. Looking for it panics while a `panic` file is
+/// config names that the service would not read. An `unsafe = <why>` line fails the log folder
+/// check. Looking for it panics while a `panic` file is
 /// there, and can't tell whether it is installed while an `unsure` one is.
 struct DirService {
     root: PathBuf,
@@ -71,15 +72,18 @@ impl Service for DirService {
         }
     }
 
-    fn logs_from(&self, _installed: &Installed, config: &Path) -> Result<Logs, String> {
+    fn logs_from(&self, _installed: &Installed, config: &Path) -> Result<Logs, Missing> {
         let text = fs::read_to_string(config).map_err(|e| e.to_string())?;
         let paths: Vec<String> = text
             .lines()
             .filter_map(|l| l.strip_prefix("log_dir = "))
             .map(|dir| format!("{dir}/*.log"))
             .collect();
+        if let Some(why) = text.lines().find_map(|l| l.strip_prefix("unsafe = ")) {
+            return Err(Missing::sure(why));
+        }
         if paths.is_empty() {
-            return Err("no log_dir line".to_owned());
+            return Err("no log_dir line".to_owned().into());
         }
         let mut file = FileSection::new("", paths);
         file.start = StartSection::Oldest;
@@ -578,6 +582,10 @@ async fn a_look_that_finds_out_nothing_leaves_the_services_found_running() {
             fs::write(root.join("default.conf"), &config).unwrap();
         }
     }
+    fs::write(root.join("default.conf"), "unsafe = open to all\n").unwrap();
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    append(&logs.join("app.log"), &["planted".into()]);
+    tokio::time::sleep(Duration::from_secs(1)).await;
     running.stop().await;
     assert_eq!(fixture.delivered(), wanted);
 }
@@ -679,8 +687,8 @@ fn a_site_definition_beside_the_config_or_listed_is_read_and_replaces_a_built_in
             _probe: &dyn Probe,
             _installed: &Installed,
             _config: &Path,
-        ) -> Result<Logs, String> {
-            Err("not selected".to_owned())
+        ) -> Result<Logs, Missing> {
+            Err(Missing::sure("not selected"))
         }
     }
 

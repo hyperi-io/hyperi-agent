@@ -773,8 +773,8 @@ pub(super) mod tests {
             &self,
             _: &crate::discover::Installed,
             _: &std::path::Path,
-        ) -> Result<crate::discover::Logs, String> {
-            Err("none".into())
+        ) -> Result<crate::discover::Logs, Missing> {
+            Err(Missing::sure("none"))
         }
     }
 
@@ -812,8 +812,8 @@ pub(super) mod tests {
             &self,
             _: &crate::discover::Installed,
             _: &std::path::Path,
-        ) -> Result<crate::discover::Logs, String> {
-            Err("none".into())
+        ) -> Result<crate::discover::Logs, Missing> {
+            Err(Missing::sure("none"))
         }
 
         fn metrics(

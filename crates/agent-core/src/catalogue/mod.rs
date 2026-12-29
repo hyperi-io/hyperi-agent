@@ -234,7 +234,7 @@ pub trait Handler: Send + Sync {
         probe: &dyn Probe,
         installed: &Installed,
         config: &Path,
-    ) -> Result<Logs, String>;
+    ) -> Result<Logs, Missing>;
 }
 
 /// The handlers one OS build holds, by the name a definition gives.

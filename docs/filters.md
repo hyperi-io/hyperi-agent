@@ -78,7 +78,7 @@ The same masks cover each of these events' rendered `message`, which repeats the
 The agent's own Windows and macOS selections can leave out events known to be noise. Each drop is a rule in [rules/noise/](../rules/README.md), with what it hides and the share it saves, and a file with no rules there leaves out nothing. The Event Log or macOS drops the event, so the agent never reads it. Linux has none.
 
 - `noise_filter: false` turns it off, and `noise_filter_except` lists the ids of single drops to turn off. An id this version doesn't have is a warning.
-- A source with a `channel`, `query_list` or `predicate` of your own isn't filtered, and nor are events other hosts forward to this one. One that names a query list the MSI installed is, until you change what that list selects.
+- A source with a `channel`, `query_list` or `predicate` of your own isn't filtered. One that names a query list the MSI installed is, until you change what that list selects. Events other hosts forward to this one are never filtered.
 - Where Windows or macOS refuses the query or predicate with the drops in it, the agent logs that once and reads on from the same place without them.
 - Nobody can count what the OS left out. The heartbeat's `rules` names the drops the OS is running ([events.md](events.md)).
 - The agent drops no noise from the macOS endpoint integration's spool, as the integration has a noise setting and exceptions of its own. The agent's own records and what your filters drop are still left out.

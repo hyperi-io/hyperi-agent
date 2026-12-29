@@ -19,7 +19,7 @@ use std::path::{Path, PathBuf};
 use super::conf::Passed;
 use super::probe::Probe;
 use crate::config::{FileSection, JournaldSection, SourceSection, StartSection};
-use crate::discover::{LogSource, Logs, escape_glob};
+use crate::discover::{LogSource, Logs, Missing, escape_glob};
 use crate::file_tail::literal_name;
 use crate::tags::Dataset;
 
@@ -157,9 +157,11 @@ impl Found {
     ///
     /// # Errors
     ///
-    /// Every reason the config yields no log, joined.
-    pub fn done(mut self, host: &dyn Probe, read: Passed) -> Result<Logs, String> {
+    /// Every reason the config yields no log, joined. It is sure where a folder fails the check, as
+    /// a config that names no log may be half written.
+    pub fn done(mut self, host: &dyn Probe, read: Passed) -> Result<Logs, Missing> {
         let Passed { notes, mut refused } = read;
+        let mut is_sure = false;
         for log in &mut self.logs {
             let part = &log.part;
             if let SourceSection::File(file) = &mut log.section {
@@ -167,6 +169,7 @@ impl Found {
                     .retain(|pattern| match host.trust_folder(&log_folder(host, pattern)) {
                         Ok(()) => true,
                         Err(why) => {
+                            is_sure = true;
                             refused.push(format!(
                                 "{part} log {pattern} not read: its folder fails the log folder check: {why}"
                             ));
@@ -183,11 +186,12 @@ impl Found {
             why.extend(self.off);
             why.extend(refused);
             why.extend(notes);
-            return Err(if why.is_empty() {
+            let why = if why.is_empty() {
                 "it names no log".to_owned()
             } else {
                 why.join("; ")
-            });
+            };
+            return Err(Missing { why, is_sure });
         }
         let mut named = self.passed;
         named.extend(refused);
@@ -435,8 +439,9 @@ mod tests {
         let mut found = Found::default();
         found.pass("a log goes to a remote host");
         found.off("the slow log is unset");
-        let why = found.done(&host, Passed::default()).unwrap_err();
-        assert_eq!(why, "a log goes to a remote host; the slow log is unset");
+        let none = found.done(&host, Passed::default()).unwrap_err();
+        let want = "a log goes to a remote host; the slow log is unset";
+        assert_eq!(none, Missing::from(want.to_owned()));
     }
 
     #[test]
@@ -444,8 +449,8 @@ mod tests {
         let host = Folders(&[]);
         let mut found = Found::default();
         found.journal(&[], "it logs to syslog");
-        let why = found.done(&host, Passed::default()).unwrap_err();
-        assert!(why.contains("no systemd unit"), "{why}");
+        let none = found.done(&host, Passed::default()).unwrap_err();
+        assert!(none.why.contains("no systemd unit"), "{none}");
 
         let mut found = Found::default();
         found.journal(&["a.service".into()], "it logs to syslog");
@@ -521,10 +526,8 @@ mod tests {
         let mut found = Found::default();
         found.file("error", "/v/open/e.log".to_owned());
         found.pass("a log goes to a remote host");
-        let why = found.done(&host, Passed::default()).unwrap_err();
-        assert_eq!(
-            why,
-            "a log goes to a remote host; error log /v/open/e.log not read: its folder fails the log folder check: /v/open is open"
-        );
+        let none = found.done(&host, Passed::default()).unwrap_err();
+        let want = "a log goes to a remote host; error log /v/open/e.log not read: its folder fails the log folder check: /v/open is open";
+        assert_eq!(none, Missing::sure(want));
     }
 }

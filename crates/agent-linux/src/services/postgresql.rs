@@ -547,7 +547,7 @@ impl Handler for PostgreSql {
         host: &dyn Host,
         installed: &Installed,
         config: &Path,
-    ) -> Result<Logs, String> {
+    ) -> Result<Logs, Missing> {
         let mut reader = Reader::new(host).each_time();
         let mut classify = |file: &Path, line: &str| classify(host, file, line);
         let settings = reader.settings(config, "#", &mut classify);

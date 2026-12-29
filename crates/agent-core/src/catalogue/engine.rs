@@ -564,7 +564,7 @@ impl Service for DefinedService {
 
     /// A file a config names is held to the accounts any of its configs were read by trusting,
     /// so an account that owns a config cannot point the agent at another account's file.
-    fn logs_from(&self, installed: &Installed, config: &Path) -> Result<Logs, String> {
+    fn logs_from(&self, installed: &Installed, config: &Path) -> Result<Logs, Missing> {
         if self.definition.config_owners.is_empty() {
             return self.read_logs(self.probe.as_ref(), installed, config);
         }
@@ -592,7 +592,7 @@ impl DefinedService {
         probe: &dyn Probe,
         installed: &Installed,
         config: &Path,
-    ) -> Result<Logs, String> {
+    ) -> Result<Logs, Missing> {
         if let Some(handler) = &self.handler {
             let mut logs = handler.logs_from(probe, installed, config)?;
             logs.refused
