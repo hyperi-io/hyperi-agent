@@ -3,6 +3,16 @@
 Rendered by CI and committed back at the end of a release -- do not edit by
 hand. Release notes also appear on the GitHub Releases page, one per tag.
 
+## [0.6.2](https://github.com/hyperi-io/hyperi-agent/compare/v0.6.1...v0.6.2) (2026-12-29)
+
+### Bug Fixes
+
+* keep reading when service discovery fails ([fde7c35](https://github.com/hyperi-io/hyperi-agent/commit/fde7c351497aa5ea2937579dc27ba7c163ddf1be))
+* read an Event Log channel first turned on after the agent starts ([03eaf19](https://github.com/hyperi-io/hyperi-agent/commit/03eaf193088ecd6f94795f77b8abe6636abd0e1c))
+* read ForwardedEvents in the Windows default ([2e1ade2](https://github.com/hyperi-io/hyperi-agent/commit/2e1ade252c65a8e9ade82100bddf00982d7ff5d8))
+* read on when an Event Log channel leaves and comes back ([eb7ae7f](https://github.com/hyperi-io/hyperi-agent/commit/eb7ae7f8a0e55845dcafc2518051dc43523eec93))
+* warn when a service's config can't be read ([4de3361](https://github.com/hyperi-io/hyperi-agent/commit/4de336143ad2ec962810f545036c7635a626751b))
+
 ## [0.6.1](https://github.com/hyperi-io/hyperi-agent/compare/v0.6.0...v0.6.1) (2026-12-29)
 
 ### Bug Fixes
