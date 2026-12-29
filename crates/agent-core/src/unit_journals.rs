@@ -139,19 +139,24 @@ impl UnitJournals {
     }
 
     /// Sets what a look for services found, and says whether that changed anything. The same
-    /// `shapes` as before change nothing.
-    pub fn set(&self, shapes: Vec<serde_json::Value>, journals: Vec<UnitJournal>) -> bool {
-        self.found.send_if_modified(|found| {
-            let changed = found.as_ref().is_none_or(|found| found.shapes != shapes);
-            if changed {
-                *found = Some(Found {
-                    shapes,
-                    journals: journals.into(),
-                    is_final: false,
-                });
-            }
-            changed
-        })
+    /// `shapes` as before change nothing, and `journals` is not called.
+    pub fn set(
+        &self,
+        shapes: Vec<serde_json::Value>,
+        journals: impl FnOnce() -> Vec<UnitJournal>,
+    ) -> bool {
+        let found = self.found.borrow();
+        let changed = found.as_ref().is_none_or(|found| found.shapes != shapes);
+        // Their rules are built with no reader waiting.
+        drop(found);
+        if changed {
+            self.found.send_replace(Some(Found {
+                shapes,
+                journals: journals().into(),
+                is_final: false,
+            }));
+        }
+        changed
     }
 
     /// Says that nothing looks for services.
@@ -217,7 +222,10 @@ mod tests {
                 entries: Entries::Filtered(None),
             };
             assert_eq!(
-                journals.set(vec![shape.into()], vec![journal]),
+                journals.set(vec![shape.into()], || {
+                    assert!(changes, "built again");
+                    vec![journal]
+                }),
                 changes,
                 "{shape}"
             );

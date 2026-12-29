@@ -462,10 +462,13 @@ mod tests {
 
     #[test]
     fn forwarded_events_go_by_one_name_however_a_list_spells_it() {
-        let list = r#"<QueryList><Query Id="0"><Select Path="forwardedevents">*</Select></Query></QueryList>"#;
-        let queries = from_query_list(list).unwrap();
-        assert_eq!(queries[0].channel, FORWARDED);
-        assert_eq!(from_xpath("forwardedevents", None).channel, FORWARDED);
+        for spelled in ["forwardedevents", "FORWARDEDEVENTS", FORWARDED] {
+            let list = format!(
+                r#"<QueryList><Query Id="0"><Select Path="{spelled}">*</Select></Query></QueryList>"#
+            );
+            assert_eq!(from_query_list(&list).unwrap()[0].channel, FORWARDED);
+            assert_eq!(from_xpath(spelled, None).channel, FORWARDED);
+        }
     }
 
     #[test]

@@ -24,8 +24,11 @@ use agent_core::platform::BuildError;
 use agent_core::record::{AgentInfo, Host, Interned, Record, Stamp};
 use agent_core::rules::NoiseFilter;
 use agent_core::source::{Envelope, Source, SourceCtx, SourceError};
-use agent_core::source_stats::SourceStats;
+use agent_core::source_stats::{PipelineClosed, SourceStats};
 use bytes::Bytes;
+use tokio::runtime::Handle;
+use tokio::sync::mpsc::Sender;
+use tokio::sync::mpsc::error::TrySendError;
 use tokio::task::JoinHandle;
 
 use crate::event;
@@ -342,12 +345,18 @@ struct Publisher {
     used: Instant,
 }
 
+impl Publisher {
+    /// Whether it has no table, so holds no message file.
+    const fn is_empty(&self) -> bool {
+        self.english.is_none() && self.local.is_none()
+    }
+}
+
 /// Drops the entry `key` when it found no tables long enough ago to look again, and the entry
 /// not used for longest when there is no room for a new one.
 fn make_room(publishers: &mut HashMap<String, Publisher>, key: &str, now: Instant) {
     if let Some(known) = publishers.get(key) {
-        let missing = known.english.is_none() && known.local.is_none();
-        if missing && now.saturating_duration_since(known.opened) >= PUBLISHER_RETRY {
+        if known.is_empty() && now.saturating_duration_since(known.opened) >= PUBLISHER_RETRY {
             publishers.remove(key);
         }
     } else if publishers.len() >= MAX_PUBLISHERS {
@@ -358,12 +367,36 @@ fn make_room(publishers: &mut HashMap<String, Publisher>, key: &str, now: Instan
     }
 }
 
-/// Closes the tables open for [`PUBLISHER_OPEN`].
+/// Closes the tables open for [`PUBLISHER_OPEN`] or longer. One with none stays, so it isn't looked for again
+/// at each event.
 fn close_tables(publishers: &mut HashMap<String, Publisher>, now: Instant) {
     publishers.retain(|_, known| {
-        let missing = known.english.is_none() && known.local.is_none();
-        missing || now.saturating_duration_since(known.opened) < PUBLISHER_OPEN
+        known.is_empty() || now.saturating_duration_since(known.opened) < PUBLISHER_OPEN
     });
+}
+
+/// Sends `envelope`. Where `out` is full it closes the tables open for long, and every one after
+/// [`PUBLISHER_OPEN`] without room. Open ones hold message files, which a program's reinstall has
+/// to replace.
+fn send_or_close(
+    out: &Sender<Envelope>,
+    envelope: Envelope,
+    publishers: &mut HashMap<String, Publisher>,
+) -> Result<(), PipelineClosed> {
+    let envelope = match out.try_send(envelope) {
+        Err(TrySendError::Full(envelope)) => envelope,
+        sent => return sent.map_err(|_| PipelineClosed),
+    };
+    close_tables(publishers, Instant::now());
+    let room = tokio::time::timeout(PUBLISHER_OPEN, out.reserve());
+    if let Ok(room) = Handle::current().block_on(room) {
+        return room.map_or(Err(PipelineClosed), |room| {
+            room.send(envelope);
+            Ok(())
+        });
+    }
+    publishers.retain(|_, known| known.is_empty());
+    out.blocking_send(envelope).map_err(|_| PipelineClosed)
 }
 
 fn open_publisher(provider: &str, locale: u32) -> Option<EvtHandle> {
@@ -489,10 +522,10 @@ impl Reader {
                 "events may have been lost between two reads of a channel"
             );
             let record = self.gap(&query.channel, &reason, &lost);
-            self.send(&id, Some(record), Bytes::from_static(OLDEST))?;
+            self.send(id.clone(), Some(record), Bytes::from_static(OLDEST))?;
         }
         if let Some(cursor) = marker {
-            self.send(&id, None, cursor)?;
+            self.send(id.clone(), None, cursor)?;
         }
         let (source, channel) = (&self.config.name, &query.channel);
         let is_off = ffi::is_off(channel);
@@ -781,7 +814,7 @@ impl Reader {
             "events may have been lost between two reads of a channel"
         );
         let record = self.gap(&channel, &reason, &lost);
-        self.send(&id, Some(record), Bytes::from_static(OLDEST))
+        self.send(id, Some(record), Bytes::from_static(OLDEST))
     }
 
     /// The event with its message, level, task and opcode text where its provider's message
@@ -874,7 +907,7 @@ impl Reader {
             }
         };
         self.stats.note_read();
-        self.send(&id, record, Bytes::from(cursor))
+        self.send(id, record, Bytes::from(cursor))
     }
 
     fn gap(&self, channel: &str, reason: &str, lost: &str) -> Record {
@@ -883,20 +916,21 @@ impl Reader {
 
     fn send(
         &mut self,
-        stream: &StreamId,
+        stream: StreamId,
         record: Option<Record>,
         cursor: Bytes,
     ) -> Result<(), Stop> {
         let envelope = Envelope {
-            stream: stream.clone(),
+            stream,
             record,
             cursor: Cursor(cursor),
             start_no: self.ctx.start_no,
         };
-        let (stats, publishers) = (&self.stats, &mut self.publishers);
-        // Open tables hold message files, which a program's reinstall has to replace.
-        stats
-            .send_blocking_after(&self.ctx.out, envelope, || publishers.clear())
+        let out = &self.ctx.out;
+        self.stats
+            .count_send(envelope, |envelope| {
+                send_or_close(out, envelope, &mut self.publishers)
+            })
             .map_err(|_| Stop::Shutdown)
     }
 
@@ -1089,28 +1123,40 @@ mod tests {
     }
 
     #[test]
-    fn a_reader_that_waits_for_the_pipeline_holds_no_message_file() {
+    fn a_reader_held_back_by_the_pipeline_holds_no_message_file() {
+        let runtime = tokio::runtime::Runtime::new().unwrap();
+        let _in_it = runtime.enter();
         let (mut reader, mut received) = system_reader(query::from_xpath("System", None));
         let stream = StreamId("s".into());
         let provider = "Microsoft-Windows-Security-Auditing";
+        let tables = || Publisher {
+            english: open_publisher(provider, ffi::EN_US),
+            ..no_tables(Instant::now())
+        };
+        assert!(tables().english.is_some());
+        reader
+            .publishers
+            .insert("None".into(), no_tables(Instant::now()));
         // Opening the reader took a place.
         for left in (0..reader.ctx.out.capacity()).rev() {
-            let tables = Publisher {
-                english: open_publisher(provider, ffi::EN_US),
-                ..no_tables(Instant::now())
-            };
-            reader.publishers.insert(provider.to_owned(), tables);
-            assert!(reader.send(&stream, None, Bytes::new()).is_ok());
-            assert_eq!(reader.publishers.len(), 1, "{left} places left");
+            reader.publishers.insert(provider.to_owned(), tables());
+            let cursor = Bytes::from(left.to_string());
+            assert!(reader.send(stream.clone(), None, cursor).is_ok());
+            assert_eq!(reader.publishers.len(), 2, "{left} places left");
         }
-        let room = std::thread::spawn(move || {
-            std::thread::sleep(Duration::from_millis(50));
-            received.blocking_recv();
-            received
+        std::thread::scope(|scope| {
+            scope.spawn(|| {
+                std::thread::sleep(PUBLISHER_OPEN * 4);
+                received.blocking_recv();
+            });
+            assert!(reader.send(stream, None, Bytes::from("last")).is_ok());
         });
-        assert!(reader.send(&stream, None, Bytes::new()).is_ok());
-        assert!(reader.publishers.is_empty());
-        room.join().unwrap();
+        let sent = std::iter::from_fn(|| received.try_recv().ok());
+        let sent: Vec<Bytes> = sent.map(|envelope| envelope.cursor.0).collect();
+        let each = (0..sent.len() - 1).rev().map(|left| left.to_string());
+        assert_eq!(sent, each.chain(["last".to_owned()]).collect::<Vec<_>>());
+        assert!(!reader.publishers.contains_key(provider));
+        assert!(reader.publishers.contains_key("None"));
     }
 
     /// A reader of the System log, which always holds events, and which no test clears.

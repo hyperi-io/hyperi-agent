@@ -27,9 +27,9 @@ A plain run checks each arm's work and records nothing. To run one workload, add
 
 Each arm takes one batch of 64 log lines. Some have an email address or a password. `copy_b64` is each workload's control arm.
 
-The counts are the median of 6 reads on an Intel i7-1255U, over the 64 lines of a batch. [performance.tsv](performance.tsv) has each row whole, with its revision. An arm that adds a step includes the copy.
+The counts are the median of 6 reads on an Intel i7-1255U, over the 64 lines of a batch. Each full row and its revision are in [performance.tsv](performance.tsv), whose newest run these are. In W2 and W3 an arm that adds a step includes the copy.
 
-A change is judged against the arm's noise, the spread of those reads. Two arms are over 1% and get no verdict: `label_b64` and `label_sudo_b64`. One of the six reads of each takes about 9,600 instructions a batch more, and the cause isn't known. In other runs W2's `copy_b64` and `drop_b64` had such reads too.
+A change is judged against the arm's noise (the spread of those reads). Where performance.tsv has a build floor (the spread between builds of the same code), the larger of the two counts. An arm over 1% gets no verdict. In each run a few arms have reads that take about 9,600 instructions a batch more, and the cause isn't known.
 
 W1 is the file tail (`crates/agent-core/src/file_tail.rs`).
 
@@ -51,7 +51,7 @@ W3 is the filter rules (`crates/agent-core/src/filter.rs`, `record.rs` and `atta
 
 | Arm | What it does | Instructions a line | Noise [%] |
 | --- | --- | ---: | ---: |
-| `copy_b64` | clones the batch | 2,192 | 0.00 |
+| `copy_b64` | clones the batch | 2,192 | 0.01 |
 | `drop_b64` | then drops debug lines with one CEL rule | 11,838 | 0.00 |
 | `mask_b64` | then masks each request id with one CEL rule | 19,069 | 0.00 |
 | `label_b64` | then looks for ATT&CK ids by the built-in rules, no hits | 4,663 | 3.23 |

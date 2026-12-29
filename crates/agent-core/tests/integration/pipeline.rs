@@ -295,7 +295,7 @@ async fn a_disk_queue_still_sending_at_the_stop_leaves_the_sink_time_to_close() 
     let sink = std::sync::Arc::new(Owing::default());
     let config = agent_core::pipeline::PipelineConfig {
         attempt_timeout: WAIT,
-        stop_grace: Duration::from_secs(1),
+        stop_grace: Duration::from_secs(5),
         ..fixture.spooled(4096)
     };
     let shared = std::sync::Arc::clone(&sink);

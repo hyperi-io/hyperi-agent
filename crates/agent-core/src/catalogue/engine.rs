@@ -8,7 +8,7 @@
 
 //! Runs a service definition's three discovery steps against a host.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -113,8 +113,30 @@ impl DefinedService {
         }
     }
 
-    /// Each copy: its name, what `{copy}` is, and how it was found.
+    /// Each copy: its name, what `{copy}` is, and how it was found. A name two copies would share
+    /// has a number on all but the first.
     fn copies(&self, copies: &Copies) -> Vec<(String, String, String)> {
+        let mut found = self.listed(copies);
+        let mut names: HashSet<String> = found.iter().map(|(name, ..)| name.clone()).collect();
+        let mut last: HashMap<String, usize> = HashMap::new();
+        for (name, ..) in &mut found {
+            let Some(n) = last.get_mut(name) else {
+                last.insert(name.clone(), 1);
+                continue;
+            };
+            let mut numbered = std::iter::repeat_with(|| {
+                *n += 1;
+                format!("{name}-{n}")
+            });
+            *name = numbered
+                .find(|numbered| names.insert(numbered.clone()))
+                .unwrap_or_default();
+        }
+        found
+    }
+
+    /// [`Self::copies`] under the names the definition gives them.
+    fn listed(&self, copies: &Copies) -> Vec<(String, String, String)> {
         match copies {
             Copies::Glob { pattern, instance } => {
                 let wild: Vec<usize> = Path::new(pattern)

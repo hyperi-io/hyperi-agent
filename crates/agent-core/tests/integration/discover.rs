@@ -603,13 +603,83 @@ async fn a_look_that_finds_out_nothing_leaves_the_services_found_running() {
 /// part their sources share a name, so the first is numbered.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_copy_that_is_gone_stops_beside_one_whose_name_opens_its_own_and_reads_on() {
-    for part in ["", "part = old-main\n"] {
-        one_copy_gone(part).await;
+    for (part, is_there) in [("", true), ("part = old-main\n", true), ("", false)] {
+        one_copy_gone(part, is_there).await;
     }
 }
 
-async fn one_copy_gone(part: &str) {
+async fn one_copy_gone(part: &str, is_there: bool) {
     let fixture = Fixture::new();
+    let (root, running) = web_and_web_old(&fixture, part).await;
+
+    if is_there {
+        fs::write(root.join("web.conf"), "log").unwrap();
+    } else {
+        fs::remove_file(root.join("web.conf")).unwrap();
+    }
+    // Renamed into place, as a look at an empty list would find `web` gone too.
+    fs::write(root.join("installed.new"), "web\n").unwrap();
+    fs::rename(root.join("installed.new"), root.join("installed")).unwrap();
+    looked(&root).await;
+    append(&root.join("web-old/app.log"), &["gone".into()]);
+    append(&root.join("web/app.log"), &["reads on".into()]);
+    assert!(eventually(WAIT, || fixture.delivered().len() > 2).await);
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    running.stop().await;
+    assert_eq!(fixture.delivered()[2..], ["reads on"], "{part} {is_there}");
+}
+
+/// The sources share a name, which `web-old` has and `web` would get with `web-old` out of the way.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_copy_that_cannot_be_told_keeps_its_name_from_another() {
+    let fixture = Fixture::new();
+    let (root, running) = web_and_web_old(&fixture, "part = old-main\n").await;
+    fs::write(root.join("web-old.conf"), "log").unwrap();
+    looked(&root).await;
+    append(&root.join("web-old/app.log"), &["old reads on".into()]);
+    append(&root.join("web/app.log"), &["web reads on".into()]);
+    assert!(eventually(WAIT, || fixture.delivered().len() > 3).await);
+    running.stop().await;
+    let mut after = fixture.delivered().split_off(2);
+    after.sort();
+    assert_eq!(after, ["old reads on", "web reads on"]);
+}
+
+/// `web-old` goes and `web` reads its log from then on, under the source that runs and after a
+/// restart.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_log_another_copy_takes_over_is_read_for_as_long_as_that_one_may_be_there() {
+    let fixture = Fixture::new();
+    let (root, running) = web_and_web_old(&fixture, "").await;
+    // No look sees one change without the other.
+    fs::write(root.join("unsure"), "").unwrap();
+    looked(&root).await;
+    let old = fs::read(root.join("web-old.conf")).unwrap();
+    fs::write(root.join("web.conf"), &old).unwrap();
+    fs::write(root.join("installed"), "web\n").unwrap();
+    fs::remove_file(root.join("unsure")).unwrap();
+    looked(&root).await;
+    fs::write(root.join("web.conf"), "log").unwrap();
+    looked(&root).await;
+    append(&root.join("web-old/app.log"), &["reads on".into()]);
+    assert!(eventually(WAIT, || fixture.delivered().len() > 2).await);
+    running.stop().await;
+    fs::write(root.join("web.conf"), &old).unwrap();
+    append(
+        &root.join("web-old/app.log"),
+        &["written while stopped".into()],
+    );
+    let running = run(&fixture, discovering(&root));
+    assert!(eventually(WAIT, || fixture.delivered().len() > 3).await);
+    running.stop().await;
+    assert_eq!(
+        fixture.delivered()[2..],
+        ["reads on", "written while stopped"]
+    );
+}
+
+/// Copies `web` and `web-old` once both are read, the first with `part` in its config.
+async fn web_and_web_old(fixture: &Fixture, part: &str) -> (PathBuf, crate::common::Running) {
     let root = fixture.dir.path().join("svc");
     for copy in ["web", "web-old"] {
         let logs = root.join(copy);
@@ -620,20 +690,9 @@ async fn one_copy_gone(part: &str) {
         append(&logs.join("app.log"), &[format!("{copy} before")]);
     }
     fs::write(root.join("installed"), "web\nweb-old\n").unwrap();
-    let running = run(&fixture, discovering(&root));
+    let running = run(fixture, discovering(&root));
     assert!(eventually(WAIT, || fixture.delivered().len() == 2).await);
-
-    fs::write(root.join("web.conf"), "log").unwrap();
-    // Renamed into place, as a look at an empty list would find `web` gone too.
-    fs::write(root.join("installed.new"), "web\n").unwrap();
-    fs::rename(root.join("installed.new"), root.join("installed")).unwrap();
-    looked(&root).await;
-    append(&root.join("web-old/app.log"), &["gone".into()]);
-    append(&root.join("web/app.log"), &["reads on".into()]);
-    assert!(eventually(WAIT, || fixture.delivered().len() > 2).await);
-    tokio::time::sleep(Duration::from_secs(1)).await;
-    running.stop().await;
-    assert_eq!(fixture.delivered()[2..], ["reads on"], "{part}");
+    (root, running)
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
@@ -647,6 +706,7 @@ async fn a_service_installed_after_start_is_read_from_the_next_rescan() {
         ("file:testsvc-app:fp-1", true),
         ("windows_event_log:testsvc-admin:AD FS/Admin", true),
         ("journald:testsvc-unit", true),
+        ("discover:names", true),
         ("file:other-app:fp-1", false),
         ("file:testsvcx-app:fp-1", false),
         ("testsvc-app", false),

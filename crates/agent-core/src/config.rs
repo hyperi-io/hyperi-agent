@@ -1434,7 +1434,7 @@ pub enum IdentitySection {
 /// record the one before left. Then drop rules run in order, and the first that matches drops the record. Keep and scrub rules each read a record
 /// that is sent as it was before any keep rule cut it. The first scrub rule that matches says how
 /// it is scrubbed. A rule that fails on a record lets it through unchanged.
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize, JsonSchema)]
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Deserialize, Serialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 #[schemars(extend(
     "if" = is_a_label_rule(),
@@ -1515,7 +1515,9 @@ impl FilterSection {
 }
 
 /// What a matching filter rule does.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize, Serialize, JsonSchema)]
+#[derive(
+    Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord, Deserialize, Serialize, JsonSchema,
+)]
 #[serde(rename_all = "snake_case")]
 pub enum FilterActionSection {
     /// The record is not sent, and its position is stored as if it had been.
@@ -1609,7 +1611,9 @@ impl Default for ScrubSection {
 }
 
 /// What a scrub does.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize, Serialize, JsonSchema)]
+#[derive(
+    Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord, Deserialize, Serialize, JsonSchema,
+)]
 #[serde(rename_all = "snake_case")]
 pub enum ScrubModeSection {
     /// What is found is replaced with a token.

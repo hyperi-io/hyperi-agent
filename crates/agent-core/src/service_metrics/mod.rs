@@ -725,7 +725,9 @@ pub(crate) mod tests {
         let many: Vec<String> = (0..=MOST_POINTS)
             .map(|n| format!("m{{n=\"{n}\"}} 1\n"))
             .collect();
-        let (many, _asked) = fetch::tests::serve(answer(&many.concat())).await;
+        let many = answer(&many.concat());
+        let (alone, _asked) = fetch::tests::serve(many.clone()).await;
+        let (many, _asked) = fetch::tests::serve(many).await;
         let (good, _asked) = fetch::tests::serve(answer("up 1\nc NaN\n")).await;
         let mut came = Came {
             page: 0,
@@ -740,7 +742,11 @@ pub(crate) mod tests {
         assert_eq!(dropped.0, BTreeMap::from([("value", 1)]));
 
         // Nothing listens there any more.
-        for (pages, why) in [(&[][..], "no page"), (&[gone], "127.0.0.1")] {
+        for (pages, why) in [
+            (&[][..], "no page"),
+            (&[gone], "127.0.0.1"),
+            (&[alone], "its first metric has over 2000 points"),
+        ] {
             let read = read_pages(PageFormat::Prometheus, pages, &mut dropped, &mut came).await;
             let got = read.unwrap_err();
             assert!(got.contains(why), "{why}: {got}");
