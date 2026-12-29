@@ -617,8 +617,7 @@ fn leave_journals(found: Vec<(String, Detected)>, journals: &UnitJournals, filte
 struct Child {
     task: JoinHandle<()>,
     owner: Option<Owner>,
-    section: serde_json::Value,
-    is_journal: bool,
+    found: Detected,
     stop: CancellationToken,
 }
 
@@ -702,7 +701,7 @@ impl Source for ServicesSource {
                 };
                 // Seen even where looking failed, or its change would start the next look at once.
                 let has_reader = *whole.borrow_and_update();
-                let left = wanted.as_mut().map(|wanted| {
+                let mut left = wanted.as_mut().map(|wanted| {
                     let is_left = |_: &String, found: &mut Detected| {
                         has_reader && is_unit_journal(&found.section)
                     };
@@ -711,7 +710,7 @@ impl Source for ServicesSource {
                         .collect::<Vec<(String, Detected)>>()
                 });
                 // One the look missed is left too, or both would read it.
-                let is_left = |child: &Child| has_reader && child.is_journal;
+                let is_left = |child: &Child| has_reader && is_unit_journal(&child.found.section);
                 let is_gone = |child: &Child| {
                     let is_of = |owner: &Owner| unsure.iter().any(|at: &Owner| at.holds(owner));
                     !child.owner.as_ref().is_some_and(is_of)
@@ -722,7 +721,7 @@ impl Source for ServicesSource {
                         wanted.as_ref().is_some_and(|wanted| {
                             wanted.get(*name).map_or_else(
                                 || is_left(child) || is_gone(child),
-                                |found| shape(&found.section) != child.section,
+                                |found| shape(&found.section) != shape(&child.found.section),
                             )
                         })
                     })
@@ -738,8 +737,12 @@ impl Source for ServicesSource {
                             "its service is gone"
                         };
                         tracing::info!(source = %name, "stopping a discovered source: {why}");
+                        let missed = is_left(&child);
                         child.stop.cancel();
                         let _ = child.task.await;
+                        if missed && let Some(left) = &mut left {
+                            left.push((name, child.found));
+                        }
                     }
                 }
                 if let Some(left) = left
@@ -764,8 +767,7 @@ impl Source for ServicesSource {
                             let child = Child {
                                 task: tokio::spawn(supervise(source, supervisor)),
                                 owner: owners.remove(&name),
-                                section: shape(&found.section),
-                                is_journal: is_unit_journal(&found.section),
+                                found,
                                 stop,
                             };
                             children.insert(name, child);
@@ -874,6 +876,12 @@ mod tests {
 
     #[tokio::test]
     async fn a_services_journal_has_one_reader_as_the_source_of_the_whole_journal_comes_and_goes() {
+        for starts_with_whole in [true, false] {
+            one_reader(starts_with_whole).await;
+        }
+    }
+
+    async fn one_reader(starts_with_whole: bool) {
         let running = watch::Sender::new((0, Vec::new()));
         let counter = running.clone();
         let build: BuildSource = Arc::new(move |section| {
@@ -908,7 +916,9 @@ mod tests {
         let _stop = shutdown.clone().drop_guard();
         journals.share([&mut whole]);
         let whole: Arc<dyn Source> = Arc::new(Whole);
-        journals.running(&[Arc::clone(&whole)]);
+        if starts_with_whole {
+            journals.running(&[Arc::clone(&whole)]);
+        }
         let mut follower = journals.follow();
         let _task = source.spawn(SourceCtx {
             cursors: HashMap::new(),
@@ -918,17 +928,26 @@ mod tests {
             start_no: 1,
             registry: Arc::default(),
         });
-        follower.looked().await;
-        let left = follower.now();
-        assert_eq!(left[0].name, "web-journal");
-        assert_eq!(left[0].units, ["web.service"]);
-        assert_eq!(
-            running.borrow().0,
-            0,
-            "no source of its own beside that one"
-        );
+        if starts_with_whole {
+            follower.looked().await;
+            let left = follower.now();
+            assert_eq!(left[0].name, "web-journal");
+            assert_eq!(left[0].units, ["web.service"]);
+            assert_eq!(
+                running.borrow().0,
+                0,
+                "no source of its own beside that one"
+            );
+        }
 
-        for is_shut in [false, true] {
+        // Without a look that found it beside the whole journal, the service's rules come from
+        // the source of its own.
+        let looks: &[bool] = if starts_with_whole {
+            &[false, true]
+        } else {
+            &[true]
+        };
+        for &is_shut in looks {
             // At level `low` no source reads the whole journal.
             journals.running(&[]);
             let mut starts = running.subscribe();

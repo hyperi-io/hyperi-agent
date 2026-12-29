@@ -35,7 +35,8 @@ use crate::common::{Fixture, WAIT, agent, append, eventually, host, pipeline_con
 /// line naming the log when it is not `main`, and a `refused = <why>` line per path the
 /// config names that the service would not read. An `unsafe = <why>` line fails the log folder
 /// check. Looking for it panics while a `panic` file is
-/// there, and can't tell whether it is installed while an `unsure` one is.
+/// there, and can't tell whether it is installed while an `unsure` one is. Each look adds a line to
+/// `looks`.
 struct DirService {
     root: PathBuf,
 }
@@ -46,6 +47,7 @@ impl Service for DirService {
     }
 
     fn installed(&self) -> Result<Vec<Installed>, Missing> {
+        append(&self.root.join("looks"), &["look".into()]);
         assert!(!self.root.join("panic").exists(), "a parser gave up");
         if self.root.join("unsure").exists() {
             return Err("its key is closed".to_owned().into());
@@ -108,6 +110,14 @@ impl Service for DirService {
                 .collect(),
         })
     }
+}
+
+/// Waits until a look that began after this call has been acted on, which is when the one after
+/// it begins.
+async fn looked(root: &Path) {
+    let looks = || fs::read_to_string(root.join("looks")).map_or(0, |looks| looks.lines().count());
+    let from = looks();
+    assert!(eventually(WAIT, || looks() >= from + 2).await, "no rescan");
 }
 
 fn catalogue() -> Catalogue {
@@ -569,8 +579,7 @@ async fn a_look_that_finds_out_nothing_leaves_the_services_found_running() {
         } else {
             fs::rename(root.join(from), root.join(to)).unwrap();
         }
-        // Several rescans pass at 50 ms each.
-        tokio::time::sleep(Duration::from_secs(1)).await;
+        looked(&root).await;
         wanted.push(format!("beside {to}"));
         append(&logs.join("app.log"), &wanted[wanted.len() - 1..]);
         assert!(
@@ -583,7 +592,7 @@ async fn a_look_that_finds_out_nothing_leaves_the_services_found_running() {
         }
     }
     fs::write(root.join("default.conf"), "unsafe = open to all\n").unwrap();
-    tokio::time::sleep(Duration::from_secs(1)).await;
+    looked(&root).await;
     append(&logs.join("app.log"), &["planted".into()]);
     tokio::time::sleep(Duration::from_secs(1)).await;
     running.stop().await;
@@ -611,8 +620,7 @@ async fn a_copy_that_is_gone_stops_beside_one_whose_name_opens_its_own_and_reads
 
     fs::write(root.join("web.conf"), "log").unwrap();
     fs::write(root.join("installed"), "web\n").unwrap();
-    // Several rescans pass at 50 ms each.
-    tokio::time::sleep(Duration::from_secs(1)).await;
+    looked(&root).await;
     append(&root.join("web-old/app.log"), &["gone".into()]);
     append(&root.join("web/app.log"), &["reads on".into()]);
     assert!(eventually(WAIT, || fixture.delivered().len() > 2).await);

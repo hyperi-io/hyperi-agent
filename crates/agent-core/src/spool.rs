@@ -610,6 +610,11 @@ fn settings(config: &SpoolConfig, parts: &SenderParts) -> TieredSinkConfig {
 /// Deletes every spool scalo set aside in `dir` but the newest, so damage that keeps coming back
 /// does not fill the disk.
 fn clear_set_aside(dir: &Path) {
+    /// Held by the pass under way, which a pipeline that stops leaves behind it.
+    static CLEARING: Mutex<()> = Mutex::new(());
+    let Ok(_clearing) = CLEARING.try_lock() else {
+        return;
+    };
     let Ok(entries) = std::fs::read_dir(dir) else {
         return;
     };
