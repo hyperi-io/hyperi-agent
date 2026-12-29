@@ -45,12 +45,6 @@ pub struct HostFacts {
 /// A host role detection keys on.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Role {
-    /// Sysmon's channel exists.
-    Sysmon,
-    /// `ForwardedEvents` has subscriptions: a Windows Event Collector.
-    EventCollector,
-    /// The DNS Server role is installed.
-    DnsServer,
     /// IIS is installed.
     Iis,
     /// A SQL Server instance is installed.
@@ -64,9 +58,6 @@ impl Role {
     #[must_use]
     pub const fn describe(self) -> &'static str {
         match self {
-            Self::Sysmon => "Sysmon is installed",
-            Self::EventCollector => "this host collects forwarded events",
-            Self::DnsServer => "this host is a DNS server",
             Self::Iis => "IIS is installed",
             Self::SqlServer => "SQL Server is installed",
             Self::DomainController => "this host is a domain controller",

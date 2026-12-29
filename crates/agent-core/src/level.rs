@@ -732,7 +732,7 @@ impl Run {
 
     async fn forward(&mut self, envelope: Envelope) -> Result<(), Closed> {
         if let Some(record) = &envelope.record
-            && !is_of_service(&envelope.stream, record)
+            && !is_at_every_level(&envelope.stream, record)
         {
             self.meter.add(&envelope.stream);
         }
@@ -744,9 +744,13 @@ impl Run {
     }
 }
 
-/// Whether `record` is a discovered service's, which the source of the whole journal sends on its
-/// own `stream`. A lower level would not stop it, so the budget leaves it out.
-fn is_of_service(stream: &StreamId, record: &Record) -> bool {
+/// Whether a lower level would not stop `record`, so the budget leaves it out: another host
+/// forwarded it, or it is a discovered service's, which the source of the whole journal sends on
+/// its own `stream`.
+fn is_at_every_level(stream: &StreamId, record: &Record) -> bool {
+    if record.stamp.host.via.is_some() {
+        return true;
+    }
     let reader = stream.0.split_once(':').map(|(_, name)| name);
     reader == Some(WHOLE_JOURNAL) && record.stamp.source.name != WHOLE_JOURNAL
 }
@@ -828,20 +832,28 @@ mod tests {
     }
 
     #[test]
-    fn the_budget_leaves_out_what_the_whole_journals_source_sends_for_a_service() {
+    fn the_budget_leaves_out_what_a_lower_level_would_not_stop() {
+        // (stream, source, forwarding host, left out)
         let cases = [
-            ("journald:system", "system", false),
-            ("journald:system", "nginx-journal", true),
+            ("journald:system", "system", None, false),
+            ("journald:system", "nginx-journal", None, true),
             // Another source's records count, whatever they are named.
-            ("file:app:1", "app", false),
-            ("eventlog:windows-events:Security", "windows-events", false),
+            ("file:app:1", "app", None, false),
+            ("windows_event_log:default:Security", "default", None, false),
+            (
+                "windows_event_log:default:ForwardedEvents",
+                "default",
+                Some("collector"),
+                true,
+            ),
         ];
-        for (stream, name, is_out) in cases {
+        for (stream, name, via, is_out) in cases {
             let mut record = crate::record::tests_support::record("m");
             let mut stamp = (*record.stamp).clone();
             stamp.source.name = name.into();
+            stamp.host.via = via.map(str::to_owned);
             record.stamp = crate::record::Interned::new(stamp);
-            let got = is_of_service(&StreamId(stream.into()), &record);
+            let got = is_at_every_level(&StreamId(stream.into()), &record);
             assert_eq!(got, is_out, "{stream} {name}");
         }
     }
