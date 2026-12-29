@@ -22,12 +22,13 @@ use windows_sys::Win32::Foundation::{
     ERROR_TIMEOUT, GetLastError, HANDLE, WAIT_FAILED, WAIT_TIMEOUT,
 };
 use windows_sys::Win32::System::EventLog::{
-    EVT_HANDLE, EVT_VARIANT, EvtChannelConfigType, EvtChannelTypeAnalytic, EvtChannelTypeDebug,
-    EvtClose, EvtCreateBookmark, EvtFormatMessage, EvtFormatMessageXml,
-    EvtGetChannelConfigProperty, EvtNext, EvtOpenChannelConfig, EvtOpenPublisherMetadata, EvtQuery,
-    EvtQueryChannelPath, EvtQueryReverseDirection, EvtRender, EvtRenderBookmark, EvtRenderEventXml,
-    EvtSubscribe, EvtSubscribeStartAfterBookmark, EvtSubscribeStartAtOldestRecord,
-    EvtSubscribeStrict, EvtUpdateBookmark,
+    EVT_CHANNEL_CONFIG_PROPERTY_ID, EVT_HANDLE, EVT_VARIANT, EvtChannelConfigEnabled,
+    EvtChannelConfigType, EvtChannelTypeAnalytic, EvtChannelTypeDebug, EvtClose, EvtCreateBookmark,
+    EvtFormatMessage, EvtFormatMessageXml, EvtGetChannelConfigProperty, EvtNext,
+    EvtOpenChannelConfig, EvtOpenPublisherMetadata, EvtQuery, EvtQueryChannelPath,
+    EvtQueryReverseDirection, EvtRender, EvtRenderBookmark, EvtRenderEventXml, EvtSubscribe,
+    EvtSubscribeStartAfterBookmark, EvtSubscribeStartAtOldestRecord, EvtSubscribeStrict,
+    EvtUpdateBookmark,
 };
 use windows_sys::Win32::System::Threading::{CreateEventW, ResetEvent, WaitForMultipleObjects};
 
@@ -244,13 +245,11 @@ pub fn probe(query: &str) -> Result<(), Code> {
     owned(handle).map(drop)
 }
 
-/// `Analytic` or `Debug` for a channel of a type no subscriber can read, which `EvtQuery`
-/// still accepts. `None` for an Admin or Operational channel.
-///
-/// # Errors
-///
-/// Returns the Win32 error for a channel the host lacks or the agent may not configure.
-pub fn unsubscribable(channel: &str) -> Result<Option<&'static str>, Code> {
+/// One property of `channel`'s configuration, for a property that is a plain number.
+fn channel_config(
+    channel: &str,
+    property: EVT_CHANNEL_CONFIG_PROPERTY_ID,
+) -> Result<EVT_VARIANT, Code> {
     let path = wide(channel);
     #[allow(unsafe_code)]
     // SAFETY: path is NUL-terminated and outlives the call. Session 0 is the local host.
@@ -263,18 +262,35 @@ pub fn unsubscribable(channel: &str) -> Result<Option<&'static str>, Code> {
     #[allow(unsafe_code)]
     // SAFETY: value is a writable EVT_VARIANT of `size` bytes and config is an open handle.
     let ok = unsafe {
-        EvtGetChannelConfigProperty(
-            config.0,
-            EvtChannelConfigType,
-            0,
-            size,
-            &raw mut value,
-            &raw mut used,
-        )
+        EvtGetChannelConfigProperty(config.0, property, 0, size, &raw mut value, &raw mut used)
     };
     if ok == 0 {
         return Err(Code::last());
     }
+    Ok(value)
+}
+
+/// Whether `channel` is switched off, so it takes no events.
+///
+/// # Errors
+///
+/// Returns the Win32 error for a channel the host lacks or the agent may not look at.
+pub fn is_off(channel: &str) -> Result<bool, Code> {
+    let value = channel_config(channel, EvtChannelConfigEnabled)?;
+    #[allow(unsafe_code)]
+    // SAFETY: the enabled property is returned as an EvtVarTypeBoolean.
+    let on = unsafe { value.Anonymous.BooleanVal };
+    Ok(on == 0)
+}
+
+/// `Analytic` or `Debug` for a channel of a type no subscriber can read, which `EvtQuery`
+/// still accepts. `None` for an Admin or Operational channel.
+///
+/// # Errors
+///
+/// Returns the Win32 error for a channel the host lacks or the agent may not look at.
+pub fn unsubscribable(channel: &str) -> Result<Option<&'static str>, Code> {
+    let value = channel_config(channel, EvtChannelConfigType)?;
     #[allow(unsafe_code)]
     // SAFETY: the channel type property is returned as an EvtVarTypeUInt32.
     let kind = unsafe { value.Anonymous.UInt32Val };

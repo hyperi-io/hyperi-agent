@@ -36,7 +36,8 @@ use crate::query::{self, ChannelQuery};
 const OLDEST: &[u8] = b"oldest";
 /// How long the reader waits for a signal before reading every stream anyway.
 const WAIT: Duration = Duration::from_millis(500);
-/// How often a missing optional channel, or one that refused the agent, is tried again.
+/// How often a missing optional channel, one that refused the agent or one switched off is
+/// tried again.
 const RETRY: Duration = Duration::from_secs(60);
 /// Events taken per `EvtNext`, at most. Above 31 the call can fail with error 1734, and large
 /// events can make it fail below that, so a stream halves its batch on 1734.
@@ -205,6 +206,16 @@ fn unfiltered(source: &str, channel: &str, code: Code) {
     );
 }
 
+/// Whether `channel` is known to be on.
+fn is_on(channel: &str) -> bool {
+    matches!(ffi::is_off(channel), Ok(false))
+}
+
+/// When to look again at `channel`, just subscribed to, unless it is on.
+fn look_again(channel: &str) -> Option<Instant> {
+    (!is_on(channel)).then(|| Instant::now() + RETRY)
+}
+
 fn is_optional(optional: &[String], channel: &str) -> bool {
     optional.iter().any(|c| c.eq_ignore_ascii_case(channel))
 }
@@ -289,6 +300,9 @@ struct Stream {
     batch: usize,
     /// A read of fewer has been logged at warn, and the next ones go to debug.
     warned: bool,
+    /// When to look again at a channel not known to be on when it was subscribed to. One that has
+    /// never been on has no log file, and a subscription made before the file exists gets no event.
+    off_until: Option<Instant>,
 }
 
 struct Reader {
@@ -412,6 +426,7 @@ impl Reader {
             .filter(|c| !c.is_forget())
             .map(|c| c.0.clone());
         let signal = Signal::new().map_err(|c| self.failed(&format!("signal: {c}")))?;
+        let was_on = is_on(&query.channel);
 
         let mut gap: Option<(String, String)> = None;
         let mut marker: Option<Bytes> = None;
@@ -460,8 +475,13 @@ impl Reader {
         if let Some(cursor) = marker {
             self.send(&id, None, cursor)?;
         }
-        if retried.is_some() {
-            tracing::info!(source = %self.config.name, channel = %query.channel, "channel now read");
+        let (source, channel) = (&self.config.name, &query.channel);
+        let is_off = ffi::is_off(channel);
+        let is_on = was_on && is_off == Ok(false);
+        if is_off == Ok(true) {
+            tracing::info!(%source, %channel, "channel is off; looking again every {}s", RETRY.as_secs());
+        } else if retried.is_some() {
+            tracing::info!(%source, %channel, "channel now read");
         }
         self.streams.push(Stream {
             subscription,
@@ -472,6 +492,7 @@ impl Reader {
             drained: false,
             batch: BATCH,
             warned: false,
+            off_until: (!is_on).then(|| Instant::now() + RETRY),
         });
         self.note_drops();
         Ok(())
@@ -569,7 +590,26 @@ impl Reader {
         for p in due {
             self.open(p.query, Some(p.why))?;
         }
+        for i in 0..self.streams.len() {
+            self.look_if_off(i, now)?;
+        }
         Ok(())
+    }
+
+    /// Subscribes again to a channel that was off and is now on.
+    fn look_if_off(&mut self, i: usize, now: Instant) -> Result<(), Stop> {
+        let Some(stream) = self.streams.get_mut(i) else {
+            return Ok(());
+        };
+        if stream.off_until.is_none_or(|at| at > now) {
+            return Ok(());
+        }
+        stream.off_until = Some(now + RETRY);
+        if !is_on(&stream.query.channel) {
+            return Ok(());
+        }
+        tracing::info!(source = %self.config.name, channel = %stream.query.channel, "channel turned on; now read");
+        self.resubscribe(i)
     }
 
     /// Reads one batch from one stream. Returns whether there was anything to read.
@@ -607,13 +647,12 @@ impl Reader {
         Ok(true)
     }
 
-    /// Halves the stream's batch and resubscribes after its bookmark, or at the oldest event
-    /// before it has read one, since a failed read moves past the events it did not return.
-    fn read_fewer(&mut self, i: usize, code: Code) -> Result<(), Stop> {
+    /// Subscribes again after the stream's bookmark, or at the oldest event before it has read
+    /// one. A log cleared since the bookmark is a gap.
+    fn resubscribe(&mut self, i: usize) -> Result<(), Stop> {
         let Some(stream) = self.streams.get_mut(i) else {
             return Ok(());
         };
-        stream.batch = next_batch(stream.batch, true);
         // A restart reads on from the stored cursor, and the oldest event would send all again.
         let positioned = ffi::render_bookmark(&stream.bookmark, &mut self.buffer)
             .map_err(|c| {
@@ -628,23 +667,37 @@ impl Reader {
         } else {
             StartAt::Oldest
         };
-        stream.subscription = self
+        let opened = self
             .subscriber
-            .subscribe(&stream.signal, &mut stream.query, start)
-            .map_err(|c| {
-                Stop::Failed(error(
-                    &self.config.name,
-                    &format!("channel {}: resubscribe: {c}", stream.query.channel),
-                ))
-            })?;
+            .subscribe(&stream.signal, &mut stream.query, start);
+        match opened {
+            Ok(subscription) => stream.subscription = subscription,
+            Err(code) if code.is_gap() => return self.restart_at_oldest(i, code),
+            Err(code) => {
+                let message = format!("channel {}: resubscribe: {code}", stream.query.channel);
+                return Err(self.failed(&message));
+            }
+        }
         stream.drained = false;
+        stream.off_until = look_again(&stream.query.channel);
+        self.note_drops();
+        Ok(())
+    }
+
+    /// Halves the stream's batch and subscribes again, since a failed read moves past the events
+    /// it did not return.
+    fn read_fewer(&mut self, i: usize, code: Code) -> Result<(), Stop> {
+        self.resubscribe(i)?;
+        let Some(stream) = self.streams.get_mut(i) else {
+            return Ok(());
+        };
+        stream.batch = next_batch(stream.batch, true);
         let (source, channel, batch) = (&self.config.name, &stream.query.channel, stream.batch);
         if std::mem::replace(&mut stream.warned, true) {
             tracing::debug!(%source, %channel, batch, error = %code, "reading fewer events at a time");
         } else {
             tracing::warn!(%source, %channel, batch, error = %code, "events too large for one read; reading fewer at a time");
         }
-        self.note_drops();
         Ok(())
     }
 
@@ -665,6 +718,7 @@ impl Reader {
         stream.subscription = subscription;
         stream.bookmark = bookmark;
         stream.drained = false;
+        stream.off_until = look_again(&stream.query.channel);
         let id = stream.id.clone();
         let channel = stream.query.channel.clone();
         self.note_drops();
