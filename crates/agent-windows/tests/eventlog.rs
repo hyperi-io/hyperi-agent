@@ -489,6 +489,65 @@ async fn an_optional_channel_installed_after_start_is_read_at_the_next_retry() {
     );
 }
 
+/// A channel only the test below reads, which Windows ships off and a DNS lookup writes to.
+const OFF: &str = "Microsoft-Windows-DNS-Client/Operational";
+
+fn wevtutil(args: &[&str]) -> String {
+    let ran = Command::new("wevtutil").args(args).output().unwrap();
+    assert!(ran.status.success(), "wevtutil {args:?}: {}", ran.status);
+    String::from_utf8_lossy(&ran.stdout).into_owned()
+}
+
+/// Puts the channel's settings back, however the test ends.
+struct PutBack {
+    enabled: String,
+    file: String,
+    ours: String,
+}
+
+impl Drop for PutBack {
+    fn drop(&mut self) {
+        let _ = Command::new("wevtutil")
+            .args(["sl", OFF, &self.enabled, &self.file, "/q:true"])
+            .status();
+        let _ = fs::remove_file(&self.ours);
+    }
+}
+
+/// The channel gets a log file that doesn't exist, as one that has never been on has none.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_channel_turned_on_after_start_is_read_at_the_next_retry() {
+    let config = wevtutil(&["gl", OFF]);
+    let setting = |name: &str| {
+        let mut lines = config.lines().map(str::trim);
+        lines.find_map(|line| line.strip_prefix(name)).unwrap()
+    };
+    let root = std::env::var("SystemRoot").unwrap();
+    let ours = format!(
+        r"{root}\System32\winevt\Logs\{}.evtx",
+        token("hyperi-agent-test")
+    );
+    let _put_back = PutBack {
+        enabled: format!("/e:{}", setting("enabled: ")),
+        file: format!("/lfn:{}", setting("logFileName: ")),
+        ours: ours.clone(),
+    };
+    wevtutil(&["sl", OFF, "/e:false", &format!("/lfn:{ours}"), "/q:true"]);
+    let source = build(&section(OFF, None, &[])).unwrap();
+    let name = format!("{}.invalid", token("turned-on"));
+    let reading = {
+        let name = name.clone();
+        tokio::spawn(async move {
+            read_within(&source, Cursors::new(), &name, Duration::from_secs(100)).await
+        })
+    };
+    tokio::time::sleep(Duration::from_secs(3)).await;
+    wevtutil(&["sl", OFF, "/e:true", "/q:true"]);
+    powershell(&format!("Resolve-DnsName {name}"), true);
+    let seen = texts(&reading.await.unwrap());
+    assert!(seen.last().is_some_and(|t| t.contains(&name)), "{seen:?}");
+}
+
 /// A log that denies everyone cannot be removed, so the ACL goes back to the default first.
 fn remove_denied_log(log: &str) {
     let _ = Command::new("wevtutil")
