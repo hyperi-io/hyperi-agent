@@ -722,10 +722,10 @@ pub(crate) mod tests {
         let nothing = answer("a NaN\nb NaN\n");
         let (gone, _asked) = fetch::tests::serve(gone).await;
         let (nothing, _asked) = fetch::tests::serve(nothing).await;
-        let many: String = (0..=MOST_POINTS)
+        let many: Vec<String> = (0..=MOST_POINTS)
             .map(|n| format!("m{{n=\"{n}\"}} 1\n"))
             .collect();
-        let (many, _asked) = fetch::tests::serve(answer(&many)).await;
+        let (many, _asked) = fetch::tests::serve(answer(&many.concat())).await;
         let (good, _asked) = fetch::tests::serve(answer("up 1\nc NaN\n")).await;
         let mut came = Came {
             page: 0,

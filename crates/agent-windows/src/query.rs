@@ -91,9 +91,19 @@ struct Group {
     parts: Vec<Part>,
 }
 
+/// `channel` as its stored position names it, however the config spells it.
+const fn spelled(channel: &str) -> &str {
+    if channel.eq_ignore_ascii_case(FORWARDED) {
+        FORWARDED
+    } else {
+        channel
+    }
+}
+
 /// The query for `channel` with `xpath` as its filter, `*` when there is none.
 #[must_use]
 pub fn from_xpath(channel: &str, xpath: Option<&str>) -> ChannelQuery {
+    let channel = spelled(channel);
     let group = Group {
         position: 0,
         query_id: "0".into(),
@@ -275,10 +285,7 @@ pub fn filtered_query_list(
                 .iter()
                 .position(|(c, _)| c.eq_ignore_ascii_case(channel))
                 .unwrap_or_else(|| {
-                    // Its stored position goes by one spelling, whichever list selects it.
-                    let is_forwarded = channel.eq_ignore_ascii_case(FORWARDED);
-                    let name = if is_forwarded { FORWARDED } else { channel };
-                    channels.push((name.to_owned(), Vec::new()));
+                    channels.push((spelled(channel).to_owned(), Vec::new()));
                     channels.len() - 1
                 });
             let groups = &mut channels[index].1;
@@ -458,6 +465,7 @@ mod tests {
         let list = r#"<QueryList><Query Id="0"><Select Path="forwardedevents">*</Select></Query></QueryList>"#;
         let queries = from_query_list(list).unwrap();
         assert_eq!(queries[0].channel, FORWARDED);
+        assert_eq!(from_xpath("forwardedevents", None).channel, FORWARDED);
     }
 
     #[test]

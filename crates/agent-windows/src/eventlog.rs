@@ -887,18 +887,16 @@ impl Reader {
         record: Option<Record>,
         cursor: Bytes,
     ) -> Result<(), Stop> {
-        // With the receiver down this can wait for hours, and open tables hold message files.
-        if self.ctx.out.capacity() == 0 {
-            self.publishers.clear();
-        }
         let envelope = Envelope {
             stream: stream.clone(),
             record,
             cursor: Cursor(cursor),
             start_no: self.ctx.start_no,
         };
-        self.stats
-            .send_blocking(&self.ctx.out, envelope)
+        let (stats, publishers) = (&self.stats, &mut self.publishers);
+        // Open tables hold message files, which a program's reinstall has to replace.
+        stats
+            .send_blocking_after(&self.ctx.out, envelope, || publishers.clear())
             .map_err(|_| Stop::Shutdown)
     }
 
@@ -1095,7 +1093,8 @@ mod tests {
         let (mut reader, mut received) = system_reader(query::from_xpath("System", None));
         let stream = StreamId("s".into());
         let provider = "Microsoft-Windows-Security-Auditing";
-        for left in (0..reader.ctx.out.max_capacity()).rev() {
+        // Opening the reader took a place.
+        for left in (0..reader.ctx.out.capacity()).rev() {
             let tables = Publisher {
                 english: open_publisher(provider, ffi::EN_US),
                 ..no_tables(Instant::now())

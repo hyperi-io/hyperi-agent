@@ -599,19 +599,24 @@ async fn a_look_that_finds_out_nothing_leaves_the_services_found_running() {
     assert_eq!(fixture.delivered(), wanted);
 }
 
-/// Copy `web` can't be told, and its name opens that of `web-old`, which is gone.
+/// Copy `web` can't be told, and its name opens that of `web-old`, which is gone. With the second
+/// part their sources share a name, so the first is numbered.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_copy_that_is_gone_stops_beside_one_whose_name_opens_its_own_and_reads_on() {
+    for part in ["", "part = old-main\n"] {
+        one_copy_gone(part).await;
+    }
+}
+
+async fn one_copy_gone(part: &str) {
     let fixture = Fixture::new();
     let root = fixture.dir.path().join("svc");
     for copy in ["web", "web-old"] {
         let logs = root.join(copy);
         fs::create_dir_all(&logs).unwrap();
-        fs::write(
-            root.join(format!("{copy}.conf")),
-            format!("log_dir = {}\n", logs.display()),
-        )
-        .unwrap();
+        let part = if copy == "web" { part } else { "" };
+        let config = format!("log_dir = {}\n{part}", logs.display());
+        fs::write(root.join(format!("{copy}.conf")), config).unwrap();
         append(&logs.join("app.log"), &[format!("{copy} before")]);
     }
     fs::write(root.join("installed"), "web\nweb-old\n").unwrap();
@@ -619,14 +624,16 @@ async fn a_copy_that_is_gone_stops_beside_one_whose_name_opens_its_own_and_reads
     assert!(eventually(WAIT, || fixture.delivered().len() == 2).await);
 
     fs::write(root.join("web.conf"), "log").unwrap();
-    fs::write(root.join("installed"), "web\n").unwrap();
+    // Renamed into place, as a look at an empty list would find `web` gone too.
+    fs::write(root.join("installed.new"), "web\n").unwrap();
+    fs::rename(root.join("installed.new"), root.join("installed")).unwrap();
     looked(&root).await;
     append(&root.join("web-old/app.log"), &["gone".into()]);
     append(&root.join("web/app.log"), &["reads on".into()]);
     assert!(eventually(WAIT, || fixture.delivered().len() > 2).await);
     tokio::time::sleep(Duration::from_secs(1)).await;
     running.stop().await;
-    assert_eq!(fixture.delivered()[2..], ["reads on"]);
+    assert_eq!(fixture.delivered()[2..], ["reads on"], "{part}");
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
