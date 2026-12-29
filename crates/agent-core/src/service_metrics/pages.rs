@@ -14,6 +14,7 @@
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
 use std::path::Path;
 
+use super::NoTarget;
 use super::fetch::Page;
 use crate::catalogue::conf::{Apache, Includes, Item, Passed, Reader, walk_blocks, words};
 use crate::catalogue::probe::Probe;
@@ -78,7 +79,7 @@ fn add(
             let page = Page {
                 at,
                 host: host.map_or_else(|| at.to_string(), str::to_owned),
-                path: path.clone(),
+                path: path.replace(' ', "%20"),
             };
             if !found.contains(&page) {
                 found.push(page);
@@ -88,12 +89,15 @@ fn add(
 }
 
 /// `found`, or that there is `none`, with the first file that wasn't read and can hold it.
-fn or_why(found: Vec<Page>, passed: &Passed, none: &str) -> Result<Vec<Page>, String> {
+fn or_why(found: Vec<Page>, passed: &Passed, none: &str) -> Result<Vec<Page>, NoTarget> {
     if !found.is_empty() {
         return Ok(found);
     }
     let unread = passed.refused.first().or_else(|| passed.notes.first());
-    Err(unread.map_or_else(|| none.to_owned(), |why| format!("{none}: {why}")))
+    Err(NoTarget {
+        why: unread.map_or_else(|| none.to_owned(), |why| format!("{none}: {why}")),
+        is_sure: unread.is_none(),
+    })
 }
 
 /// One `server` block of nginx's.
@@ -107,7 +111,7 @@ struct Server {
 }
 
 /// The `stub_status` pages of the nginx config at `config`.
-pub fn nginx(probe: &dyn Probe, config: &Path) -> Result<Vec<Page>, String> {
+pub fn nginx(probe: &dyn Probe, config: &Path) -> Result<Vec<Page>, NoTarget> {
     let mut servers: Vec<Server> = Vec::new();
     // The blocks around a statement, a location with its path when that is one to ask for.
     let mut around: Vec<Option<String>> = Vec::new();
@@ -166,7 +170,9 @@ pub fn nginx(probe: &dyn Probe, config: &Path) -> Result<Vec<Page>, String> {
         port: 80,
     }];
     let mut found = Vec::new();
-    for server in &servers {
+    // A file that wasn't read can hold the `listen` a server seems to lack.
+    let is_whole = passed.refused.is_empty() && passed.notes.is_empty();
+    for server in (servers.iter()).filter(|server| server.listening || is_whole) {
         let listens = if server.listening {
             &server.listens[..]
         } else {
@@ -250,7 +256,7 @@ struct Host {
 }
 
 /// The `server-status` pages of the Apache config at `config`.
-pub fn apache(probe: &dyn Probe, config: &Path) -> Result<Vec<Page>, String> {
+pub fn apache(probe: &dyn Probe, config: &Path) -> Result<Vec<Page>, NoTarget> {
     let mut apache = Apache::new(probe, config);
     let mut reader = Reader::new(probe).each_time();
     let mut listens: Vec<Listen> = Vec::new();
@@ -343,8 +349,8 @@ mod tests {
     struct One(&'static str);
 
     impl Probe for One {
-        fn exists(&self, _: &Path) -> bool {
-            true
+        fn exists(&self, path: &Path) -> bool {
+            path != Path::new("/etc/gone")
         }
 
         fn read_text(&self, path: &Path) -> Result<String, Unread> {
@@ -373,7 +379,7 @@ mod tests {
         }
     }
 
-    type Find = fn(&dyn Probe, &Path) -> Result<Vec<Page>, String>;
+    type Find = fn(&dyn Probe, &Path) -> Result<Vec<Page>, NoTarget>;
 
     fn found(find: Find, config: &'static str) -> Vec<String> {
         find(&One(config), Path::new("/etc/web.conf"))
@@ -419,6 +425,19 @@ mod tests {
                 &[],
             ),
             ("http { server { listen 80; } }", &[]),
+            (
+                "http { server { listen 80; location '/s 1' { stub_status; } } }",
+                &["http://127.0.0.1:80/s%201 as 127.0.0.1:80"],
+            ),
+            // The file that wasn't read can hold its `listen`.
+            (
+                "http { server { include private; location /s { stub_status; } } }",
+                &[],
+            ),
+            (
+                "http { server { include gone; location /s { stub_status; } } }",
+                &[],
+            ),
             // Each server has what it includes, and its first name.
             (
                 "http { server { listen 80; server_name a; server_name b; include snippet; } server { listen 81; server_name c; include snippet; } }",
@@ -487,15 +506,17 @@ mod tests {
     #[test]
     fn a_config_with_no_page_says_what_is_missing() {
         for (find, want) in [(nginx as Find, "stub_status"), (apache, "server-status")] {
-            let why = find(&One(""), Path::new("/etc/web.conf")).unwrap_err();
-            assert!(why.contains(want), "{why}");
+            let none = find(&One(""), Path::new("/etc/web.conf")).unwrap_err();
+            assert!(none.why.contains(want) && none.is_sure, "{none:?}");
         }
         // The file it wasn't allowed to read can hold it.
         for (find, config) in [
             (nginx as Find, "include private;"),
             (apache, "Include private"),
         ] {
-            let why = find(&One(config), Path::new("/etc/web.conf")).unwrap_err();
+            let NoTarget { why, is_sure } =
+                find(&One(config), Path::new("/etc/web.conf")).unwrap_err();
+            assert!(!is_sure, "a file of it wasn't read");
             assert!(
                 why.contains("/etc/private") && why.contains("anyone"),
                 "{why}"

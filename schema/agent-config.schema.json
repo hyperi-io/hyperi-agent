@@ -75,7 +75,7 @@
       }
     },
     "metrics": {
-      "description": "What the agent measures about the host and about itself, and sends over OTLP, to `metrics.otlp` or over an OTLP sink's connection. Off until one of its keys turns it on.",
+      "description": "What the agent measures about the host, its services and itself, and sends over OTLP, to `metrics.otlp` or over an OTLP sink's connection. Off until `enabled` is true or `otlp` is set.",
       "$ref": "#/$defs/MetricsSection",
       "default": {
         "enabled": null,
@@ -677,7 +677,7 @@
       "additionalProperties": false
     },
     "DiskMetricsSection": {
-      "description": "Which disks are reported: those that pass both lists.",
+      "description": "Which disks are reported: those that pass both lists, the first 200 by name.",
       "type": "object",
       "properties": {
         "exclude": {
@@ -689,7 +689,7 @@
           }
         },
         "include": {
-          "description": "Disk name patterns to report, `*` standing for any run of characters. Empty reports every whole disk the exclude list leaves. A logical volume, an encrypted volume, a RAID array or a mounted disk image is reported only when a pattern here names it, as the disks under it count the same work.",
+          "description": "Disk name patterns to report, `*` standing for any run of characters and case ignored. Empty reports every whole disk the exclude list leaves. A logical volume, an encrypted volume, a RAID array or a disk image mounted on macOS or Windows is reported only when a pattern here names it, as the disks under it count the same work. A Linux loop device never is.",
           "type": "array",
           "default": [],
           "items": {
@@ -874,7 +874,7 @@
       "type": "object",
       "properties": {
         "exclude_mountpoints": {
-          "description": "Mount point patterns to leave out. The default is what Kubernetes, containerd, Docker and Podman mount for each container, snap mounts, removable media under `/media`, `/run/media` and `/Volumes`, and on a Mac the parts of the system volume other than its data. Setting it replaces that list.",
+          "description": "Mount point patterns to leave out. The default is mounts whose paths hold pod ids, user names or volume names: what Kubernetes, containerd, Docker and Podman mount for each container, snap mounts, removable media under `/media`, `/run/media` and `/Volumes`, and on a Mac the simulator images under `/Library/Developer/CoreSimulator` and the parts of the system volume other than its data. Setting it replaces that list.",
           "type": "array",
           "default": [
             "/var/lib/kubelet/*",
@@ -1158,6 +1158,25 @@
             "windows-dns-debug"
           ]
         }
+      ]
+    },
+    "HeaderFileSection": {
+      "description": "A header value that is in a file.",
+      "type": "object",
+      "properties": {
+        "path": {
+          "description": "An absolute path to the file, which can't be a link and which only the agent and\nadministrators may read or change. White space around its content is left out.",
+          "type": "string"
+        },
+        "prefix": {
+          "description": "Text put before the content, such as `\"Bearer \"`.",
+          "type": "string",
+          "default": ""
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "path"
       ]
     },
     "HostMetricsSection": {
@@ -1568,7 +1587,7 @@
           }
         },
         "interval_secs": {
-          "description": "Seconds between samples, of the host and of the agent's counts, and between pushes to the collector. At least 10, and at most 86400.",
+          "description": "Seconds between samples of the host, its services and the agent's counts, and between pushes to the collector.",
           "type": "integer",
           "format": "uint64",
           "default": 60,
@@ -1689,6 +1708,14 @@
           "type": "boolean",
           "default": false
         },
+        "header_files": {
+          "description": "Headers whose value is in a file, such as a token a secret store renews. The file is looked\nat again at the first send 30 seconds after the last look, and at once when the collector\nturns the old value down. A name that is in `headers` too is a config error.",
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/$defs/HeaderFileSection"
+          },
+          "default": {}
+        },
         "headers": {
           "description": "Sent on every request, as gRPC metadata or HTTP headers. Group Policy and managed\npreferences reject header values, so set them in the config file.",
           "type": "object",
@@ -1706,6 +1733,18 @@
           "description": "`none`, `system`, or a proxy URL.",
           "type": "string",
           "default": "none"
+        },
+        "stored_count": {
+          "description": "The request header that says how many records or data points were sent, and the answer's\nheader that says how many were stored. A request counts as delivered only when both hold\nthe same number. Until then log records are kept and sent again, and a failed push of\nmetrics is dropped. Set it only for a receiver that answers with the count: with any other,\ndelivery stops at the first batch.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/StoredCountSection"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
         },
         "timeout_ms": {
           "description": "How long one export may take, connect and TLS handshake included. At least 100.",
@@ -1954,8 +1993,19 @@
           "default": "checked"
         },
         "sink": {
-          "description": "Where records go while this route is chosen: an `http`, `syslog` or `grpc` sink.",
-          "$ref": "#/$defs/SinkSection"
+          "description": "Where records go while this route is chosen: an `http`, `syslog`, `grpc` or `otlp` sink.",
+          "$ref": "#/$defs/SinkSection",
+          "not": {
+            "properties": {
+              "type": {
+                "enum": [
+                  "file",
+                  "routes",
+                  "udp"
+                ]
+              }
+            }
+          }
         }
       },
       "additionalProperties": false,
@@ -1975,7 +2025,7 @@
           "pattern": "^[a-z0-9]([a-z0-9-]*[a-z0-9])?$"
         },
         "url": {
-          "description": "The page, such as `http://127.0.0.1:8405/metrics`. Only `http://` on `localhost` or a loopback address is read, with no user, password or token in it, as the log names the page. At most 2,000 characters.",
+          "description": "The page, such as `http://127.0.0.1:8405/metrics`. Only `http://` on `localhost` or a loopback address is read. A user, a password or a `#` fragment is a config error, and so is a path and query over 2,000 characters. The log leaves both out.",
           "type": "string",
           "maxLength": 2000
         }
@@ -2452,6 +2502,14 @@
               "type": "boolean",
               "default": false
             },
+            "header_files": {
+              "description": "Headers whose value is in a file, such as a token a secret store renews. The file is looked\nat again at the first send 30 seconds after the last look, and at once when the collector\nturns the old value down. A name that is in `headers` too is a config error.",
+              "type": "object",
+              "additionalProperties": {
+                "$ref": "#/$defs/HeaderFileSection"
+              },
+              "default": {}
+            },
             "headers": {
               "description": "Sent on every request, as gRPC metadata or HTTP headers. Group Policy and managed\npreferences reject header values, so set them in the config file.",
               "type": "object",
@@ -2469,6 +2527,18 @@
               "description": "`none`, `system`, or a proxy URL.",
               "type": "string",
               "default": "none"
+            },
+            "stored_count": {
+              "description": "The request header that says how many records or data points were sent, and the answer's\nheader that says how many were stored. A request counts as delivered only when both hold\nthe same number. Until then log records are kept and sent again, and a failed push of\nmetrics is dropped. Set it only for a receiver that answers with the count: with any other,\ndelivery stops at the first batch.",
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/StoredCountSection"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null
             },
             "timeout_ms": {
               "description": "How long one export may take, connect and TLS handshake included. At least 100.",
@@ -2497,6 +2567,102 @@
           "required": [
             "type",
             "endpoint"
+          ]
+        },
+        {
+          "description": "One-way UDP, for a network with no path back such as a data diode.",
+          "type": "object",
+          "properties": {
+            "address": {
+              "description": "`host:port`.",
+              "type": "string"
+            },
+            "allow_insecure_transport": {
+              "description": "Send to an address other than loopback, for a network that protects the traffic.",
+              "type": "boolean",
+              "default": false
+            },
+            "burst_packets": {
+              "description": "The packets in a row one gap in the link can take, each covered by one more repair packet. More than 15 seconds of them at `rate_bytes_per_sec` is a config error.",
+              "type": "integer",
+              "format": "uint16",
+              "default": 100,
+              "maximum": 65535,
+              "minimum": 0
+            },
+            "datagram_bytes": {
+              "description": "Largest datagram. It must fit the path, as none is fragmented.",
+              "type": "integer",
+              "format": "uint",
+              "default": 1400,
+              "maximum": 8972,
+              "minimum": 576
+            },
+            "delivery": {
+              "description": "`none`, which accepts that records can be lost.",
+              "$ref": "#/$defs/UdpDelivery"
+            },
+            "filters": {
+              "description": "Filter rules, each dropping, masking, scrubbing or keeping a matching record, run before it is sent, whichever source read it.",
+              "type": "array",
+              "default": [],
+              "items": {
+                "$ref": "#/$defs/FilterSection"
+              },
+              "not": {
+                "contains": {
+                  "properties": {
+                    "action": {
+                      "const": "label"
+                    }
+                  },
+                  "required": [
+                    "action"
+                  ]
+                }
+              }
+            },
+            "max_message_bytes": {
+              "description": "Most bytes sent as one message, which arrives whole or not at all. The receiver's limit must be at least this. A longer record is rejected rather than cut. One that takes more packets than a message can have is a config error.",
+              "type": "integer",
+              "format": "uint",
+              "default": 1048576,
+              "maximum": 67108864,
+              "minimum": 2048
+            },
+            "rate_bytes_per_sec": {
+              "description": "Bytes sent a second, repair packets and packet headers included. The default is 10 Mbit/s. Past what the link or the receiver takes, packets are lost. A rate too low to send the largest batch within `pipeline.attempt_timeout_ms` is a config error.",
+              "type": "integer",
+              "format": "uint64",
+              "default": 1250000,
+              "minimum": 1
+            },
+            "repair_percent": {
+              "description": "Repair packets for each 100 data packets, on top of those for `burst_packets` and 3 spare.",
+              "type": "integer",
+              "format": "uint8",
+              "default": 20,
+              "maximum": 100,
+              "minimum": 0
+            },
+            "sender": {
+              "description": "The name records arrive under, up to 255 bytes. Defaults to the host name.",
+              "type": [
+                "string",
+                "null"
+              ],
+              "default": null
+            },
+            "type": {
+              "type": "string",
+              "const": "udp"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "type",
+            "address",
+            "delivery"
           ]
         },
         {
@@ -2977,6 +3143,25 @@
         }
       ]
     },
+    "StoredCountSection": {
+      "description": "The headers that carry a count of records.",
+      "type": "object",
+      "properties": {
+        "sent_header": {
+          "description": "The request header that says how many records it has.",
+          "type": "string"
+        },
+        "stored_header": {
+          "description": "The answer's header that says how many records are stored.",
+          "type": "string"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "sent_header",
+        "stored_header"
+      ]
+    },
     "SyslogTransport": {
       "description": "How syslog travels.",
       "oneOf": [
@@ -3173,6 +3358,16 @@
         }
       },
       "additionalProperties": false
+    },
+    "UdpDelivery": {
+      "description": "What one-way UDP promises.",
+      "oneOf": [
+        {
+          "description": "No record is confirmed, and one can be lost.",
+          "type": "string",
+          "const": "none"
+        }
+      ]
     },
     "WhenFullSection": {
       "description": "What a full spool does.",

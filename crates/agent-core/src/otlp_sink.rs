@@ -16,6 +16,9 @@
 
 use std::collections::BTreeMap;
 use std::fmt;
+use std::io;
+use std::path::Path;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, LazyLock};
 use std::time::Duration;
 
@@ -24,19 +27,23 @@ use opentelemetry_sdk::Resource;
 use opentelemetry_sdk::resource::{EnvResourceDetector, ResourceDetector};
 use reqwest::Url;
 use scalo::compression::{Codec, Compression};
+use scalo::env::Environment;
 use scalo::sensitive::SensitiveString;
 use scalo::tls::ClientTlsConfig;
 pub use scalo::transport::OtlpProtocol;
+pub use scalo::transport::otlp::{HeaderFile, StoredCount};
 use scalo::transport::{
-    Header, OtlpConfig, OtlpTransport, PayloadFormat, Record as LogEntry, RecordMeta, SendResult,
-    TransportSender,
+    Header, LinkFault, OtlpConfig, OtlpTransport, PayloadFormat, Record as LogEntry, RecordMeta,
+    SendResult, TransportSender,
 };
 use serde_json::Value;
 use time::format_description::well_known::Rfc3339;
 use tokio::time::Instant;
 
-use crate::http_sink::{ProxySetting, TlsSettings, without_userinfo};
+use crate::http_sink::{ProxySetting, TlsSettings, shown_url};
 use crate::record::{AgentInfo, Host, Record};
+use crate::route::Proven;
+use crate::secret::read_secret_file;
 use crate::sink::{Delivery, DeliveryFuture, Sink};
 
 /// The `service.name` on every request's resource, metrics included.
@@ -54,6 +61,10 @@ pub struct OtlpSinkConfig {
     pub protocol: OtlpProtocol,
     /// Sent on every request.
     pub headers: Vec<(String, String)>,
+    /// Headers whose value is in a file, read again when it changes.
+    pub header_files: BTreeMap<String, HeaderFile>,
+    /// The headers that make an answer say how many records it stored.
+    pub stored_count: Option<StoredCount>,
     /// Compress requests with gzip.
     pub gzip: bool,
     /// How long one export may take, connect included.
@@ -72,15 +83,24 @@ impl fmt::Debug for OtlpSinkConfig {
             .map(|(name, _)| format!("{name}: <redacted>"))
             .collect();
         f.debug_struct("OtlpSinkConfig")
-            .field("endpoint", &without_userinfo(&self.endpoint))
+            .field("endpoint", &shown_url(&self.endpoint))
             .field("protocol", &self.protocol)
             .field("headers", &headers)
+            .field("header_files", &header_paths(&self.header_files))
+            .field("stored_count", &self.stored_count)
             .field("gzip", &self.gzip)
             .field("timeout", &self.timeout)
             .field("tls", &self.tls)
             .field("proxy", &self.proxy)
             .finish()
     }
+}
+
+/// Each header's file. A prefix can hold part of a credential, so it's left out.
+pub(crate) fn header_paths(files: &BTreeMap<String, HeaderFile>) -> Vec<(&str, &Path)> {
+    (files.iter())
+        .map(|(name, file)| (name.as_str(), file.path.as_path()))
+        .collect()
 }
 
 /// An OTLP sink that cannot be built.
@@ -97,6 +117,19 @@ pub struct OtlpConnection {
     /// The resource attributes the sink's logs have, with those scalo adds to the logs itself, so
     /// metrics name the same host and agent.
     pub resource: BTreeMap<String, String>,
+    /// Which collector it is. `localhost` with no port is another one over each protocol.
+    to: (OtlpProtocol, String),
+    /// Another collector has taken over, so the header files can hold its credentials.
+    retired: Arc<AtomicBool>,
+}
+
+impl OtlpConnection {
+    /// Stops reading the header files while metrics go anywhere else than `current`, as they can
+    /// hold another collector's credentials. The values read last stay in use.
+    pub(crate) fn keep_files_from(&self, current: Option<&Self>) {
+        let is_other = current.is_none_or(|current| current.to != self.to);
+        self.retired.store(is_other, Ordering::Release);
+    }
 }
 
 impl fmt::Debug for OtlpConnection {
@@ -128,19 +161,35 @@ impl OtlpSink {
         host: &Host,
         agent: &AgentInfo,
     ) -> Result<Self, OtlpSinkError> {
-        Ok(Self {
-            connection: connect(config, host, agent)?,
-            endpoint: shown(&config.endpoint),
-            host: host.clone(),
-        })
+        Ok(Self::over(connect(config, host, agent)?, config, host))
     }
-}
 
-/// `endpoint` as a reason names it, without the parts that can hold a credential.
-fn shown(endpoint: &str) -> String {
-    let mut shown = without_userinfo(endpoint);
-    shown.truncate(shown.find(['?', '#']).unwrap_or(shown.len()));
-    shown
+    /// A sink that connects only to `proven`'s address, keeping the endpoint's host for TLS. Each
+    /// batch opens its own connection, so a new proof takes effect at once.
+    ///
+    /// # Errors
+    ///
+    /// As [`OtlpSink::new`].
+    pub fn pinned(
+        config: &OtlpSinkConfig,
+        proven: Proven,
+        host: &Host,
+        agent: &AgentInfo,
+    ) -> Result<Self, OtlpSinkError> {
+        Ok(Self::over(
+            connect_by(config, Some(proven), host, agent)?,
+            config,
+            host,
+        ))
+    }
+
+    fn over(connection: OtlpConnection, config: &OtlpSinkConfig, host: &Host) -> Self {
+        Self {
+            connection,
+            endpoint: shown_url(&config.endpoint),
+            host: host.clone(),
+        }
+    }
 }
 
 /// The connection to the collector `config` names, with `host` and `agent` on its resource. A
@@ -154,20 +203,57 @@ pub fn connect(
     host: &Host,
     agent: &AgentInfo,
 ) -> Result<OtlpConnection, OtlpSinkError> {
+    connect_by(config, None, host, agent)
+}
+
+fn connect_by(
+    config: &OtlpSinkConfig,
+    proven: Option<Proven>,
+    host: &Host,
+    agent: &AgentInfo,
+) -> Result<OtlpConnection, OtlpSinkError> {
     let settings = transport_config(config, host, agent)?;
-    let transport = OtlpTransport::new(&settings).map_err(|e| OtlpSinkError(e.to_string()))?;
+    let retired = Arc::new(AtomicBool::new(false));
+    let is_retired = Arc::clone(&retired);
+    let mut builder = OtlpTransport::builder(&settings).header_reader(move |path| {
+        if is_retired.load(Ordering::Acquire) {
+            return Err(io::Error::other(
+                "not read, as metrics go to another collector now",
+            ));
+        }
+        read_secret_file(path).map_err(io::Error::other)
+    });
+    if let Some(proven) = proven {
+        builder = builder.resolver(Arc::new(proven));
+    }
+    let transport = builder.build().map_err(|e| OtlpSinkError(e.to_string()))?;
     let from_env = EnvResourceDetector::new().detect();
     Ok(OtlpConnection {
         transport: Arc::new(transport),
-        resource: full_resource(&from_env, settings.resource_attributes),
+        resource: full_resource(&from_env, pod_name(), settings.resource_attributes),
+        to: (settings.protocol, settings.endpoint),
+        retired,
     })
 }
 
+/// The Kubernetes pod the agent runs in, as scalo names it on the logs.
+fn pod_name() -> Option<String> {
+    let set = |name: &str| std::env::var(name).ok().filter(|v| !v.trim().is_empty());
+    let host = || set("HOSTNAME").filter(|_| Environment::detect().is_kubernetes());
+    Some(set("POD_NAME").or_else(host)?.trim().to_owned())
+}
+
 /// `own` over what scalo gives the logs' resource: `from_env`, which is
-/// `OTEL_RESOURCE_ATTRIBUTES`, the app's environment and the host's architecture.
-fn full_resource(from_env: &Resource, own: BTreeMap<String, String>) -> BTreeMap<String, String> {
+/// `OTEL_RESOURCE_ATTRIBUTES`, the `pod`, the app's environment and the host's architecture.
+/// The service's name is always the agent's, as it is there.
+fn full_resource(
+    from_env: &Resource,
+    pod: Option<String>,
+    own: BTreeMap<String, String>,
+) -> BTreeMap<String, String> {
     let mut resource =
         BTreeMap::from([("host.arch".to_owned(), std::env::consts::ARCH.to_owned())]);
+    resource.extend(pod.map(|pod| ("k8s.pod.name".to_owned(), pod)));
     resource.extend(
         from_env
             .iter()
@@ -178,6 +264,7 @@ fn full_resource(from_env: &Resource, own: BTreeMap<String, String>) -> BTreeMap
         scalo::env::get_app_env(),
     );
     resource.extend(own);
+    resource.insert("service.name".to_owned(), SERVICE_NAME.to_owned());
     resource
 }
 
@@ -208,6 +295,8 @@ pub fn transport_config(
             .iter()
             .map(|(name, value)| (name.clone(), SensitiveString::new(value.as_str())))
             .collect(),
+        header_files: config.header_files.clone(),
+        stored_count: config.stored_count.clone(),
         timeout_ms: u64::try_from(config.timeout.as_millis()).unwrap_or(u64::MAX),
         compression: if config.gzip {
             Compression::new(Codec::Gzip)
@@ -228,7 +317,7 @@ pub fn transport_config(
 /// and its key are in one file.
 fn tls_config(config: &OtlpSinkConfig) -> Result<Option<ClientTlsConfig>, OtlpSinkError> {
     let endpoint = Url::parse(&config.endpoint)
-        .map_err(|e| OtlpSinkError(format!("`{}`: {e}", without_userinfo(&config.endpoint))))?;
+        .map_err(|e| OtlpSinkError(format!("`{}`: {e}", shown_url(&config.endpoint))))?;
     if endpoint.scheme() != "https" {
         return Ok(None);
     }
@@ -263,7 +352,8 @@ impl Sink for OtlpSink {
                 .transport
                 .send_batch_by(&entries, deadline)
                 .await;
-            classify(&self.endpoint, sent)
+            let fault = self.connection.transport.link_fault();
+            classify(&self.endpoint, sent, fault)
         })
     }
 
@@ -278,12 +368,15 @@ impl Sink for OtlpSink {
 /// and one that refused records for good is a reject, which the pipeline narrows to the refused
 /// records. A wrong address, credential or certificate is a hold, which says nothing about the
 /// records.
-fn classify(endpoint: &str, sent: SendResult) -> Delivery {
+fn classify(endpoint: &str, sent: SendResult, fault: Option<LinkFault>) -> Delivery {
     match sent {
         SendResult::Ok => Delivery::Delivered,
         SendResult::Backpressured => Delivery::Retry {
             after: None,
-            reason: format!("{endpoint}: not taken, or no answer by the deadline"),
+            reason: fault.map_or_else(
+                || format!("{endpoint}: not taken, or no answer by the deadline"),
+                |fault| format!("{endpoint}: not taken. The connection's last fault: {fault}"),
+            ),
         },
         SendResult::RetryAfter(wait) => Delivery::Retry {
             after: Some(wait),
@@ -543,6 +636,8 @@ mod tests {
         OtlpSinkConfig {
             endpoint: endpoint.into(),
             protocol,
+            header_files: BTreeMap::new(),
+            stored_count: None,
             headers: vec![("x-api-key".into(), "key-456".into())],
             gzip: true,
             timeout: Duration::from_secs(5),
@@ -799,7 +894,7 @@ mod tests {
         ];
         for (sent, want) in cases {
             let label = format!("{sent:?}");
-            let got = match classify("https://c.example", sent) {
+            let got = match classify("https://c.example", sent, None) {
                 Delivery::Delivered => "delivered",
                 Delivery::Retry { after, .. } => {
                     assert_eq!(after.is_some(), label.starts_with("RetryAfter"), "{label}");
@@ -862,42 +957,38 @@ mod tests {
                 KeyValue::new("team", "data"),
                 KeyValue::new("host.name", "pinned"),
                 KeyValue::new("host.arch", "z80"),
+                KeyValue::new("service.name", "shop"),
             ])
             .build();
-        let got = full_resource(&from_env, own(&[("host.name", "web1")]));
+        let got = full_resource(
+            &from_env,
+            Some("agent-7".into()),
+            own(&[("host.name", "web1")]),
+        );
         let env = scalo::env::get_app_env();
         let want = [
             ("deployment.environment.name", env.as_str()),
             ("host.arch", "z80"),
             ("host.name", "web1"),
+            ("k8s.pod.name", "agent-7"),
+            ("service.name", SERVICE_NAME),
             ("team", "data"),
         ];
         assert_eq!(got, own(&want));
-        let got = full_resource(&Resource::builder_empty().build(), BTreeMap::new());
+        let got = full_resource(&Resource::builder_empty().build(), None, BTreeMap::new());
         assert_eq!(got["host.arch"], std::env::consts::ARCH);
     }
 
     #[test]
-    fn a_reason_leaves_out_what_can_hold_a_credential() {
-        for (endpoint, want) in [
-            (
-                "https://u:pw@otlp.example:4318/x?api_key=abc",
-                "https://otlp.example:4318/x",
-            ),
-            ("https://otlp.example#token", "https://otlp.example"),
-            ("http://otlp.example:4317", "http://otlp.example:4317"),
-        ] {
-            assert_eq!(shown(endpoint), want);
-        }
-    }
-
-    #[test]
     fn secrets_never_reach_debug_output() {
-        let shown = format!(
-            "{:?}",
-            config("https://u:hunter2@c.example:4317", OtlpProtocol::Grpc)
-        );
-        for fake in ["hunter2", "key-456", "pp-proxy"] {
+        let mut config = config("https://u:hunter2@c.example:4317", OtlpProtocol::Grpc);
+        let file = HeaderFile {
+            path: "/etc/token".into(),
+            prefix: "part-789".into(),
+        };
+        config.header_files.insert("x-file".into(), file);
+        let shown = format!("{config:?}");
+        for fake in ["hunter2", "key-456", "pp-proxy", "part-789"] {
             assert!(!shown.contains(fake), "{fake} in {shown}");
         }
         assert!(shown.contains("x-api-key"), "{shown}");

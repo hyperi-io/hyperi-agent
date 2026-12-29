@@ -14,12 +14,14 @@ A record can arrive twice with the same `id`: after a kill, or when a source fai
 | `syslog` | RFC 5424 messages over TCP or TLS |
 | `grpc` | Each batch as one Vector `PushEvents` call |
 | `otlp` | OTLP logs, one export per batch |
+| `udp` | One-way UDP, for a data diode |
 | `file` | NDJSON at a local path, for tests and air gaps |
 
 - `http` gzips each request unless `gzip: false`, and sends `{"events":[...]}` unless `body` sets another layout. 200, 201 and 204 mean stored by default.
 - `syslog` uses octet framing (RFC 6587), with the record as the JSON message body. A record over `max_message_bytes` (64 KiB by default) goes to the reject file.
 - `grpc` uses TLS at an `https://` address, or plain at a loopback `http://` one.
-- `otlp` goes to an OpenTelemetry collector over gRPC or HTTP/protobuf.
+- `otlp` goes to an OpenTelemetry collector over gRPC or HTTP/protobuf ([OTLP](otlp.md)).
+- `udp` gets no answer and a record can be lost ([one-way UDP](one-way-udp.md)).
 - `file` under systemd writes only to `/var/lib/hyperi-agent` and `/var/log/hyperi-agent`. A path under `/tmp` is a private folder's, removed when the service stops.
 
 A line from a file source arrives as:
@@ -102,34 +104,6 @@ A receiver on a P-256 or RSA certificate, a self-signed one included, takes `sig
 
 The FIPS module is AWS-LC, which is C, because no pure-Rust library holds a FIPS 140-3 certificate. Building it needs CMake and Go, which the default build doesn't, and on Windows Perl, NASM and libclang.
 
-## OTLP
-
-`sink.type: otlp` sends each batch as one OTLP logs export. `protocol: grpc` (the default) calls `LogsService/Export`, and `protocol: http` posts protobuf to `/v1/logs`. `endpoint` is `https://`, or `http://` to a loopback host. `headers` go on every request, as gRPC metadata or HTTP headers. Group Policy and managed preferences reject header values, so set them in the config file. `gzip` is off until asked for, because a collector that doesn't take gzip rejects every request. With `metrics.enabled: true`, the agent's metrics go on the same connection, with the same headers, to `MetricsService/Export` or `/v1/metrics`, unless `metrics.otlp` names another collector ([metrics](metrics.md)).
-
-| Agent record | OTLP |
-|---|---|
-| `event.message` or `event.MESSAGE`, else the event as JSON | body |
-| `event.level`, journal `PRIORITY`, Windows `system.level` | severity number and text |
-| `time`, else `collected` | time, to the millisecond |
-| `id` | `log.record.uid` |
-| `collected` | `hyperi.collected` |
-| `agent.version`, where another version wrote the record | `hyperi.agent.version` |
-| `source.type`, `source.name` | `hyperi.source.type`, `hyperi.source.name` |
-| `stream`, `seq` | `hyperi.stream`, `hyperi.seq` |
-| `tags` | `hyperi.tags`, comma separated |
-| `_tags.hyperi.<name>` ([routing tags](routing-tags.md)) | `hyperi_<name>`, lists comma separated |
-| `fields.<name>`, and the rest of `event` | `fields.<name>`, `event.<path>`, objects as dotted names |
-| `host` of a forwarded event | `host.name`, `host.id`, `os.type`, `hyperi.host.via` |
-| the agent's own host and identity | resource attributes |
-
-`event.MESSAGE` is the journal's message field. The resource attributes are `service.name` (hyperi-agent), `service.version`, `service.instance.id`, `host.name`, `host.id` and `os.type`.
-
-The collector's OK means it took every record. A partial success that rejects some records fails the batch, which is resent in halves until the rejected records are alone in the reject file. The records the collector took in that batch arrive again. Narrowing assumes the collector rejects the same records each time, so one that decides by load or batch size can send different records to the reject file.
-
-429, 502, 503 and 504 retry. So do gRPC `UNAVAILABLE`, `CANCELLED`, `DEADLINE_EXCEEDED`, `ABORTED`, `OUT_OF_RANGE` and `DATA_LOSS`, and a `RESOURCE_EXHAUSTED` that carries `RetryInfo`. HTTP 401, 403, 404, 405, 407, 410, 421, a 1xx or an unfollowed 3xx holds the batch, as do gRPC `UNAUTHENTICATED`, `PERMISSION_DENIED`, `NOT_FOUND` and `UNIMPLEMENTED`. Every other status rejects it, as the OTLP specification has it.
-
-An otlp sink can't sit in `routes`, because the transport can't be held to a proven address. Both protocols trust through the OS verifier.
-
 ## Routes and DNS
 
 `sink.type: routes` lists ways to reach the one receiver in order, such as an internal collector and an external one. Records go through the first route whose proof holds.
@@ -140,7 +114,7 @@ An otlp sink can't sit in `routes`, because the transport can't be held to a pro
 | `checked` | Default gateway MAC and subnet match, TCP connect accepted |
 | `static` | Always. It's never probed |
 
-A proven route connects only to the address its proof checked, and keeps the name for TLS, so an http sink there takes one host and no proxy. An address that stops accepting connections drops the route until a proof passes again. With no route proven the agent holds every cursor where it is. It proves the routes again after 30 seconds, doubling to 5 minutes, and sooner on a network change or a wake from sleep.
+A `verified` or `checked` route connects only to the address its proof checked and keeps the name for TLS, so an http or otlp sink there takes one host and no proxy. An address that stops accepting connections drops the route until a proof passes again. With no route proven the agent holds every cursor where it is, or fills the disk queue where that is on. It proves the routes again after 30 seconds, doubling to 5 minutes, and sooner on a network change or a wake from sleep.
 
 A route's name is looked up through the OS, or through the servers in its `dns.servers`. When TCP connects but the TLS proof fails, and no route is `verified`, the agent asks DNS over HTTPS resolvers named by IP. They're Cloudflare, Quad9 and Google by default (`dns.fallback`, `[]` turns it off). It trusts nothing but its built-in roots for them. A different address that passes the proof is used, and the log and the heartbeat's `sink.dns_findings` name the hijack. The same address means the path is intercepted, and no answer means a captive portal. Either way the route holds. While the OS reports a portal the agent asks nothing and waits for the change.
 

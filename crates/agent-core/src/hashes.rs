@@ -154,7 +154,13 @@ fn redact(value: &mut Value) {
         Value::Object(map) => {
             for (key, child) in map.iter_mut() {
                 match (key.as_str(), child) {
-                    ("password" | "token", Value::String(secret)) => *secret = SECRET.into(),
+                    ("password" | "token", Value::String(secret)) => {
+                        *secret = SECRET.into();
+                    }
+                    ("header_files", Value::Object(files)) => {
+                        let prefixes = files.values_mut().filter_map(|one| one.get_mut("prefix"));
+                        prefixes.for_each(|prefix| *prefix = SECRET.into());
+                    }
                     ("headers", Value::Object(headers)) => {
                         headers.values_mut().for_each(|v| *v = SECRET.into());
                     }
@@ -232,17 +238,18 @@ mod tests {
                 "endpoint": "https://otlpuser:otlppw@collector.example:4317",
                 "auth": { "type": "bearer", "token": "tok-1" },
                 "headers": { "X-Api-Key": "key-1" },
+                "header_files": { "X-Other": { "path": "/run/other", "prefix": "Key key-2" } },
                 "proxy": "http://pxuser:pxpass@proxy.example:3128",
             }, {
                 "auth": { "type": "basic", "username": "bob", "password": "basicpw" },
                 "proxy": "pxuser:barepx@bare.example:3128",
             }]},
-            "other": { "password": null, "name": "kept" },
+            "other": { "password": null, "name": "kept", "prefix": "east" },
         });
         redact(&mut value);
         let text = value.to_string();
         for fake in [
-            "user:pw", "otlppw", "tok-1", "key-1", "pxpass", "basicpw", "barepx",
+            "user:pw", "otlppw", "tok-1", "key-1", "key-2", "pxpass", "basicpw", "barepx",
         ] {
             assert!(!text.contains(fake), "{fake} survived: {text}");
         }
@@ -251,7 +258,9 @@ mod tests {
             "collector.example:4317",
             "X-Api-Key",
             "proxy.example",
+            "/run/other",
             "kept",
+            "east",
         ] {
             assert!(text.contains(kept), "{kept} was lost: {text}");
         }

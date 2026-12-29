@@ -10,7 +10,7 @@
 //!
 //! It knows the keywords those files use, and panics on any other so that none is passed over.
 
-use regex::Regex;
+use scalo::grippo::regex::Regex;
 use serde_json::{Map, Value};
 use time::Date;
 use time::format_description::well_known::Iso8601;

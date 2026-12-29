@@ -20,7 +20,7 @@ use crate::metrics::service_series as name;
 /// The most pools or databases of a service.
 const MOST_INSTANCES: usize = 200;
 
-/// The most sites, whose 12 counters each leave room for the pools' among a service's points.
+/// The most sites, whose counters leave room for the pools' among a service's points.
 const MOST_SITES: usize = 100;
 
 /// A service whose figures are performance counters.
@@ -243,7 +243,7 @@ impl Counted {
         }
     }
 
-    /// The counters to read, in the order [`Self::points`] takes their values. Each goes by its
+    /// The counters to read, in the order `points` takes their values. Each goes by its
     /// English names, over every instance its object has.
     #[must_use]
     pub fn paths(&self) -> Vec<String> {

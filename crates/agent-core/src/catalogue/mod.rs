@@ -934,7 +934,8 @@ fn check_log(format: ConfigFormat, log: &Log, known: &[&str]) -> Result<(), (Str
     }
     for (key, patterns) in [(".include", &log.include), (".exclude", &log.exclude)] {
         for (j, pattern) in patterns.iter().enumerate() {
-            regex::Regex::new(pattern).map_err(|e| at(&format!("{key}[{j}]"), e.to_string()))?;
+            scalo::grippo::regex::Regex::new(pattern)
+                .map_err(|e| at(&format!("{key}[{j}]"), e.to_string()))?;
         }
     }
     let checker = Checker { file: "" };

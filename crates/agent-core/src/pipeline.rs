@@ -174,7 +174,7 @@ pub enum PipelineError {
 /// Running counts, read by the heartbeat.
 #[derive(Debug, Default)]
 pub struct PipelineStats {
-    /// Records the sink stored.
+    /// Records the receiver took, or a sink with no answer wrote.
     pub delivered: AtomicU64,
     /// Records written to the reject file.
     pub rejected: AtomicU64,
@@ -188,7 +188,7 @@ pub struct PipelineStats {
     pub sources: Arc<SourceRegistry>,
     /// What scrubbing has found, by rule, layer and kind.
     pub scrub: Arc<Tally>,
-    /// When the sink last stored a batch, in Unix nanoseconds. 0 until it has.
+    /// When the sink last delivered a batch, in Unix nanoseconds. 0 until it has.
     last_delivered_nanos: AtomicI64,
     /// When the oldest record read and not yet delivered or rejected was collected, in Unix
     /// nanoseconds. 0 when none waits.
@@ -229,7 +229,7 @@ pub struct SpoolSnapshot {
 /// A copy of [`PipelineStats`] at one moment.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 pub struct StatsSnapshot {
-    /// Records the sink stored.
+    /// Records the receiver took, or a sink with no answer wrote.
     pub delivered: u64,
     /// Records written to the reject file.
     pub rejected: u64,
@@ -306,7 +306,7 @@ impl PipelineStats {
             .store(unix_nanos(OffsetDateTime::now_utc()), Ordering::Relaxed);
     }
 
-    /// When the sink last stored a batch, or `None` before it has.
+    /// When the sink last delivered a batch, or `None` before it has.
     #[must_use]
     pub fn last_delivered(&self) -> Option<OffsetDateTime> {
         from_unix_nanos(self.last_delivered_nanos.load(Ordering::Relaxed))
@@ -410,7 +410,11 @@ impl Pipeline {
         let acked = StoredCursors::shared(Arc::new(Mutex::new(self.store.load()?)));
         let sequences = self.store.sequences()?;
         let spool = match &self.config.spool {
-            Some(config) => self.open_spool(config).await,
+            // One an earlier run still holds can take longer to open than a stop may last.
+            Some(config) => match shutdown.run_until_cancelled(self.open_spool(config)).await {
+                Some(opened) => opened,
+                None => return Ok(()),
+            },
             None => None,
         };
         let spool_unavailable = self.config.spool.is_some() && spool.is_none();
@@ -464,9 +468,15 @@ impl Pipeline {
                 supervisors.abort_all();
             }
         };
+        let stop_by = Instant::now() + self.config.stop_grace;
         let spool = async {
             if let Some(spool) = spool {
-                spool.close(self.config.stop_grace).await;
+                // The rest is the sink's, as a drain under way can take all it's given.
+                spool.close(self.config.stop_grace * 4 / 5).await;
+            }
+            let closed = tokio::time::timeout_at(stop_by, self.sink.close()).await;
+            if closed.is_err() {
+                tracing::warn!("the sink did not finish within the grace period");
             }
         };
         tokio::join!(sources, spool);
@@ -2292,6 +2302,36 @@ mod tests {
             1,
             "an older start's record is dropped"
         );
+    }
+
+    #[tokio::test]
+    async fn a_stop_does_not_wait_for_a_spool_an_earlier_run_still_holds() {
+        let dir = tempfile::tempdir().unwrap();
+        let spool = SpoolConfig {
+            dir: dir.path().join("spool"),
+            max_bytes: 1 << 20,
+            sync_interval: Duration::from_millis(20),
+            segment_bytes: 16 << 10,
+        };
+        let config = PipelineConfig {
+            attempt_timeout: Duration::from_mins(5),
+            spool: Some(spool.clone()),
+            ..PipelineConfig::default()
+        };
+        let sink = Arc::new(Gated {
+            open: Arc::default(),
+        });
+        let pipeline = over(sink, dir.path(), dir.path().join("rejects"), config);
+        let _held = Spool::open(&spool, || pipeline.sink_sender(Duration::ZERO))
+            .await
+            .unwrap();
+        let shutdown = CancellationToken::new();
+        let stop = shutdown.clone();
+        let run = tokio::spawn(pipeline.run(shutdown));
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        stop.cancel();
+        let ended = tokio::time::timeout(Duration::from_secs(20), run).await;
+        ended.expect("the stop waited").unwrap().unwrap();
     }
 
     /// Its cursor would be stored past the batch the spool lost, and a stop before that one is

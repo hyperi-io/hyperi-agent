@@ -114,7 +114,7 @@ One YAML file, as in the quick start. A key the agent doesn't know is an error n
 
 Leave `sources` out and the agent picks a default for the OS. On Linux that's the auth and audit logs, the system log and the package logs. On Windows it's the Event Log selection for the host's roles, and on macOS the unified log, or the macOS endpoint integration's spool where that is installed. Root or the agent's account alone may write a config or credential file, and nobody else may read a credential. Windows also trusts SYSTEM, Administrators and TrustedInstaller.
 
-A config change applies on a reload: `systemctl reload hyperi-agent` (`rc-service hyperi-agent reload` on Alpine), `kill -HUP` on macOS, `sc.exe control HyperIAgent paramchange` on Windows. `tap.enabled`, `pipeline.cpu_cap_percent` and the connection the agent's own metrics use wait for a restart. A config the agent rejects leaves it running on the one it has.
+A config change applies on a reload: `systemctl reload hyperi-agent` (`rc-service hyperi-agent reload` on Alpine), `sudo launchctl kill SIGHUP system/io.hyperi.agent` on macOS, `sc.exe control HyperIAgent paramchange` on Windows. `tap.enabled`, `pipeline.cpu_cap_percent` and the connection and interval of the agent's own metrics wait for a restart. So do metrics turned on again after a reload turned them off. A config the agent rejects leaves it running on the one it has.
 
 The keys most sites touch are in [configuration](docs/configuration.md). Every key, with its type and default, is in the [config reference](docs/reference/agent-config.md), generated from [the schema](schema/agent-config.schema.json).
 
@@ -124,7 +124,7 @@ The agent sends records only to the destinations its config names, and nothing t
 
 ## Documentation
 
-Start with [install](docs/install.md) and [configuration](docs/configuration.md). The [architecture](docs/architecture.md) page shows how a line reaches the receiver, with the detail in [delivery](docs/delivery.md), [collection](docs/collection.md) and [security](docs/security.md). Read [filters](docs/filters.md) for CEL rules and scrubbing, [metrics](docs/metrics.md) for what the agent measures and [managed config](docs/managed-config.md) for Group Policy and Jamf. Read [checks](docs/checks.md) for the host's TLS settings and [your own checks](docs/site-checks.md) for any others. What the hot paths cost is in [performance](docs/performance.md). Contributors start at [working on the code](CONTRIBUTING.md#context).
+Start with [install](docs/install.md) and [configuration](docs/configuration.md). The [architecture](docs/architecture.md) page shows how a line reaches the receiver, with the detail in [delivery](docs/delivery.md), [OTLP](docs/otlp.md), [one-way UDP](docs/one-way-udp.md), [collection](docs/collection.md) and [security](docs/security.md). Read [filters](docs/filters.md) for CEL rules and scrubbing, [metrics](docs/metrics.md) for what the agent measures and [managed config](docs/managed-config.md) for Group Policy and Jamf. Read [checks](docs/checks.md) for the host's TLS settings and [your own checks](docs/site-checks.md) for any others. What the hot paths cost is in [performance](docs/performance.md). Contributors start at [working on the code](CONTRIBUTING.md#context).
 
 `hyperi-agent validate --explain` prints what a config will run, and why. `hyperi-agent tap` prints the records the running agent queues to send, as JSON lines.
 

@@ -28,6 +28,7 @@ mod site;
 mod tls;
 
 use std::collections::BTreeSet;
+use std::fs::File;
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -99,9 +100,9 @@ const AUTH_LOG_CHECK: Duration = Duration::from_mins(5);
 
 /// The agent's own lines in a syslog file. The program field is matched where a syslog daemon writes
 /// it, after a traditional or ISO time and the host, because a user can choose text further along
-/// the line.
-const OWN_LINES: &str =
-    r"^(?:[A-Z][a-z]{2} [ \d]\d \d{2}:\d{2}:\d{2}|\d{4}-\d{2}-\d{2}T\S+) \S+ hyperi-agent\[\d+\]:";
+/// the line. Without systemd the lines come from `logger`, with no process id, and Alpine's syslog
+/// puts the facility and level before the program.
+const OWN_LINES: &str = r"^(?:[A-Z][a-z]{2} [ \d]\d \d{2}:\d{2}:\d{2}|\d{4}-\d{2}-\d{2}T\S+) \S+ (?:[a-z0-7]+\.[a-z]+ )?hyperi-agent(?:\[\d+\])?:";
 
 /// Where the default sources are looked for, so a test can point them at a scratch directory.
 struct Layout<'a> {
@@ -298,8 +299,10 @@ fn default_sources(layout: &Layout<'_>, level: Level, why: &str) -> Vec<Detected
     let journald = Path::new(layout.journald);
     let mut found = detect_auth(layout.auth, journald);
     // The source keeps trying a log it can't read, and the journal's copy is sent until it can.
-    let audit = has_log(layout.audit);
-    if Path::new(layout.audit).exists() {
+    // Looked for once: a rotation between two looks would leave neither copy.
+    let is_there = Path::new(layout.audit).exists();
+    let audit = is_there && has_log(layout.audit) && File::open(layout.audit).is_ok();
+    if is_there {
         found.push(Detected {
             section: SourceSection::File(FileSection::new("audit", vec![layout.audit.to_owned()])),
             reason: format!("{} exists", layout.audit),
@@ -778,9 +781,16 @@ mod tests {
             assert_eq!(filter.apply(&mut r), kept, "{event}");
         }
 
-        let own = regex::Regex::new(OWN_LINES).unwrap();
+        let own = scalo::grippo::regex::Regex::new(OWN_LINES).unwrap();
         for (line, dropped) in [
             ("Nov 29 10:00:01 h hyperi-agent[42]: batch sent", true),
+            ("Nov 29 10:00:01 h hyperi-agent: batch sent", true),
+            (
+                "Dec 28 10:30:33 web1 daemon.info hyperi-agent: one line",
+                true,
+            ),
+            ("Nov 29 10:00:01 h daemon.info sudo: hyperi-agent: x", false),
+            ("Nov 29 10:00:01 h hyperi-agent-x: other", false),
             (
                 "2026-11-29T10:00:01+11:00 h hyperi-agent[42]: batch sent",
                 true,

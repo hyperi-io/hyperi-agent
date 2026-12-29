@@ -8,7 +8,7 @@
       "properties": {
         "type": {
           "title": "Sink type",
-          "description": "Where records go, and so which of the other Sink policies apply. The file and routes types also need sink.path or sink.routes, which no policy sets. http: HTTPS intake. syslog: Syslog over TLS or TCP. grpc: gRPC, Vector's PushEvents protocol, over TLS to an https:// address or plain to a loopback receiver. otlp: OTLP logs to an OpenTelemetry collector, over gRPC or HTTP/protobuf, over TLS to an https:// address or plain to a loopback collector. file: NDJSON file. routes: Ordered routes to one destination, each used while its proof holds: an internal collector on the corporate network, an external one elsewhere, and a hold when neither is proven.",
+          "description": "Where records go, and so which of the other Sink policies apply. The file, routes and udp types also need sink.path, sink.routes or sink.delivery, which no policy sets. udp to another host needs sink.allow_insecure_transport too. http: HTTPS intake. syslog: Syslog over TLS or TCP. grpc: gRPC, Vector's PushEvents protocol, over TLS to an https:// address or plain to a loopback receiver. otlp: OTLP logs to an OpenTelemetry collector, over gRPC or HTTP/protobuf, over TLS to an https:// address or plain to a loopback collector. udp: One-way UDP, for a network with no path back such as a data diode. file: NDJSON file. routes: Ordered routes to one destination, each used while its proof holds: an internal collector on the corporate network, an external one elsewhere, and a hold when neither is proven.",
           "property_order": 1,
           "type": "string",
           "enum": [
@@ -16,6 +16,7 @@
             "syslog",
             "grpc",
             "otlp",
+            "udp",
             "file",
             "routes"
           ],
@@ -26,6 +27,7 @@
               "syslog",
               "grpc",
               "otlp",
+              "udp",
               "file",
               "routes"
             ]
@@ -129,8 +131,8 @@
           }
         },
         "address": {
-          "title": "Syslog address",
-          "description": "host:port. Applies when the sink type is syslog.",
+          "title": "Syslog or one-way UDP address",
+          "description": "host:port. Applies when the sink type is syslog or udp.",
           "property_order": 4,
           "type": "string",
           "options": {
@@ -1331,7 +1333,7 @@
         },
         "interval_secs": {
           "title": "Metrics interval",
-          "description": "Seconds between samples, of the host and of the agent's counts, and between pushes to the collector. At least 10, and at most 86400. Default: 60",
+          "description": "Seconds between samples of the host, its services and the agent's counts, and between pushes to the collector. Default: 60",
           "property_order": 22,
           "type": "integer",
           "minimum": 10,

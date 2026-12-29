@@ -12,9 +12,10 @@
 //! apart from the exporter: [`Export`] installs scalo's OTLP push when there is an OTLP
 //! destination, and with no recorder installed the facade discards each value. They use scalo's
 //! `ServiceMetrics` names where scalo has one. The host's follow the OpenTelemetry semantic
-//! conventions for system metrics (v1.46.0) and go in requests the agent builds itself, over the
-//! same connection. `DESCRIPTORS` is the one list of names, units and attributes, which
-//! [`manifest`] writes as `docs/metrics-manifest.json`.
+//! conventions for system metrics and go in requests the agent builds itself, over the same
+//! connection. `DESCRIPTORS` lists the names, units and attributes of both, and
+//! `service_series::SERVICES` those of the services. [`manifest`] writes the two as
+//! `docs/metrics-manifest.json`.
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::Arc;
@@ -382,7 +383,7 @@ const DESCRIPTORS: &[Descriptor] = &[
         name: RECORDS_DELIVERED,
         instrument: Instrument::Counter,
         unit: None,
-        description: "Records the sink stored",
+        description: "Records the receiver took, or that were written for syslog and one-way UDP",
         labels: &["transport"],
         group: "platform",
     },
@@ -438,7 +439,7 @@ const DESCRIPTORS: &[Descriptor] = &[
         name: LAST_DELIVERY,
         instrument: Instrument::Gauge,
         unit: Some(Unit::Seconds),
-        description: "Unix time the sink last stored a batch, 0 before the first",
+        description: "Unix time the sink last delivered a batch, 0 before the first",
         labels: &[],
         group: "app",
     },
@@ -494,7 +495,7 @@ const DESCRIPTORS: &[Descriptor] = &[
         name: SERVICE_DROPPED,
         instrument: Instrument::Counter,
         unit: None,
-        description: "Points of services' metrics left out, by service and why",
+        description: "Points of the services' and the host's metrics left out, by service or `host`, and why",
         labels: &["reason", "service"],
         group: "app",
     },
@@ -894,6 +895,8 @@ pub struct Run<'a> {
 pub struct Export {
     /// Holds the recorder and the meter provider the push exports from.
     manager: Option<MetricsManager>,
+    /// The connection the push exports over.
+    held: Option<OtlpConnection>,
     /// The destination's settings when the push was installed.
     destination: Option<serde_json::Value>,
     /// The push has ended, so no later run can install it again.
@@ -946,6 +949,9 @@ impl Export {
         if std::mem::replace(&mut self.had_cert, run.cert.is_some()) && run.cert.is_none() {
             clear_cert();
         }
+        if let Some(held) = &self.held {
+            held.keep_files_from(run.otlp);
+        }
         let Some(otlp) = run.otlp else {
             if self.manager.is_some() {
                 tracing::info!(
@@ -963,6 +969,7 @@ impl Export {
                 return None;
             }
             self.manager = Some(install(run.config, otlp));
+            self.held = Some(otlp.clone());
             self.interval_secs = run.config.interval_secs;
             self.destination = run.destination.cloned();
             describe_all();
@@ -1792,6 +1799,19 @@ mod tests {
         assert!(export.manager.is_none() && !export.ended);
         export.finish(&stats).await;
         assert!(export.ended);
+    }
+
+    #[test]
+    fn a_service_metric_is_sent_as_a_rate_when_its_name_says_so() {
+        for one in service_series::SERVICES {
+            let is_rate = one.instrument == Instrument::Rate;
+            assert_eq!(
+                is_rate,
+                one.name.rsplit('.').next() == Some("rate"),
+                "{}",
+                one.name
+            );
+        }
     }
 
     #[test]

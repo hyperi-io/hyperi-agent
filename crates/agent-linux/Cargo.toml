@@ -34,7 +34,7 @@ rusqlite.workspace = true
 rustix = { workspace = true, features = ["fs"] }
 
 [dev-dependencies]
-regex.workspace = true
+scalo = { workspace = true, features = ["grippo-regex"] }
 tempfile.workspace = true
 tokio = { workspace = true, features = ["test-util"] }
 

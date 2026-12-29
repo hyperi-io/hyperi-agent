@@ -19,12 +19,13 @@
       <string id="Category_Scrub">Secrets and personal data</string>
       <string id="Category_Checks">Checks</string>
       <string id="SinkType">Sink type</string>
-      <string id="SinkType_Help">Where records go, and so which of the other Sink policies apply. The file and routes types also need sink.path or sink.routes, which no policy sets.
+      <string id="SinkType_Help">Where records go, and so which of the other Sink policies apply. The file, routes and udp types also need sink.path, sink.routes or sink.delivery, which no policy sets. udp to another host needs sink.allow_insecure_transport too.
 
 http: HTTPS intake.
 syslog: Syslog over TLS or TCP.
 grpc: gRPC, Vector's PushEvents protocol, over TLS to an https:// address or plain to a loopback receiver.
 otlp: OTLP logs to an OpenTelemetry collector, over gRPC or HTTP/protobuf, over TLS to an https:// address or plain to a loopback collector.
+udp: One-way UDP, for a network with no path back such as a data diode.
 file: NDJSON file.
 routes: Ordered routes to one destination, each used while its proof holds: an internal collector on the corporate network, an external one elsewhere, and a hold when neither is proven.
 
@@ -35,6 +36,7 @@ Registry: HKLM\Software\Policies\HyperI\Agent\sink, value type (REG_SZ). Config 
       <string id="SinkType_syslog">syslog</string>
       <string id="SinkType_grpc">grpc</string>
       <string id="SinkType_otlp">otlp</string>
+      <string id="SinkType_udp">udp</string>
       <string id="SinkType_file">file</string>
       <string id="SinkType_routes">routes</string>
       <string id="SinkEndpoints">HTTPS intake endpoints</string>
@@ -63,10 +65,10 @@ Default: none
 Not configured or Disabled leaves the config file's value.
 
 Registry: HKLM\Software\Policies\HyperI\Agent\sink, value proxy (REG_SZ). Config key: sink.proxy.</string>
-      <string id="SinkAddress">Syslog address</string>
+      <string id="SinkAddress">Syslog or one-way UDP address</string>
       <string id="SinkAddress_Help">host:port.
 
-Applies when the sink type is syslog.
+Applies when the sink type is syslog or udp.
 
 Example: siem.example.com:6514
 
@@ -263,7 +265,7 @@ Enabled sets it true and Disabled sets it false. Not configured leaves the confi
 
 Registry: HKLM\Software\Policies\HyperI\Agent\metrics\host, value enabled (REG_SZ). Config key: metrics.host.enabled.</string>
       <string id="MetricsIntervalSecs">Metrics interval</string>
-      <string id="MetricsIntervalSecs_Help">Seconds between samples, of the host and of the agent's counts, and between pushes to the collector. At least 10, and at most 86400.
+      <string id="MetricsIntervalSecs_Help">Seconds between samples of the host, its services and the agent's counts, and between pushes to the collector.
 
 Default: 60
 

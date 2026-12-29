@@ -8,10 +8,10 @@
 
 //! Reads the figures of the services on this host, in a process of its own.
 //!
-//! The agent runs `hyperi-agent service-metrics` once a pass, writes the targets to its input
-//! and reads a line for each as it answers. Windows loads each counter's DLL into the process
-//! that reads it, and a page is written by whoever holds the port, so neither is read in the
-//! agent.
+//! Each pass the agent runs `hyperi-agent service-metrics` for its pages, and once more for each
+//! service with counters. It writes the targets to its input and reads a line for each as it
+//! answers. Windows loads each counter's DLL into the process that reads it, and a page is
+//! written by whoever holds the port, so neither is read in the agent.
 
 pub mod counters;
 mod exposition;
@@ -30,6 +30,7 @@ use serde::{Deserialize, Serialize};
 use tokio::task::JoinSet;
 
 pub use fetch::Page;
+pub(crate) use fetch::shown_page;
 
 use crate::catalogue::Catalogue;
 use crate::config::{DiscoverSection, ScrapeSection, ServiceMetricsSection};
@@ -115,18 +116,19 @@ impl Target {
     /// Every name its figures can go out under, by the page that answers.
     pub(crate) fn endpoints(&self) -> impl Iterator<Item = String> {
         let pages: &[Page] = match &self.from {
-            Where::Pages(_, pages) => pages,
-            Where::Counters(_) => &[],
+            Where::Pages(PageFormat::Prometheus, pages) => pages,
+            Where::Pages(..) | Where::Counters(_) => &[],
         };
         std::iter::once(self.endpoint.clone()).chain(pages.iter().map(Page::name))
     }
 
     /// The name its figures go out under when its page `n` answered. Two processes can share a
-    /// port, one at each loopback address, and their counts aren't one count.
+    /// port, one at each loopback address, and their counts aren't one count. The status pages of
+    /// nginx or Apache are one server's, whichever answers.
     pub(crate) fn endpoint_of(&self, n: usize) -> String {
         match &self.from {
-            Where::Pages(_, pages) => pages.get(n).map(Page::name),
-            Where::Counters(_) => None,
+            Where::Pages(PageFormat::Prometheus, pages) => pages.get(n).map(Page::name),
+            Where::Pages(..) | Where::Counters(_) => None,
         }
         .unwrap_or_else(|| self.endpoint.clone())
     }
@@ -285,7 +287,7 @@ async fn read(
                         fit(&mut points, MOST_POINTS, dropped);
                         return Ok(points);
                     }
-                    Err(e) => why.push(format!("{}: {e}", page.url())),
+                    Err(e) => why.push(format!("{}: {e}", shown_page(&page.name()))),
                 }
             }
             if why.is_empty() {
@@ -297,18 +299,19 @@ async fn read(
             let read = move || {
                 let mut lost = Dropped::default();
                 let (values, lacks) = platform.counters(&counted.paths())?;
+                let at = Instant::now();
                 let mut points = counted.points(values, &mut lost);
                 if points.is_empty() {
                     let none = || "Windows has none of its performance counters".to_owned();
                     return Err(lacks.unwrap_or_else(none));
                 }
                 fit(&mut points, MOST_POINTS, &mut lost);
-                Ok((points, lost, lacks))
+                Ok((points, lost, lacks, at))
             };
             let answer = tokio::task::spawn_blocking(read).await;
-            let (points, lost, lacks) = answer.unwrap_or_else(|e| Err(e.to_string()))?;
+            let (points, lost, lacks, at) = answer.unwrap_or_else(|e| Err(e.to_string()))?;
             *dropped = lost;
-            came.lacks = lacks;
+            (came.lacks, came.at) = (lacks, at);
             Ok(points)
         }
     }
@@ -327,7 +330,25 @@ fn parse(format: PageFormat, page: &str, dropped: &mut Dropped) -> Result<Points
 
 /// Each installed copy of a service by its name, empty for the only one, and what to read or why
 /// there is nothing.
-pub(crate) type Copies = Vec<(String, Result<Target, String>)>;
+pub(crate) type Copies = Vec<(String, Result<Target, NoTarget>)>;
+
+/// Why a copy of a service offers no metrics.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NoTarget {
+    /// Why, for the log.
+    pub why: String,
+    /// All it could be in was read, so there is none rather than none that could be found.
+    pub is_sure: bool,
+}
+
+impl From<String> for NoTarget {
+    fn from(why: String) -> Self {
+        Self {
+            why,
+            is_sure: false,
+        }
+    }
+}
 
 /// What the endpoints `section` lists have to read.
 pub(crate) fn scraped(section: &ServiceMetricsSection) -> impl Iterator<Item = Target> {
@@ -395,20 +416,16 @@ fn copies_of(service: &dyn Service, config: Option<&Path>) -> Copies {
 }
 
 /// `target`, unless a page's address can't be asked for or logged.
-fn checked(target: Target) -> Result<Target, String> {
+fn checked(target: Target) -> Result<Target, NoTarget> {
     let Where::Pages(_, pages) = &target.from else {
         return Ok(target);
     };
     for page in pages {
         if page.path.chars().count() + page.host.chars().count() > MOST_URL {
-            return Err(format!(
-                "its status page's address is over {MOST_URL} characters"
-            ));
-        }
-        if crate::config::holds_a_secret(&format!("http://{}{}", page.host, page.path)) {
-            return Err(
-                "its status page's address holds a credential, and the log names it".into(),
-            );
+            return Err(NoTarget {
+                why: format!("its status page's address is over {MOST_URL} characters"),
+                is_sure: true,
+            });
         }
     }
     Ok(target)
@@ -451,8 +468,8 @@ pub fn explain(
     let until = Instant::now() + FIND_LIMIT;
     let read = |target: &Target| {
         let place = match &target.from {
-            Where::Pages(..) => target.endpoint.as_str(),
-            Where::Counters(_) => "performance counters",
+            Where::Pages(..) => shown_page(&target.endpoint),
+            Where::Counters(_) => "performance counters".to_owned(),
         };
         format!("metrics: {} from {place}", target.service)
     };
@@ -469,7 +486,7 @@ pub fn explain(
         for (_, target) in copies {
             match target {
                 Ok(target) => lines.push(read(&target)),
-                Err(why) => without.push(format!("no metrics: {id}: {why}")),
+                Err(none) => without.push(format!("no metrics: {id}: {}", none.why)),
             }
         }
     }
@@ -532,7 +549,7 @@ pub(crate) fn target_of(
     probe: &dyn crate::catalogue::Probe,
     instance: Option<&str>,
     config: impl FnOnce() -> Result<PathBuf, String>,
-) -> Result<Target, String> {
+) -> Result<Target, NoTarget> {
     use crate::catalogue::definition::MetricsFrom;
     let instance = instance.unwrap_or_default();
     Ok(match from {
@@ -641,6 +658,23 @@ pub(crate) mod tests {
         let line = line(answer(families(&[2]))).unwrap();
         let got: Answer = serde_json::from_slice(&line).unwrap();
         assert_eq!(got.points, Ok(families(&[2])));
+    }
+
+    #[test]
+    fn a_server_keeps_its_name_whichever_status_page_answers_and_a_scrape_goes_by_page() {
+        let pages = loopback_pages("http://localhost:80/status").unwrap();
+        assert_eq!(pages.len(), 2);
+        for (format, names) in [
+            (PageFormat::StubStatus, 1),
+            (PageFormat::ServerStatus, 1),
+            (PageFormat::Prometheus, 2),
+        ] {
+            let target = Target::pages("web", format, pages.clone());
+            let answered: std::collections::BTreeSet<_> =
+                (0..pages.len()).map(|n| target.endpoint_of(n)).collect();
+            assert_eq!(answered.len(), names, "{format:?}");
+            assert_eq!(answered, target.endpoints().collect(), "{format:?}");
+        }
     }
 
     #[test]

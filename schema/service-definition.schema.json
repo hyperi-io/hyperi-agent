@@ -1302,22 +1302,22 @@
       "description": "Where a service's metrics are read.",
       "oneOf": [
         {
-          "description": "The `stub_status` page an nginx config serves.",
+          "description": "The `stub_status` page an nginx config serves. Linux only, and needs `config`.",
           "type": "string",
           "const": "stub_status"
         },
         {
-          "description": "The `server-status` page an Apache config serves.",
+          "description": "The `server-status` page an Apache config serves. Linux only, and needs `config`.",
           "type": "string",
           "const": "server_status"
         },
         {
-          "description": "The performance counters of IIS.",
+          "description": "The performance counters of IIS. Windows only, without `copies`.",
           "type": "string",
           "const": "iis"
         },
         {
-          "description": "The performance counters of the SQL Server instance the copy is.",
+          "description": "The performance counters of the SQL Server instance the copy is. Windows only, and needs `copies`.",
           "type": "string",
           "const": "sql_server"
         }

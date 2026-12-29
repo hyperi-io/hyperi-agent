@@ -18,7 +18,7 @@ hyperi-agent and the edge integrations use the same checks, profiles and record 
 | `fact-rules.md` | What a fact says, and how several make one record |
 | `profile-rules.md` | What a profile may hold |
 
-In hyperi-agent, `uv run scripts/compliance.py` runs every file in `cases/` through a reference judge and checks `compliance.json`. It checks the schema rejects each row of `examples/rejected.json`, a case's record with an RFC 7396 merge patch, by the rule it names. `scripts/measure_defaults.py` takes each row of `defaults/linux.yaml` again from the container image it names, and says which differ. An integration copies this folder from a release tag and never edits its copy.
+In hyperi-agent, `uv run scripts/compliance.py` runs every file in `cases/` through a reference judge and checks `compliance.json`. It checks the schema rejects each row of `examples/rejected.json` (a case's record with an RFC 7396 merge patch) by the rule the row names. `scripts/measure_defaults.py` takes each row of `defaults/linux.yaml` again in the container image it names and says which differ. An integration copies this folder from a release tag and never edits its copy.
 
 ## Reader and judge
 
@@ -69,7 +69,7 @@ The live test asks a running service what it takes, on loopback or the host's ow
 
 - The check runs at start and every hour, or in hyperi-agent at a site's interval of 5 minutes to a day. A scan waits out the second the last one ran in, over a restart too. So no two records of one check share a `time`.
 - A summary goes after every scan, one for the TLS checks and one for a site's own.
-- Every check's record goes at the first scan after the host or the agent starts, with no state and at the first one 24 hours after the last. Between those a record goes only for a check whose result changed. A long interval is cut short for the daily one.
+- Every check's record goes at the first scan after the host or the agent starts, which is one with a new `boot` or no usable state. They all go again at the first scan 24 hours after the last start or daily one. An integration can give a new `boot` when its own program, data or config changes. Between those a record goes only for a check that is new or whose result changed. A long interval is cut short for the daily one.
 - A check that goes away sends a last record, `removed`, over a restart too.
 - The state moves on only once the records are handed over. One that breaks its schema or comes from the future counts as none.
 

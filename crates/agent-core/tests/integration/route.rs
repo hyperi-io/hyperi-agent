@@ -18,6 +18,7 @@ use std::time::Duration;
 use agent_core::config::{AgentConfig, SinkSection};
 use agent_core::grpc_sink::GrpcSink;
 use agent_core::http_sink::HttpSink;
+use agent_core::otlp_sink::{OtlpProtocol, OtlpSink};
 use agent_core::record::{AgentInfo, Host, Record, SourceInfo};
 use agent_core::route::{
     Gateway, Link, Net, Proven, Reach, ResolveFuture, RoutedSink, RoutesSection, Timing,
@@ -313,13 +314,19 @@ fn pinned_sink(section: &SinkSection, proven: Option<Proven>) -> Result<Arc<dyn 
     let proven = proven.ok_or("a probed route always gets a proven address")?;
     Ok(match section {
         SinkSection::Syslog(s) => {
-            Arc::new(SyslogSink::pinned(s.to_sink_config(), proven).map_err(|e| e.to_string())?)
+            Arc::new(SyslogSink::pinned(&s.to_sink_config(), proven).map_err(|e| e.to_string())?)
         }
         SinkSection::Http(h) => {
             Arc::new(HttpSink::pinned(h.to_sink_config(), proven).map_err(|e| e.to_string())?)
         }
         SinkSection::Grpc(g) => {
             Arc::new(GrpcSink::pinned(&g.to_sink_config(), proven).map_err(|e| e.to_string())?)
+        }
+        SinkSection::Otlp(o) => {
+            let stamp = &record().stamp;
+            let config = o.to_sink_config();
+            let sink = OtlpSink::pinned(&config, proven, &stamp.host, &stamp.agent);
+            Arc::new(sink.map_err(|e| e.to_string())?)
         }
         _ => return Err("not a routed sink".into()),
     })
@@ -343,6 +350,20 @@ async fn receiver(kind: &str) -> (SocketAddr, Box<dyn Fn() -> usize>) {
                 .trim_start_matches("http://")
                 .trim_end_matches("/ingest");
             (host.parse().unwrap(), Box::new(move || http.stored().len()))
+        }
+        "otlp grpc" | "otlp http" => {
+            let protocol = if kind == "otlp grpc" {
+                OtlpProtocol::Grpc
+            } else {
+                OtlpProtocol::Http
+            };
+            let taken = crate::otlp_sink::Collector::start(
+                protocol,
+                Arc::new(|_| crate::otlp_sink::Answer::Accept),
+            )
+            .await;
+            let address = taken.url.trim_start_matches("http://").parse().unwrap();
+            (address, Box::new(move || taken.taken_messages().len()))
         }
         _ => {
             let (url, events) = crate::grpc_sink::receiver(crate::grpc_sink::Answer::Store).await;
@@ -667,7 +688,7 @@ async fn a_checked_route_matches_the_gateway_and_subnet_and_needs_an_accepted_co
 
 #[tokio::test]
 async fn records_go_to_the_proven_address_never_a_later_dns_answer() {
-    for kind in ["syslog", "http", "grpc"] {
+    for kind in ["syslog", "http", "grpc", "otlp grpc", "otlp http"] {
         let ((a, at_a), (b, at_b)) = (receiver(kind).await, receiver(kind).await);
         // A syslog address names its port, and the sink dials it there. The test's DNS
         // ignores the port, so the address names A's.
@@ -680,7 +701,12 @@ async fn records_go_to_the_proven_address_never_a_later_dns_answer() {
             "http" => {
                 json!({ "type": "http", "endpoints": [{ "url": "http://collector.test/ingest" }] })
             }
-            _ => json!({ "type": "grpc", "url": "http://collector.test" }),
+            "grpc" => json!({ "type": "grpc", "url": "http://collector.test" }),
+            otlp => json!({
+                "type": "otlp",
+                "endpoint": "http://collector.test:80",
+                "protocol": otlp.trim_start_matches("otlp "),
+            }),
         };
         let section: RoutesSection = serde_json::from_value(json!({ "routes": [{
             "name": "office",
@@ -711,7 +737,62 @@ async fn records_go_to_the_proven_address_never_a_later_dns_answer() {
             "{kind}: the second batch missed the proven address"
         );
         assert_eq!(at_b(), 0, "{kind}: an unproven DNS answer got records");
+
+        // Proven again, the route is at B, and no connection to A is kept.
+        if kind != "syslog" {
+            let ready = routed.ready();
+            routed.changed().notify_one();
+            let moved = async {
+                let mut ready = std::pin::pin!(ready);
+                while at_b() == 0 {
+                    let wait = Duration::from_millis(20);
+                    let woke = tokio::time::timeout(wait, ready.as_mut()).await.is_ok();
+                    assert!(
+                        !woke,
+                        "{kind}: A accepts still, so a wait it asked for stands"
+                    );
+                    let _ = send(&routed).await;
+                }
+            };
+            let told = tokio::time::timeout(WAIT, moved).await;
+            assert!(told.is_ok(), "{kind}: the new proof was never used");
+            let before = at_a();
+            assert_eq!(send(&routed).await, Delivery::Delivered, "{kind}");
+            assert_eq!(at_a(), before, "{kind}: records went on to the old address");
+        }
     }
+}
+
+#[tokio::test]
+async fn a_new_address_ends_the_wait_when_the_old_one_is_gone() {
+    let old = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let (new, _) = receiver("syslog").await;
+    // The test's DNS ignores the port, so the address names the old one's.
+    let address = format!("collector.test:{}", old.local_addr().unwrap().port());
+    let section: RoutesSection = serde_json::from_value(json!({ "routes": [{
+        "name": "office",
+        "checked": { "gateway_mac": ["00:11:22:33:44:55"], "subnets": ["127.0.0.0/8"] },
+        "sink": { "type": "syslog", "address": address, "transport": "tcp" },
+    }]}))
+    .unwrap();
+    let net = office();
+    net.answer("collector.test", Some(old.local_addr().unwrap()));
+    let timing = Timing {
+        settle: Duration::from_millis(20),
+        ..Timing::default()
+    };
+    let routed = RoutedSink::new(&section, &pinned_sink, Arc::clone(&net) as _, timing).unwrap();
+    assert_eq!(send(&routed).await, Delivery::Delivered);
+
+    drop(old);
+    net.answer("collector.test", Some(new));
+    let ready = routed.ready();
+    routed.changed().notify_one();
+    let woke = tokio::time::timeout(WAIT, ready).await;
+    assert!(
+        woke.is_ok(),
+        "the sender waits on at an address that is gone"
+    );
 }
 
 #[tokio::test]
@@ -1162,22 +1243,28 @@ async fn the_cross_check_never_runs_on_a_verified_network_and_waits_out_a_captiv
 
 #[tokio::test]
 async fn a_route_that_lists_dns_servers_looks_its_host_up_there() {
-    let dir = tempfile::tempdir().unwrap();
-    let collector = tls_server(dir.path(), "split", "split.test").await;
-    let server = dns_server(Answer::Address(Ipv4Addr::LOCALHOST)).await;
-    let port = collector.address.port();
-    let mut route = verified(dir.path(), "vpn", "split.test", port, "split");
-    route["dns"] = json!({ "servers": [server.to_string()], "fallback": [] });
-    let section: RoutesSection = serde_json::from_value(json!({ "routes": [route] })).unwrap();
-    // The OS resolver knows nothing of the name.
-    let net = Arc::new(TestNet::default());
-    let routed = RoutedSink::new(&section, &pinned_sink, net as _, Timing::default()).unwrap();
-    assert_eq!(send(&routed).await, Delivery::Delivered);
-    let reached = eventually(Duration::from_secs(5), || {
-        collector.bytes.load(Ordering::SeqCst) > 0
-    })
-    .await;
-    assert!(reached, "nothing reached the listed server's answer");
+    // A server that says `localhost` is another address isn't asked.
+    for (host, answer) in [
+        ("split.test", Ipv4Addr::LOCALHOST),
+        ("localhost", Ipv4Addr::new(127, 0, 0, 9)),
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        let collector = tls_server(dir.path(), "split", host).await;
+        let server = dns_server(Answer::Address(answer)).await;
+        let port = collector.address.port();
+        let mut route = verified(dir.path(), "vpn", host, port, "split");
+        route["dns"] = json!({ "servers": [server.to_string()], "fallback": [] });
+        let section: RoutesSection = serde_json::from_value(json!({ "routes": [route] })).unwrap();
+        // The OS resolver knows nothing of the name.
+        let net = Arc::new(TestNet::default());
+        let routed = RoutedSink::new(&section, &pinned_sink, net as _, Timing::default()).unwrap();
+        assert_eq!(send(&routed).await, Delivery::Delivered, "{host}");
+        let reached = eventually(Duration::from_secs(5), || {
+            collector.bytes.load(Ordering::SeqCst) > 0
+        })
+        .await;
+        assert!(reached, "{host}: nothing reached the right address");
+    }
 }
 
 /// Ids of the records each delivery carried.
@@ -1358,8 +1445,14 @@ fn route_config_is_checked_at_load() {
             "sink.routes[0].sink: a route sends to",
         ),
         (
-            route("proof: static, sink: { type: otlp, endpoint: 'https://c.test' }"),
-            "sink.routes[0].sink: an otlp sink can't be held",
+            route("proof: static, sink: { type: udp, address: '127.0.0.1:7400', delivery: none }"),
+            "sink.routes[0].sink: a route sends to",
+        ),
+        (
+            route(
+                "pin: ['/ca.pem'], sink: { type: otlp, endpoint: 'https://c.test', proxy: system }",
+            ),
+            "sink.routes[0].sink: a proven route connects only where it proved",
         ),
         (
             route("proof: static, sink: { type: http, endpoints: [{ url: 'https://c.test' }] }")

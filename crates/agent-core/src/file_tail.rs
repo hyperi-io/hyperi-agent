@@ -38,8 +38,8 @@ use std::time::{Duration, Instant, SystemTime};
 use bytes::Bytes;
 use file_id::FileId;
 use glob::{MatchOptions, Pattern};
-use regex::Regex;
 use scalo::grippo::charset::{Charset, OnMalformed, Transcoder};
+use scalo::grippo::regex::Regex;
 use serde_json::{Map, Value};
 use sha2::{Digest, Sha256};
 use time::OffsetDateTime;
@@ -3856,7 +3856,7 @@ struct Walk {
     /// Paths that exist, or may, and could not be read, with why.
     failed: Vec<(PathBuf, io::Error)>,
     /// Folders already entered, as device and inode, when links are followed.
-    visited: HashSet<(u64, u64)>,
+    visited: HashSet<(u64, u64, usize)>,
     /// Each file found, mapped to the path it is expected to open as.
     found: Paths,
     /// Whether to fill `folders`.
@@ -3904,7 +3904,7 @@ impl Walk {
         };
         self.visited.clear();
         if self.links == Links::Follow {
-            self.first_visit(readable(fixed));
+            self.first_visit(readable(fixed), parts.len());
         }
         self.walk(
             Here {
@@ -3982,7 +3982,7 @@ impl Walk {
 
     fn descend(&mut self, here: Here<'_>, entry: &Entry, parts: &[Part], depth: usize) {
         let listed = here.listed.join(&entry.name);
-        if self.links == Links::Follow && !self.first_visit(readable(&listed)) {
+        if self.links == Links::Follow && !self.first_visit(readable(&listed), parts.len()) {
             return;
         }
         let real = here.real.join(&entry.name);
@@ -4076,13 +4076,14 @@ impl Walk {
         !self.capped
     }
 
-    /// Whether a folder is entered for the first time in this expansion. Where a folder has
+    /// Whether a folder is entered for the first time in this expansion with `left` parts of the
+    /// pattern to match, as `**` can enter one again with more. Where a folder has
     /// no inode to tell it by, only the depth and entry limits stop a loop.
     #[cfg(unix)]
-    fn first_visit(&mut self, dir: &Path) -> bool {
+    fn first_visit(&mut self, dir: &Path, left: usize) -> bool {
         use std::os::unix::fs::MetadataExt;
         match fs::metadata(dir) {
-            Ok(meta) => self.visited.insert((meta.dev(), meta.ino())),
+            Ok(meta) => self.visited.insert((meta.dev(), meta.ino(), left)),
             Err(e) => {
                 self.fail(dir, e);
                 false
@@ -4097,7 +4098,7 @@ impl Walk {
         clippy::needless_pass_by_ref_mut,
         reason = "the same signature as the Unix check, which records each folder in self"
     )]
-    fn first_visit(&mut self, _dir: &Path) -> bool {
+    fn first_visit(&mut self, _dir: &Path, _left: usize) -> bool {
         true
     }
 }
@@ -4619,6 +4620,23 @@ mod tests {
             "a file and four links, and the other folder's file"
         );
         assert_eq!(walk.found.len(), 2);
+    }
+
+    #[test]
+    fn a_folder_of_the_same_name_deeper_down_is_walked_with_links_followed_too() {
+        let dir = tempfile::tempdir().unwrap();
+        let logs = dir.path().join("logs");
+        for folder in ["archive", "archive/sub/archive"] {
+            fs::create_dir_all(logs.join(folder)).unwrap();
+            fs::write(logs.join(folder).join("app.log"), "").unwrap();
+        }
+        let pattern = logs.join("**/archive/*.log").display().to_string();
+        let (fixed, parts) = split_pattern(&pattern).unwrap();
+        for links in [Links::Skip, Links::Follow] {
+            let mut walk = Walk::new(links);
+            walk.expand(&fixed, &fixed, &parts);
+            assert_eq!(walk.found.len(), 2);
+        }
     }
 
     #[test]

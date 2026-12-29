@@ -13,6 +13,7 @@ The names don't change with the host, the distribution or the file's path. `/var
 | `http`, `grpc`, `file` | `_tags.hyperi.dataset` |
 | `syslog` | the MSGID, and `_tags.hyperi.dataset` in the body |
 | `otlp` | `hyperi_dataset` on the log record |
+| `udp` | the `dataset` header, and `_tags.hyperi.dataset` in the body |
 
 ## Names
 
@@ -50,7 +51,7 @@ Two keys under `agent` set what goes in `_tags.hyperi`:
 | `routing_tags` | `true` | Sends `product` and `dataset` |
 | `host_detail` | `false` | Adds `os_version`, `arch`, `ip` and `mac` |
 
-With `routing_tags` off, the syslog MSGID is the source's type, such as `file`. With both off, `_tags` isn't sent.
+With `routing_tags` off, the syslog MSGID and the UDP `dataset` header are the source's type, such as `file`. With both off, `_tags` isn't sent.
 
 Over OTLP each field is an attribute of its own, such as `hyperi_product` and `hyperi_os_version`.
 

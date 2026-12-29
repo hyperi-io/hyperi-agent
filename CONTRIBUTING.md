@@ -56,7 +56,7 @@ Your contribution is licensed under this repository's LICENSE, the same terms ev
 
 ### What this is
 
-hyperi-agent collects a host's log files, the Windows Event Log, the journal and the macOS unified log or audit spool, and optional host and agent metrics. It delivers each record at least once over HTTPS, gRPC, OTLP or to a local file, within the limits in [delivery](docs/delivery.md), or sends it over syslog. It opens no listening port, never changes the host's audit policy and isn't a Windows Event Forwarding client. The design is in [docs/architecture.md](docs/architecture.md).
+hyperi-agent collects a host's log files, the Windows Event Log, the journal and the macOS unified log or audit spool, and optional host, service and agent metrics. It delivers each record at least once over HTTPS, gRPC, OTLP or to a local file (within the limits in [delivery](docs/delivery.md)). Syslog and one-way UDP confirm nothing, so a record sent over them can be lost. It opens no listening port, never changes the host's audit policy and isn't a Windows Event Forwarding client. The design is in [docs/architecture.md](docs/architecture.md).
 
 ### Where things live
 
@@ -89,8 +89,8 @@ hyperi-agent collects a host's log files, the Windows Event Log, the journal and
 
 ### Where this sits
 
-- Depends on scalo-rs, through the `scalo` crate in the version range `Cargo.toml` pins. It provides the logger, shutdown handling, the YAML reader, the config cascade and its policy layer, and the CEL filter engine. The memory guard, the gRPC Vector client and the OTLP transport come from it too.
+- Depends on scalo-rs, through the `scalo` crate in the version range `Cargo.toml` pins. It provides the logger, shutdown handling, the YAML reader, the config cascade and its policy layer, and the CEL filter engine. The memory guard, the gRPC Vector client and the OTLP and UDP transports come from it too.
 - Depends on hyperi-ci. `.github/workflows/` calls its reusable `rust-ci.yml` and `linux-repo.yml` workflows and its `setup-uv` action, configured by `.hyperi-ci.yaml`.
 - Gives the edge integrations `rules/`, the shared event rules, which they copy with `scripts/shared_files.py` ([rules/README.md](rules/README.md)). `scripts/rules.py` checks them. After a change to `rules/collect/windows.json`, `uv run scripts/wef_lists.py` writes the query lists in `crates/agent-windows/assets/` that the MSI installs.
 - Gives the edge integrations `attack/`, the technique ids and names of a MITRE ATT&CK release. `scripts/attack.py` makes it, and `.github/workflows/attack.yml` looks for a new version each week and opens a pull request.
-- Ships records to a receiver over HTTPS, such as EdgeStream Hub's intake, or to a syslog, Vector gRPC or OTLP collector. Nothing depends on this repo, and dfe-infra's `suite.yaml` has no edge to it.
+- Ships records to a receiver over HTTPS, such as EdgeStream Hub's intake, or to a syslog, Vector gRPC, OTLP or one-way UDP receiver. Nothing depends on this repo, and dfe-infra's `suite.yaml` has no edge to it.

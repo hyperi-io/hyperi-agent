@@ -24,6 +24,8 @@ use serde::{Deserialize, Serialize};
 use tokio::net::TcpStream;
 use tokio::task::JoinSet;
 
+use crate::http_sink::shown_url;
+
 /// How long a service has to answer, from the connect to the last byte.
 pub(super) const LIMIT: Duration = Duration::from_secs(5);
 
@@ -45,8 +47,7 @@ pub struct Page {
 }
 
 impl Page {
-    /// As a url, for the log.
-    pub fn url(&self) -> String {
+    pub(super) fn url(&self) -> String {
         format!("http://{}{}", self.at, self.path)
     }
 
@@ -65,12 +66,22 @@ impl Page {
     }
 }
 
+/// A page's [`name`](Page::name) as a log has it, as its path can be what keeps others off the
+/// page. Any other endpoint is as it is.
+pub fn shown_page(name: &str) -> String {
+    if !name.starts_with("http://") {
+        return name.to_owned();
+    }
+    let (url, site) = name.split_once(' ').unwrap_or((name, ""));
+    format!("{} {site}", shown_url(url)).trim_end().to_owned()
+}
+
 /// The text of `page`, which has `limit` to answer.
 pub(super) async fn get(page: &Page, limit: Duration) -> Result<String, String> {
     let answer = tokio::time::timeout(limit, ask(page)).await;
     answer
         .unwrap_or_else(|_| Err(format!("no whole answer in {:.1} s", limit.as_secs_f64())))
-        .map_err(|why| format!("{}: {why}", page.url()))
+        .map_err(|why| format!("{}: {why}", shown_page(&page.name())))
 }
 
 async fn ask(page: &Page) -> Result<String, String> {

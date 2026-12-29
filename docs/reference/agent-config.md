@@ -14,7 +14,7 @@
 - <a id="properties/filters"></a>**`filters`** *(array)*: Rules that run on every source, joined after the source's own `filters`. Each kind of rule runs across both lists, so a `mask` here comes before a source's own `drop`. A `drop` removes a record before it is sent, `mask` rewrites part of a field, `keep` cuts a record to the fields it names, `scrub` sets how secrets are replaced, and `label` adds ATT&CK techniques when `attack_labels` is on. Default: `[]`.
   - <a id="properties/filters/items"></a>**Items**: Refer to *[#/$defs/FilterSection](#-defs/FilterSection)*.
 - <a id="properties/log"></a>**`log`**: The agent's own log. Refer to *[#/$defs/LogSection](#-defs/LogSection)*. Default: `{"level": "info"}`.
-- <a id="properties/metrics"></a>**`metrics`**: What the agent measures about the host and about itself, and sends over OTLP, to `metrics.otlp` or over an OTLP sink's connection. Off until one of its keys turns it on. Refer to *[#/$defs/MetricsSection](#-defs/MetricsSection)*. Default: `{"enabled": null, "host": {"disks": {"exclude": [], "include": []}, "enabled": true, "filesystems": {"exclude_mountpoints": ["/var/lib/kubelet/*", "/var/lib/containerd/*", "/var/lib/containers/*", "/var/lib/docker/*", "/run/containers/*", "/snap/*", "/media/*", "/run/media/*", "/Volumes/*", "/System/Volumes/[!D]*", "/Library/Developer/CoreSimulator/*"], "exclude_types": ["9p", "afpfs", "afs", "autofs", "beegfs", "binfmt_misc", "bpf", "cgroup", "ceph", "cgroup2", "cifs", "configfs", "debugfs", "devfs", "devpts", "devtmpfs", "efivarfs", "erofs", "fuse", "fuse.*", "fusectl", "glusterfs", "gpfs", "hugetlbfs", "iso9660", "lustre", "macfuse", "mqueue", "nfs", "nfs4", "nfsd", "nsfs", "nullfs", "overlay", "proc", "pstore", "ramfs", "rpc_pipefs", "securityfs", "selinuxfs", "smb3", "smbfs", "squashfs", "sysfs", "tmpfs", "tracefs", "udf", "virtiofs", "webdav"], "include_mountpoints": [], "include_types": []}, "interfaces": {"exclude": ["lo", "lo0", "Loopback*", "veth[0-9]*", "veth[0-9a-f][0-9a-f][0-9a-f]*", "docker*", "podman*", "vnet*", "virbr*", "br-*", "eni*", "cni*", "flannel*", "cali*", "cilium*", "lxc*", "anpi*", "awdl*", "llw*"], "include": []}, "per_cpu": false, "pressure": false}, "interval_secs": 60, "otlp": null, "services": {"enabled": false, "scrape": []}}`.
+- <a id="properties/metrics"></a>**`metrics`**: What the agent measures about the host, its services and itself, and sends over OTLP, to `metrics.otlp` or over an OTLP sink's connection. Off until `enabled` is true or `otlp` is set. Refer to *[#/$defs/MetricsSection](#-defs/MetricsSection)*. Default: `{"enabled": null, "host": {"disks": {"exclude": [], "include": []}, "enabled": true, "filesystems": {"exclude_mountpoints": ["/var/lib/kubelet/*", "/var/lib/containerd/*", "/var/lib/containers/*", "/var/lib/docker/*", "/run/containers/*", "/snap/*", "/media/*", "/run/media/*", "/Volumes/*", "/System/Volumes/[!D]*", "/Library/Developer/CoreSimulator/*"], "exclude_types": ["9p", "afpfs", "afs", "autofs", "beegfs", "binfmt_misc", "bpf", "cgroup", "ceph", "cgroup2", "cifs", "configfs", "debugfs", "devfs", "devpts", "devtmpfs", "efivarfs", "erofs", "fuse", "fuse.*", "fusectl", "glusterfs", "gpfs", "hugetlbfs", "iso9660", "lustre", "macfuse", "mqueue", "nfs", "nfs4", "nfsd", "nsfs", "nullfs", "overlay", "proc", "pstore", "ramfs", "rpc_pipefs", "securityfs", "selinuxfs", "smb3", "smbfs", "squashfs", "sysfs", "tmpfs", "tracefs", "udf", "virtiofs", "webdav"], "include_mountpoints": [], "include_types": []}, "interfaces": {"exclude": ["lo", "lo0", "Loopback*", "veth[0-9]*", "veth[0-9a-f][0-9a-f][0-9a-f]*", "docker*", "podman*", "vnet*", "virbr*", "br-*", "eni*", "cni*", "flannel*", "cali*", "cilium*", "lxc*", "anpi*", "awdl*", "llw*"], "include": []}, "per_cpu": false, "pressure": false}, "interval_secs": 60, "otlp": null, "services": {"enabled": false, "scrape": []}}`.
 - <a id="properties/noise_filter"></a>**`noise_filter`** *(boolean)*: Leaves out the events the agent's own Windows and macOS selections pick up that are known noise. The Event Log or macOS drops them, so they are never read. A source with a query, channel or predicate of the site's own isn't filtered. Default: `true`.
 - <a id="properties/noise_filter_except"></a>**`noise_filter_except`** *(array)*: The ids of noise drops to leave out of `noise_filter`, so their events are collected. Default: `[]`.
   - <a id="properties/noise_filter_except/items"></a>**Items** *(string)*
@@ -105,10 +105,10 @@ discovery or the definition gives. Can contain additional properties. Default: `
     - <a id="-defs/DiscoverSection/properties/overrides/additionalProperties"></a>**Additional properties**: Refer to *[#/$defs/ServiceOverride](#-defs/ServiceOverride)*.
   - <a id="-defs/DiscoverSection/properties/rescan_secs"></a>**`rescan_secs`** *(integer, format: uint64)*: Seconds between looks for services installed, changed or removed since the last. At least 10. Minimum: `10`. Default: `300`.
   - <a id="-defs/DiscoverSection/properties/services"></a>**`services`**: `none`, `all`, or a list of catalogue ids. Refer to *[#/$defs/ServiceSelection](#-defs/ServiceSelection)*. Default: `"none"`.
-- <a id="-defs/DiskMetricsSection"></a>**`DiskMetricsSection`** *(object)*: Which disks are reported: those that pass both lists. Cannot contain additional properties.
+- <a id="-defs/DiskMetricsSection"></a>**`DiskMetricsSection`** *(object)*: Which disks are reported: those that pass both lists, the first 200 by name. Cannot contain additional properties.
   - <a id="-defs/DiskMetricsSection/properties/exclude"></a>**`exclude`** *(array)*: Disk name patterns to leave out. Default: `[]`.
     - <a id="-defs/DiskMetricsSection/properties/exclude/items"></a>**Items** *(string)*
-  - <a id="-defs/DiskMetricsSection/properties/include"></a>**`include`** *(array)*: Disk name patterns to report, `*` standing for any run of characters. Empty reports every whole disk the exclude list leaves. A logical volume, an encrypted volume, a RAID array or a mounted disk image is reported only when a pattern here names it, as the disks under it count the same work. Default: `[]`.
+  - <a id="-defs/DiskMetricsSection/properties/include"></a>**`include`** *(array)*: Disk name patterns to report, `*` standing for any run of characters and case ignored. Empty reports every whole disk the exclude list leaves. A logical volume, an encrypted volume, a RAID array or a disk image mounted on macOS or Windows is reported only when a pattern here names it, as the disks under it count the same work. A Linux loop device never is. Default: `[]`.
     - <a id="-defs/DiskMetricsSection/properties/include/items"></a>**Items** *(string)*
 - <a id="-defs/DnsDebugSection"></a>**`DnsDebugSection`** *(object)*: Windows DNS Server debug log settings. Cannot contain additional properties.
   - <a id="-defs/DnsDebugSection/properties/date_order"></a>**`date_order`**: The order of day, month and year in the date the server writes, which is the short date
@@ -148,7 +148,7 @@ other of month and day, with no error. A day over 12 in the month place is an er
   - <a id="-defs/EndpointSection/properties/auth"></a>**`auth`**: Credentials. Refer to *[#/$defs/AuthSection](#-defs/AuthSection)*. Default: `{"type": "none"}`.
   - <a id="-defs/EndpointSection/properties/url"></a>**`url`** *(string, required)*: Full URL. Plain `http://` is accepted for a loopback address only.
 - <a id="-defs/FilesystemMetricsSection"></a>**`FilesystemMetricsSection`** *(object)*: Which filesystems are reported: those that pass every list that is set. Cannot contain additional properties.
-  - <a id="-defs/FilesystemMetricsSection/properties/exclude_mountpoints"></a>**`exclude_mountpoints`** *(array)*: Mount point patterns to leave out. The default is what Kubernetes, containerd, Docker and Podman mount for each container, snap mounts, removable media under `/media`, `/run/media` and `/Volumes`, and on a Mac the parts of the system volume other than its data. Setting it replaces that list. Default: `["/var/lib/kubelet/*", "/var/lib/containerd/*", "/var/lib/containers/*", "/var/lib/docker/*", "/run/containers/*", "/snap/*", "/media/*", "/run/media/*", "/Volumes/*", "/System/Volumes/[!D]*", "/Library/Developer/CoreSimulator/*"]`.
+  - <a id="-defs/FilesystemMetricsSection/properties/exclude_mountpoints"></a>**`exclude_mountpoints`** *(array)*: Mount point patterns to leave out. The default is mounts whose paths hold pod ids, user names or volume names: what Kubernetes, containerd, Docker and Podman mount for each container, snap mounts, removable media under `/media`, `/run/media` and `/Volumes`, and on a Mac the simulator images under `/Library/Developer/CoreSimulator` and the parts of the system volume other than its data. Setting it replaces that list. Default: `["/var/lib/kubelet/*", "/var/lib/containerd/*", "/var/lib/containers/*", "/var/lib/docker/*", "/run/containers/*", "/snap/*", "/media/*", "/run/media/*", "/Volumes/*", "/System/Volumes/[!D]*", "/Library/Developer/CoreSimulator/*"]`.
     - <a id="-defs/FilesystemMetricsSection/properties/exclude_mountpoints/items"></a>**Items** *(string)*
   - <a id="-defs/FilesystemMetricsSection/properties/exclude_types"></a>**`exclude_types`** *(array)*: Filesystem type patterns to leave out, matched without regard to case. The default is the kernel, memory and container filesystems, such as tmpfs, overlay, proc and sysfs, the network and FUSE ones, such as nfs, cifs and `fuse.*`, and read-only images, such as squashfs and iso9660. Setting it replaces that list. Default: `["9p", "afpfs", "afs", "autofs", "beegfs", "binfmt_misc", "bpf", "cgroup", "ceph", "cgroup2", "cifs", "configfs", "debugfs", "devfs", "devpts", "devtmpfs", "efivarfs", "erofs", "fuse", "fuse.*", "fusectl", "glusterfs", "gpfs", "hugetlbfs", "iso9660", "lustre", "macfuse", "mqueue", "nfs", "nfs4", "nfsd", "nsfs", "nullfs", "overlay", "proc", "pstore", "ramfs", "rpc_pipefs", "securityfs", "selinuxfs", "smb3", "smbfs", "squashfs", "sysfs", "tmpfs", "tracefs", "udf", "virtiofs", "webdav"]`.
     - <a id="-defs/FilesystemMetricsSection/properties/exclude_types/items"></a>**Items** *(string)*
@@ -207,6 +207,10 @@ fields under `event` (`dns.question.name`, `dns.question.type`, `dns.response_co
 is the line's, host-local. A line that is not a `PACKET` line is dropped, and one that
 is but does not parse keeps its message with `event.parse_error`. Cannot contain additional properties.
       - <a id="-defs/FormatSection/oneOf/5/properties/windows-dns-debug"></a>**`windows-dns-debug`** *(required)*: Refer to *[#/$defs/DnsDebugSection](#-defs/DnsDebugSection)*.
+- <a id="-defs/HeaderFileSection"></a>**`HeaderFileSection`** *(object)*: A header value that is in a file. Cannot contain additional properties.
+  - <a id="-defs/HeaderFileSection/properties/path"></a>**`path`** *(string, required)*: An absolute path to the file, which can't be a link and which only the agent and
+administrators may read or change. White space around its content is left out.
+  - <a id="-defs/HeaderFileSection/properties/prefix"></a>**`prefix`** *(string)*: Text put before the content, such as `"Bearer "`. Default: `""`.
 - <a id="-defs/HostMetricsSection"></a>**`HostMetricsSection`** *(object)*: The host's CPU, memory, disks, filesystems, network and processes. Cannot contain additional properties.
   - <a id="-defs/HostMetricsSection/properties/disks"></a>**`disks`**: Which disks are reported. Refer to *[#/$defs/DiskMetricsSection](#-defs/DiskMetricsSection)*. Default: `{"exclude": [], "include": []}`.
   - <a id="-defs/HostMetricsSection/properties/enabled"></a>**`enabled`** *(boolean)*: Measures the host each interval, with names and attributes from the OpenTelemetry system metric conventions. Off, the agent still counts its records. Default: `true`.
@@ -251,7 +255,7 @@ that names a level alone, overrides it. A reload applies a change at once, with 
 - <a id="-defs/MetricsSection"></a>**`MetricsSection`** *(object)*: What the agent measures about the host and about itself, and sends over OTLP. It measures nothing until `enabled` is true or `otlp` names a collector, and `enabled: false` always turns it off. Cannot contain additional properties.
   - <a id="-defs/MetricsSection/properties/enabled"></a>**`enabled`** *(boolean or null)*: Turns metrics on or off. Left out, metrics are on when `otlp` is set and off otherwise. True sends them to `otlp` when that is set, else over the OTLP log sink's connection, and true with neither is a config error. False turns them off even with `otlp` set, so a site can switch them off and keep the destination. An OTLP log sink alone sends none. Default: `null`.
   - <a id="-defs/MetricsSection/properties/host"></a>**`host`**: The host's CPU, memory, disks, filesystems, network and processes. Refer to *[#/$defs/HostMetricsSection](#-defs/HostMetricsSection)*. Default: `{"disks": {"exclude": [], "include": []}, "enabled": true, "filesystems": {"exclude_mountpoints": ["/var/lib/kubelet/*", "/var/lib/containerd/*", "/var/lib/containers/*", "/var/lib/docker/*", "/run/containers/*", "/snap/*", "/media/*", "/run/media/*", "/Volumes/*", "/System/Volumes/[!D]*", "/Library/Developer/CoreSimulator/*"], "exclude_types": ["9p", "afpfs", "afs", "autofs", "beegfs", "binfmt_misc", "bpf", "cgroup", "ceph", "cgroup2", "cifs", "configfs", "debugfs", "devfs", "devpts", "devtmpfs", "efivarfs", "erofs", "fuse", "fuse.*", "fusectl", "glusterfs", "gpfs", "hugetlbfs", "iso9660", "lustre", "macfuse", "mqueue", "nfs", "nfs4", "nfsd", "nsfs", "nullfs", "overlay", "proc", "pstore", "ramfs", "rpc_pipefs", "securityfs", "selinuxfs", "smb3", "smbfs", "squashfs", "sysfs", "tmpfs", "tracefs", "udf", "virtiofs", "webdav"], "include_mountpoints": [], "include_types": []}, "interfaces": {"exclude": ["lo", "lo0", "Loopback*", "veth[0-9]*", "veth[0-9a-f][0-9a-f][0-9a-f]*", "docker*", "podman*", "vnet*", "virbr*", "br-*", "eni*", "cni*", "flannel*", "cali*", "cilium*", "lxc*", "anpi*", "awdl*", "llw*"], "include": []}, "per_cpu": false, "pressure": false}`.
-  - <a id="-defs/MetricsSection/properties/interval_secs"></a>**`interval_secs`** *(integer, format: uint64)*: Seconds between samples, of the host and of the agent's counts, and between pushes to the collector. At least 10, and at most 86400. Minimum: `10`. Maximum: `86400`. Default: `60`.
+  - <a id="-defs/MetricsSection/properties/interval_secs"></a>**`interval_secs`** *(integer, format: uint64)*: Seconds between samples of the host, its services and the agent's counts, and between pushes to the collector. Minimum: `10`. Maximum: `86400`. Default: `60`.
   - <a id="-defs/MetricsSection/properties/otlp"></a>**`otlp`**: A collector to send metrics to over OTLP, whatever the sink is. Setting it turns metrics on, unless `enabled` is false. It takes the keys of `sink.type: otlp`, `filters` excepted. Left out, `enabled: true` sends metrics over the sink's connection when the sink is OTLP. Default: `null`.
     - **Any of**
       - <a id="-defs/MetricsSection/properties/otlp/anyOf/0"></a>: Refer to *[#/$defs/OtlpSection](#-defs/OtlpSection)*.
@@ -281,11 +285,23 @@ is read as the base.
     - <a id="-defs/OtlpSection/properties/filters/items"></a>**Items**: Refer to *[#/$defs/FilterSection](#-defs/FilterSection)*.
   - <a id="-defs/OtlpSection/properties/gzip"></a>**`gzip`** *(boolean)*: Compress requests with gzip. Off by default, because a collector that doesn't take gzip
 refuses every request. Default: `false`.
+  - <a id="-defs/OtlpSection/properties/header_files"></a>**`header_files`** *(object)*: Headers whose value is in a file, such as a token a secret store renews. The file is looked
+at again at the first send 30 seconds after the last look, and at once when the collector
+turns the old value down. A name that is in `headers` too is a config error. Can contain additional properties. Default: `{}`.
+    - <a id="-defs/OtlpSection/properties/header_files/additionalProperties"></a>**Additional properties**: Refer to *[#/$defs/HeaderFileSection](#-defs/HeaderFileSection)*.
   - <a id="-defs/OtlpSection/properties/headers"></a>**`headers`** *(object)*: Sent on every request, as gRPC metadata or HTTP headers. Group Policy and managed
 preferences reject header values, so set them in the config file. Can contain additional properties. Default: `{}`.
     - <a id="-defs/OtlpSection/properties/headers/additionalProperties"></a>**Additional properties** *(string)*
   - <a id="-defs/OtlpSection/properties/protocol"></a>**`protocol`**: `grpc` or `http`. Refer to *[#/$defs/OtlpProtocolSection](#-defs/OtlpProtocolSection)*. Default: `"grpc"`.
   - <a id="-defs/OtlpSection/properties/proxy"></a>**`proxy`** *(string)*: `none`, `system`, or a proxy URL. Default: `"none"`.
+  - <a id="-defs/OtlpSection/properties/stored_count"></a>**`stored_count`**: The request header that says how many records or data points were sent, and the answer's
+header that says how many were stored. A request counts as delivered only when both hold
+the same number. Until then log records are kept and sent again, and a failed push of
+metrics is dropped. Set it only for a receiver that answers with the count: with any other,
+delivery stops at the first batch. Default: `null`.
+    - **Any of**
+      - <a id="-defs/OtlpSection/properties/stored_count/anyOf/0"></a>: Refer to *[#/$defs/StoredCountSection](#-defs/StoredCountSection)*.
+      - <a id="-defs/OtlpSection/properties/stored_count/anyOf/1"></a>*null*
   - <a id="-defs/OtlpSection/properties/timeout_ms"></a>**`timeout_ms`** *(integer, format: uint64)*: How long one export may take, connect and TLS handshake included. At least 100. Minimum: `100`. Default: `10000`.
   - <a id="-defs/OtlpSection/properties/tls"></a>**`tls`**: Trust and identity, for an `https://` endpoint. Refer to *[#/$defs/TlsSection](#-defs/TlsSection)*. Default: `{"client_identity": null, "exception": null, "exclusive": false, "extra_ca": [], "profile": "cnsa2"}`.
 - <a id="-defs/Overlay"></a>**`Overlay`**: Extra rules for a host role, on top of the level.
@@ -335,10 +351,10 @@ up to 50 microseconds a record against about 1 for a plain comparison. Default: 
 sink's `tls.extra_ca` when `tls.exclusive` is set. Default: `[]`.
     - <a id="-defs/RouteSection/properties/pin/items"></a>**Items** *(string)*
   - <a id="-defs/RouteSection/properties/proof"></a>**`proof`**: The weakest proof the route accepts: `verified`, `checked` or `static`. Refer to *[#/$defs/ProofLevel](#-defs/ProofLevel)*. Default: `"checked"`.
-  - <a id="-defs/RouteSection/properties/sink"></a>**`sink`** *(required)*: Where records go while this route is chosen: an `http`, `syslog` or `grpc` sink. Refer to *[#/$defs/SinkSection](#-defs/SinkSection)*.
+  - <a id="-defs/RouteSection/properties/sink"></a>**`sink`** *(required)*: Where records go while this route is chosen: an `http`, `syslog`, `grpc` or `otlp` sink. Refer to *[#/$defs/SinkSection](#-defs/SinkSection)*.
 - <a id="-defs/ScrapeSection"></a>**`ScrapeSection`** *(object)*: A Prometheus endpoint on this host. Cannot contain additional properties.
   - <a id="-defs/ScrapeSection/properties/name"></a>**`name`** *(string, required)*: What its metrics' `service.name` is: lower case letters, digits and hyphens, at most 64. `host`, `agent` and `hyperi-agent` are taken. Length must be at most 64. Must match pattern: `^[a-z0-9]([a-z0-9-]*[a-z0-9])?$` ([Test](https://regexr.com/?expression=%5E%5Ba-z0-9%5D%28%5Ba-z0-9-%5D%2A%5Ba-z0-9%5D%29%3F%24)).
-  - <a id="-defs/ScrapeSection/properties/url"></a>**`url`** *(string, required)*: The page, such as `http://127.0.0.1:8405/metrics`. Only `http://` on `localhost` or a loopback address is read, with no user, password or token in it, as the log names the page. At most 2,000 characters. Length must be at most 2000.
+  - <a id="-defs/ScrapeSection/properties/url"></a>**`url`** *(string, required)*: The page, such as `http://127.0.0.1:8405/metrics`. Only `http://` on `localhost` or a loopback address is read. A user, a password or a `#` fragment is a config error, and so is a path and query over 2,000 characters. The log leaves both out. Length must be at most 2000.
 - <a id="-defs/ScrubModeSection"></a>**`ScrubModeSection`**: What a scrub does.
   - **One of**
     - <a id="-defs/ScrubModeSection/oneOf/0"></a>*string*: What is found is replaced with a token. Must be: `"enforce"`.
@@ -427,32 +443,57 @@ is read as the base.
         - <a id="-defs/SinkSection/oneOf/3/properties/filters/items"></a>**Items**: Refer to *[#/$defs/FilterSection](#-defs/FilterSection)*.
       - <a id="-defs/SinkSection/oneOf/3/properties/gzip"></a>**`gzip`** *(boolean)*: Compress requests with gzip. Off by default, because a collector that doesn't take gzip
 refuses every request. Default: `false`.
+      - <a id="-defs/SinkSection/oneOf/3/properties/header_files"></a>**`header_files`** *(object)*: Headers whose value is in a file, such as a token a secret store renews. The file is looked
+at again at the first send 30 seconds after the last look, and at once when the collector
+turns the old value down. A name that is in `headers` too is a config error. Can contain additional properties. Default: `{}`.
+        - <a id="-defs/SinkSection/oneOf/3/properties/header_files/additionalProperties"></a>**Additional properties**: Refer to *[#/$defs/HeaderFileSection](#-defs/HeaderFileSection)*.
       - <a id="-defs/SinkSection/oneOf/3/properties/headers"></a>**`headers`** *(object)*: Sent on every request, as gRPC metadata or HTTP headers. Group Policy and managed
 preferences reject header values, so set them in the config file. Can contain additional properties. Default: `{}`.
         - <a id="-defs/SinkSection/oneOf/3/properties/headers/additionalProperties"></a>**Additional properties** *(string)*
       - <a id="-defs/SinkSection/oneOf/3/properties/protocol"></a>**`protocol`**: `grpc` or `http`. Refer to *[#/$defs/OtlpProtocolSection](#-defs/OtlpProtocolSection)*. Default: `"grpc"`.
       - <a id="-defs/SinkSection/oneOf/3/properties/proxy"></a>**`proxy`** *(string)*: `none`, `system`, or a proxy URL. Default: `"none"`.
+      - <a id="-defs/SinkSection/oneOf/3/properties/stored_count"></a>**`stored_count`**: The request header that says how many records or data points were sent, and the answer's
+header that says how many were stored. A request counts as delivered only when both hold
+the same number. Until then log records are kept and sent again, and a failed push of
+metrics is dropped. Set it only for a receiver that answers with the count: with any other,
+delivery stops at the first batch. Default: `null`.
+        - **Any of**
+          - <a id="-defs/SinkSection/oneOf/3/properties/stored_count/anyOf/0"></a>: Refer to *[#/$defs/StoredCountSection](#-defs/StoredCountSection)*.
+          - <a id="-defs/SinkSection/oneOf/3/properties/stored_count/anyOf/1"></a>*null*
       - <a id="-defs/SinkSection/oneOf/3/properties/timeout_ms"></a>**`timeout_ms`** *(integer, format: uint64)*: How long one export may take, connect and TLS handshake included. At least 100. Minimum: `100`. Default: `10000`.
       - <a id="-defs/SinkSection/oneOf/3/properties/tls"></a>**`tls`**: Trust and identity, for an `https://` endpoint. Refer to *[#/$defs/TlsSection](#-defs/TlsSection)*. Default: `{"client_identity": null, "exception": null, "exclusive": false, "extra_ca": [], "profile": "cnsa2"}`.
       - <a id="-defs/SinkSection/oneOf/3/properties/type"></a>**`type`** *(string, required)*: Must be: `"otlp"`.
-    - <a id="-defs/SinkSection/oneOf/4"></a>**`type: file`** *object*: NDJSON file. Cannot contain additional properties.
+    - <a id="-defs/SinkSection/oneOf/4"></a>**`type: udp`** *object*: One-way UDP, for a network with no path back such as a data diode. Cannot contain additional properties.
+      - <a id="-defs/SinkSection/oneOf/4/properties/address"></a>**`address`** *(string, required)*: `host:port`.
+      - <a id="-defs/SinkSection/oneOf/4/properties/allow_insecure_transport"></a>**`allow_insecure_transport`** *(boolean)*: Send to an address other than loopback, for a network that protects the traffic. Default: `false`.
+      - <a id="-defs/SinkSection/oneOf/4/properties/burst_packets"></a>**`burst_packets`** *(integer, format: uint16)*: The packets in a row one gap in the link can take, each covered by one more repair packet. More than 15 seconds of them at `rate_bytes_per_sec` is a config error. Minimum: `0`. Maximum: `65535`. Default: `100`.
+      - <a id="-defs/SinkSection/oneOf/4/properties/datagram_bytes"></a>**`datagram_bytes`** *(integer, format: uint)*: Largest datagram. It must fit the path, as none is fragmented. Minimum: `576`. Maximum: `8972`. Default: `1400`.
+      - <a id="-defs/SinkSection/oneOf/4/properties/delivery"></a>**`delivery`** *(required)*: `none`, which accepts that records can be lost. Refer to *[#/$defs/UdpDelivery](#-defs/UdpDelivery)*.
       - <a id="-defs/SinkSection/oneOf/4/properties/filters"></a>**`filters`** *(array)*: Filter rules, each dropping, masking, scrubbing or keeping a matching record, run before it is sent, whichever source read it. Default: `[]`.
         - <a id="-defs/SinkSection/oneOf/4/properties/filters/items"></a>**Items**: Refer to *[#/$defs/FilterSection](#-defs/FilterSection)*.
-      - <a id="-defs/SinkSection/oneOf/4/properties/keep"></a>**`keep`** *(integer, format: uint32)*: Rotated files kept. Minimum: `0`. Default: `5`.
-      - <a id="-defs/SinkSection/oneOf/4/properties/max_bytes"></a>**`max_bytes`** *(integer, format: uint64)*: Rotate past this size. Minimum: `0`. Default: `104857600`.
-      - <a id="-defs/SinkSection/oneOf/4/properties/path"></a>**`path`** *(string, required)*: Live file, an absolute path.
-      - <a id="-defs/SinkSection/oneOf/4/properties/type"></a>**`type`** *(string, required)*: Must be: `"file"`.
-    - <a id="-defs/SinkSection/oneOf/5"></a>**`type: routes`** *object*: Ordered routes to one destination, each used while its proof holds: an internal
+      - <a id="-defs/SinkSection/oneOf/4/properties/max_message_bytes"></a>**`max_message_bytes`** *(integer, format: uint)*: Most bytes sent as one message, which arrives whole or not at all. The receiver's limit must be at least this. A longer record is rejected rather than cut. One that takes more packets than a message can have is a config error. Minimum: `2048`. Maximum: `67108864`. Default: `1048576`.
+      - <a id="-defs/SinkSection/oneOf/4/properties/rate_bytes_per_sec"></a>**`rate_bytes_per_sec`** *(integer, format: uint64)*: Bytes sent a second, repair packets and packet headers included. The default is 10 Mbit/s. Past what the link or the receiver takes, packets are lost. A rate too low to send the largest batch within `pipeline.attempt_timeout_ms` is a config error. Minimum: `1`. Default: `1250000`.
+      - <a id="-defs/SinkSection/oneOf/4/properties/repair_percent"></a>**`repair_percent`** *(integer, format: uint8)*: Repair packets for each 100 data packets, on top of those for `burst_packets` and 3 spare. Minimum: `0`. Maximum: `100`. Default: `20`.
+      - <a id="-defs/SinkSection/oneOf/4/properties/sender"></a>**`sender`** *(string or null)*: The name records arrive under, up to 255 bytes. Defaults to the host name. Default: `null`.
+      - <a id="-defs/SinkSection/oneOf/4/properties/type"></a>**`type`** *(string, required)*: Must be: `"udp"`.
+    - <a id="-defs/SinkSection/oneOf/5"></a>**`type: file`** *object*: NDJSON file. Cannot contain additional properties.
+      - <a id="-defs/SinkSection/oneOf/5/properties/filters"></a>**`filters`** *(array)*: Filter rules, each dropping, masking, scrubbing or keeping a matching record, run before it is sent, whichever source read it. Default: `[]`.
+        - <a id="-defs/SinkSection/oneOf/5/properties/filters/items"></a>**Items**: Refer to *[#/$defs/FilterSection](#-defs/FilterSection)*.
+      - <a id="-defs/SinkSection/oneOf/5/properties/keep"></a>**`keep`** *(integer, format: uint32)*: Rotated files kept. Minimum: `0`. Default: `5`.
+      - <a id="-defs/SinkSection/oneOf/5/properties/max_bytes"></a>**`max_bytes`** *(integer, format: uint64)*: Rotate past this size. Minimum: `0`. Default: `104857600`.
+      - <a id="-defs/SinkSection/oneOf/5/properties/path"></a>**`path`** *(string, required)*: Live file, an absolute path.
+      - <a id="-defs/SinkSection/oneOf/5/properties/type"></a>**`type`** *(string, required)*: Must be: `"file"`.
+    - <a id="-defs/SinkSection/oneOf/6"></a>**`type: routes`** *object*: Ordered routes to one destination, each used while its proof holds: an internal
 collector on the corporate network, an external one elsewhere, and a hold when neither
 is proven. Cannot contain additional properties.
-      - <a id="-defs/SinkSection/oneOf/5/properties/filters"></a>**`filters`** *(array)*: Filter rules every record passes before a route is chosen, each dropping, masking, scrubbing or keeping a matching record. Default: `[]`.
-        - <a id="-defs/SinkSection/oneOf/5/properties/filters/items"></a>**Items**: Refer to *[#/$defs/FilterSection](#-defs/FilterSection)*.
-      - <a id="-defs/SinkSection/oneOf/5/properties/metered"></a>**`metered`**: On a network the OS reports as metered: `hold` keeps bulk records until it is not, while
+      - <a id="-defs/SinkSection/oneOf/6/properties/filters"></a>**`filters`** *(array)*: Filter rules every record passes before a route is chosen, each dropping, masking, scrubbing or keeping a matching record. Default: `[]`.
+        - <a id="-defs/SinkSection/oneOf/6/properties/filters/items"></a>**Items**: Refer to *[#/$defs/FilterSection](#-defs/FilterSection)*.
+      - <a id="-defs/SinkSection/oneOf/6/properties/metered"></a>**`metered`**: On a network the OS reports as metered: `hold` keeps bulk records until it is not, while
 gap records and the agent's own records still go, and `send` sends everything. Refer to *[#/$defs/MeteredPolicy](#-defs/MeteredPolicy)*. Default: `"hold"`.
-      - <a id="-defs/SinkSection/oneOf/5/properties/routes"></a>**`routes`** *(array, required)*: Tried in order: records go through the first route whose proof holds, and with none the
+      - <a id="-defs/SinkSection/oneOf/6/properties/routes"></a>**`routes`** *(array, required)*: Tried in order: records go through the first route whose proof holds, and with none the
 agent holds.
-        - <a id="-defs/SinkSection/oneOf/5/properties/routes/items"></a>**Items**: Refer to *[#/$defs/RouteSection](#-defs/RouteSection)*.
-      - <a id="-defs/SinkSection/oneOf/5/properties/type"></a>**`type`** *(string, required)*: Must be: `"routes"`.
+        - <a id="-defs/SinkSection/oneOf/6/properties/routes/items"></a>**Items**: Refer to *[#/$defs/RouteSection](#-defs/RouteSection)*.
+      - <a id="-defs/SinkSection/oneOf/6/properties/type"></a>**`type`** *(string, required)*: Must be: `"routes"`.
 - <a id="-defs/SourceSection"></a>**`SourceSection`**: One source.
   - **One of**
     - <a id="-defs/SourceSection/oneOf/0"></a>**`type: file`** *object*: Tail files. Cannot contain additional properties.
@@ -545,6 +586,9 @@ service: `sshd` is `sshd.service`. Default: `[]`.
   - **One of**
     - <a id="-defs/StartSection/oneOf/0"></a>*string*: At its current end. Must be: `"now"`.
     - <a id="-defs/StartSection/oneOf/1"></a>*string*: At its first event. Must be: `"oldest"`.
+- <a id="-defs/StoredCountSection"></a>**`StoredCountSection`** *(object)*: The headers that carry a count of records. Cannot contain additional properties.
+  - <a id="-defs/StoredCountSection/properties/sent_header"></a>**`sent_header`** *(string, required)*: The request header that says how many records it has.
+  - <a id="-defs/StoredCountSection/properties/stored_header"></a>**`stored_header`** *(string, required)*: The answer's header that says how many records are stored.
 - <a id="-defs/SyslogTransport"></a>**`SyslogTransport`**: How syslog travels.
   - **One of**
     - <a id="-defs/SyslogTransport/oneOf/0"></a>*string*: TLS, the same trust rules as the HTTPS sink. Must be: `"tls"`.
@@ -597,6 +641,9 @@ service: `sshd` is `sshd.service`. Default: `[]`.
   - <a id="-defs/TlsSection/properties/extra_ca"></a>**`extra_ca`** *(array)*: Absolute paths of PEM files with roots added to the OS's. Each holds a certificate. Default: `[]`.
     - <a id="-defs/TlsSection/properties/extra_ca/items"></a>**Items** *(string)*
   - <a id="-defs/TlsSection/properties/profile"></a>**`profile`**: The TLS profile: `cnsa2`, `cnsa2-strict` or `public-web`. See <https://github.com/hyperi-io/scalo-rs/blob/main/docs/tls-profiles.md>. Refer to *[#/$defs/TlsProfile](#-defs/TlsProfile)*. Default: `"cnsa2"`.
+- <a id="-defs/UdpDelivery"></a>**`UdpDelivery`**: What one-way UDP promises.
+  - **One of**
+    - <a id="-defs/UdpDelivery/oneOf/0"></a>*string*: No record is confirmed, and one can be lost. Must be: `"none"`.
 - <a id="-defs/WhenFullSection"></a>**`WhenFullSection`**: What a full spool does.
   - **One of**
     - <a id="-defs/WhenFullSection/oneOf/0"></a>*string*: The sources stop until the sink takes some of the queue. Nothing is dropped. Must be: `"block"`.

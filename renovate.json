@@ -14,8 +14,8 @@
       "allowedVersions": "<0.21"
     },
     {
-      "description": "Some gauges reach scalo's provider only through the opentelemetry crate scalo sets it on, so it moves when scalo's does.",
-      "matchPackageNames": ["opentelemetry", "opentelemetry-proto"],
+      "description": "Some gauges reach scalo's provider only through the opentelemetry crate scalo sets it on, and the SDK shares its types, so both move when scalo's do.",
+      "matchPackageNames": ["opentelemetry", "opentelemetry-proto", "opentelemetry_sdk"],
       "allowedVersions": "<0.34"
     }
   ]

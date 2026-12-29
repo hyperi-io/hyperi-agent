@@ -11,11 +11,11 @@ A viewer that falls behind misses records and is told how many, so the pipeline 
 
 ## Files that steer the agent
 
-The config, CA bundles, Windows query lists, site service definitions, client key, `password_file`, `token_file` and `scrub.hash_key_file` go through a trust check:
+The config, CA bundles, Windows query lists, site service definitions, client key, `password_file`, `token_file`, `header_files` and `scrub.hash_key_file` go through a trust check:
 
 - On Unix each file and every folder above it must be owned by root or the agent's user, and writable by nobody else. A group that shares the agent's user name counts as that user, when the agent is a member.
 - On Windows only SYSTEM, Administrators, TrustedInstaller and the agent's own account may change the file, or delete or rename what is in a folder above it.
-- On both, a client key, `password_file`, `token_file` or `scrub.hash_key_file` must also be readable by those accounts alone.
+- On both, a client key, `password_file`, `token_file`, a file in `header_files` or `scrub.hash_key_file` must also be readable by those accounts alone.
 - The MSI's first install renames anything in the state folder that another account owns to `<name>.<number>.untrusted`, and the agent never reads it.
 
 On Unix a symbolic link in place of any of these files is rejected, so a config that Nix, stow or a mounted secret links into place needs a real file.
@@ -47,8 +47,8 @@ Every source is [scrubbed](filters.md#scrubbing) for credentials and personal da
 
 ## Service metrics
 
-With `metrics.services` on, the agent asks the services on its host for their own figures. A loopback port belongs to whoever took it first, so any account on the host can answer in a stopped service's place. The figures are therefore as trustworthy as the least trusted account on the host, and no password or token is ever sent for them.
+With `metrics.services` on, the agent asks the services on its host for their own figures. A loopback port belongs to whoever took it first, so any account on the host can answer in a stopped service's place. The figures are therefore as trustworthy as the least trusted account on the host, and the agent adds no password or token to what it asks. Keep them out of a `scrape` URL too.
 
-- A separate process reads them, `hyperi-agent service-metrics`, ended after 20 seconds. Windows loads each counter's DLL into the process that reads it, so one that crashes or hangs takes that process and not the agent.
+- Separate `hyperi-agent service-metrics` processes read them, each ended after 20 seconds. Windows loads each counter's DLL into the process that reads it, so one that crashes or hangs takes that process and not the agent.
 - It connects to a loopback address alone, follows no redirect and uses no proxy. A page over 1 MiB is left out whole.
-- A label can't replace the service, host or agent the agent names itself, and a value with a credential in it is left out.
+- A label can't replace the service, host or agent the agent names itself, and a point whose name or label a credential rule matches is left out.

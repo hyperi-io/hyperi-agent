@@ -88,14 +88,11 @@ pub struct Used {
 }
 
 impl Used {
-    /// `total` with `free` of it unused, held to the total.
+    /// `total` with `free` of it unused. None when more is free than there is.
     #[must_use]
-    pub const fn of(total: u64, free: u64) -> Self {
-        let free = if free < total { free } else { total };
-        Self {
-            used: total - free,
-            free,
-        }
+    pub fn of(total: u64, free: u64) -> Option<Self> {
+        let used = total.checked_sub(free)?;
+        Some(Self { used, free })
     }
 }
 
@@ -246,7 +243,7 @@ impl Space {
             used: bytes(blocks.saturating_sub(free)),
             free: bytes(available),
             reserved: Some(bytes(free.saturating_sub(available))),
-            inodes: (files > 0).then(|| Used::of(files, free_files)),
+            inodes: (files > 0).then(|| Used::of(files, free_files)).flatten(),
         }
     }
 
@@ -275,8 +272,8 @@ mod tests {
 
     #[test]
     fn what_is_free_is_never_more_than_there_is() {
-        assert_eq!(Used::of(10, 4), Used { used: 6, free: 4 });
-        assert_eq!(Used::of(10, 40), Used { used: 0, free: 10 });
+        assert_eq!(Used::of(10, 4), Some(Used { used: 6, free: 4 }));
+        assert_eq!(Used::of(10, 40), None);
     }
 
     #[test]

@@ -99,7 +99,8 @@ pub(super) fn apache(page: &str, now: SystemTime) -> Option<Points> {
     }
     let slots = fields
         .get("Scoreboard")
-        .and_then(|board| u64::try_from(board.len()).ok());
+        .and_then(|board| u64::try_from(board.len()).ok())
+        .filter(|&slots| slots > 0);
     for (metric, count) in [
         (name::APACHE_BUSY, Some(busy)),
         (name::APACHE_IDLE, whole("IdleWorkers")),

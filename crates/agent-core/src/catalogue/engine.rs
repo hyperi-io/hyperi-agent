@@ -31,7 +31,7 @@ use crate::config::{
 };
 use crate::discover::{Installed, LogSource, Logs, Service, escape_glob};
 use crate::record::Interned;
-use crate::service_metrics::{Target, target_of};
+use crate::service_metrics::{NoTarget, Target, target_of};
 use crate::tags::{self, Dataset};
 
 /// A service a [`Definition`] describes.
@@ -469,6 +469,9 @@ impl Service for DefinedService {
         if found.is_empty() {
             return Err(match copies {
                 Copies::Glob { pattern, .. } => format!("no file matches {pattern}"),
+                Copies::RegistryValues(key) if self.probe.is_key_denied(key) => {
+                    format!("the agent's account can't open HKLM\\{key}")
+                }
                 Copies::RegistryValues(key) => format!("HKLM\\{key} lists no copy"),
             });
         }
@@ -525,7 +528,7 @@ impl Service for DefinedService {
         &self,
         installed: &Installed,
         config: Option<&Path>,
-    ) -> Option<Result<Target, String>> {
+    ) -> Option<Result<Target, NoTarget>> {
         let from = self.definition.metrics?;
         let config = || config.map_or_else(|| self.config_of(installed), |own| Ok(own.to_owned()));
         let instance = installed.instance.as_deref();
