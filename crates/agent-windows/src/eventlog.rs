@@ -48,6 +48,9 @@ const MAX_PUBLISHERS: usize = 512;
 /// How long a provider with no message tables is left before they are looked for again, as one
 /// can be installed or repaired while the agent runs.
 const PUBLISHER_RETRY: Duration = Duration::from_secs(600);
+/// How long a provider's tables stay open. Open ones hold its message file, so the product can't
+/// replace or remove that file.
+const PUBLISHER_OPEN: Duration = Duration::from_secs(1);
 /// Events a provider's en-US tables give no text for, before any they do, until the host's own
 /// language is all that is tried. A host in another language has no en-US text of most providers.
 const ENGLISH_TRIES: u8 = 8;
@@ -211,11 +214,6 @@ fn is_on(channel: &str) -> bool {
     matches!(ffi::is_off(channel), Ok(false))
 }
 
-/// When to look again at `channel`, just subscribed to, unless it is on.
-fn look_again(channel: &str) -> Option<Instant> {
-    (!is_on(channel)).then(|| Instant::now() + RETRY)
-}
-
 /// Whether a bookmark's XML names an event, which one that has read none doesn't.
 fn is_positioned(bookmark: &str) -> bool {
     bookmark.contains("RecordId")
@@ -305,9 +303,14 @@ struct Stream {
     batch: usize,
     /// A read of fewer has been logged at warn, and the next ones go to debug.
     warned: bool,
-    /// When to look again at a channel not known to be on when it was subscribed to. One that has
-    /// never been on has no log file, and a subscription made before the file exists gets no event.
-    off_until: Option<Instant>,
+    /// Not known to be on when it was subscribed to. A channel that has never been on has no log
+    /// file, and a subscription made before the file exists gets no event.
+    off: bool,
+    /// When the channel was last registered, as of just before it was subscribed to. A product's
+    /// update registers its channel again, and an older subscription then gets no event or error.
+    registered: Option<u64>,
+    /// When to look at both again.
+    look_at: Instant,
 }
 
 struct Reader {
@@ -355,6 +358,14 @@ fn make_room(publishers: &mut HashMap<String, Publisher>, key: &str, now: Instan
     }
 }
 
+/// Closes the tables open for [`PUBLISHER_OPEN`].
+fn close_tables(publishers: &mut HashMap<String, Publisher>, now: Instant) {
+    publishers.retain(|_, known| {
+        let missing = known.english.is_none() && known.local.is_none();
+        missing || now.saturating_duration_since(known.opened) < PUBLISHER_OPEN
+    });
+}
+
 fn open_publisher(provider: &str, locale: u32) -> Option<EvtHandle> {
     ffi::open_publisher(provider, locale)
         .inspect_err(|code| {
@@ -400,7 +411,7 @@ impl Reader {
             if self.ctx.shutdown.is_cancelled() {
                 return Ok(());
             }
-            self.retry_pending()?;
+            self.look_around()?;
             let signals: Vec<&Signal> = self.streams.iter().map(|s| &s.signal).collect();
             ffi::wait_any(&signals, WAIT).map_err(|c| self.failed(&format!("wait: {c}")))?;
             // One batch per stream per pass, so a busy channel cannot hold the others back.
@@ -415,7 +426,7 @@ impl Reader {
                 if self.ctx.shutdown.is_cancelled() {
                     return Err(Stop::Shutdown);
                 }
-                self.retry_pending()?;
+                self.look_around()?;
             }
         }
     }
@@ -431,7 +442,7 @@ impl Reader {
             .filter(|c| !c.is_forget())
             .map(|c| c.0.clone());
         let signal = Signal::new().map_err(|c| self.failed(&format!("signal: {c}")))?;
-        let was_on = is_on(&query.channel);
+        let (was_on, registered) = (is_on(&query.channel), ffi::registered(&query.channel));
 
         let mut gap: Option<(String, String)> = None;
         let mut marker: Option<Bytes> = None;
@@ -466,6 +477,9 @@ impl Reader {
             Ok(pair) => pair,
             Err(code) => return self.refused(query, code, retried),
         };
+        if retried.is_some() {
+            self.publishers.clear();
+        }
         if let Some((reason, lost)) = gap {
             tracing::warn!(
                 agent_event = Kind::Gap.name(),
@@ -497,7 +511,9 @@ impl Reader {
             drained: false,
             batch: BATCH,
             warned: false,
-            off_until: (!is_on).then(|| Instant::now() + RETRY),
+            off: !is_on,
+            registered,
+            look_at: Instant::now() + RETRY,
         });
         self.note_drops();
         Ok(())
@@ -586,8 +602,11 @@ impl Reader {
         Ok(())
     }
 
-    fn retry_pending(&mut self) -> Result<(), Stop> {
+    /// Tries the pending channels that are due, looks at the open ones that are, and closes
+    /// message tables.
+    fn look_around(&mut self) -> Result<(), Stop> {
         let now = Instant::now();
+        close_tables(&mut self.publishers, now);
         let (due, waiting): (Vec<Pending>, Vec<Pending>) = std::mem::take(&mut self.pending)
             .into_iter()
             .partition(|p| p.next_try <= now);
@@ -596,24 +615,29 @@ impl Reader {
             self.open(p.query, Some(p.why))?;
         }
         for i in 0..self.streams.len() {
-            self.look_if_off(i, now)?;
+            self.look_at(i, now)?;
         }
         Ok(())
     }
 
-    /// Subscribes again to a channel that was off and is now on.
-    fn look_if_off(&mut self, i: usize, now: Instant) -> Result<(), Stop> {
+    /// Subscribes again to a channel that was off and is now on, or that was registered again.
+    fn look_at(&mut self, i: usize, now: Instant) -> Result<(), Stop> {
         let Some(stream) = self.streams.get_mut(i) else {
             return Ok(());
         };
-        if stream.off_until.is_none_or(|at| at > now) {
+        if stream.look_at > now {
             return Ok(());
         }
-        stream.off_until = Some(now + RETRY);
-        if !is_on(&stream.query.channel) {
+        stream.look_at = now + RETRY;
+        let (source, channel) = (&self.config.name, &stream.query.channel);
+        let registered = ffi::registered(channel);
+        if stream.off && is_on(channel) {
+            tracing::info!(%source, %channel, "channel turned on; now read");
+        } else if registered == stream.registered {
             return Ok(());
+        } else if registered.is_some() {
+            tracing::info!(%source, %channel, "channel registered again or changed; reading on from its place");
         }
-        tracing::info!(source = %self.config.name, channel = %stream.query.channel, "channel turned on; now read");
         self.resubscribe(i)
     }
 
@@ -695,6 +719,9 @@ impl Reader {
         } else {
             StartAt::Oldest
         };
+        stream.registered = ffi::registered(&stream.query.channel);
+        // A provider that had no tables may have them now.
+        self.publishers.clear();
         let opened = self
             .subscriber
             .subscribe(&stream.signal, &mut stream.query, start);
@@ -704,7 +731,7 @@ impl Reader {
             Err(code) => return self.park(i, code),
         }
         stream.drained = false;
-        stream.off_until = look_again(&stream.query.channel);
+        stream.off = !is_on(&stream.query.channel);
         self.note_drops();
         Ok(())
     }
@@ -732,6 +759,7 @@ impl Reader {
             return Ok(());
         };
         let lost = ffi::render_bookmark(&stream.bookmark, &mut self.buffer).unwrap_or_default();
+        stream.registered = ffi::registered(&stream.query.channel);
         let opened = self.subscriber.oldest(&stream.signal, &mut stream.query);
         let (subscription, bookmark) = match opened {
             Ok(opened) => opened,
@@ -740,7 +768,7 @@ impl Reader {
         stream.subscription = subscription;
         stream.bookmark = bookmark;
         stream.drained = false;
-        stream.off_until = look_again(&stream.query.channel);
+        stream.off = !is_on(&stream.query.channel);
         let id = stream.id.clone();
         let channel = stream.query.channel.clone();
         self.note_drops();
@@ -1033,6 +1061,26 @@ mod tests {
         assert!(known.contains_key("Busy"), "dropped while in use");
     }
 
+    #[test]
+    fn a_providers_message_file_is_let_go_however_busy_it_is() {
+        let now = Instant::now();
+        let read = |opened: Instant| Publisher {
+            english: open_publisher("Microsoft-Windows-Security-Auditing", ffi::EN_US),
+            opened,
+            ..no_tables(now + PUBLISHER_OPEN)
+        };
+        let mut known = HashMap::from([
+            ("Old".to_owned(), read(now)),
+            ("New".to_owned(), read(now + PUBLISHER_OPEN)),
+            ("None".to_owned(), no_tables(now)),
+        ]);
+        assert!(known["Old"].english.is_some());
+        close_tables(&mut known, now + PUBLISHER_OPEN);
+        let mut left: Vec<&str> = known.keys().map(String::as_str).collect();
+        left.sort_unstable();
+        assert_eq!(left, ["New", "None"]);
+    }
+
     /// A reader of the System log, which always holds events, and which no test clears.
     fn system_reader(query: ChannelQuery) -> (Reader, tokio::sync::mpsc::Receiver<Envelope>) {
         let (out, received) = tokio::sync::mpsc::channel(16);
@@ -1137,10 +1185,10 @@ mod tests {
         let (_, first) = take(&mut reader);
         let back = |reader: &mut Reader, code: u32| {
             assert!(reader.park(0, Code(code)).is_ok());
-            assert!(reader.retry_pending().is_ok());
+            assert!(reader.look_around().is_ok());
             assert!(reader.streams.is_empty(), "read before its time");
             reader.pending[0].next_try = Instant::now();
-            assert!(reader.retry_pending().is_ok());
+            assert!(reader.look_around().is_ok());
             assert!(reader.pending.is_empty());
             take(reader)
         };
@@ -1152,6 +1200,29 @@ mod tests {
         assert_eq!(back(&mut reader, 15007).1, second, "gone after one");
         assert_eq!(back(&mut reader, 5).1, second, "closed to the agent");
         assert!(reader.park(0, Code(15001)).is_err(), "a bad query");
+    }
+
+    #[test]
+    fn a_channel_registered_again_is_subscribed_to_again_from_its_place() {
+        let written = ffi::registered("Microsoft-Windows-PowerShell/Operational");
+        assert!(written.is_some());
+        assert_eq!(ffi::registered("No-Such/Channel"), None);
+
+        let (mut reader, _received) = system_reader(query::from_xpath("System", None));
+        let (event, _) = take(&mut reader);
+        ffi::update_bookmark(&reader.streams[0].bookmark, &event).unwrap();
+        let (_, second) = take(&mut reader);
+        let as_read = reader.streams[0].registered;
+        reader.streams[0].registered = written;
+        assert!(reader.look_around().is_ok());
+        assert_eq!(
+            reader.streams[0].registered, written,
+            "looked before its time"
+        );
+        reader.streams[0].look_at = Instant::now();
+        assert!(reader.look_around().is_ok());
+        assert_eq!(reader.streams[0].registered, as_read);
+        assert_eq!(take(&mut reader).1, second);
     }
 
     /// 41 values break the Event Log's limit of 21 comparisons in one `XPath`.
