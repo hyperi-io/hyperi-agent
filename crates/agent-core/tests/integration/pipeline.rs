@@ -252,6 +252,84 @@ async fn the_start_record_goes_first_alone() {
     }
 }
 
+/// A receiver, then a second that has taken nothing and refuses all it's sent until it is `open`.
+struct Second {
+    inner: agent_core::file_sink::FileSink,
+    has_moved: std::sync::atomic::AtomicBool,
+    open: std::sync::atomic::AtomicBool,
+    refused: std::sync::atomic::AtomicUsize,
+}
+
+impl agent_core::sink::Sink for Second {
+    fn deliver<'a>(
+        &'a self,
+        batch: &'a [agent_core::record::Record],
+        deadline: tokio::time::Instant,
+    ) -> agent_core::sink::DeliveryFuture<'a> {
+        use std::sync::atomic::Ordering::SeqCst;
+
+        if !self.has_moved.load(SeqCst) || self.open.load(SeqCst) {
+            return self.inner.deliver(batch, deadline);
+        }
+        self.refused.fetch_add(1, SeqCst);
+        Box::pin(async {
+            agent_core::sink::Delivery::Unconfirmed {
+                reason: "400".into(),
+            }
+        })
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_second_receiver_takes_the_start_record_before_it_can_reject_a_record() {
+    use std::sync::atomic::Ordering::SeqCst;
+
+    for spool in [false, true] {
+        let fixture = Fixture::new();
+        let log = fixture.log("app.log");
+        append(&log, &lines("a", 0..3));
+        let config = if spool {
+            // A write that outlives its attempt lands and is sent again.
+            agent_core::pipeline::PipelineConfig {
+                attempt_timeout: crate::common::pipeline_config().attempt_timeout,
+                ..fixture.spooled(4096)
+            }
+        } else {
+            crate::common::pipeline_config()
+        };
+        let sink = std::sync::Arc::new(Second {
+            inner: agent_core::file_sink::FileSink::new(fixture.out_file()),
+            has_moved: false.into(),
+            open: false.into(),
+            refused: 0.into(),
+        });
+        let tail = fixture.tail_config("*.log");
+        let running = fixture.start_with(tail, std::sync::Arc::clone(&sink) as _, config);
+        assert!(eventually(WAIT, || fixture.delivered().len() == 3).await);
+
+        sink.has_moved.store(true, SeqCst);
+        append(&log, &lines("b", 0..40));
+        let refusals = || sink.refused.load(SeqCst) >= 5;
+        assert!(eventually(WAIT, refusals).await, "spool: {spool}");
+        sink.open.store(true, SeqCst);
+        let all = [lines("a", 0..3), lines("b", 0..40)].concat();
+        let arrived = || fixture.delivered().len() == all.len();
+        assert!(eventually(WAIT, arrived).await, "spool: {spool}");
+        running.stop().await;
+
+        assert_eq!(fixture.delivered(), all, "spool: {spool}");
+        assert!(!fixture.rejects().exists(), "spool: {spool}");
+        let records = crate::common::read_records(&fixture.out());
+        let kinds: Vec<&str> = records.iter().map(|r| &*r.stamp.source.kind).collect();
+        let starts: Vec<usize> = (0..kinds.len()).filter(|&i| kinds[i] == "agent").collect();
+        assert_eq!(
+            starts,
+            [0, 4],
+            "each receiver takes it first, spool: {spool}"
+        );
+    }
+}
+
 /// Refuses every file record after `takes`.
 struct SlowRefusal(Duration);
 
@@ -1022,10 +1100,10 @@ mod spool {
         };
         assert!(eventually(WAIT, held).await, "nothing was spooled");
         // The spool fills at the runner's pace, so wait for the cursor to stop rather than a set time.
-        // A cursor not yet stored would read as stopped.
+        // A cursor still at the start would read as stopped.
         assert!(
-            eventually(WAIT, || !fixture.stored_offsets().is_empty()).await,
-            "no cursor was stored"
+            eventually(WAIT, || fixture.stored_offsets().iter().any(|at| *at > 0)).await,
+            "no cursor moved"
         );
         let give_up = Instant::now() + WAIT;
         let mut stalled = fixture.stored_offsets();

@@ -214,6 +214,7 @@ mod tests {
             let got = match classify("http://127.0.0.1:1", &tonic::Status::new(code, "x")) {
                 Delivery::Reject { .. } => "reject",
                 Delivery::Hold { .. } => "hold",
+                Delivery::Unconfirmed { .. } => "unconfirmed",
                 Delivery::Retry { .. } => "retry",
                 Delivery::Delivered => "delivered",
             };

@@ -16,6 +16,7 @@ use std::borrow::Cow;
 use std::mem::DropGuard;
 use std::panic::{AssertUnwindSafe, catch_unwind, resume_unwind};
 use std::slice;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 
 use scalo::grippo::expr::{Options, ProgramSet};
@@ -863,6 +864,8 @@ pub struct FilteredSink {
     inner: Arc<dyn Sink>,
     filter: Arc<RecordFilter>,
     on_drop: OnDrop,
+    /// The receiver has taken a record. A batch dropped whole never reached it.
+    has_taken: AtomicBool,
 }
 
 impl FilteredSink {
@@ -890,6 +893,7 @@ impl FilteredSink {
                 inner,
                 filter,
                 on_drop,
+                has_taken: AtomicBool::new(false),
             }),
             None => inner,
         })
@@ -911,7 +915,17 @@ impl Sink for FilteredSink {
             let answer = if kept.is_empty() {
                 Delivery::Delivered
             } else {
-                self.inner.deliver(&kept, deadline).await
+                match self.inner.deliver(&kept, deadline).await {
+                    Delivery::Reject { reason } if !self.has_taken.load(Ordering::Relaxed) => {
+                        Delivery::Unconfirmed { reason }
+                    }
+                    answer => {
+                        if answer == Delivery::Delivered {
+                            self.has_taken.store(true, Ordering::Relaxed);
+                        }
+                        answer
+                    }
+                }
             };
             if answer == Delivery::Delivered {
                 for _ in kept.len()..batch.len() {
@@ -2680,6 +2694,9 @@ mod tests {
 
     #[tokio::test]
     async fn a_filtered_sink_masks_and_drops_counts_a_drop_once_and_passes_the_start_record() {
+        let refused = |reason: &str| Delivery::Reject {
+            reason: reason.into(),
+        };
         let retry = Delivery::Retry {
             after: None,
             reason: "later".into(),
@@ -2687,9 +2704,11 @@ mod tests {
         let given = Arc::new(Mutex::new(Vec::new()));
         let inner = Arc::new(Answers {
             answers: Mutex::new(vec![
+                refused("first"),
                 retry.clone(),
                 Delivery::Delivered,
                 Delivery::Delivered,
+                refused("bad"),
             ]),
             given: Arc::clone(&given),
         });
@@ -2717,6 +2736,14 @@ mod tests {
         .unwrap();
         let message = |text: &str| record("app", &json!({ "message": text }));
         let batch = [message("pass hunter2"), message("noise 1"), message("kept")];
+        // A batch dropped whole says nothing of the receiver.
+        sink.deliver(&batch[1..2], Instant::now()).await;
+        let unconfirmed = Delivery::Unconfirmed {
+            reason: "first".into(),
+        };
+        assert_eq!(sink.deliver(&batch[2..], Instant::now()).await, unconfirmed);
+        let before = counter.swap(0, Ordering::Relaxed);
+        assert_eq!(before, 1);
         assert_eq!(sink.deliver(&batch, Instant::now()).await, retry);
         assert_eq!(
             counter.load(Ordering::Relaxed),
@@ -2738,11 +2765,17 @@ mod tests {
             Delivery::Delivered
         );
         assert_eq!(
+            sink.deliver(&batch[2..], Instant::now()).await,
+            refused("bad")
+        );
+        assert_eq!(
             *given.lock().unwrap(),
             [
+                vec!["kept"],
                 vec!["pass ***", "kept"],
                 vec!["pass ***", "kept"],
                 vec!["agent started"],
+                vec!["kept"],
             ]
         );
     }

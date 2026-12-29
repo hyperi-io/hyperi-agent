@@ -486,9 +486,14 @@ impl Service for DefinedService {
             .collect())
     }
 
-    fn overridden(&self, installed: &Installed, config: &Path) -> Option<String> {
+    fn overridden(
+        &self,
+        installed: &Installed,
+        config: &Path,
+        setting: Option<&str>,
+    ) -> Option<String> {
         let handler = self.handler.as_ref()?;
-        handler.overridden(self.probe.as_ref(), installed, config)
+        handler.overridden(self.probe.as_ref(), installed, config, setting)
     }
 
     fn config_of(&self, installed: &Installed) -> Result<PathBuf, String> {

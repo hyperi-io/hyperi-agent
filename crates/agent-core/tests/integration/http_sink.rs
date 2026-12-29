@@ -242,6 +242,7 @@ const fn name(answer: &Delivery) -> &'static str {
         Delivery::Delivered => "delivered",
         Delivery::Retry { .. } => "retry",
         Delivery::Hold { .. } => "hold",
+        Delivery::Unconfirmed { .. } => "unconfirmed",
         Delivery::Reject { .. } => "reject",
     }
 }

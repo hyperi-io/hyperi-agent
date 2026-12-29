@@ -1740,14 +1740,44 @@ fn postgresql_started_with_tls_options_is_told_apart() {
         let copy = service.installed().unwrap().remove(0);
         let config = service.config_of(&copy).unwrap();
         let told = given.map(|name| format!("it started with {name}"));
-        assert_eq!(service.overridden(&copy, &config), told);
-        assert_eq!(svc(&host, "postgresql").overridden(&copy, &config), None);
+        assert_eq!(service.overridden(&copy, &config, None), told);
+        let for_logs = svc(&host, "postgresql");
+        assert_eq!(for_logs.overridden(&copy, &config, None), None);
+    }
+
+    let more = [
+        "-p",
+        "5433",
+        "-d",
+        "1",
+        "-iF",
+        "-S",
+        "4096",
+        "--ssl-ecdh-curve=A",
+    ];
+    let host = rhel(&[&["-c", "ssl=off"][..], &more].concat()).host();
+    let service = checked_postgresql(&host);
+    let copy = service.installed().unwrap().remove(0);
+    let config = service.config_of(&copy).unwrap();
+    for (setting, is_given) in [
+        ("ssl", true),
+        ("port", true),
+        ("Log_Connections", true),
+        ("ssl_groups", true),
+        ("fsync", true),
+        ("listen_addresses", true),
+        ("work_mem", true),
+        ("shared_buffers", false),
+        ("ssl_ciphers", false),
+    ] {
+        let told = service.overridden(&copy, &config, Some(setting));
+        assert_eq!(told.is_some(), is_given, "{setting}: {told:?}");
     }
 
     let half = (stopped.file("/real/postmaster.opts", "/usr/bin/postgres \"-c\" \"ss")).host();
     let service = checked_postgresql(&half);
     let copy = service.installed().unwrap().remove(0);
-    let told = service.overridden(&copy, Path::new("/real/postgresql.conf"));
+    let told = service.overridden(&copy, Path::new("/real/postgresql.conf"), None);
     assert_eq!(told.as_deref(), Some("/real/postmaster.opts is cut short"));
 }
 

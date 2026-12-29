@@ -60,6 +60,12 @@ pub enum Delivery {
         /// For the agent's log and the reject file.
         reason: String,
     },
+    /// Refused by a receiver that has taken nothing yet, such as the next route's, so the data
+    /// may not be at fault. The pipeline sends its start record there before the batch again.
+    Unconfirmed {
+        /// For the agent's log.
+        reason: String,
+    },
 }
 
 /// The most a batch's buffer takes ahead of need. One long line at the head of a batch says

@@ -155,6 +155,7 @@ async fn a_refusal_rejects_a_wrong_receiver_holds_and_a_dead_one_retries() {
         let got = match sink(&url).deliver(&records(2), soon()).await {
             Delivery::Reject { .. } => "reject",
             Delivery::Hold { .. } => "hold",
+            Delivery::Unconfirmed { .. } => "unconfirmed",
             Delivery::Retry { .. } => "retry",
             Delivery::Delivered => "delivered",
         };

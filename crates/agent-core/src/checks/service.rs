@@ -404,7 +404,7 @@ impl OnHost<'_> {
     #[must_use]
     pub fn facts(&self, shared: &Shared, os: &[Fact]) -> Vec<Fact> {
         let installed: Vec<_> = (shared.services.values())
-            .filter_map(|service| Some((service, self.copies(service)?)))
+            .filter_map(|service| Some((service, self.copies(service, None)?)))
             .collect();
         if installed.is_empty() {
             return Vec::new();
@@ -464,8 +464,9 @@ impl OnHost<'_> {
 
     /// Each installed copy of `service` with its config, or None where there is none. One that
     /// runs and that discovery can't place has the config a site gives it, or none found. The
-    /// first past the cap says that there are more.
-    fn copies(&self, service: &Service) -> Option<Vec<FoundCopy>> {
+    /// first past the cap says that there are more. `setting` is the one to be read, or None for
+    /// the TLS ones.
+    fn copies(&self, service: &Service, setting: Option<&str>) -> Option<Vec<FoundCopy>> {
         let one = self.found.iter().find(|one| one.id() == service.id)?;
         let site = self.overrides.get(&service.id);
         let given = site.and_then(|site| site.config.as_ref());
@@ -477,7 +478,7 @@ impl OnHost<'_> {
                     instance: None,
                     detail: String::new(),
                 };
-                vec![found_copy(service, one.as_ref(), copy, config)]
+                vec![found_copy(service, one.as_ref(), copy, config, setting)]
             });
         };
         let copies = copies.into_iter().take(MAX_COPIES + 1).enumerate();
@@ -498,7 +499,7 @@ impl OnHost<'_> {
                 );
                 Unreadable::NotFound
             });
-            found_copy(service, one.as_ref(), copy, config)
+            found_copy(service, one.as_ref(), copy, config, setting)
         });
         Some(copies.collect())
     }
@@ -516,7 +517,7 @@ impl OnHost<'_> {
         if let Err(why) = self.files.in_time() {
             return (values, Some(why));
         }
-        let Some(copies) = self.copies(service) else {
+        let Some(copies) = self.copies(service, Some(key)) else {
             return (values, Some(Unreadable::NotFound));
         };
         for copy in copies {
@@ -526,6 +527,7 @@ impl OnHost<'_> {
             }
             if copy.is_overridden {
                 unread = unread.or(Some(Unreadable::Error));
+                continue;
             }
             match copy.config {
                 Ok(config) => {
@@ -540,15 +542,16 @@ impl OnHost<'_> {
     }
 }
 
-/// `copy` with its config, and whether it started with other settings.
+/// `copy` with its config, and whether it started with another value for `setting`.
 fn found_copy(
     service: &Service,
     one: &dyn Discovered,
     copy: discover::Installed,
     config: Result<PathBuf, Unreadable>,
+    setting: Option<&str>,
 ) -> FoundCopy {
     let found = config.as_deref().ok();
-    let overridden = found.and_then(|config| one.overridden(&copy, config));
+    let overridden = found.and_then(|config| one.overridden(&copy, config, setting));
     if let Some(why) = &overridden {
         tracing::debug!(
             service = service.id,
@@ -568,7 +571,7 @@ struct FoundCopy {
     instance: Option<String>,
     /// Its config, or why that can't be told.
     config: Result<PathBuf, Unreadable>,
-    /// Whether it started with TLS settings in place of its config's.
+    /// Whether it started with settings in place of its config's.
     is_overridden: bool,
 }
 

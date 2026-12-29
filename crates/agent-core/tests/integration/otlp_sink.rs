@@ -454,6 +454,7 @@ async fn each_answer_is_delivered_retried_held_or_rejected() {
                     "retry"
                 }
                 Delivery::Hold { .. } => "hold",
+                Delivery::Unconfirmed { .. } => "unconfirmed",
                 Delivery::Reject { .. } => "reject",
             };
             assert_eq!(kind, wanted, "{protocol:?} {answer:?}: {got:?}");

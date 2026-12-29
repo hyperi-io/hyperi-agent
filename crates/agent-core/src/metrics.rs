@@ -503,7 +503,7 @@ const DESCRIPTORS: &[Descriptor] = &[
         name: CERT_EXPIRY,
         instrument: Instrument::Gauge,
         unit: Some(Unit::Seconds),
-        description: "Unix time the first of the client certificates stops being valid, as loaded. Absent when there are none, and 0 once a reload removes the last",
+        description: "Unix time the first of the client certificates stops being valid, as loaded. Absent when there are none, and 0 once a reload leaves none with readable dates",
         labels: &[],
         group: "app",
     },
@@ -946,7 +946,8 @@ impl Export {
             record_agent_since(stats, self.transport, self.elsewhere);
         }
         self.change_transport(run.transport, stats);
-        if std::mem::replace(&mut self.had_cert, run.cert.is_some()) && run.cert.is_none() {
+        let has_cert = run.cert.is_some_and(|watch| watch.window().is_some());
+        if std::mem::replace(&mut self.had_cert, has_cert) && !has_cert {
             clear_cert();
         }
         if let Some(held) = &self.held {
@@ -1799,6 +1800,39 @@ mod tests {
         assert!(export.manager.is_none() && !export.ended);
         export.finish(&stats).await;
         assert!(export.ended);
+    }
+
+    #[test]
+    fn a_reload_to_a_certificate_with_no_readable_dates_clears_the_last_ones_expiry() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("client.pem");
+        crate::cert_health::tests::write_pem(&path, 1_800_000_000);
+        let watch = |path| Some(Arc::new(CertWatch::new(vec![path])));
+        let (good, lost) = (watch(path), watch(dir.path().join("lost.pem")));
+        let config = MetricsSection::default();
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .build()
+            .unwrap();
+        // The certificate reloaded to, whether the expiry is cleared
+        for (next, cleared) in [(&good, false), (&lost, true), (&None, true)] {
+            let lines = recorded(|| {
+                let (mut export, stats) = (Export::default(), Arc::default());
+                for cert in [&good, next] {
+                    let run = Run {
+                        config: &config,
+                        transport: "http",
+                        otlp: None,
+                        destination: None,
+                        cert: cert.as_ref(),
+                        platform: None,
+                        services: None,
+                    };
+                    runtime.block_on(export.run(&run, &stats, CancellationToken::new()));
+                }
+            });
+            let want = "agent_tls_client_cert_expiry_timestamp_seconds{} seconds 0";
+            assert_eq!(lines.iter().any(|line| line == want), cleared, "{lines:?}");
+        }
     }
 
     #[test]
