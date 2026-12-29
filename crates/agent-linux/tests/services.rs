@@ -65,6 +65,8 @@ struct Fs {
     loose: Option<String>,
     /// Whether the unit folder can't be listed.
     is_unlisted: bool,
+    /// A path that is closed to the agent.
+    shut: Option<PathBuf>,
 }
 
 impl Fs {
@@ -113,6 +115,11 @@ impl Host for Fs {
 
     fn trust_folder(&self, _dir: &Path) -> Result<(), String> {
         Ok(())
+    }
+
+    fn unseen(&self, path: &Path) -> Option<String> {
+        let is_shut = self.shut.as_deref() == Some(path);
+        is_shut.then(|| format!("{}: closed", path.display()))
     }
 
     fn list_dir(&self, path: &Path) -> Result<Vec<String>, String> {
@@ -965,6 +972,15 @@ fn a_postgresql_folder_that_cannot_be_listed_never_says_that_there_is_none() {
         assert!(!none.is_sure, "{folder}: {none:?}");
         assert_eq!(none.why, format!("{folder}: cannot be listed"));
     }
+    let config = "/etc/postgresql/16/main/postgresql.conf";
+    let mut fs = Fs::default().file("/etc/postgresql/16/main/environment", "");
+    fs.shut = Some(config.into());
+    let none = svc(&fs.host(), "postgresql").installed().unwrap_err();
+    assert_eq!(
+        (none.why, none.is_sure),
+        (format!("{config}: closed"), false)
+    );
+
     let host = Fs::default().file("/etc/postgresql/README", "").host();
     let none = svc(&host, "postgresql").installed().unwrap_err();
     assert!(none.is_sure, "{none:?}");

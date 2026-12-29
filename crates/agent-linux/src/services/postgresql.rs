@@ -105,8 +105,13 @@ fn unseen_cluster(host: &dyn Host, looked: PostgreSql) -> Option<String> {
     let versions = host.list_dir(root).unwrap_or_default();
     let is_version = |name: &String| name.starts_with(|c: char| c.is_ascii_digit());
     let versions = versions.iter().filter(|name| is_version(name));
+    let versions: Vec<PathBuf> = versions.map(|name| root.join(name)).collect();
+    let mut configs = versions.iter().flat_map(|version| {
+        let clusters = host.list_dir(version).unwrap_or_default().into_iter();
+        clusters.map(|cluster| version.join(cluster).join("postgresql.conf"))
+    });
     let mut folders = std::iter::once(root.to_owned())
-        .chain(versions.map(|name| root.join(name)))
+        .chain(versions.iter().cloned())
         .chain(UNIT_DIRS.iter().map(PathBuf::from));
     let data = || {
         let mut versions = (1..100).filter(|_| looked == PostgreSql::ForChecks);
@@ -115,6 +120,7 @@ fn unseen_cluster(host: &dyn Host, looked: PostgreSql) -> Option<String> {
     };
     folders
         .find_map(|folder| unlisted(host, &folder))
+        .or_else(|| configs.find_map(|config| host.unseen(&config)))
         .or_else(data)
 }
 

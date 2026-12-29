@@ -639,9 +639,17 @@ impl discover::Service for FoundService {
 }
 
 /// The facts on `found`, as `target version path check values`, with one site override for nginx,
-/// which runs unless its one copy is [`CLOSED`].
+/// which runs.
 fn on_host(found: Vec<FoundService>, os: &[Fact], nginx: Option<&str>) -> Vec<String> {
-    let runs = found.iter().all(|one| one.1 != [CLOSED]);
+    on_host_where(true, found, os, nginx)
+}
+
+fn on_host_where(
+    runs: bool,
+    found: Vec<FoundService>,
+    os: &[Fact],
+    nginx: Option<&str>,
+) -> Vec<String> {
     let shared = Shared::built_in().unwrap();
     let conf = "http { server { listen 443 ssl; ssl_protocols TLSv1.3; } }";
     let files = json!({ "/etc/nginx/nginx.conf": conf, "/opt/nginx.conf": conf });
@@ -707,13 +715,16 @@ fn a_detected_service_has_its_config_version_and_library() {
     let facts = on_host(unplaced(), &[], Some("/opt/nginx.conf"));
     assert!(is_told(&facts, &versions), "{facts:#?}");
 
-    // Nor is one that doesn't run and can't be looked for taken for one that isn't there.
+    // One that can't be looked for is never taken for one that isn't there.
     let closed = || vec![FoundService("nginx", vec![CLOSED])];
-    let facts = on_host(closed(), &[], None);
-    let unread = "nginx 1.28.0  tls.versions Unreadable(Error)";
-    assert!(is_told(&facts, unread), "{facts:#?}");
-    let facts = on_host(closed(), &[], Some("/opt/nginx.conf"));
-    assert!(is_told(&facts, &versions), "{facts:#?}");
+    for runs in [true, false] {
+        let facts = on_host_where(runs, closed(), &[], None);
+        let unread = "nginx 1.28.0  tls.versions Unreadable(Error)";
+        assert!(is_told(&facts, unread), "{facts:#?}");
+        let facts = on_host_where(runs, closed(), &[], Some("/opt/nginx.conf"));
+        assert!(is_told(&facts, &versions), "{facts:#?}");
+    }
+    assert_eq!(on_host_where(false, unplaced(), &[], None), [""; 0]);
 
     // Groups that nginx leaves alone are the library's, where one fact says what those are.
     let of = |found: Found| {

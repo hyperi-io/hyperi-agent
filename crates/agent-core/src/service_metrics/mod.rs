@@ -455,7 +455,7 @@ pub fn explain(
     measured: &Measured,
     discover: &DiscoverSection,
 ) -> Vec<String> {
-    let looks: Vec<_> = wanted(&measured.services, discover)
+    let mut looks: Vec<_> = wanted(&measured.services, discover)
         .map(|(service, config)| {
             let (tell, told) = mpsc::channel();
             let pass = look(service, config, move |copies| {
@@ -464,6 +464,8 @@ pub fn explain(
             (service.id(), told, pass)
         })
         .collect();
+    // The agent takes them by name, which says what the most targets leave out.
+    looks.sort_by_key(|(id, ..)| *id);
     let until = Instant::now() + FIND_LIMIT;
     let read = |target: &Target| {
         let place = match &target.from {

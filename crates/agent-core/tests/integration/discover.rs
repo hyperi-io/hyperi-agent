@@ -550,7 +550,11 @@ async fn a_look_that_finds_out_nothing_leaves_the_services_found_running() {
     assert!(eventually(WAIT, || fixture.delivered() == ["before"]).await);
 
     let mut wanted = vec!["before".to_owned()];
+    let config = fs::read(root.join("default.conf")).unwrap();
+    fs::write(root.join("default.conf"), "log").unwrap();
     for (from, to) in [
+        // Its config is half written.
+        ("installed", "nothing"),
         ("installed", "panic"),
         ("installed", "unsure"),
         // Its config is gone, and nothing says that the service is.
@@ -571,6 +575,7 @@ async fn a_look_that_finds_out_nothing_leaves_the_services_found_running() {
         );
         if from == "installed" {
             fs::remove_file(root.join(to)).unwrap();
+            fs::write(root.join("default.conf"), &config).unwrap();
         }
     }
     running.stop().await;

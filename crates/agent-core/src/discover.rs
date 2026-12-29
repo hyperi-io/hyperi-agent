@@ -192,8 +192,8 @@ pub struct Report {
     pub skipped: Vec<String>,
     /// One line per selected service a site definition defines, naming its file.
     pub defined: Vec<String>,
-    /// How the source names open of each service or copy that couldn't be looked at. A source of
-    /// one that is already running reads on.
+    /// How the source names open of each service or copy that couldn't be looked at, or whose
+    /// config gave no log. A source of one that is already running reads on.
     pub unsure: Vec<String>,
 }
 
@@ -391,10 +391,13 @@ fn find(
                     .skipped
                     .extend(logs.refused.iter().map(|line| format!("{base}: {line}")));
             }
-            Err(why) => report.skipped.push(format!(
-                "{base}: no log read from {}: {why}",
-                config.display()
-            )),
+            Err(why) => {
+                report.skipped.push(format!(
+                    "{base}: no log read from {}: {why}",
+                    config.display()
+                ));
+                report.unsure.push(format!("{base}-"));
+            }
         }
     }
 }
@@ -580,6 +583,7 @@ fn leave_journals(found: Vec<(String, Detected)>, journals: &UnitJournals, filte
 struct Child {
     task: JoinHandle<()>,
     section: serde_json::Value,
+    is_journal: bool,
     stop: CancellationToken,
 }
 
@@ -669,18 +673,15 @@ impl Source for ServicesSource {
                         .extract_if(is_left)
                         .collect::<Vec<(String, Detected)>>()
                 });
-                let is_left = |name: &String| {
-                    let left = left.as_ref();
-                    left.is_some_and(|left| left.iter().any(|(journal, _)| journal == name))
-                };
-                let is_gone =
-                    |name: &String| is_left(name) || !unsure.iter().any(|at| name.starts_with(at));
+                // One the look missed is left too, or both would read it.
+                let is_left = |child: &Child| has_reader && child.is_journal;
+                let is_gone = |name: &String| !unsure.iter().any(|at| name.starts_with(at));
                 let ended: Vec<String> = children
                     .iter()
                     .filter(|(name, child)| {
                         wanted.as_ref().is_some_and(|wanted| {
                             wanted.get(*name).map_or_else(
-                                || is_gone(name),
+                                || is_left(child) || is_gone(name),
                                 |found| shape(&found.section) != child.section,
                             )
                         })
@@ -691,7 +692,7 @@ impl Source for ServicesSource {
                     if let Some(child) = children.remove(&name) {
                         let why = if wanted.as_ref().is_some_and(|w| w.contains_key(&name)) {
                             "its logs changed"
-                        } else if is_left(&name) {
+                        } else if is_left(&child) {
                             "the source of the whole journal reads it"
                         } else {
                             "its service is gone"
@@ -723,6 +724,7 @@ impl Source for ServicesSource {
                             let child = Child {
                                 task: tokio::spawn(supervise(source, supervisor)),
                                 section: shape(&found.section),
+                                is_journal: is_unit_journal(&found.section),
                                 stop,
                             };
                             children.insert(name, child);
@@ -755,8 +757,9 @@ mod tests {
     use super::*;
     use crate::cursor::StoredCursors;
 
-    /// One service whose journal is all it has.
-    struct OnlyJournal;
+    /// One service whose journal is all it has, and that can't be looked for once it is told.
+    #[derive(Default)]
+    struct OnlyJournal(std::sync::atomic::AtomicBool);
 
     impl Service for OnlyJournal {
         fn id(&self) -> &'static str {
@@ -764,6 +767,9 @@ mod tests {
         }
 
         fn installed(&self) -> Result<Vec<Installed>, Missing> {
+            if self.0.load(std::sync::atomic::Ordering::SeqCst) {
+                return Err("its folder is closed".to_owned().into());
+            }
             Ok(vec![Installed {
                 instance: None,
                 detail: "always".into(),
@@ -839,8 +845,9 @@ mod tests {
         });
         let section = serde_json::from_value(serde_json::json!({ "services": "all" })).unwrap();
         let (journals, mut whole) = (UnitJournals::default(), whole_journal());
+        let web = Arc::new(OnlyJournal::default());
         let source = ServicesSource::new(
-            vec![Arc::new(OnlyJournal)],
+            vec![Arc::clone(&web) as _],
             section,
             Duration::from_secs(600),
             build,
@@ -880,18 +887,21 @@ mod tests {
             "no source of its own beside that one"
         );
 
-        // At level `low` no source reads the whole journal.
-        journals.running(&[]);
-        let mut starts = running.subscribe();
-        let alone = starts.wait_for(|r| r.0 == 1).await.unwrap().1.clone();
-        assert_eq!(alone, [WHOLE_JOURNAL], "it goes on from there");
+        for is_shut in [false, true] {
+            // At level `low` no source reads the whole journal.
+            journals.running(&[]);
+            let mut starts = running.subscribe();
+            let alone = starts.wait_for(|r| r.0 == 1).await.unwrap().1.clone();
+            assert_eq!(alone, [WHOLE_JOURNAL], "it goes on from there");
 
-        journals.running(&[whole]);
-        // A reader that starts now would miss the service's rules on what came before.
-        let mut starting = journals.follow();
-        starting.looked().await;
-        assert_eq!(starting.now().len(), 1, "it waits for a look of its own");
-        assert_eq!(running.borrow().0, 0, "its own source has ended first");
+            web.0.store(is_shut, std::sync::atomic::Ordering::SeqCst);
+            journals.running(&[Arc::clone(&whole)]);
+            // A reader that starts now would miss the service's rules on what came before.
+            let mut starting = journals.follow();
+            starting.looked().await;
+            assert_eq!(starting.now().len(), 1, "it waits for a look of its own");
+            assert_eq!(running.borrow().0, 0, "its own source has ended first");
+        }
     }
 
     #[test]

@@ -310,7 +310,6 @@ impl ServiceMetrics {
             let id = key.0;
             // No target has this name, so a lookup and a page can each fail for their own reason.
             let looked = (id.clone(), LOOKED_FOR.to_owned());
-            let mut answered = None;
             let mut failed: Vec<(Name, String)> = Vec::new();
             match copies {
                 Some(Ok(Ok(copies))) => {
@@ -324,7 +323,6 @@ impl ServiceMetrics {
                             last.last.insert(copy, target);
                         }
                     }
-                    answered = (!last.last.is_empty()).then_some(looked);
                 }
                 // A host has few of the services, so one it doesn't have is not said.
                 Some(Ok(Err(none))) if none.is_sure => last.last.clear(),
@@ -335,9 +333,6 @@ impl ServiceMetrics {
                 if !targets.contains(target) {
                     targets.push(target.clone());
                 }
-            }
-            if let Some(name) = answered {
-                kept.answers(&name);
             }
             for (name, why) in failed {
                 kept.note(&name, &why);
@@ -891,7 +886,6 @@ pub(super) mod tests {
         for (state, quieted) in [
             (DENIED, Some(&looked)),
             (NAMED, None),
-            (DENIED, Some(&looked)),
             (UNREAD, Some(&name)),
         ] {
             ended(&mut kept).await;
@@ -901,12 +895,6 @@ pub(super) mod tests {
             assert_eq!(found, [page("plain")], "{state}");
             let ours: Vec<&Name> = quiet.iter().filter(|name| name.0 == "plain").collect();
             assert_eq!(ours, Vec::from_iter(quieted), "{state}");
-            // One found again is news the next time it can't be looked for.
-            assert_eq!(
-                kept.silent.contains_key(&looked),
-                state == DENIED,
-                "{state}"
-            );
         }
         assert_eq!(
             stuck.asked.load(SeqCst),

@@ -175,12 +175,18 @@ kill -0 "${collector_pid}" || {
 	fail "the stand-in collector has ended"
 }
 metrics="system.cpu.time system.memory.usage"
-# A container with no service manager as its process 1 is no host, so the agent leaves these out.
-[ ! -d /run/systemd/system ] || metrics="${metrics} system.disk.io system.filesystem.usage system.network.io system.process.count"
-for metric in ${metrics}; do
-	wait_for "grep -aq ${metric} ${collector}.out" "the reloaded agent measures ${metric} in its sandbox"
+# Loop and memory devices have no device behind them, and the agent leaves them out.
+for device in /sys/block/*/device; do
+	[ ! -e "${device}" ] || metrics="system.cpu.time system.memory.usage system.disk.io"
 done
-kill "${collector_pid}"
+# A container with no service manager as its process 1 is no host, so the agent leaves these out.
+[ ! -d /run/systemd/system ] || metrics="${metrics} system.filesystem.usage system.network.io system.process.count"
+for metric in ${metrics}; do
+	# One metric's name can open another's.
+	wait_for "LC_ALL=C grep -aqE '${metric}([^._a-z]|\$)' ${collector}.out" "the reloaded agent measures ${metric} in its sandbox"
+done
+trap - EXIT
+kill "${collector_pid}" || fail "the stand-in collector has ended"
 rm -r "${collector%/*}"
 
 slow=/run/systemd/system/hyperi-agent.service.d/slow.conf

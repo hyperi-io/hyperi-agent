@@ -473,17 +473,17 @@ impl OnHost<'_> {
         let copies = match one.installed() {
             Ok(copies) => copies,
             Err(none) => {
-                let why = if (self.is_running)(service) {
-                    Unreadable::NotFound
-                } else if none.is_sure {
-                    return None;
-                } else {
+                let why = if !none.is_sure {
                     tracing::debug!(
                         service = service.id,
                         why = none.why,
                         "a service can't be looked for"
                     );
                     Unreadable::Error
+                } else if (self.is_running)(service) {
+                    Unreadable::NotFound
+                } else {
+                    return None;
                 };
                 let config = given.cloned().ok_or(why);
                 let copy = discover::Installed {
