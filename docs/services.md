@@ -132,6 +132,19 @@ foreach ($id in $ids) {
 
 The log SQL Server starts at its next restart takes the access from its folder.
 
+## Network Policy Server
+
+NPS writes no accounting file until its log folder is set, and that setting is in a file closed to all but its own accounts, as it holds the shared secrets of your RADIUS clients. So the agent reads the default folder, `%SystemRoot%\System32\LogFiles`, and warns that it doesn't know what the file sets. For any other folder, name it in the agent's config and leave NPS's file closed:
+
+```yaml
+discover:
+  services: [nps]
+  overrides:
+    nps:
+      paths: ['D:\npslogs\IN*.log']
+      dataset: nps.accounting
+```
+
 ## Profiles
 
 `dataset` on a log part names the kind of log it is, for a receiver to route on ([routing tags](routing-tags.md)). Left out, it is `custom.file`. Logs under one part have the same one. An Event Log part takes none, as its records have the channel's own name.

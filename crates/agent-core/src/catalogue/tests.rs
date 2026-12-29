@@ -1613,6 +1613,56 @@ logs:
 
 #[cfg(unix)]
 #[test]
+fn a_config_that_is_closed_to_the_agent_leaves_the_defaults_and_is_told_of() {
+    let mut host = Mem::default().file("/there", "");
+    for (is_shut, told) in [
+        (false, None),
+        (
+            true,
+            Some("config /shut/c: closed: what it sets is not known"),
+        ),
+    ] {
+        host.is_shut = is_shut;
+        for format in ["xml", "json", "yaml"] {
+            let body = format!(
+                "os: linux
+installed: [file: /there]
+config: [{{ optional_file: /shut/c }}]
+format: {format}
+values: {{ dir: {{ setting: dir, default: /def }} }}
+logs: [{{ part: p, file: '{{dir}}/*.log' }}]"
+            );
+            let service = service(&body, &host, &Handlers::new()).unwrap();
+            let copy = service.installed().unwrap().remove(0);
+            let config = service.config_of(&copy).unwrap();
+            let logs = service.logs_from(&copy, &config).unwrap();
+            let SourceSection::File(file) = &logs.sources[0].section else {
+                panic!("not a file source")
+            };
+            assert_eq!(file.paths, ["/def/*.log"], "{format}");
+            assert_eq!(logs.refused, Vec::from_iter(told), "{format}");
+        }
+    }
+    for (lookup, why) in [
+        ("file: /shut/c", "/shut/c: closed: set"),
+        (
+            "unit_arg: { unit: a.service, flag: -c }",
+            "unit a.service names /shut/c: closed",
+        ),
+    ] {
+        let host = host
+            .clone()
+            .unit("a.service", "[Service]\nExecStart=/a -c /shut/c\n");
+        let body = format!("os: linux\ninstalled: [file: /there]\nconfig: [{{ {lookup} }}]\n{LOG}");
+        let service = service(&body, &host, &Handlers::new()).unwrap();
+        let copy = service.installed().unwrap().remove(0);
+        let told = service.config_of(&copy).unwrap_err();
+        assert!(told.contains(why), "{told}");
+    }
+}
+
+#[cfg(unix)]
+#[test]
 fn an_xml_config_is_read_by_element_name_and_an_absent_optional_file_leaves_the_defaults() {
     let body = r"installed: [{ service: S }]
 config: [{ optional_file: '%ROOT%\c.xml' }]

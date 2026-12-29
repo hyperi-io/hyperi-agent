@@ -5,9 +5,9 @@
 # License:   Apache-2.0 - HYPERI PTY LIMITED
 # Copyright: (c) 2026 HYPERI PTY LIMITED
 #
-# A fresh NPS has no ias.xml and logs to the default folder, which is also used when ias.xml
-# names none. A relative folder is under System32. The three log formats (IAS, ODBC, DTS) are
-# one record to a line, so each line is sent as it is.
+# NPS writes no file until ias.xml names a folder, and that file is closed to the agent's account.
+# The default is the folder Windows suggests. A relative folder is under System32. The three log
+# formats (IAS, ODBC, DTS) are one record to a line, so each line is sent as it is.
 
 id: nps
 name: Network Policy Server

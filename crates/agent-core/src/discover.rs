@@ -596,7 +596,7 @@ fn say_skipped(skipped: Vec<String>, said: &Mutex<HashSet<String>>, ctx: &Source
         .collect();
     let mut said = said.lock().unwrap_or_else(PoisonError::into_inner);
     for line in now.difference(&said) {
-        tracing::warn!("a discovered service has a log that is not read: {line}");
+        tracing::warn!("a discovered service is not read in full: {line}");
         ctx.registry.source("discover").note_error(line);
     }
     *said = now;
