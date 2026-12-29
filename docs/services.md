@@ -134,7 +134,7 @@ The log SQL Server starts at its next restart takes the access from its folder.
 
 ## Network Policy Server
 
-NPS writes no accounting file until its log folder is set, and that setting is in a file closed to all but its own accounts, as it holds the shared secrets of your RADIUS clients. So the agent reads the default folder, `%SystemRoot%\System32\LogFiles`, and warns that it doesn't know what the file sets. For any other folder, name it in the agent's config and leave NPS's file closed:
+NPS writes no accounting file until its log folder is set. That setting is in `%SystemRoot%\System32\ias\ias.xml`, and Windows closes that folder to the agent because the file holds your RADIUS clients' shared secrets. So the agent reads the default folder, `%SystemRoot%\System32\LogFiles`, and warns that it doesn't know what the file sets. For any other folder, name it in the agent's config and leave NPS's file closed:
 
 ```yaml
 discover:
@@ -165,6 +165,6 @@ To check a definition:
 hyperi-agent validate --config /etc/hyperi-agent/agent.yaml --explain
 ```
 
-Each service found prints with the sources it runs and why. Each one passed over prints the step that failed: not installed, a folder or registry key the agent can't look in, no config found, or a log rejected and the reason. While a whole service can't be looked for, the agent keeps reading the logs it already found. A definition that doesn't parse stops the config load, naming the file and the key.
+Each service found prints with the sources it runs and why. Each one passed over prints the step that failed: not installed, a folder or registry key the agent can't look in, no config found, or a log rejected and the reason. While the agent can't tell whether a service is installed, where its config is or what it logs, it keeps reading the logs it already found. A definition that doesn't parse stops the config load, naming the file and the key.
 
 Every key of a definition, with its type, is in the [service definition reference](reference/service-definition.md). `hyperi-agent services show <id>` prints any built-in to start from.

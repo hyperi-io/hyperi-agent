@@ -38,7 +38,7 @@ The integration's spool cap still deletes the oldest segments when the spool is 
 
 After the clock steps back the writer can append to the newest segment, which is why the cursor file never names it. The agent reads the new lines from where it stopped.
 
-Set the integration's `outputs` to `hyperi-agent` in its config file, the `io.hyperi.audit` managed preferences, or Ansible's `hyperi_audit_outputs: [hyperi-agent]`. Then restart its forwarder, so it reads them: `sudo launchctl kickstart -k system/io.hyperi.audit.forwarder`. The agent is then the one sender, at least once. The spool is root's alone, so run `sudo hyperi-agent validate --explain` to see this selection.
+Set the integration's `outputs` to `hyperi-agent` in its config file, the `io.hyperi.audit` managed preferences, or Ansible's `hyperi_audit_outputs: [hyperi-agent]`. Then restart its forwarder to read the change: `sudo launchctl kickstart -k system/io.hyperi.audit.forwarder`. The forwarder then sends nothing, and the agent sends each record at least once. The spool is root's alone, so run `sudo hyperi-agent validate --explain` to see this selection.
 
 ## macOS without the integration
 
@@ -56,17 +56,17 @@ The MSI installs one query list per level: `low`, `medium` and `high`, each hold
 
 Each level reads `ForwardedEvents`, so a Windows Event Collector sends what other hosts forward, with the origin in `host.name` and the collector in `host.via`. To send fewer, select `ForwardedEvents` in each level's list.
 
-You can edit a list, and the agent then sends the [known noise](filters.md#known-noise) of every list. A list that is gone, that the Event Log refuses or that others can change is replaced by the one built into the agent, with a warning.
+Once you change what a list selects, the agent sends the [known noise](filters.md#known-noise) of all of them. A list that is gone, that the Event Log rejects or that others can change is replaced by the built-in one, with a warning.
 
-The lists are written from [rules/collect/windows.json](../rules/README.md), which edge-integration-windows builds its WEF subscriptions from too. Windows ships CAPI2, DriverFrameworks-UserMode, LSA and TaskScheduler Operational off, and that repo's WEF client GPO turns the first three on. The MSI enables all four, and a full uninstall undoes that.
+The lists are written from [rules/collect/windows.json](../rules/README.md), which edge-integration-windows builds its WEF subscriptions from too. Windows ships CAPI2, DriverFrameworks-UserMode, LSA and TaskScheduler Operational off, and that repo's WEF client GPO turns the first three on. The MSI enables all four. A full uninstall disables those it enabled.
 
-Where the agent runs, keep edge-integration-windows' audit policy GPO and Sysmon, but keep its WEF client GPO off so each record arrives once. Put those hosts in a group with a Deny "Apply group policy" entry on the WEF client GPO, in GPMC under Delegation, Advanced.
+Where the agent runs, keep edge-integration-windows' audit policy GPO and Sysmon but keep its WEF client GPO off so each record arrives once. Put those hosts in a group with a Deny "Apply group policy" entry on the WEF client GPO, in GPMC under Delegation, Advanced.
 
 CAPI2/Operational, SMBClient/Operational and IIS-Configuration/Operational grant read to Administrators alone, and a domain controller has no local Event Log Readers group for Security. So the MSI adds a read entry for the agent's own account to each, and puts the original back on uninstall. IIS-Configuration/Operational is off on a fresh IIS host, so its config change events arrive only once a site turns it on with `wevtutil sl Microsoft-IIS-Configuration/Operational /e:true`.
 
 ## The load budget
 
-`collection.budget.eps` sets a budget for the default selection, measured over 5 minutes. Over it for 10 minutes, an `auto` level steps down one level, never below `low`. It steps back up after an hour under half the budget, never above `medium`. A pinned level never steps, and forwarded events don't count.
+`collection.budget.eps` sets a budget for the default selection, measured over 5 minutes. Over it for 10 minutes, an `auto` level steps down one level, never below `low`. It steps back up after an hour under half the budget, never above `medium`. A pinned level never steps. Forwarded events don't count.
 
 Each step resumes every channel from its last position and is logged with its reason. A channel the higher level adds catches up from where it last stopped. On macOS the budget only reports.
 

@@ -29,7 +29,7 @@ Each arm takes one batch of 64 log lines. Some have an email address or a passwo
 
 The counts are the median of 6 reads on an Intel i7-1255U, over the 64 lines of a batch. [performance.tsv](performance.tsv) has each row whole, with its revision. An arm that adds a step includes the copy.
 
-A change is judged against the arm's noise, the spread of those reads. Four arms are over 1% and get no verdict: W2's `copy_b64`, `drop_b64`, `label_b64` and `label_sudo_b64`. Up to half their reads take 9,000 to 10,000 instructions a batch more, and the cause isn't known.
+A change is judged against the arm's noise, the spread of those reads. Four arms are over 1% and get no verdict: W2's `copy_b64`, `drop_b64`, `label_b64` and `label_sudo_b64`. Up to half their reads take 9,000 to 10,000 instructions a batch more, and the cause isn't known. The median of `label_sudo_b64` falls between two groups of three reads.
 
 W1 is the file tail (`crates/agent-core/src/file_tail.rs`).
 
