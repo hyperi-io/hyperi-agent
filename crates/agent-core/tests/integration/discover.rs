@@ -590,6 +590,37 @@ async fn a_look_that_finds_out_nothing_leaves_the_services_found_running() {
     assert_eq!(fixture.delivered(), wanted);
 }
 
+/// Copy `web` can't be told, and its name opens that of `web-old`, which is gone.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_copy_that_is_gone_stops_beside_one_whose_name_opens_its_own_and_reads_on() {
+    let fixture = Fixture::new();
+    let root = fixture.dir.path().join("svc");
+    for copy in ["web", "web-old"] {
+        let logs = root.join(copy);
+        fs::create_dir_all(&logs).unwrap();
+        fs::write(
+            root.join(format!("{copy}.conf")),
+            format!("log_dir = {}\n", logs.display()),
+        )
+        .unwrap();
+        append(&logs.join("app.log"), &[format!("{copy} before")]);
+    }
+    fs::write(root.join("installed"), "web\nweb-old\n").unwrap();
+    let running = run(&fixture, discovering(&root));
+    assert!(eventually(WAIT, || fixture.delivered().len() == 2).await);
+
+    fs::write(root.join("web.conf"), "log").unwrap();
+    fs::write(root.join("installed"), "web\n").unwrap();
+    // Several rescans pass at 50 ms each.
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    append(&root.join("web-old/app.log"), &["gone".into()]);
+    append(&root.join("web/app.log"), &["reads on".into()]);
+    assert!(eventually(WAIT, || fixture.delivered().len() > 2).await);
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    running.stop().await;
+    assert_eq!(fixture.delivered()[2..], ["reads on"]);
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_service_installed_after_start_is_read_from_the_next_rescan() {
     let fixture = Fixture::new();

@@ -183,6 +183,21 @@ pub trait Service: Send + Sync {
     }
 }
 
+/// A copy of a service, or all of them where `copy` is `None`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Owner {
+    /// The catalogue id.
+    pub service: String,
+    /// The copy's instance name.
+    pub copy: Option<String>,
+}
+
+impl Owner {
+    fn holds(&self, other: &Self) -> bool {
+        self.service == other.service && (self.copy.is_none() || self.copy == other.copy)
+    }
+}
+
 /// What one pass over the selected services found.
 #[derive(Debug, Default)]
 pub struct Report {
@@ -192,9 +207,11 @@ pub struct Report {
     pub skipped: Vec<String>,
     /// One line per selected service a site definition defines, naming its file.
     pub defined: Vec<String>,
-    /// How the source names open of each service or copy that couldn't be looked at, or whose
-    /// config gave no log. A source of one that is already running reads on.
-    pub unsure: Vec<String>,
+    /// Whose source each one in `found` is, by the source's name.
+    pub owners: HashMap<String, Owner>,
+    /// Each service or copy that couldn't be looked at, or whose config gave no log. A source of
+    /// one that is already running reads on.
+    pub unsure: Vec<Owner>,
 }
 
 /// Runs the three steps for every selected service this OS can find, and names the selected
@@ -293,7 +310,10 @@ fn find(
             let said = if is_sure { NOT_INSTALLED } else { "" };
             report.skipped.push(format!("{id}{said}: {why}"));
             if !is_sure {
-                report.unsure.push(format!("{id}-"));
+                report.unsure.push(Owner {
+                    service: id.to_owned(),
+                    copy: None,
+                });
             }
             return;
         }
@@ -314,6 +334,11 @@ fn find(
         if let Some(dataset) = dataset {
             section.set_dataset(Dataset::named(dataset));
         }
+        let owner = Owner {
+            service: id.to_owned(),
+            copy: None,
+        };
+        report.owners.insert(section.name().to_owned(), owner);
         report.found.push(Detected {
             section,
             reason: format!("{}; paths from discover.overrides.{id}", details.join("; ")),
@@ -329,6 +354,10 @@ fn find(
             .instance
             .as_ref()
             .map_or_else(|| id.to_owned(), |instance| format!("{id}-{instance}"));
+        let owner = Owner {
+            service: id.to_owned(),
+            copy: copy.instance.clone(),
+        };
         let config = overrides
             .and_then(|o| o.config.clone())
             .map_or_else(|| service.config_of(&copy), Ok);
@@ -338,7 +367,7 @@ fn find(
                 report.skipped.push(format!(
                     "{base}: installed, but its config was not found: {why}"
                 ));
-                report.unsure.push(format!("{base}-"));
+                report.unsure.push(owner);
                 continue;
             }
         };
@@ -377,6 +406,9 @@ fn find(
                         ));
                         continue;
                     }
+                    report
+                        .owners
+                        .insert(section.name().to_owned(), owner.clone());
                     report.found.push(Detected {
                         section,
                         reason: format!("{}; {} names its {what}", copy.detail, config.display()),
@@ -397,7 +429,7 @@ fn find(
                     config.display()
                 ));
                 if !is_sure {
-                    report.unsure.push(format!("{base}-"));
+                    report.unsure.push(owner);
                 }
             }
         }
@@ -584,6 +616,7 @@ fn leave_journals(found: Vec<(String, Detected)>, journals: &UnitJournals, filte
 /// A discovered source under its supervisor, the section it was built from and its own stop.
 struct Child {
     task: JoinHandle<()>,
+    owner: Option<Owner>,
     section: serde_json::Value,
     is_journal: bool,
     stop: CancellationToken,
@@ -649,11 +682,13 @@ impl Source for ServicesSource {
                 let look = move || find_all(&services, &section, &listed);
                 let report = tokio::task::spawn_blocking(look).await;
                 let mut unsure = Vec::new();
+                let mut owners = HashMap::new();
                 // `None` when looking failed, which says nothing of the services found before.
                 let mut wanted: Option<HashMap<String, Detected>> = match report {
                     Ok(report) => {
                         say_skipped(report.skipped, &said, &ctx);
                         unsure = report.unsure;
+                        owners = report.owners;
                         let named = report.found.into_iter();
                         let named = named.map(|found| (found.section.name().to_owned(), found));
                         Some(named.collect())
@@ -677,13 +712,16 @@ impl Source for ServicesSource {
                 });
                 // One the look missed is left too, or both would read it.
                 let is_left = |child: &Child| has_reader && child.is_journal;
-                let is_gone = |name: &String| !unsure.iter().any(|at| name.starts_with(at));
+                let is_gone = |child: &Child| {
+                    let is_of = |owner: &Owner| unsure.iter().any(|at: &Owner| at.holds(owner));
+                    !child.owner.as_ref().is_some_and(is_of)
+                };
                 let ended: Vec<String> = children
                     .iter()
                     .filter(|(name, child)| {
                         wanted.as_ref().is_some_and(|wanted| {
                             wanted.get(*name).map_or_else(
-                                || is_left(child) || is_gone(name),
+                                || is_left(child) || is_gone(child),
                                 |found| shape(&found.section) != child.section,
                             )
                         })
@@ -725,6 +763,7 @@ impl Source for ServicesSource {
                             let supervisor = Supervisor::within(&ctx, stop.clone());
                             let child = Child {
                                 task: tokio::spawn(supervise(source, supervisor)),
+                                owner: owners.remove(&name),
                                 section: shape(&found.section),
                                 is_journal: is_unit_journal(&found.section),
                                 stop,
