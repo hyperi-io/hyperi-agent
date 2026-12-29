@@ -20,7 +20,7 @@ use agent_core::config::{
 };
 use agent_core::cursor::{Cursors, StoredCursors, StreamId};
 use agent_core::discover::{
-    BuildSource, Installed, LogSource, Logs, Service, ServicesSource, discover,
+    BuildSource, Installed, LogSource, Logs, Missing, Service, ServicesSource, discover,
 };
 use agent_core::file_sink::{FileSink, NdjsonFile, Rotation};
 use agent_core::file_tail::FileTailSource;
@@ -44,10 +44,10 @@ impl Service for DirService {
         "testsvc"
     }
 
-    fn installed(&self) -> Result<Vec<Installed>, String> {
+    fn installed(&self) -> Result<Vec<Installed>, Missing> {
         assert!(!self.root.join("panic").exists(), "a parser gave up");
         let list = fs::read_to_string(self.root.join("installed"))
-            .map_err(|_| "no install marker".to_owned())?;
+            .map_err(|_| Missing::sure("no install marker"))?;
         Ok(list
             .lines()
             .filter(|l| !l.is_empty())

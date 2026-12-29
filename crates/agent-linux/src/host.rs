@@ -16,6 +16,7 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
 
+use agent_core::file_tail::unescape_mountinfo;
 use agent_core::host::{
     CpuMode, CpuTimes, Disk, DiskWork, Extras, HostReading, Interface, Mount, Space, Traffic, Used,
 };
@@ -457,33 +458,13 @@ impl<'a> Mounted<'a> {
             parent: mount.next()?,
             id: mount.next()?,
             root: mount.next()?,
-            mountpoint: unescaped(mount.next()?),
+            mountpoint: unescape_mountinfo(mount.next()?),
             options: mount.next()?,
             fs_type: filesystem.next()?,
-            source: unescaped(filesystem.next()?),
+            source: unescape_mountinfo(filesystem.next()?),
             super_options: filesystem.next().unwrap_or_default(),
         })
     }
-}
-
-/// A path as it is, from one where the kernel writes a space, tab, newline or backslash as a
-/// backslash and three octal digits.
-fn unescaped(text: &str) -> String {
-    let mut out = String::with_capacity(text.len());
-    let mut rest = text;
-    while let Some((before, after)) = rest.split_once('\\') {
-        out.push_str(before);
-        let code = after.get(..3).and_then(|d| u8::from_str_radix(d, 8).ok());
-        if let Some(code) = code {
-            out.push(char::from(code));
-            rest = &after[3..];
-        } else {
-            out.push('\\');
-            rest = after;
-        }
-    }
-    out.push_str(rest);
-    out
 }
 
 /// The mounts of `host`, with where `own` has the filesystem of each, the shortest path first and

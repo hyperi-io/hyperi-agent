@@ -287,7 +287,7 @@ impl ServiceMetrics {
             } else {
                 let (tell, told) = oneshot::channel();
                 last.pass = Some(look(service, config, move |copies| {
-                    let _ = tell.send(copies.unwrap_or_default());
+                    let _ = tell.send(copies);
                 }));
                 Some(told)
             };
@@ -307,19 +307,23 @@ impl ServiceMetrics {
             };
             let id = key.0;
             let mut failed: Vec<(Name, String)> = Vec::new();
-            if let Some(Ok(copies)) = copies {
-                let mut had = std::mem::take(&mut last.last);
-                for (copy, target) in copies {
-                    let target = target.or_else(|none| {
-                        failed.push(((id.clone(), copy.clone()), none.why));
-                        had.remove(&copy).filter(|_| !none.is_sure).ok_or(())
-                    });
-                    if let Ok(target) = target {
-                        last.last.insert(copy, target);
+            match copies {
+                Some(Ok(Ok(copies))) => {
+                    let mut had = std::mem::take(&mut last.last);
+                    for (copy, target) in copies {
+                        let target = target.or_else(|none| {
+                            failed.push(((id.clone(), copy.clone()), none.why));
+                            had.remove(&copy).filter(|_| !none.is_sure).ok_or(())
+                        });
+                        if let Ok(target) = target {
+                            last.last.insert(copy, target);
+                        }
                     }
                 }
-            } else {
-                failed.push(((id, String::new()), unread()));
+                // A host has few of the services, so one it doesn't have is not said.
+                Some(Ok(Err(none))) if none.is_sure => last.last.clear(),
+                Some(Ok(Err(none))) => failed.push(((id, String::new()), none.why)),
+                Some(Err(_)) | None => failed.push(((id, String::new()), unread())),
             }
             for target in last.last.values() {
                 if !targets.contains(target) {
@@ -585,9 +589,9 @@ pub(super) fn program() -> std::io::Result<PathBuf> {
 #[cfg(test)]
 pub(super) mod tests {
     use super::*;
+    use crate::discover::Missing;
     use crate::metrics::request::{Family, Point};
     use crate::metrics::service_series as name;
-    use crate::service_metrics::NoTarget;
 
     fn family(called: &'static str, instrument: Instrument, points: &[(&str, u64)]) -> Family {
         let point = |&(label, value): &(&str, u64)| Point {
@@ -751,10 +755,10 @@ pub(super) mod tests {
             "stuck"
         }
 
-        fn installed(&self) -> Result<Vec<crate::discover::Installed>, String> {
+        fn installed(&self) -> Result<Vec<crate::discover::Installed>, Missing> {
             self.asked.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
             let _ = self.share.lock().unwrap().recv();
-            Err("not installed".into())
+            Err(Missing::sure("not installed"))
         }
 
         fn config_of(&self, _: &crate::discover::Installed) -> Result<PathBuf, String> {
@@ -773,8 +777,11 @@ pub(super) mod tests {
     const NAMED: u8 = 0;
     const UNREAD: u8 = 1;
     const GONE: u8 = 2;
+    const DENIED: u8 = 3;
+    const ABSENT: u8 = 4;
 
-    /// A service whose config names a page, can't be read or names none, as it is told.
+    /// A service whose config names a page, can't be read or names none, as it is told, or that
+    /// can't be looked for or isn't there.
     struct Plain(std::sync::atomic::AtomicU8);
 
     impl Service for Plain {
@@ -782,11 +789,15 @@ pub(super) mod tests {
             "plain"
         }
 
-        fn installed(&self) -> Result<Vec<crate::discover::Installed>, String> {
-            Ok(vec![crate::discover::Installed {
-                instance: None,
-                detail: String::new(),
-            }])
+        fn installed(&self) -> Result<Vec<crate::discover::Installed>, Missing> {
+            match self.0.load(std::sync::atomic::Ordering::SeqCst) {
+                DENIED => Err("a key is denied".to_owned().into()),
+                ABSENT => Err(Missing::sure("not installed")),
+                _ => Ok(vec![crate::discover::Installed {
+                    instance: None,
+                    detail: String::new(),
+                }]),
+            }
         }
 
         fn config_of(&self, _: &crate::discover::Installed) -> Result<PathBuf, String> {
@@ -805,10 +816,10 @@ pub(super) mod tests {
             &self,
             _: &crate::discover::Installed,
             _: Option<&std::path::Path>,
-        ) -> Option<Result<Target, NoTarget>> {
+        ) -> Option<Result<Target, Missing>> {
             Some(match self.0.load(std::sync::atomic::Ordering::SeqCst) {
                 NAMED => Ok(page("plain")),
-                state => Err(NoTarget {
+                state => Err(Missing {
                     why: "it has none".into(),
                     is_sure: state == GONE,
                 }),
@@ -856,33 +867,47 @@ pub(super) mod tests {
                 "a stuck service held up another: {found:?}"
             );
         }
-        // One whose config can't be read for a while is read where it was.
-        plain.0.store(UNREAD, SeqCst);
-        let mut quiet = BTreeSet::new();
-        let found = metrics.found(&mut kept, &mut quiet, limit).await;
-        assert_eq!(found, [page("plain")]);
-        assert!(
-            quiet.contains(&("plain".to_owned(), String::new())),
-            "{quiet:?}"
-        );
-        assert_eq!(
-            stuck.asked.load(SeqCst),
-            1,
-            "the first look holds its thread"
-        );
-
-        // One whose config names no page any more is read no more, and stays that way.
-        for state in [GONE, UNREAD] {
-            // A look gives its answer just before its thread ends.
+        // A look gives its answer just before its thread ends.
+        let ended = async |kept: &mut Kept| {
             let key = ("plain".to_owned(), None);
             while (kept.looks.get_mut(&key).and_then(|l| l.pass.as_mut()))
                 .is_some_and(Pass::running)
             {
                 tokio::time::sleep(Duration::from_millis(1)).await;
             }
+        };
+        // One that can't be looked for, or whose config can't be read, is read where it was.
+        let name = ("plain".to_owned(), String::new());
+        for state in [DENIED, UNREAD] {
+            ended(&mut kept).await;
             plain.0.store(state, SeqCst);
+            let mut quiet = BTreeSet::new();
             let found = metrics.found(&mut kept, &mut quiet, limit).await;
-            assert_eq!(found, [], "{state}");
+            assert_eq!(found, [page("plain")], "{state}");
+            assert!(quiet.contains(&name), "{state}: {quiet:?}");
+        }
+        assert_eq!(
+            stuck.asked.load(SeqCst),
+            1,
+            "the first look holds its thread"
+        );
+
+        // One that is gone, or whose config names no page any more, is read no more and stays that
+        // way. Only a service that isn't there is no news.
+        let mut quiet = BTreeSet::new();
+        for (state, reads, is_said) in [
+            (GONE, 0, true),
+            (UNREAD, 0, true),
+            (NAMED, 1, false),
+            (ABSENT, 0, false),
+            (DENIED, 0, true),
+        ] {
+            ended(&mut kept).await;
+            plain.0.store(state, SeqCst);
+            quiet.clear();
+            let found = metrics.found(&mut kept, &mut quiet, limit).await;
+            assert_eq!(found.len(), reads, "{state}");
+            assert_eq!(quiet.contains(&name), is_said, "{state}");
         }
 
         // A reload that names another config looks again, and one without it forgets it.

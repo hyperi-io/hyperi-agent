@@ -13,12 +13,14 @@
 //! sticky bit. Links in a log path, and the owner a config read through `config_owners` holds
 //! its logs to, are left to the file tail's own checks.
 
+use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 
 use super::conf::Passed;
 use super::probe::Probe;
 use crate::config::{FileSection, JournaldSection, SourceSection, StartSection};
 use crate::discover::{LogSource, Logs, escape_glob};
+use crate::file_tail::literal_name;
 use crate::tags::Dataset;
 
 /// The label of the journal a config sends a log to.
@@ -246,30 +248,13 @@ fn log_folder(host: &dyn Probe, pattern: &str) -> PathBuf {
     let segments: Vec<&str> = pattern.split('/').filter(|s| !s.is_empty()).collect();
     let mut folder = PathBuf::from("/");
     for segment in &segments[..segments.len().saturating_sub(1)] {
-        match literal(segment) {
+        match literal_name(OsStr::new(segment)) {
             Some(name) => folder.push(name),
             None => break,
         }
     }
     while !host.exists(&folder) && folder.pop() {}
     folder
-}
-
-/// `segment` of a glob with each `[c]` escape undone, or `None` when it holds a wildcard.
-fn literal(segment: &str) -> Option<String> {
-    let mut out = String::with_capacity(segment.len());
-    let mut chars = segment.chars();
-    while let Some(c) = chars.next() {
-        match c {
-            '[' => match (chars.next(), chars.next()) {
-                (Some(inner @ ('*' | '?' | '[')), Some(']')) => out.push(inner),
-                _ => return None,
-            },
-            '*' | '?' => return None,
-            c => out.push(c),
-        }
-    }
-    Some(out)
 }
 
 /// A glob matching what `raw` names, with `*` for each variable and other glob characters escaped.
@@ -359,7 +344,7 @@ mod tests {
         let dollar = [
             ("/v/log/$host.access.log", "/v/log/*.access.log"),
             ("/v/${site}/a.log", "/v/*/a.log"),
-            ("/v/[old]/a$.log", "/v/[[]old]/a$.log"),
+            ("/v/[old]/a$.log", "/v/[[]old[]]/a$.log"),
             ("/v/${unclosed", "/v/${unclosed"),
             ("/v/$year$month${day}.log", "/v/*.log"),
             ("/v/*$a", "/v/[*]*"),
@@ -494,6 +479,7 @@ mod tests {
             ("/v/log/*.log", "/v/log"),
             ("/v/*/a.log", "/v"),
             ("/v/[[]old]/a.log", "/v/[old]"),
+            ("/v/[[]old[]]/a.log", "/v/[old]"),
             ("/v/a[*]b/a.log", "/v/a*b"),
             ("/v/[ab]/a.log", "/v"),
             ("/v/log/new/deeper/a.log", "/v/log"),

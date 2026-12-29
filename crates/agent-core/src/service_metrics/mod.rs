@@ -34,7 +34,7 @@ pub(crate) use fetch::shown_page;
 
 use crate::catalogue::Catalogue;
 use crate::config::{DiscoverSection, ScrapeSection, ServiceMetricsSection};
-use crate::discover::Service;
+use crate::discover::{Installed, Missing, Service};
 use crate::metrics::request::Points;
 use crate::pass::Pass;
 use crate::platform::Platform;
@@ -214,7 +214,7 @@ pub async fn helper(
 }
 
 /// `answer` as a line. One that can't be written, or is too long, is that target's error alone.
-fn line(mut answer: Answer) -> serde_json::Result<Vec<u8>> {
+pub(crate) fn line(mut answer: Answer) -> serde_json::Result<Vec<u8>> {
     let mut line = match serde_json::to_vec(&answer) {
         Ok(line) if line.len() < MOST_ANSWER => line,
         written => {
@@ -230,7 +230,7 @@ fn line(mut answer: Answer) -> serde_json::Result<Vec<u8>> {
 
 /// Leaves out every family from the first that doesn't fit in `most` points, as part of one reads
 /// as a service that lost some of its series.
-fn fit(points: &mut Points, most: usize, dropped: &mut Dropped) {
+pub(crate) fn fit(points: &mut Points, most: usize, dropped: &mut Dropped) {
     let (mut left, mut lost, mut full) = (most, 0, false);
     points.retain(|family| {
         let size = family.points.len();
@@ -261,40 +261,7 @@ async fn read(
     came: &mut Came,
 ) -> Result<Points, String> {
     match from {
-        Where::Pages(format, pages) => {
-            let mut why = Vec::new();
-            let until = Instant::now() + fetch::LIMIT;
-            for (n, page) in pages.iter().enumerate() {
-                // What is left is shared, so one that hangs leaves time for the next.
-                let left = until.saturating_duration_since(Instant::now());
-                let share = left / u32::try_from(pages.len() - n).unwrap_or(1);
-                let text = match fetch::get(page, share).await {
-                    Ok(text) => text,
-                    Err(e) => {
-                        why.push(e);
-                        continue;
-                    }
-                };
-                *came = Came {
-                    page: n,
-                    at: Instant::now(),
-                    lacks: None,
-                };
-                // Those of the last page read stand, so none is counted twice.
-                *dropped = Dropped::default();
-                match parse(format, &text, dropped) {
-                    Ok(mut points) => {
-                        fit(&mut points, MOST_POINTS, dropped);
-                        return Ok(points);
-                    }
-                    Err(e) => why.push(format!("{}: {e}", shown_page(&page.name()))),
-                }
-            }
-            if why.is_empty() {
-                why.push("it has no page to ask for".to_owned());
-            }
-            Err(why.join(", then "))
-        }
+        Where::Pages(format, pages) => read_pages(format, &pages, dropped, came).await,
         Where::Counters(counted) => {
             let read = move || {
                 let mut lost = Dropped::default();
@@ -317,7 +284,52 @@ async fn read(
     }
 }
 
-fn parse(format: PageFormat, page: &str, dropped: &mut Dropped) -> Result<Points, String> {
+/// The figures of the first of `pages` that has any.
+async fn read_pages(
+    format: PageFormat,
+    pages: &[Page],
+    dropped: &mut Dropped,
+    came: &mut Came,
+) -> Result<Points, String> {
+    let mut why = Vec::new();
+    let until = Instant::now() + fetch::LIMIT;
+    for (n, page) in pages.iter().enumerate() {
+        // What is left is shared, so one that hangs leaves time for the next.
+        let left = until.saturating_duration_since(Instant::now());
+        let share = left / u32::try_from(pages.len() - n).unwrap_or(1);
+        let text = match fetch::get(page, share).await {
+            Ok(text) => text,
+            Err(e) => {
+                why.push(e);
+                continue;
+            }
+        };
+        *came = Came {
+            page: n,
+            at: Instant::now(),
+            lacks: None,
+        };
+        // Those of the last page read stand, so none is counted twice.
+        *dropped = Dropped::default();
+        match parse(format, &text, dropped) {
+            Ok(mut points) => {
+                fit(&mut points, MOST_POINTS, dropped);
+                return Ok(points);
+            }
+            Err(e) => why.push(format!("{}: {e}", shown_page(&page.name()))),
+        }
+    }
+    if why.is_empty() {
+        why.push("it has no page to ask for".to_owned());
+    }
+    Err(why.join(", then "))
+}
+
+pub(crate) fn parse(
+    format: PageFormat,
+    page: &str,
+    dropped: &mut Dropped,
+) -> Result<Points, String> {
     match format {
         PageFormat::StubStatus => {
             status::nginx(page).ok_or_else(|| "it isn't a stub_status page".to_owned())
@@ -330,25 +342,7 @@ fn parse(format: PageFormat, page: &str, dropped: &mut Dropped) -> Result<Points
 
 /// Each installed copy of a service by its name, empty for the only one, and what to read or why
 /// there is nothing.
-pub(crate) type Copies = Vec<(String, Result<Target, NoTarget>)>;
-
-/// Why a copy of a service offers no metrics.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct NoTarget {
-    /// Why, for the log.
-    pub why: String,
-    /// All it could be in was read, so there is none rather than none that could be found.
-    pub is_sure: bool,
-}
-
-impl From<String> for NoTarget {
-    fn from(why: String) -> Self {
-        Self {
-            why,
-            is_sure: false,
-        }
-    }
-}
+pub(crate) type Copies = Vec<(String, Result<Target, Missing>)>;
 
 /// What the endpoints `section` lists have to read.
 pub(crate) fn scraped(section: &ServiceMetricsSection) -> impl Iterator<Item = Target> {
@@ -406,9 +400,9 @@ pub(crate) fn wanted<'a>(
 }
 
 /// What `service` has to read on this host, or why none of it was found.
-fn copies_of(service: &dyn Service, config: Option<&Path>) -> Result<Copies, String> {
+fn copies_of(service: &dyn Service, config: Option<&Path>) -> Result<Copies, Missing> {
     let copies = service.installed()?.into_iter();
-    let one = |copy: crate::discover::Installed| {
+    let one = |copy: Installed| {
         let target = service.metrics(&copy, config)?.and_then(checked);
         Some((copy.instance.unwrap_or_default(), target))
     };
@@ -416,16 +410,14 @@ fn copies_of(service: &dyn Service, config: Option<&Path>) -> Result<Copies, Str
 }
 
 /// `target`, unless a page's address can't be asked for or logged.
-fn checked(target: Target) -> Result<Target, NoTarget> {
+fn checked(target: Target) -> Result<Target, Missing> {
     let Where::Pages(_, pages) = &target.from else {
         return Ok(target);
     };
     for page in pages {
         if page.path.chars().count() + page.host.chars().count() > MOST_URL {
-            return Err(NoTarget {
-                why: format!("its status page's address is over {MOST_URL} characters"),
-                is_sure: true,
-            });
+            let why = format!("its status page's address is over {MOST_URL} characters");
+            return Err(Missing::sure(why));
         }
     }
     Ok(target)
@@ -435,7 +427,7 @@ fn checked(target: Target) -> Result<Target, NoTarget> {
 pub(crate) fn look(
     service: &Arc<dyn Service>,
     config: Option<PathBuf>,
-    tell: impl FnOnce(Result<Copies, String>) + Send + 'static,
+    tell: impl FnOnce(Result<Copies, Missing>) + Send + 'static,
 ) -> Pass {
     let service = Arc::clone(service);
     Pass::spawn("service-metrics", move || {
@@ -495,6 +487,12 @@ pub fn explain(
         }
     }
     lines.extend(scraped(section).map(|target| read(&target)));
+    if lines.len() > MOST_TARGETS {
+        let all = lines.len();
+        without.push(format!(
+            "no metrics: only {MOST_TARGETS} of the {all} are read"
+        ));
+    }
     lines.append(&mut without);
     lines
 }
@@ -553,7 +551,7 @@ pub(crate) fn target_of(
     probe: &dyn crate::catalogue::Probe,
     instance: Option<&str>,
     config: impl FnOnce() -> Result<PathBuf, String>,
-) -> Result<Target, NoTarget> {
+) -> Result<Target, Missing> {
     use crate::catalogue::definition::MetricsFrom;
     let instance = instance.unwrap_or_default();
     Ok(match from {
@@ -678,6 +676,37 @@ pub(crate) mod tests {
                 (0..pages.len()).map(|n| target.endpoint_of(n)).collect();
             assert_eq!(answered.len(), names, "{format:?}");
             assert_eq!(answered, target.endpoints().collect(), "{format:?}");
+        }
+    }
+
+    #[tokio::test]
+    async fn the_first_page_with_figures_is_read_and_only_its_losses_count() {
+        let answer = |page: &str| {
+            let length = page.len();
+            format!("HTTP/1.1 200 OK\r\nContent-Length: {length}\r\n\r\n{page}").into_bytes()
+        };
+        let gone = b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\n\r\n".to_vec();
+        let nothing = answer("a NaN\nb NaN\n");
+        let (gone, _asked) = fetch::tests::serve(gone).await;
+        let (nothing, _asked) = fetch::tests::serve(nothing).await;
+        let (good, _asked) = fetch::tests::serve(answer("up 1\nc NaN\n")).await;
+        let mut came = Came {
+            page: 0,
+            at: Instant::now(),
+            lacks: None,
+        };
+        let mut dropped = Dropped::default();
+        let pages = [gone.clone(), nothing, good];
+        let points = read_pages(PageFormat::Prometheus, &pages, &mut dropped, &mut came).await;
+        assert_eq!(lines(&points.unwrap()), ["up{} 1.0"]);
+        assert_eq!(came.page, 2);
+        assert_eq!(dropped.0, BTreeMap::from([("value", 1)]));
+
+        // Nothing listens there any more.
+        for (pages, why) in [(&[][..], "no page"), (&[gone], "127.0.0.1")] {
+            let read = read_pages(PageFormat::Prometheus, pages, &mut dropped, &mut came).await;
+            let got = read.unwrap_err();
+            assert!(got.contains(why), "{why}: {got}");
         }
     }
 

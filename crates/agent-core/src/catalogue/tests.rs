@@ -294,14 +294,36 @@ fn each_install_probe_holds_or_the_error_names_every_one_wanted() {
     ];
     for (probes, want) in cases {
         let body = format!("os: linux\ninstalled: {probes}\n{LOG}");
-        let got = service(&body, &host, &Handlers::new()).and_then(|s| s.installed());
+        let got = service(&body, &host, &Handlers::new()).unwrap().installed();
         match (got, want) {
             (Ok(copies), Ok(detail)) => {
                 assert!(copies[0].detail.contains(detail), "{probes}: {copies:?}");
             }
-            (Err(why), Err(needle)) => assert_eq!(why, needle, "{probes}"),
+            (Err(none), Err(needle)) => assert_eq!(none, Missing::sure(needle), "{probes}"),
             (got, _) => panic!("{probes}: {got:?}"),
         }
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn a_key_windows_refuses_never_says_that_a_service_is_not_there() {
+    let host = Mem::default()
+        .denied("K")
+        .denied(r"SYSTEM\CurrentControlSet\Services\X");
+    for how in [
+        "installed: [{ registry_value: { key: K, name: N } }]",
+        "installed: [file: /nope, registry_key: K]",
+        "installed: [service: X]",
+        "copies: { registry_values: K }",
+    ] {
+        let body = format!("os: linux\n{how}\n{LOG}");
+        let service = service(&body, &host, &Handlers::new()).unwrap();
+        let none = service.installed().unwrap_err();
+        assert!(
+            !none.is_sure && none.why.contains("can't open HKLM"),
+            "{how}: {none:?}"
+        );
     }
 }
 
@@ -598,7 +620,7 @@ fn a_value_is_selected_defaulted_expanded_made_absolute_and_escaped() {
             registry,
             "{ const: '[old] log-%Y', variables: percent }",
             "/v/{a}",
-            Ok("/v/[[]old] log-*"),
+            Ok("/v/[[]old[]] log-*"),
         ),
         (
             file,
@@ -654,7 +676,7 @@ fn the_first_rule_that_fits_a_value_decides_and_a_skip_says_why() {
             ]),
         ),
         ("log stderr;", false, Err(&[journal])),
-        ("log /v/[x].log;", true, Ok(&["-/p /v/[[]x].log"])),
+        ("log /v/[x].log;", true, Ok(&["-/p /v/[[]x[]].log"])),
         (
             "log /v/$site/a.log;",
             true,
@@ -1247,7 +1269,7 @@ fn a_log_is_read_when_any_of_its_conditions_holds() {
 struct Listing;
 
 impl Handler for Listing {
-    fn installed(&self, probe: &dyn Probe) -> Option<Result<Vec<Installed>, String>> {
+    fn installed(&self, probe: &dyn Probe) -> Option<Result<Vec<Installed>, Missing>> {
         let listed = probe.exists(Path::new("/x"));
         Some(Ok(vec![Installed {
             instance: Some("one".into()),

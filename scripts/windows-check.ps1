@@ -63,9 +63,9 @@ function Step([string] $Name, [string] $Arguments) {
     }
     if ($step.ExitCode) { $script:failed += $Name }
 }
-Step 'clippy' 'clippy --workspace --lib --bins --features jemalloc,mimalloc -- -D warnings'
-Step 'clippy --tests' 'clippy --workspace --tests --features jemalloc,mimalloc -- -D warnings -A clippy::unwrap_used -A clippy::expect_used -A clippy::panic'
-Step 'nextest' 'nextest run --workspace --features jemalloc,mimalloc,bench-internals'
+Step 'clippy' 'clippy --locked --workspace --lib --bins --features jemalloc,mimalloc -- -D warnings'
+Step 'clippy --tests' 'clippy --locked --workspace --tests --features jemalloc,mimalloc -- -D warnings -A clippy::unwrap_used -A clippy::expect_used -A clippy::panic'
+Step 'nextest' 'nextest run --locked --workspace --features jemalloc,mimalloc,bench-internals'
 
 if ($failed) {
     "FAILED on ${env:COMPUTERNAME}: $($failed -join ', ')"

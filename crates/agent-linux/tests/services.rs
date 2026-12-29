@@ -943,7 +943,7 @@ fn a_service_is_not_installed_without_its_unit_or_config_and_the_reason_names_bo
     wanted.sort_unstable();
     assert_eq!(sorted, wanted, "a row for every Linux service");
     for (id, needles) in rows {
-        let why = svc(&empty, id).installed().unwrap_err();
+        let why = svc(&empty, id).installed().unwrap_err().why;
         for needle in needles {
             assert!(why.contains(needle), "{id}: `{needle}` not in: {why}");
         }
@@ -1284,7 +1284,7 @@ fn postgresql_with_no_unit_is_found_by_its_data_folder_for_the_checks_alone() {
             .collect();
         assert_eq!(given, expected, "{configs:?}");
         assert_eq!(
-            svc(&host, "postgresql").installed().unwrap_err(),
+            svc(&host, "postgresql").installed().unwrap_err().why,
             "no cluster under /etc/postgresql and no postgresql*.service unit"
         );
     }

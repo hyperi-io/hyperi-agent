@@ -29,9 +29,9 @@ use crate::config::{
     DateOrderSection, FilterSection, FormatSection, SourceSection, StartSection,
     WindowsEventLogSection,
 };
-use crate::discover::{Installed, LogSource, Logs, Service, escape_glob};
+use crate::discover::{Installed, LogSource, Logs, Missing, Service, escape_glob};
 use crate::record::Interned;
-use crate::service_metrics::{NoTarget, Target, target_of};
+use crate::service_metrics::{Target, target_of};
 use crate::tags::{self, Dataset};
 
 /// A service a [`Definition`] describes.
@@ -98,6 +98,16 @@ impl DefinedService {
                 || probe.dword(key, name).is_some())
             .then(|| format!("HKLM\\{key} has {name}")),
         }
+    }
+
+    /// The key a step 1 probe looks in, when Windows refuses it.
+    fn denied(&self, check: &InstallCheck) -> Option<String> {
+        let key = match check {
+            InstallCheck::Service(name) => service_key(name),
+            InstallCheck::RegistryKey(key) | InstallCheck::RegistryValue { key, .. } => key.clone(),
+            InstallCheck::File(_) | InstallCheck::Dir(_) | InstallCheck::Unit(_) => return None,
+        };
+        self.probe.is_key_denied(&key).then_some(key)
     }
 
     /// Each copy: its name, what `{copy}` is, and how it was found.
@@ -431,6 +441,10 @@ fn first_absolute(paths: &[String]) -> Option<&Path> {
     paths.iter().map(Path::new).find(|path| path.is_absolute())
 }
 
+fn cannot_open(key: &str) -> String {
+    format!("the agent's account can't open HKLM\\{key}")
+}
+
 /// How one step 2 lookup ended.
 enum Step {
     Found(PathBuf),
@@ -443,7 +457,7 @@ impl Service for DefinedService {
         &self.definition.id
     }
 
-    fn installed(&self) -> Result<Vec<Installed>, String> {
+    fn installed(&self) -> Result<Vec<Installed>, Missing> {
         if let Some(handler) = &self.handler
             && let Some(found) = handler.installed(self.probe.as_ref())
         {
@@ -455,7 +469,12 @@ impl Service for DefinedService {
         } else {
             let Some(detail) = def.installed.iter().find_map(|c| self.holds(c)) else {
                 let wanted: Vec<String> = def.installed.iter().map(wanted).collect();
-                return Err(format!("none of {} is present", wanted.join(", ")));
+                let none = format!("none of {} is present", wanted.join(", "));
+                let denied = def.installed.iter().find_map(|check| self.denied(check));
+                return Err(match denied {
+                    Some(key) => format!("{none}: {}", cannot_open(&key)).into(),
+                    None => Missing::sure(none),
+                });
             };
             Some(detail)
         };
@@ -468,11 +487,11 @@ impl Service for DefinedService {
         let found = self.copies(copies);
         if found.is_empty() {
             return Err(match copies {
-                Copies::Glob { pattern, .. } => format!("no file matches {pattern}"),
+                Copies::Glob { pattern, .. } => Missing::sure(format!("no file matches {pattern}")),
                 Copies::RegistryValues(key) if self.probe.is_key_denied(key) => {
-                    format!("the agent's account can't open HKLM\\{key}")
+                    cannot_open(key).into()
                 }
-                Copies::RegistryValues(key) => format!("HKLM\\{key} lists no copy"),
+                Copies::RegistryValues(key) => Missing::sure(format!("HKLM\\{key} lists no copy")),
             });
         }
         Ok(found
@@ -533,7 +552,7 @@ impl Service for DefinedService {
         &self,
         installed: &Installed,
         config: Option<&Path>,
-    ) -> Option<Result<Target, NoTarget>> {
+    ) -> Option<Result<Target, Missing>> {
         let from = self.definition.metrics?;
         let config = || config.map_or_else(|| self.config_of(installed), |own| Ok(own.to_owned()));
         let instance = installed.instance.as_deref();

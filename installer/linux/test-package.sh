@@ -148,6 +148,17 @@ if [ -d /run/systemd/system ]; then
 	echo "ok: the watchdog kept the agent through 10 s"
 fi
 
+# A stand-in for a collector, which writes down what it is sent and never answers.
+collector="$(mktemp -d)/collector"
+printf '[req]\nprompt=no\ndistinguished_name=dn\nx509_extensions=ext\n[dn]\nCN=collector\n[ext]\nsubjectAltName=IP:127.0.0.1\n' >"${collector}.cnf"
+openssl ecparam -name secp384r1 -genkey -noout -out "${collector}.key"
+openssl req -x509 -new -sha384 -days 2 -key "${collector}.key" -config "${collector}.cnf" -out "${collector}.pem"
+install -m 0644 "${collector}.pem" /etc/hyperi-agent/collector.pem
+# s_server ends when its input does.
+sleep 600 | openssl s_server -quiet -accept 4318 -cert "${collector}.pem" -key "${collector}.key" >"${collector}.out" 2>&1 &
+collector_pid=$!
+printf 'metrics:\n  interval_secs: 10\n  otlp:\n    endpoint: https://127.0.0.1:4318\n    protocol: http\n    timeout_ms: 1000\n    tls: { profile: public-web, extra_ca: [/etc/hyperi-agent/collector.pem] }\n' >>/etc/hyperi-agent/agent.yaml
+
 # A reload re-reads the config in the running agent, which keeps its PID.
 if [ -d /run/systemd/system ]; then
 	systemctl reload hyperi-agent || fail "the reload failed"
@@ -157,6 +168,13 @@ fi
 sleep 3
 [ "$(agent_pid)" = "${pid}" ] || fail "the reload replaced the agent"
 echo "ok: a reload keeps the agent running"
+metrics="system.cpu.time system.memory.usage"
+# A container with no service manager as its process 1 is no host, so the agent leaves these out.
+[ ! -d /run/systemd/system ] || metrics="${metrics} system.filesystem.usage system.network.io system.process.count"
+for metric in ${metrics}; do
+	wait_for "grep -aq ${metric} ${collector}.out" "the reloaded agent measures ${metric} in its sandbox"
+done
+kill "${collector_pid}"
 
 slow=/run/systemd/system/hyperi-agent.service.d/slow.conf
 if [ -d /run/systemd/system ]; then

@@ -610,13 +610,13 @@ impl discover::Service for FoundService {
         self.0
     }
 
-    fn installed(&self) -> Result<Vec<discover::Installed>, String> {
+    fn installed(&self) -> Result<Vec<discover::Installed>, discover::Missing> {
         let copy = |(instance, _): &Copy| discover::Installed {
             instance: instance.map(str::to_owned),
             detail: String::new(),
         };
         if self.1.is_empty() {
-            return Err("not here".to_owned());
+            return Err(discover::Missing::sure("not here"));
         }
         Ok(self.1.iter().map(copy).collect())
     }

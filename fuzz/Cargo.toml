@@ -103,6 +103,13 @@ doc = false
 bench = false
 
 [[bin]]
+name = "status_page"
+path = "fuzz_targets/status_page.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
 name = "journal"
 path = "fuzz_targets/journal.rs"
 test = false

@@ -1,0 +1,17 @@
+2# HELP http_requests_total Requests.
+# TYPE http_requests_total counter
+http_requests_total{method="post",code="200"} 1027 1395066363000
+# TYPE temp gauge
+temp -3.5
+bare 7
+# TYPE took histogram
+took_bucket{le="0.1"} 3
+took_bucket{le="1"} 3
+took_bucket{le="+Inf"} 5
+took_sum 9.5
+took_count 5
+# TYPE size summary
+size{quantile="0.5"} 2
+size{quantile="0.9"} NaN
+size_sum 12
+size_count 4

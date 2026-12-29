@@ -29,7 +29,7 @@ use crate::filter::RecordFilter;
 use crate::pipeline::{Supervisor, supervise};
 use crate::platform::Detected;
 use crate::record::Interned;
-use crate::service_metrics::{NoTarget, Target};
+use crate::service_metrics::Target;
 use crate::source::{Source, SourceCtx, SourceError};
 use crate::tags::{self, Dataset};
 use crate::unit_journals::{Entries, UnitJournal, UnitJournals, WHOLE_JOURNAL};
@@ -58,6 +58,47 @@ pub struct LogSource {
     pub logs: Vec<usize>,
 }
 
+/// Why a look found nothing.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Missing {
+    /// Why, for the log.
+    pub why: String,
+    /// All it could be in was read, so there is none rather than none that could be found.
+    pub is_sure: bool,
+}
+
+impl Missing {
+    /// There is none.
+    #[must_use]
+    pub fn sure(why: impl Into<String>) -> Self {
+        Self {
+            why: why.into(),
+            is_sure: true,
+        }
+    }
+}
+
+impl From<String> for Missing {
+    fn from(why: String) -> Self {
+        Self {
+            why,
+            is_sure: false,
+        }
+    }
+}
+
+impl From<Missing> for String {
+    fn from(missing: Missing) -> Self {
+        missing.why
+    }
+}
+
+impl std::fmt::Display for Missing {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.why)
+    }
+}
+
 /// What step 3 read out of one copy's config.
 #[derive(Debug, Default)]
 pub struct Logs {
@@ -79,17 +120,7 @@ impl From<Vec<LogSource>> for Logs {
 /// `text` as a literal in a glob, so a folder named `[old]` is not read as a class.
 #[must_use]
 pub fn escape_glob(text: &str) -> String {
-    let mut out = String::with_capacity(text.len());
-    for c in text.chars() {
-        if matches!(c, '*' | '?' | '[') {
-            out.push('[');
-            out.push(c);
-            out.push(']');
-        } else {
-            out.push(c);
-        }
-    }
-    out
+    glob::Pattern::escape(text)
 }
 
 /// A service in the catalogue, as one OS finds it.
@@ -101,8 +132,8 @@ pub trait Service: Send + Sync {
     ///
     /// # Errors
     ///
-    /// Why the host has none.
-    fn installed(&self) -> Result<Vec<Installed>, String>;
+    /// Why the host has none, or why that can't be told.
+    fn installed(&self) -> Result<Vec<Installed>, Missing>;
 
     /// Step 2: where this copy's config is, read from the service's own registration.
     ///
@@ -141,7 +172,7 @@ pub trait Service: Send + Sync {
         &self,
         _installed: &Installed,
         _config: Option<&Path>,
-    ) -> Option<Result<Target, NoTarget>> {
+    ) -> Option<Result<Target, Missing>> {
         None
     }
 
@@ -255,8 +286,9 @@ fn find(
             report.skipped.push(format!("{id}{NOT_INSTALLED}"));
             return;
         }
-        Err(why) => {
-            report.skipped.push(format!("{id}{NOT_INSTALLED}: {why}"));
+        Err(Missing { why, is_sure }) => {
+            let said = if is_sure { NOT_INSTALLED } else { "" };
+            report.skipped.push(format!("{id}{said}: {why}"));
             return;
         }
     };
@@ -718,7 +750,7 @@ mod tests {
             "web"
         }
 
-        fn installed(&self) -> Result<Vec<Installed>, String> {
+        fn installed(&self) -> Result<Vec<Installed>, Missing> {
             Ok(vec![Installed {
                 instance: None,
                 detail: "always".into(),
@@ -974,8 +1006,8 @@ mod tests {
     #[test]
     fn a_glob_special_in_a_path_is_escaped_on_either_os() {
         let cases = [
-            ("/v/[old]/a*b?", "/v/[[]old]/a[*]b[?]"),
-            (r"D:\[old]\a*b?", r"D:\[[]old]\a[*]b[?]"),
+            ("/v/[old]/a*b?", "/v/[[]old[]]/a[*]b[?]"),
+            (r"D:\[old]\a*b?", r"D:\[[]old[]]\a[*]b[?]"),
             ("/plain/a.log", "/plain/a.log"),
             ("", ""),
         ];

@@ -29,7 +29,7 @@ use agent_core::catalogue::Handler;
 use agent_core::catalogue::conf::{Item, Reader, Setting, dir_of, resolve, shell_setting};
 use agent_core::catalogue::unit::Unit;
 use agent_core::config::{FileSection, MultilineSection};
-use agent_core::discover::{Installed, Logs, escape_glob};
+use agent_core::discover::{Installed, Logs, Missing, escape_glob};
 
 use super::{
     Found, Host, UNIT_DIRS, absolute, glob_pattern, percent_variable, present, whole_segment,
@@ -395,7 +395,7 @@ fn names_config(unit: &Unit) -> bool {
 }
 
 impl Handler for PostgreSql {
-    fn installed(&self, host: &dyn Host) -> Option<Result<Vec<Installed>, String>> {
+    fn installed(&self, host: &dyn Host) -> Option<Result<Vec<Installed>, Missing>> {
         let mut copies = debian_clusters(host);
         if *self == Self::ForChecks {
             copies.append(&mut unlisted_clusters(host));
@@ -407,9 +407,8 @@ impl Handler for PostgreSql {
             copies = data_folders(host);
         }
         Some(if copies.is_empty() {
-            Err(unlisted(host).unwrap_or_else(|| {
-                format!("no cluster under {CLUSTERS} and no postgresql*.service unit")
-            }))
+            let none = format!("no cluster under {CLUSTERS} and no postgresql*.service unit");
+            Err(unlisted(host).map_or_else(|| Missing::sure(none), Missing::from))
         } else {
             Ok(copies)
         })

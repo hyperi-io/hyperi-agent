@@ -10,6 +10,7 @@
 //! cargo-fuzz targets in `fuzz/` and the seed replay test call these, so both check the same
 //! things. Where an entry takes settings, a byte at the front of the input picks them.
 
+use std::collections::BTreeMap;
 use std::path::{Component, Path};
 
 use serde_json::Value;
@@ -24,6 +25,7 @@ use crate::catalogue::conf::{
 use crate::checks::live::{Answer, read_answer};
 use crate::config::AgentConfig;
 use crate::cursor::{from_hex, parse_file, to_hex};
+use crate::service_metrics::{self, Dropped, MOST_POINTS, PageFormat};
 
 /// The bytes of the cursor store's file.
 pub fn cursor_file(data: &[u8]) {
@@ -50,6 +52,42 @@ pub fn tls_answer(data: &[u8]) {
     let part = read_answer(rest.get(..usize::from(*pick)).unwrap_or(rest));
     if !matches!(part, Ok(Answer::Unfinished)) {
         assert_eq!(part, whole);
+    }
+}
+
+/// A service's status page, which the helper reads and sends on to the agent. The first byte
+/// picks the kind of page.
+pub fn status_page(data: &[u8]) {
+    let [pick, rest @ ..] = data else {
+        return;
+    };
+    let format = match pick % 3 {
+        0 => PageFormat::StubStatus,
+        1 => PageFormat::ServerStatus,
+        _ => PageFormat::Prometheus,
+    };
+    let text = String::from_utf8_lossy(rest);
+    let mut dropped = Dropped::default();
+    let Ok(mut points) = service_metrics::parse(format, &text, &mut dropped) else {
+        return;
+    };
+    service_metrics::fit(&mut points, MOST_POINTS, &mut dropped);
+    let sent: Vec<usize> = points.iter().map(|family| family.points.len()).collect();
+    assert!(sent.iter().sum::<usize>() <= MOST_POINTS);
+    let answer = service_metrics::Answer {
+        target: 0,
+        points: Ok(points),
+        dropped: BTreeMap::new(),
+        lacks: None,
+        page: 0,
+        age_ms: 0,
+    };
+    let line = service_metrics::line(answer).unwrap_or_default();
+    let read: Option<service_metrics::Answer> = serde_json::from_slice(&line).ok();
+    assert!(line.ends_with(b"\n") && read.is_some());
+    // One too long for a line is an error in its place.
+    if let Some(Ok(points)) = read.map(|answer| answer.points) {
+        assert!(points.iter().map(|family| family.points.len()).eq(sent));
     }
 }
 

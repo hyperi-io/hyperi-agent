@@ -252,6 +252,60 @@ async fn the_start_record_goes_first_alone() {
     }
 }
 
+/// A sink that refuses one batch, which goes to disk, and never answers the next. It owes its
+/// receiver one more send when it closes.
+#[derive(Default)]
+struct Owing {
+    asked: std::sync::atomic::AtomicUsize,
+    closed: std::sync::atomic::AtomicBool,
+}
+
+impl agent_core::sink::Sink for Owing {
+    fn deliver<'a>(
+        &'a self,
+        _batch: &'a [agent_core::record::Record],
+        _deadline: tokio::time::Instant,
+    ) -> agent_core::sink::DeliveryFuture<'a> {
+        let is_first = self.asked.fetch_add(1, std::sync::atomic::Ordering::SeqCst) == 0;
+        Box::pin(async move {
+            if !is_first {
+                std::future::pending::<()>().await;
+            }
+            agent_core::sink::Delivery::Retry {
+                after: None,
+                reason: "503".into(),
+            }
+        })
+    }
+
+    fn close(&self) -> agent_core::sink::ReadyFuture<'_> {
+        Box::pin(async {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+            self.closed.store(true, std::sync::atomic::Ordering::SeqCst);
+        })
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_disk_queue_still_sending_at_the_stop_leaves_the_sink_time_to_close() {
+    use std::sync::atomic::Ordering::SeqCst;
+
+    let fixture = Fixture::new();
+    append(&fixture.log("app.log"), &lines("held", 0..5));
+    let sink = std::sync::Arc::new(Owing::default());
+    let config = agent_core::pipeline::PipelineConfig {
+        attempt_timeout: WAIT,
+        stop_grace: Duration::from_secs(1),
+        ..fixture.spooled(4096)
+    };
+    let shared = std::sync::Arc::clone(&sink);
+    let running = fixture.start_with(fixture.tail_config("*.log"), shared, config);
+    let asked = eventually(WAIT, || sink.asked.load(SeqCst) == 2).await;
+    running.stop().await;
+    assert!(asked, "the queue never sent what it holds");
+    assert!(sink.closed.load(SeqCst), "the queue took the whole grace");
+}
+
 /// A receiver, then a second that has taken nothing and refuses all it's sent until it is `open`.
 struct Second {
     inner: agent_core::file_sink::FileSink,
