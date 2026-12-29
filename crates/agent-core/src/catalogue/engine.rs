@@ -203,10 +203,9 @@ impl DefinedService {
             if probe.exists(&path) {
                 Step::Found(path)
             } else {
-                Step::Stop(format!(
-                    "{by} names {}, which does not exist",
-                    path.display()
-                ))
+                let none = || format!("{}, which does not exist", path.display());
+                let why = probe.unseen(&path).unwrap_or_else(none);
+                Step::Stop(format!("{by} names {why}"))
             }
         };
         match lookup {
@@ -218,7 +217,8 @@ impl DefinedService {
                 if probe.exists(&path) || matches!(lookup, ConfigLookup::OptionalFile(_)) {
                     Step::Found(path)
                 } else {
-                    Step::Missed(format!("{} does not exist", path.display()))
+                    let none = || format!("{} does not exist", path.display());
+                    Step::Missed(probe.unseen(&path).unwrap_or_else(none))
                 }
             }
             ConfigLookup::UnitArg {
@@ -856,7 +856,10 @@ impl Scope<'_> {
                         let path = self.service.filled(path, copy);
                         path.is_ok_and(|path| path == own)
                     };
-                    if !self.service.defaults(is_own) {
+                    if let Some(why) = probe.unseen(self.config) {
+                        let note = format!("config {why}: what it sets is not known");
+                        reader.passed.notes.push(note);
+                    } else if !self.service.defaults(is_own) {
                         let note = format!("config {own} not read: it does not exist");
                         reader.passed.notes.push(note);
                     }
