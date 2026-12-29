@@ -91,11 +91,31 @@ fn unlisted_clusters(host: &dyn Host) -> Vec<Installed> {
     versions.collect()
 }
 
-/// Why the clusters' folder can't be listed, when it's there and can't be.
-fn unlisted(host: &dyn Host) -> Option<String> {
+/// Why `folder` can't be listed, when it's there and can't be.
+fn unlisted(host: &dyn Host, folder: &Path) -> Option<String> {
+    let why = host.list_dir(folder).err()?;
+    let there = || format!("{}: {why}", folder.display());
+    let is_there = host.exists(folder);
+    host.unseen(folder).or_else(|| is_there.then(there))
+}
+
+/// Why a cluster can be on the host unseen.
+fn unseen_cluster(host: &dyn Host, looked: PostgreSql) -> Option<String> {
     let root = Path::new(CLUSTERS);
-    let why = host.list_dir(root).err().filter(|_| host.exists(root))?;
-    Some(format!("{CLUSTERS}: {why}"))
+    let versions = host.list_dir(root).unwrap_or_default();
+    let is_version = |name: &String| name.starts_with(|c: char| c.is_ascii_digit());
+    let versions = versions.iter().filter(|name| is_version(name));
+    let mut folders = std::iter::once(root.to_owned())
+        .chain(versions.map(|name| root.join(name)))
+        .chain(UNIT_DIRS.iter().map(PathBuf::from));
+    let data = || {
+        let mut versions = (1..100).filter(|_| looked == PostgreSql::ForChecks);
+        versions
+            .find_map(|version| host.unseen(&data_folder(&version.to_string()).join("PG_VERSION")))
+    };
+    folders
+        .find_map(|folder| unlisted(host, &folder))
+        .or_else(data)
 }
 
 /// Each RHEL unit: one `postgresql*.service` per version.
@@ -408,7 +428,7 @@ impl Handler for PostgreSql {
         }
         Some(if copies.is_empty() {
             let none = format!("no cluster under {CLUSTERS} and no postgresql*.service unit");
-            Err(unlisted(host).map_or_else(|| Missing::sure(none), Missing::from))
+            Err(unseen_cluster(host, *self).map_or_else(|| Missing::sure(none), Missing::from))
         } else {
             Ok(copies)
         })
@@ -545,7 +565,7 @@ impl Handler for PostgreSql {
         let debian = installed.instance.as_deref().and_then(cluster_of);
         resolve_logs(&mut found, &values, config, &units, debian);
         let mut passed = reader.passed;
-        passed.notes.extend(unlisted(host));
+        passed.notes.extend(unlisted(host, Path::new(CLUSTERS)));
         if debian.is_none()
             && let Some(unit) = unit_of(host, &unit_name(installed))
         {

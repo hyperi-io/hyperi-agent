@@ -10,23 +10,21 @@
 
 use std::path::Path;
 
-use agent_core::catalogue::{Unread, read_config};
+use agent_core::catalogue::{Unread, read_config, unseen};
 use agent_core::file_tail::decode_text;
 use agent_core::secret::check_trusted_path;
-use windows_registry::{Key, LOCAL_MACHINE, USERS};
+use windows_registry::{Key, LOCAL_MACHINE, Result as KeyResult, USERS};
 
 use super::Machine;
-use crate::trusted_key::DENIED;
+use crate::trusted_key::{DENIED, MISSING};
 
-/// Opens `key` under `HKEY_USERS` when it starts with `HKU\`, else under `HKEY_LOCAL_MACHINE`, or
-/// gives the `HRESULT` of why not.
-fn open(key: &str) -> Result<Key, i32> {
+/// Opens `key` under `HKEY_USERS` when it starts with `HKU\`, else under `HKEY_LOCAL_MACHINE`.
+fn open(key: &str) -> KeyResult<Key> {
     let user = key
         .get(..4)
         .filter(|prefix| prefix.eq_ignore_ascii_case("HKU\\"))
         .map(|prefix| &key[prefix.len()..]);
     user.map_or_else(|| LOCAL_MACHINE.open(key), |rest| USERS.open(rest))
-        .map_err(|e| e.code().0)
 }
 
 /// Reads `HKEY_LOCAL_MACHINE`, `HKEY_USERS`, the process environment and the file system.
@@ -36,6 +34,10 @@ pub struct RegistryMachine;
 impl Machine for RegistryMachine {
     fn exists(&self, path: &Path) -> bool {
         path.exists()
+    }
+
+    fn unseen(&self, path: &Path) -> Option<String> {
+        unseen(path)
     }
 
     /// Read only when nobody besides SYSTEM, Administrators and the agent's own account can
@@ -72,8 +74,13 @@ impl Machine for RegistryMachine {
         open(key).is_ok()
     }
 
-    fn is_key_denied(&self, key: &str) -> bool {
-        open(key).is_err_and(|code| code == DENIED)
+    fn unread_key(&self, key: &str) -> Option<String> {
+        let failed = open(key).and_then(|key| key.values().map(drop)).err()?;
+        match failed.code().0 {
+            MISSING => None,
+            DENIED => Some(format!("the agent's account can't open HKLM\\{key}")),
+            _ => Some(format!("HKLM\\{key} can't be read: {failed}")),
+        }
     }
 
     fn string(&self, key: &str, name: &str) -> Option<String> {

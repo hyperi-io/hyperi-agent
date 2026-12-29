@@ -33,8 +33,8 @@ use crate::discover::Service;
 use crate::otlp_sink::OtlpConnection;
 use crate::pass::Pass;
 use crate::service_metrics::{
-    Answer, FIND_LIMIT, MOST_ANSWER, MOST_POINTS, MOST_TARGETS, TOO_MANY, Target, Where, look,
-    scraped, shown_page, unread, wanted,
+    Answer, FIND_LIMIT, MOST_ANSWER, MOST_POINTS, TOO_MANY, Target, Where, cut, look, scraped,
+    shown_page, unread, wanted,
 };
 
 /// How long the helper has for every service.
@@ -51,6 +51,9 @@ pub const HELPER: &str = "service-metrics";
 
 /// A service, and its endpoint or its copy's name.
 type Name = (String, String);
+
+/// The endpoint a service's lookup is noted under.
+const LOOKED_FOR: &str = "(lookup)";
 
 /// What one pass leaves for the next, a reload's included.
 #[derive(Default)]
@@ -197,9 +200,8 @@ impl ServiceMetrics {
         let mut targets: Vec<Target> = scraped(&self.section).collect();
         targets.extend(self.found(kept, &mut quiet, FIND_LIMIT).await);
         let all: Name = ("service metrics".to_owned(), String::new());
-        if targets.len() > MOST_TARGETS {
-            targets.truncate(MOST_TARGETS);
-            kept.note(&all, &format!("only the first {MOST_TARGETS} are read"));
+        if let Some(why) = cut(&mut targets) {
+            kept.note(&all, &why);
             quiet.insert(all.clone());
         }
         let mut answers = match self.ask(&targets).await {
@@ -306,6 +308,9 @@ impl ServiceMetrics {
                 continue;
             };
             let id = key.0;
+            // No target has this name, so a lookup and a page can each fail for their own reason.
+            let looked = (id.clone(), LOOKED_FOR.to_owned());
+            let mut answered = None;
             let mut failed: Vec<(Name, String)> = Vec::new();
             match copies {
                 Some(Ok(Ok(copies))) => {
@@ -319,16 +324,20 @@ impl ServiceMetrics {
                             last.last.insert(copy, target);
                         }
                     }
+                    answered = (!last.last.is_empty()).then_some(looked);
                 }
                 // A host has few of the services, so one it doesn't have is not said.
                 Some(Ok(Err(none))) if none.is_sure => last.last.clear(),
-                Some(Ok(Err(none))) => failed.push(((id, String::new()), none.why)),
-                Some(Err(_)) | None => failed.push(((id, String::new()), unread())),
+                Some(Ok(Err(none))) => failed.push((looked, none.why)),
+                Some(Err(_)) | None => failed.push((looked, unread())),
             }
             for target in last.last.values() {
                 if !targets.contains(target) {
                     targets.push(target.clone());
                 }
+            }
+            if let Some(name) = answered {
+                kept.answers(&name);
             }
             for (name, why) in failed {
                 kept.note(&name, &why);
@@ -856,7 +865,7 @@ pub(super) mod tests {
             let mut quiet = BTreeSet::new();
             let found = metrics.found(&mut kept, &mut quiet, limit).await;
             assert!(
-                quiet.contains(&("stuck".to_owned(), String::new())),
+                quiet.contains(&("stuck".to_owned(), LOOKED_FOR.to_owned())),
                 "{quiet:?}"
             );
             if found == [page("plain")] {
@@ -878,13 +887,26 @@ pub(super) mod tests {
         };
         // One that can't be looked for, or whose config can't be read, is read where it was.
         let name = ("plain".to_owned(), String::new());
-        for state in [DENIED, UNREAD] {
+        let looked = ("plain".to_owned(), LOOKED_FOR.to_owned());
+        for (state, quieted) in [
+            (DENIED, Some(&looked)),
+            (NAMED, None),
+            (DENIED, Some(&looked)),
+            (UNREAD, Some(&name)),
+        ] {
             ended(&mut kept).await;
             plain.0.store(state, SeqCst);
             let mut quiet = BTreeSet::new();
             let found = metrics.found(&mut kept, &mut quiet, limit).await;
             assert_eq!(found, [page("plain")], "{state}");
-            assert!(quiet.contains(&name), "{state}: {quiet:?}");
+            let ours: Vec<&Name> = quiet.iter().filter(|name| name.0 == "plain").collect();
+            assert_eq!(ours, Vec::from_iter(quieted), "{state}");
+            // One found again is news the next time it can't be looked for.
+            assert_eq!(
+                kept.silent.contains_key(&looked),
+                state == DENIED,
+                "{state}"
+            );
         }
         assert_eq!(
             stuck.asked.load(SeqCst),
@@ -907,7 +929,8 @@ pub(super) mod tests {
             quiet.clear();
             let found = metrics.found(&mut kept, &mut quiet, limit).await;
             assert_eq!(found.len(), reads, "{state}");
-            assert_eq!(quiet.contains(&name), is_said, "{state}");
+            let ours = quiet.iter().any(|name| name.0 == "plain");
+            assert_eq!(ours, is_said, "{state}");
         }
 
         // A reload that names another config looks again, and one without it forgets it.

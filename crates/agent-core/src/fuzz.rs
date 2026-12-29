@@ -56,10 +56,10 @@ pub fn tls_answer(data: &[u8]) {
 }
 
 /// A service's status page, which the helper reads and sends on to the agent. The first byte
-/// picks the kind of page.
-pub fn status_page(data: &[u8]) {
+/// picks the kind of page. Gives how many points the page has.
+pub fn status_page(data: &[u8]) -> usize {
     let [pick, rest @ ..] = data else {
-        return;
+        return 0;
     };
     let format = match pick % 3 {
         0 => PageFormat::StubStatus,
@@ -69,11 +69,12 @@ pub fn status_page(data: &[u8]) {
     let text = String::from_utf8_lossy(rest);
     let mut dropped = Dropped::default();
     let Ok(mut points) = service_metrics::parse(format, &text, &mut dropped) else {
-        return;
+        return 0;
     };
     service_metrics::fit(&mut points, MOST_POINTS, &mut dropped);
     let sent: Vec<usize> = points.iter().map(|family| family.points.len()).collect();
-    assert!(sent.iter().sum::<usize>() <= MOST_POINTS);
+    let all = sent.iter().sum();
+    assert!(all <= MOST_POINTS);
     let answer = service_metrics::Answer {
         target: 0,
         points: Ok(points),
@@ -89,6 +90,7 @@ pub fn status_page(data: &[u8]) {
     if let Some(Ok(points)) = read.map(|answer| answer.points) {
         assert!(points.iter().map(|family| family.points.len()).eq(sent));
     }
+    all
 }
 
 /// A config file, read as the agent reads it and then checked.

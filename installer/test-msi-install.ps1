@@ -130,10 +130,17 @@ try {
 
 # What the host's metrics are read from depends on the account, so this is the installed service's own.
 $metrics = 'system.cpu.time', 'system.memory.usage', 'system.disk.io', 'system.filesystem.usage', 'system.network.io', 'system.process.count'
-WaitFor {
-    (Test-Path $Sent) -and -not ($metrics | Where-Object { -not (Select-String -LiteralPath $Sent -SimpleMatch -Pattern $_ -Quiet) })
-} 60 "the service account measured $($metrics -join ', ')"
+try {
+    WaitFor {
+        (Test-Path $Sent) -and -not ($metrics | Where-Object { -not (Select-String -LiteralPath $Sent -SimpleMatch -Pattern $_ -Quiet) })
+    } 60 "the service account measured $($metrics -join ', ')"
+} catch {
+    Write-Host "the stand-in collector: $($collector.State)"
+    Receive-Job $collector -ErrorAction Continue
+    throw
+}
 Stop-Job $collector
+Remove-Job $collector
 
 # The upgrade runs over cursors the service stored. An account made while the service is stopped
 # is an event it has not read, so it must arrive after the upgrade, and no record it had already

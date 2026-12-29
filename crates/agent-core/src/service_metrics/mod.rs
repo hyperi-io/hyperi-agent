@@ -441,6 +441,13 @@ pub(crate) fn unread() -> String {
     format!("its config wasn't read in {limit} seconds")
 }
 
+/// Leaves the most targets one pass reads, and says so when that drops any.
+pub(crate) fn cut(targets: &mut Vec<Target>) -> Option<String> {
+    let is_over = targets.len() > MOST_TARGETS;
+    targets.truncate(MOST_TARGETS);
+    is_over.then(|| format!("only the first {MOST_TARGETS} are read"))
+}
+
 /// What the agent would read on this host, one line each, for `validate --explain`.
 #[must_use]
 pub fn explain(
@@ -465,7 +472,7 @@ pub fn explain(
         };
         format!("metrics: {} from {place}", target.service)
     };
-    let (mut lines, mut without) = (Vec::new(), Vec::new());
+    let (mut found, mut without): (Vec<Target>, Vec<String>) = (Vec::new(), Vec::new());
     for why in measured.refused.iter().chain(&measured.unnamed) {
         without.push(format!("no metrics: {why}"));
     }
@@ -481,18 +488,15 @@ pub fn explain(
         });
         for (_, target) in copies {
             match target {
-                Ok(target) => lines.push(read(&target)),
+                Ok(target) if found.contains(&target) => {}
+                Ok(target) => found.push(target),
                 Err(none) => without.push(format!("no metrics: {id}: {}", none.why)),
             }
         }
     }
-    lines.extend(scraped(section).map(|target| read(&target)));
-    if lines.len() > MOST_TARGETS {
-        let all = lines.len();
-        without.push(format!(
-            "no metrics: only {MOST_TARGETS} of the {all} are read"
-        ));
-    }
+    let mut targets: Vec<Target> = scraped(section).chain(found).collect();
+    without.extend(cut(&mut targets).map(|why| format!("no metrics: {why}")));
+    let mut lines: Vec<String> = targets.iter().map(read).collect();
     lines.append(&mut without);
     lines
 }
@@ -660,6 +664,27 @@ pub(crate) mod tests {
         let line = line(answer(families(&[2]))).unwrap();
         let got: Answer = serde_json::from_slice(&line).unwrap();
         assert_eq!(got.points, Ok(families(&[2])));
+    }
+
+    #[test]
+    fn explain_names_the_targets_a_pass_reads_and_no_more() {
+        let scrapes = |many: usize| ServiceMetricsSection {
+            scrape: (0..many)
+                .map(|n| ScrapeSection {
+                    name: format!("s{n}"),
+                    url: "http://127.0.0.1:1/x".into(),
+                })
+                .collect(),
+            ..ServiceMetricsSection::default()
+        };
+        for (many, left_out) in [(MOST_TARGETS, false), (MOST_TARGETS + 1, true)] {
+            let (measured, discover) = (Measured::default(), DiscoverSection::default());
+            let lines = explain(&scrapes(many), &measured, &discover);
+            let read = lines.iter().filter(|line| line.starts_with("metrics: "));
+            assert_eq!(read.count(), MOST_TARGETS);
+            let cut = "no metrics: only the first 200 are read";
+            assert_eq!(lines.iter().any(|line| line == cut), left_out, "{many}");
+        }
     }
 
     #[test]

@@ -152,6 +152,6 @@ To check a definition:
 hyperi-agent validate --config /etc/hyperi-agent/agent.yaml --explain
 ```
 
-Each service found prints with the sources it runs and why. Each one passed over prints the step that failed: not installed, a registry key Windows refuses, no config found, or a log rejected and the reason. A definition that doesn't parse stops the config load, naming the file and the key.
+Each service found prints with the sources it runs and why. Each one passed over prints the step that failed: not installed, a folder or registry key the agent can't look in, no config found, or a log rejected and the reason. A service that is already being read stays so while such a look fails. A definition that doesn't parse stops the config load, naming the file and the key.
 
 Every key of a definition, with its type, is in the [service definition reference](reference/service-definition.md). `hyperi-agent services show <id>` prints any built-in to start from.

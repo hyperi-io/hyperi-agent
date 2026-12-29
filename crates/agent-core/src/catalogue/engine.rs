@@ -100,14 +100,17 @@ impl DefinedService {
         }
     }
 
-    /// The key a step 1 probe looks in, when Windows refuses it.
-    fn denied(&self, check: &InstallCheck) -> Option<String> {
-        let key = match check {
-            InstallCheck::Service(name) => service_key(name),
-            InstallCheck::RegistryKey(key) | InstallCheck::RegistryValue { key, .. } => key.clone(),
-            InstallCheck::File(_) | InstallCheck::Dir(_) | InstallCheck::Unit(_) => return None,
-        };
-        self.probe.is_key_denied(&key).then_some(key)
+    /// Why it can't be told whether a step 1 probe holds.
+    fn unseen(&self, check: &InstallCheck) -> Option<String> {
+        let probe = self.probe.as_ref();
+        match check {
+            InstallCheck::File(path) | InstallCheck::Dir(path) => probe.unseen(Path::new(path)),
+            InstallCheck::Unit(name) => probe.unseen_unit(name),
+            InstallCheck::Service(name) => probe.unread_key(&service_key(name)),
+            InstallCheck::RegistryKey(key) | InstallCheck::RegistryValue { key, .. } => {
+                probe.unread_key(key)
+            }
+        }
     }
 
     /// Each copy: its name, what `{copy}` is, and how it was found.
@@ -299,11 +302,8 @@ impl DefinedService {
             } => {
                 let key = fill(key);
                 let Some(raw) = probe.string(&key, name) else {
-                    return Step::Missed(if probe.is_key_denied(&key) {
-                        format!("the agent's account can't open HKLM\\{key}")
-                    } else {
-                        format!("HKLM\\{key} has no {name}")
-                    });
+                    let none = || format!("HKLM\\{key} has no {name}");
+                    return Step::Missed(probe.unread_key(&key).unwrap_or_else(none));
                 };
                 match expand_percent(&raw, &|v| probe.var(v)) {
                     Ok(path) => named(
@@ -317,10 +317,9 @@ impl DefinedService {
                 let key = fill(key);
                 if probe.key_exists(&key) {
                     Step::Found(PathBuf::from(format!("HKLM\\{key}")))
-                } else if probe.is_key_denied(&key) {
-                    Step::Missed(format!("the agent's account can't open HKLM\\{key}"))
                 } else {
-                    Step::Missed(format!("HKLM\\{key} is absent"))
+                    let none = || format!("HKLM\\{key} is absent");
+                    Step::Missed(probe.unread_key(&key).unwrap_or_else(none))
                 }
             }
         }
@@ -441,10 +440,6 @@ fn first_absolute(paths: &[String]) -> Option<&Path> {
     paths.iter().map(Path::new).find(|path| path.is_absolute())
 }
 
-fn cannot_open(key: &str) -> String {
-    format!("the agent's account can't open HKLM\\{key}")
-}
-
 /// How one step 2 lookup ended.
 enum Step {
     Found(PathBuf),
@@ -469,12 +464,12 @@ impl Service for DefinedService {
         } else {
             let Some(detail) = def.installed.iter().find_map(|c| self.holds(c)) else {
                 let wanted: Vec<String> = def.installed.iter().map(wanted).collect();
-                let none = format!("none of {} is present", wanted.join(", "));
-                let denied = def.installed.iter().find_map(|check| self.denied(check));
-                return Err(match denied {
-                    Some(key) => format!("{none}: {}", cannot_open(&key)).into(),
-                    None => Missing::sure(none),
-                });
+                let wanted = wanted.join(", ");
+                let unseen = def.installed.iter().find_map(|check| self.unseen(check));
+                return Err(unseen.map_or_else(
+                    || Missing::sure(format!("none of {wanted} is present")),
+                    |why| format!("none of {wanted} was found: {why}").into(),
+                ));
             };
             Some(detail)
         };
@@ -486,13 +481,17 @@ impl Service for DefinedService {
         };
         let found = self.copies(copies);
         if found.is_empty() {
-            return Err(match copies {
-                Copies::Glob { pattern, .. } => Missing::sure(format!("no file matches {pattern}")),
-                Copies::RegistryValues(key) if self.probe.is_key_denied(key) => {
-                    cannot_open(key).into()
-                }
-                Copies::RegistryValues(key) => Missing::sure(format!("HKLM\\{key} lists no copy")),
-            });
+            let (unseen, none) = match copies {
+                Copies::Glob { pattern, .. } => (
+                    super::conf::unlisted(self.probe.as_ref(), Path::new(pattern)),
+                    format!("no file matches {pattern}"),
+                ),
+                Copies::RegistryValues(key) => (
+                    self.probe.unread_key(key),
+                    format!("HKLM\\{key} lists no copy"),
+                ),
+            };
+            return Err(unseen.map_or_else(|| Missing::sure(none), Missing::from));
         }
         Ok(found
             .into_iter()

@@ -192,6 +192,9 @@ pub struct Report {
     pub skipped: Vec<String>,
     /// One line per selected service a site definition defines, naming its file.
     pub defined: Vec<String>,
+    /// How the source names open of each service or copy that couldn't be looked at. A source of
+    /// one that is already running reads on.
+    pub unsure: Vec<String>,
 }
 
 /// Runs the three steps for every selected service this OS can find, and names the selected
@@ -289,6 +292,9 @@ fn find(
         Err(Missing { why, is_sure }) => {
             let said = if is_sure { NOT_INSTALLED } else { "" };
             report.skipped.push(format!("{id}{said}: {why}"));
+            if !is_sure {
+                report.unsure.push(format!("{id}-"));
+            }
             return;
         }
     };
@@ -332,6 +338,7 @@ fn find(
                 report.skipped.push(format!(
                     "{base}: installed, but its config was not found: {why}"
                 ));
+                report.unsure.push(format!("{base}-"));
                 continue;
             }
         };
@@ -635,10 +642,12 @@ impl Source for ServicesSource {
                 let listed = Arc::clone(&taken);
                 let look = move || find_all(&services, &section, &listed);
                 let report = tokio::task::spawn_blocking(look).await;
+                let mut unsure = Vec::new();
                 // `None` when looking failed, which says nothing of the services found before.
                 let mut wanted: Option<HashMap<String, Detected>> = match report {
                     Ok(report) => {
                         say_skipped(report.skipped, &said, &ctx);
+                        unsure = report.unsure;
                         let named = report.found.into_iter();
                         let named = named.map(|found| (found.section.name().to_owned(), found));
                         Some(named.collect())
@@ -660,25 +669,29 @@ impl Source for ServicesSource {
                         .extract_if(is_left)
                         .collect::<Vec<(String, Detected)>>()
                 });
+                let is_left = |name: &String| {
+                    let left = left.as_ref();
+                    left.is_some_and(|left| left.iter().any(|(journal, _)| journal == name))
+                };
+                let is_gone =
+                    |name: &String| is_left(name) || !unsure.iter().any(|at| name.starts_with(at));
                 let ended: Vec<String> = children
                     .iter()
                     .filter(|(name, child)| {
                         wanted.as_ref().is_some_and(|wanted| {
-                            wanted
-                                .get(*name)
-                                .is_none_or(|found| shape(&found.section) != child.section)
+                            wanted.get(*name).map_or_else(
+                                || is_gone(name),
+                                |found| shape(&found.section) != child.section,
+                            )
                         })
                     })
                     .map(|(name, _)| name.clone())
                     .collect();
                 for name in ended {
                     if let Some(child) = children.remove(&name) {
-                        let is_left = |left: &Vec<(String, Detected)>| {
-                            left.iter().any(|(journal, _)| *journal == name)
-                        };
                         let why = if wanted.as_ref().is_some_and(|w| w.contains_key(&name)) {
                             "its logs changed"
-                        } else if left.as_ref().is_some_and(is_left) {
+                        } else if is_left(&name) {
                             "the source of the whole journal reads it"
                         } else {
                             "its service is gone"

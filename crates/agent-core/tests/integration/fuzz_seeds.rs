@@ -29,7 +29,9 @@ const TARGETS: &[(&str, Entry)] = &[
     ("definition", fuzz::definition),
     ("conf", fuzz::conf),
     ("tls_answer", fuzz::tls_answer),
-    ("status_page", fuzz::status_page),
+    ("status_page", |data| {
+        fuzz::status_page(data);
+    }),
 ];
 
 /// The targets of the other crates, each replayed by a test of its own.
@@ -61,6 +63,13 @@ fn seeds(target: &str) -> Vec<(String, Vec<u8>)> {
         found.extend(files("catalogue/windows"));
     }
     found
+}
+
+#[test]
+fn each_status_page_seed_is_a_page_with_points() {
+    for (name, bytes) in seeds("status_page") {
+        assert_ne!(fuzz::status_page(&bytes), 0, "{name}");
+    }
 }
 
 #[test]
