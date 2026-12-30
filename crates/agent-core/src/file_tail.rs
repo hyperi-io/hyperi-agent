@@ -5712,3 +5712,111 @@ mod tests {
         }
     }
 }
+
+#[cfg(kani)]
+mod proofs {
+    use super::*;
+
+    impl kani::Arbitrary for Head {
+        fn any() -> Self {
+            Self {
+                len: kani::any(),
+                hash: kani::any(),
+            }
+        }
+    }
+
+    /// Stands in for [`Names::decode`], which a cursor with no names never reaches.
+    fn never_names(_: &[u8]) -> Option<Names> {
+        unreachable!("no byte of this cursor is a name's")
+    }
+
+    /// Stands in for [`Names::decode`], which `fuzz_targets/position.rs` covers.
+    fn no_names(_: &[u8]) -> Option<Names> {
+        None
+    }
+
+    /// Stands in for [`encode_position`], which the proofs of each layout run.
+    fn no_bytes(_: &Position) -> Cursor {
+        Cursor(Bytes::new())
+    }
+
+    /// Whether every position of one layout, with no field names, decodes to what was encoded.
+    /// One layout has one length, which keeps the proof small.
+    fn round_trip(tail: Option<Head>, rewrites: u32, skipping: bool) {
+        let head: Head = kani::any();
+        // A head is `FINGERPRINT_BYTES` at most, so its length never has the bit.
+        kani::assume(head.len & STATE_BIT == 0);
+        let position = Position {
+            offset: kani::any(),
+            head: Some(head),
+            tail,
+            rewrites,
+            skipping,
+            names: None,
+        };
+        kani::cover!(true);
+        assert!(decode_position(&encode_position(&position)) == Some(position));
+    }
+
+    /// The layout written before heads were stored.
+    #[kani::proof]
+    #[kani::unwind(52)]
+    #[kani::stub(Names::decode, never_names)]
+    fn an_offset_alone_decodes_to_what_was_encoded() {
+        let position = Position {
+            offset: kani::any(),
+            head: None,
+            tail: None,
+            rewrites: 0,
+            skipping: false,
+            names: None,
+        };
+        assert!(decode_position(&encode_position(&position)) == Some(position));
+    }
+
+    /// The layout written before tail checks were stored.
+    #[kani::proof]
+    #[kani::unwind(52)]
+    #[kani::stub(Names::decode, never_names)]
+    fn a_position_with_its_head_alone_decodes_to_what_was_encoded() {
+        round_trip(None, 0, false);
+    }
+
+    #[kani::proof]
+    #[kani::unwind(52)]
+    #[kani::stub(Names::decode, never_names)]
+    fn a_position_with_a_tail_decodes_to_what_was_encoded() {
+        round_trip(Some(kani::any()), 0, false);
+    }
+
+    #[kani::proof]
+    #[kani::unwind(52)]
+    #[kani::stub(Names::decode, never_names)]
+    fn a_position_inside_a_long_line_decodes_to_what_was_encoded() {
+        round_trip(Some(kani::any()), kani::any(), true);
+    }
+
+    #[kani::proof]
+    #[kani::unwind(54)]
+    #[kani::stub(Names::decode, no_names)]
+    #[kani::stub(encode_position, no_bytes)]
+    fn decode_position_never_panics_up_to_52_bytes_with_names_and_encoder_stubbed() {
+        let bytes: [u8; 52] = kani::any();
+        let len: usize = kani::any();
+        kani::assume(len <= bytes.len());
+        let _ = decode_position(&Cursor(Bytes::copy_from_slice(&bytes[..len])));
+        kani::cover!(len == bytes.len());
+    }
+
+    #[kani::proof]
+    #[kani::unwind(26)]
+    fn a_listing_decodes_to_what_was_encoded() {
+        let listed = Listed {
+            since: kani::any(),
+            unread: kani::any(),
+            patterns: kani::any(),
+        };
+        assert!(Listed::decode(&listed.encode()) == Some(listed));
+    }
+}

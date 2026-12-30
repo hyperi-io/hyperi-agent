@@ -79,6 +79,8 @@ hyperi-agent collects a host's log files, the Windows Event Log, the journal and
 - A passing Linux run proves nothing about Windows code, because `cfg(windows)` paths compile only on the Windows CI leg. `scripts/windows-check.sh <user@host>` runs both clippy passes and every test on a Windows host over ssh before you push.
 - `scripts/mac_check.py <user@host> setup|binary|put|run|stop|clean` runs a release or a local build on an Apple silicon Mac over ssh, as that user in `~/hyperi-agent-check`, with nothing installed. `run SECONDS SCRIPT` ends the script's whole process group at the limit, because the agent reads SIGHUP as a reload and outlives a closed ssh session.
 
+`cargo kani -p agent-core -Z stubbing -j 4` proves that a stored file position reads back as it was written. Run it after a change to `encode_position`, `decode_position` or `Listed`, as CI doesn't. It took 4 minutes and 22 GB of memory on a Linux host with 32 threads, after `cargo install --locked kani-verifier` and `cargo kani setup`.
+
 ### What tends to bite
 
 - Put an import that only a `cfg(unix)` test uses inside that test. Windows clippy fails on it as unused at the top of the file.

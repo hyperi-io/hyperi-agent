@@ -44,7 +44,7 @@ proptest = { version = ">=1.12.0, <2", default-features = false, features = ["st
 prost = { version = ">=0.14.6, <0.15" }
 ratelimit = { version = ">=2.0.0, <3" }
 reqwest = { version = ">=0.13.5, <0.14", default-features = false, features = ["http2", "rustls", "system-proxy"] }
-scalo = { version = ">=2.15.2, <3", default-features = false }
+scalo = { version = ">=2.15.3, <3", default-features = false }
 http-body-util = { version = ">=0.1.5, <0.2" }
 hyper = { version = ">=1.13.1, <2", features = ["client", "http1"] }
 hyper-util = { version = ">=0.1.22, <0.2", features = ["tokio"] }
@@ -91,6 +91,7 @@ x509-parser = { version = ">=0.18.1, <0.19", default-features = false }
 [workspace.lints.rust]
 unsafe_code = "deny"
 missing_docs = "warn"
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(kani)'] }
 
 [workspace.lints.clippy]
 all = { level = "warn", priority = -1 }
@@ -129,7 +130,7 @@ bench-internals = ["agent-core/bench-internals"]
 agent-core.workspace = true
 anyhow.workspace = true
 clap.workspace = true
-scalo = { workspace = true, features = ["config-reload", "logger", "shutdown"] }
+scalo = { workspace = true, features = ["config-reload", "logger", "runtime", "shutdown"] }
 serde_json = { workspace = true, features = ["raw_value"] }
 time.workspace = true
 tokio = { workspace = true, features = ["net", "io-std", "io-util", "signal"] }

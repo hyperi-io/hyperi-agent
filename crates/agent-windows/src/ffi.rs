@@ -117,11 +117,17 @@ impl fmt::Display for Code {
 #[derive(Debug)]
 pub struct EvtHandle(EVT_HANDLE);
 
+/// Handles closed so far, for a test of one that goes as its owner waits.
+#[cfg(test)]
+pub static CLOSED: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
 impl Drop for EvtHandle {
     fn drop(&mut self) {
         #[allow(unsafe_code)]
         // SAFETY: the handle came non-zero from an Evt call and is closed only here.
         let _ = unsafe { EvtClose(self.0) };
+        #[cfg(test)]
+        CLOSED.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     }
 }
 

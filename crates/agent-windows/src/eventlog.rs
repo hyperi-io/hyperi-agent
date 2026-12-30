@@ -1144,13 +1144,22 @@ mod tests {
             assert!(reader.send(stream.clone(), None, cursor).is_ok());
             assert_eq!(reader.publishers.len(), 2, "{left} places left");
         }
-        std::thread::scope(|scope| {
-            scope.spawn(|| {
-                std::thread::sleep(PUBLISHER_OPEN * 4);
+        let closed = || ffi::CLOSED.load(std::sync::atomic::Ordering::Relaxed);
+        let (before, full) = (closed(), Instant::now());
+        let (waited, now_closed) = std::thread::scope(|scope| {
+            let room = scope.spawn(|| {
+                while closed() == before && full.elapsed() < PUBLISHER_OPEN * 30 {
+                    std::thread::sleep(PUBLISHER_OPEN / 100);
+                }
+                let seen = (full.elapsed(), closed());
                 received.blocking_recv();
+                seen
             });
             assert!(reader.send(stream, None, Bytes::from("last")).is_ok());
+            room.join().unwrap()
         });
+        assert_eq!(now_closed, before + 1, "open until the pipeline had room");
+        assert!(waited >= PUBLISHER_OPEN, "closed after {waited:?}");
         let sent = std::iter::from_fn(|| received.try_recv().ok());
         let sent: Vec<Bytes> = sent.map(|envelope| envelope.cursor.0).collect();
         let each = (0..sent.len() - 1).rev().map(|left| left.to_string());

@@ -11,8 +11,8 @@
 
 #![forbid(unsafe_code)]
 
-// A panic must stop one record or one source, which only unwinding allows.
-#[cfg(panic = "abort")]
+// A panic must stop one record or one source, which only unwinding allows. Kani always aborts.
+#[cfg(all(panic = "abort", not(kani)))]
 compile_error!("hyperi-agent needs panic = \"unwind\"");
 
 pub mod attack;
