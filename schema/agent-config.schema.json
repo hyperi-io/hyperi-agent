@@ -52,6 +52,7 @@
       "description": "Catalogue services to find and read, beside `sources`. Off unless named.",
       "$ref": "#/$defs/DiscoverSection",
       "default": {
+        "containers": false,
         "definitions": [],
         "exclude": [],
         "overrides": {},
@@ -637,6 +638,11 @@
       "description": "Catalogue services to find and read.",
       "type": "object",
       "properties": {
+        "containers": {
+          "description": "With `all`: read the logs of Docker containers and Kubernetes pods too. A service that\n`services` names is read whole either way.",
+          "type": "boolean",
+          "default": false
+        },
         "definitions": {
           "description": "Service definition files, absolute paths or globs, read beside `services.d/*.yaml` in\nthe config's folder. Each is held to the config's trust check.",
           "type": "array",

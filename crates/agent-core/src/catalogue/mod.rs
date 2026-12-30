@@ -744,14 +744,20 @@ fn check(def: &Definition) -> Result<(), (String, String)> {
     Ok(())
 }
 
-/// Refuses two kinds of log under one part, as each source needs a name of its own.
+/// Refuses two kinds of log under one part, as each source needs a name of its own and
+/// `discover.containers` picks whole sources.
 fn one_kind_each(logs: &[Log]) -> Result<(), (String, String)> {
     let mut kinds: BTreeMap<&str, &str> = BTreeMap::new();
     for (i, log) in logs.iter().enumerate() {
-        let files = log.file.is_some() || log.rules.iter().any(|rule| rule.file.is_some());
+        // With no rule, each value is itself the file.
+        let files = log.file.is_some()
+            || log.each.is_some() && log.rules.is_empty()
+            || log.rules.iter().any(|rule| rule.file.is_some());
         let part = log.part.as_str();
+        let in_container = (log.fields.as_ref()).is_some_and(FormatSection::is_container);
         let named = [
-            (part, "file", files),
+            (part, "file", files && !in_container),
+            (part, "container", files && in_container),
             (part, "journal", log.journal),
             (part, "eventlog", log.eventlog.is_some()),
             (
@@ -763,9 +769,16 @@ fn one_kind_each(logs: &[Log]) -> Result<(), (String, String)> {
         for (part, kind, _) in named.into_iter().filter(|(.., has)| *has) {
             let first = *kinds.entry(part).or_insert(kind);
             if first != kind {
+                let hint = if (first, kind) == ("container", "file") {
+                    ", or repeat `fields`"
+                } else {
+                    ""
+                };
                 return Err((
                     format!("logs[{i}].part"),
-                    format!("part `{part}` has a {first} log and a {kind} log: name each its own"),
+                    format!(
+                        "part `{part}` has a {first} log and a {kind} log: name each its own{hint}"
+                    ),
                 ));
             }
         }

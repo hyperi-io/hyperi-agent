@@ -263,6 +263,9 @@ pub async fn dispatch(args: Args) -> Result<()> {
                     for skipped in &report.skipped {
                         say(format_args!("skipped: {skipped}\n"))?;
                     }
+                    for left_out in &report.left_out {
+                        say(format_args!("left out: {left_out}\n"))?;
+                    }
                 }
             }
             if explain {

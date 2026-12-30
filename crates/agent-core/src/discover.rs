@@ -24,7 +24,7 @@ use tokio_util::sync::CancellationToken;
 use crate::catalogue::{Catalogue, Origin};
 use crate::config::{
     DiscoverSection, FileSection, FilterActionSection, FilterSection, JournaldSection,
-    ServiceOverride, SourceSection,
+    SourceSection,
 };
 use crate::cursor::{Cursor, Cursors, StreamId};
 use crate::filter::RecordFilter;
@@ -68,6 +68,8 @@ pub struct Missing {
     pub why: String,
     /// All it could be in was read, so there is none rather than none that could be found.
     pub is_sure: bool,
+    /// All it could be is a log a container runtime writes for its containers.
+    pub in_containers: bool,
 }
 
 impl Missing {
@@ -77,6 +79,7 @@ impl Missing {
         Self {
             why: why.into(),
             is_sure: true,
+            in_containers: false,
         }
     }
 }
@@ -86,6 +89,7 @@ impl From<String> for Missing {
         Self {
             why,
             is_sure: false,
+            in_containers: false,
         }
     }
 }
@@ -109,13 +113,15 @@ pub struct Logs {
     pub sources: Vec<LogSource>,
     /// A line per file or folder the config names that the agent would not read, and why.
     pub refused: Vec<String>,
+    /// The same for the logs a container runtime writes for its containers.
+    pub refused_in_containers: Vec<String>,
 }
 
 impl From<Vec<LogSource>> for Logs {
     fn from(sources: Vec<LogSource>) -> Self {
         Self {
             sources,
-            refused: Vec::new(),
+            ..Self::default()
         }
     }
 }
@@ -220,6 +226,8 @@ pub struct Report {
     pub found: Vec<Detected>,
     /// One line per service or copy skipped, naming the step that failed.
     pub skipped: Vec<String>,
+    /// One line per service with logs a setting leaves out, naming the setting.
+    pub left_out: Vec<String>,
     /// One line per selected service a site definition defines, naming its file.
     pub defined: Vec<String>,
 }
@@ -250,6 +258,8 @@ struct Look {
     wanted: Vec<Wanted>,
     /// As in [`Report::skipped`].
     skipped: Vec<String>,
+    /// As in [`Report::left_out`].
+    left_out: Vec<String>,
     /// Each service or copy that couldn't be looked at, or whose config gave no log. A source of
     /// one that is already running reads on.
     unsure: Vec<Owner>,
@@ -275,6 +285,7 @@ pub fn discover(
     let mut report = Report {
         found: look.wanted.into_iter().map(|from| from.found).collect(),
         skipped: look.skipped,
+        left_out: look.left_out,
         defined: Vec::new(),
     };
     let here: HashSet<&str> = services.iter().map(|s| s.id()).collect();
@@ -310,12 +321,7 @@ fn find_all(
 ) -> Look {
     let mut look = Look::default();
     for service in services.iter().filter(|s| section.selects(s.id())) {
-        find(
-            service.as_ref(),
-            section.overrides.get(service.id()),
-            taken,
-            &mut look,
-        );
+        find(service.as_ref(), section, taken, &mut look);
     }
     look
 }
@@ -418,20 +424,32 @@ impl Names {
     }
 }
 
+/// The line of [`Report::left_out`] for the container logs of the copy called `base`.
+fn left_out(base: &str) -> String {
+    format!("{base}: its container logs are read with `discover.containers: true`")
+}
+
+/// Whether `section` reads what a container runtime writes for its containers.
+const fn in_container(section: &SourceSection) -> bool {
+    matches!(section, SourceSection::File(file) if file.format.is_container())
+}
+
 fn find(
     service: &dyn Service,
-    overrides: Option<&ServiceOverride>,
+    section: &DiscoverSection,
     taken: &HashSet<String>,
     look: &mut Look,
 ) {
     let id = service.id();
+    let overrides = section.overrides.get(id);
+    let containers = section.reads_containers_of(id);
     let copies = match service.installed() {
         Ok(copies) if !copies.is_empty() => copies,
         Ok(_) => {
             look.skipped.push(format!("{id}{NOT_INSTALLED}"));
             return;
         }
-        Err(Missing { why, is_sure }) => {
+        Err(Missing { why, is_sure, .. }) => {
             let said = if is_sure { NOT_INSTALLED } else { "" };
             look.skipped.push(format!("{id}{said}: {why}"));
             if !is_sure {
@@ -500,10 +518,23 @@ fn find(
             Ok(logs) if !logs.sources.is_empty() => {
                 look.skipped
                     .extend(logs.refused.iter().map(|line| format!("{base}: {line}")));
+                if containers {
+                    let refused = logs.refused_in_containers.iter();
+                    look.skipped
+                        .extend(refused.map(|line| format!("{base}: {line}")));
+                }
+                // One that couldn't be read gives no source to leave out.
+                let mut is_left_out = !containers
+                    && !logs.refused_in_containers.is_empty()
+                    && !logs.sources.iter().any(|log| in_container(&log.section));
                 for log in logs.sources {
                     let mut section = log.section.clone();
                     let name = format!("{base}-{}", log.part);
                     if taken.contains(&name) {
+                        continue;
+                    }
+                    if !containers && in_container(&section) {
+                        is_left_out = true;
                         continue;
                     }
                     section.set_name(name);
@@ -537,14 +568,22 @@ fn find(
                     let owner = owner.clone();
                     look.wanted.push(Wanted { found, owner });
                 }
+                if is_left_out {
+                    look.left_out.push(left_out(&base));
+                }
             }
             Ok(logs) => {
                 look.skipped
                     .push(format!("{base}: {} names no log", config.display()));
+                let nested = logs.refused_in_containers.iter().filter(|_| containers);
+                let refused = logs.refused.iter().chain(nested);
                 look.skipped
-                    .extend(logs.refused.iter().map(|line| format!("{base}: {line}")));
+                    .extend(refused.map(|line| format!("{base}: {line}")));
             }
-            Err(Missing { why, is_sure }) => {
+            Err(missing) if missing.in_containers && !containers => {
+                look.left_out.push(left_out(&base));
+            }
+            Err(Missing { why, is_sure, .. }) => {
                 look.skipped.push(format!(
                     "{base}: no log read from {}: {why}",
                     config.display()
@@ -800,9 +839,14 @@ struct Child {
 }
 
 /// Warns of each line of `skipped` that is not in `said`, the lines of the pass before, other
-/// than of a service the host does not have.
-fn say_skipped(skipped: Vec<String>, said: &Mutex<HashSet<String>>, ctx: &SourceCtx) {
-    let now: HashSet<String> = skipped
+/// than of a service the host does not have. A line of `left_out` is told, as it's no fault.
+fn say_skipped(
+    skipped: Vec<String>,
+    left_out: Vec<String>,
+    said: &Mutex<HashSet<String>>,
+    ctx: &SourceCtx,
+) {
+    let mut now: HashSet<String> = skipped
         .into_iter()
         .filter(|line| !line.contains(NOT_INSTALLED))
         .collect();
@@ -810,6 +854,12 @@ fn say_skipped(skipped: Vec<String>, said: &Mutex<HashSet<String>>, ctx: &Source
     for line in now.difference(&said) {
         tracing::warn!("a discovered service is not read in full: {line}");
         ctx.registry.source("discover").note_error(line);
+    }
+    for line in left_out {
+        if !said.contains(&line) && !now.contains(&line) {
+            tracing::info!("a discovered service is not read in full: {line}");
+        }
+        now.insert(line);
     }
     *said = now;
 }
@@ -882,7 +932,7 @@ impl Source for ServicesSource {
                 let mut wanted: Option<HashMap<String, Wanted>> = match look {
                     Ok(mut look) => {
                         names.give(&mut look, &taken);
-                        say_skipped(look.skipped, &said, &ctx);
+                        say_skipped(look.skipped, look.left_out, &said, &ctx);
                         unsure = look.unsure;
                         let sources = look.wanted.into_iter();
                         let sources =

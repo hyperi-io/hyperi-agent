@@ -639,7 +639,11 @@ impl DefinedService {
         let units = self.units();
         let mut found = Found::default();
         let mut work: Vec<(usize, usize, Option<Read>)> = Vec::new();
-        let mut unread: Vec<(&str, String)> = Vec::new();
+        let mut unread: Vec<(usize, &str, String)> = Vec::new();
+        let containers: HashSet<&str> = (self.definition.logs.iter())
+            .filter(|log| log.fields.as_ref().is_some_and(FormatSection::is_container))
+            .map(|log| log.part.as_str())
+            .collect();
         for (i, log) in self.definition.logs.iter().enumerate() {
             if let Some(why) = scope
                 .unmet(&log.when)
@@ -652,18 +656,20 @@ impl DefinedService {
                 None => work.push((usize::MAX, i, None)),
                 Some(each) => match scope.read(each) {
                     Ok(values) => work.extend(values.into_iter().map(|(at, v)| (at, i, Some(v)))),
-                    Err(why) => unread.push((log.part.as_str(), why)),
+                    Err(why) => unread.push((i, log.part.as_str(), why)),
                 },
             }
         }
         work.sort_by_key(|(at, i, _)| (*at, *i));
         for (_, i, value) in work {
-            found.reading(i);
-            scope.emit(&mut found, &self.definition.logs[i], value, &units);
+            let log = &self.definition.logs[i];
+            found.reading(i, containers.contains(log.part.as_str()));
+            scope.emit(&mut found, log, value, &units);
         }
-        for (part, why) in unread {
+        for (at, part, why) in unread {
             // The refused config is named already, and this part is read without it.
             if !(scope.partial && found.has(part)) {
+                found.reading(at, containers.contains(part));
                 found.pass(format!("{part} log not read: {why}"));
             }
         }

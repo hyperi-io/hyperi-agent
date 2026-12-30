@@ -9,7 +9,7 @@ The agent reads a site's definitions from:
 
 A definition decides which files the agent reads, with read access to every log on the host. So each file is held to the config's own trust check, and one a non-admin user can change stops the config load, naming the file. A service's own config files are held to the same check, except that the Linux accounts a definition lists under `config_owners` may own them too. Name only the account the service runs as. A definition with the same `id` as a built-in replaces it, and `validate --explain` names the file that did.
 
-Discovery runs on Linux and Windows. macOS has no catalogue, so `discover.services` finds nothing there. Discovery is off until `discover.services` selects something, and `all` takes in a site's definitions too. The agent logs each log it finds and can't read, and the heartbeat's `discover` lists them. A MySQL setting changed with `SET PERSIST` isn't read.
+Discovery runs on Linux and Windows. macOS has no catalogue, so `discover.services` finds nothing there. Discovery is off until `discover.services` selects something, and `all` takes in a site's definitions too, but for logs from inside containers (`cri` and `docker-json` fields), which `discover.containers: true` adds. The agent logs each log it finds and can't read, and the heartbeat's `discover` lists them. A MySQL setting changed with `SET PERSIST` isn't read.
 
 ## Writing one
 

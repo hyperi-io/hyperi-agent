@@ -10,7 +10,7 @@
 - <a id="properties/attack_labels"></a>**`attack_labels`** *(boolean)*: Labels each record with the MITRE ATT&CK techniques it is relevant to, under `threat`. A label is not a detection. Off by default. Default: `false`.
 - <a id="properties/checks"></a>**`checks`**: Checks of this host's settings, sent as records. Off until `tls.enabled` or `site` turns one on. Refer to *[#/$defs/ChecksSection](#-defs/ChecksSection)*. Default: `{"interval_secs": 3600, "site": [], "tls": {"enabled": false, "live": false, "profile": "cnsa2"}}`.
 - <a id="properties/collection"></a>**`collection`**: How much the platform's default selection collects, when `sources` is left out. Refer to *[#/$defs/CollectionSection](#-defs/CollectionSection)*. Default: `{"budget": {"eps": null}, "keep_credentials": false, "level": "auto", "overlays": {"add": [], "remove": []}}`.
-- <a id="properties/discover"></a>**`discover`**: Catalogue services to find and read, beside `sources`. Off unless named. Refer to *[#/$defs/DiscoverSection](#-defs/DiscoverSection)*. Default: `{"definitions": [], "exclude": [], "overrides": {}, "rescan_secs": 300, "services": "none"}`.
+- <a id="properties/discover"></a>**`discover`**: Catalogue services to find and read, beside `sources`. Off unless named. Refer to *[#/$defs/DiscoverSection](#-defs/DiscoverSection)*. Default: `{"containers": false, "definitions": [], "exclude": [], "overrides": {}, "rescan_secs": 300, "services": "none"}`.
 - <a id="properties/filters"></a>**`filters`** *(array)*: Rules that run on every source, joined after the source's own `filters`. Each kind of rule runs across both lists, so a `mask` here comes before a source's own `drop`. A `drop` removes a record before it is sent, `mask` rewrites part of a field, `keep` cuts a record to the fields it names, `scrub` sets how secrets are replaced, and `label` adds ATT&CK techniques when `attack_labels` is on. Default: `[]`.
   - <a id="properties/filters/items"></a>**Items**: Refer to *[#/$defs/FilterSection](#-defs/FilterSection)*.
 - <a id="properties/log"></a>**`log`**: The agent's own log. Refer to *[#/$defs/LogSection](#-defs/LogSection)*. Default: `{"level": "info"}`.
@@ -95,6 +95,8 @@ allowed when it is `true`. Default: `[]`.
     - <a id="-defs/DateOrderSection/oneOf/1"></a>*string*: Day, month, year: `11/04/2026` and `11.04.2026` are 11 April. Must be: `"dmy"`.
     - <a id="-defs/DateOrderSection/oneOf/2"></a>*string*: Year, month, day: `2026-04-11` is 11 April. Must be: `"ymd"`.
 - <a id="-defs/DiscoverSection"></a>**`DiscoverSection`** *(object)*: Catalogue services to find and read. Cannot contain additional properties.
+  - <a id="-defs/DiscoverSection/properties/containers"></a>**`containers`** *(boolean)*: With `all`: read the logs of Docker containers and Kubernetes pods too. A service that
+`services` names is read whole either way. Default: `false`.
   - <a id="-defs/DiscoverSection/properties/definitions"></a>**`definitions`** *(array)*: Service definition files, absolute paths or globs, read beside `services.d/*.yaml` in
 the config's folder. Each is held to the config's trust check. Default: `[]`.
     - <a id="-defs/DiscoverSection/properties/definitions/items"></a>**Items** *(string)*

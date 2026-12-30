@@ -1072,6 +1072,16 @@ fn a_definition_that_breaks_a_check_is_refused_naming_its_key() {
             "logs[1].part: part `p` has a file log and a journal log",
         ),
         (
+            format!("{ok}logs: [{{ part: p, file: /a }}, {{ part: p, file: /b, fields: cri }}]"),
+            "logs[1].part: part `p` has a file log and a container log",
+        ),
+        (
+            format!(
+                "{ok}values: {{ a: {{ const: /x }} }}\nlogs: [{{ part: p, file: /b, fields: cri }}, {{ part: p, each: {{ value: a }} }}]"
+            ),
+            "logs[1].part: part `p` has a container log and a file log: name each its own, or repeat `fields`",
+        ),
+        (
             format!(
                 "{ok}logs: [{{ part: p, each: {{ const: x }}, rules: [{{ journal: true }}] }}, {{ part: journal, file: /a }}]"
             ),
@@ -1382,6 +1392,33 @@ fn a_handler_may_list_the_copies_and_find_their_configs_with_no_probe_of_the_def
 #[cfg(unix)]
 fn run_windows(body: &str, host: &Mem) -> Result<Vec<String>, String> {
     run(&format!("os: windows\n{body}"), host)
+}
+
+#[cfg(unix)]
+#[test]
+fn a_container_logs_faults_are_kept_apart_from_the_hosts_journal() {
+    let body = "os: linux\ninstalled: [file: /c/n.conf]\nconfig: [file: /c/n.conf]\nformat: nginx
+logs:
+  - { part: host, file: /v/host.log }
+  - part: containers
+    fields: docker-json
+    each: { directive: log }
+    rules: [{ match: journald, journal: true }, { skip: 'writes no file' }]";
+    let host = Mem::default().file("/c/n.conf", "log journald; log local;");
+    let service = service(body, &host, &Handlers::new()).unwrap();
+    let copies = service.installed().unwrap();
+    let config = service.config_of(&copies[0]).unwrap();
+    let logs = service.logs_from(&copies[0], &config).unwrap();
+    assert!(
+        matches!(&logs.refused[..], [why] if why.contains("no systemd unit")),
+        "{:?}",
+        logs.refused
+    );
+    assert_eq!(
+        logs.refused_in_containers,
+        ["log `local` writes no file"],
+        "a driver's own fault"
+    );
 }
 
 #[cfg(unix)]

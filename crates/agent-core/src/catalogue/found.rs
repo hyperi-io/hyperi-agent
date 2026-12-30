@@ -32,14 +32,18 @@ pub struct Found {
     logs: Vec<LogSource>,
     /// The place in the definition of the log being read, where one is.
     place: Option<usize>,
+    /// Whether that log is one a container runtime writes.
+    in_container: bool,
     passed: Vec<String>,
+    passed_in_containers: Vec<String>,
     off: Vec<String>,
 }
 
 impl Found {
     /// Has each log found from here on take the rules of the definition's log at `place`.
-    pub(super) const fn reading(&mut self, place: usize) {
+    pub(super) const fn reading(&mut self, place: usize, in_container: bool) {
         self.place = Some(place);
+        self.in_container = in_container;
     }
 
     /// A file log: `pattern` joins the log source labelled `part`.
@@ -77,8 +81,13 @@ impl Found {
     /// A log the agent passed over, and why.
     pub fn pass(&mut self, why: impl Into<String>) {
         let why = why.into();
-        if !self.passed.contains(&why) {
-            self.passed.push(why);
+        let passed = if self.in_container {
+            &mut self.passed_in_containers
+        } else {
+            &mut self.passed
+        };
+        if !passed.contains(&why) {
+            passed.push(why);
         }
     }
 
@@ -114,9 +123,11 @@ impl Found {
             return;
         }
         if units.is_empty() {
-            self.pass(format!(
-                "{reason}, but no systemd unit of this service is installed"
-            ));
+            // The journal is the host's own, whatever part the log is in.
+            let why = format!("{reason}, but no systemd unit of this service is installed");
+            if !self.passed.contains(&why) {
+                self.passed.push(why);
+            }
             return;
         }
         self.log(
@@ -165,12 +176,17 @@ impl Found {
         for log in &mut self.logs {
             let part = &log.part;
             if let SourceSection::File(file) = &mut log.section {
+                let named = if file.format.is_container() {
+                    &mut self.passed_in_containers
+                } else {
+                    &mut refused
+                };
                 file.paths
                     .retain(|pattern| match host.trust_folder(&log_folder(host, pattern)) {
                         Ok(()) => true,
                         Err(why) => {
                             is_sure = true;
-                            refused.push(format!(
+                            named.push(format!(
                                 "{part} log {pattern} not read: its folder fails the log folder check: {why}"
                             ));
                             false
@@ -182,7 +198,12 @@ impl Found {
             |log| !matches!(&log.section, SourceSection::File(file) if file.paths.is_empty()),
         );
         if self.logs.is_empty() {
+            let in_containers = !self.passed_in_containers.is_empty()
+                && self.passed.is_empty()
+                && refused.is_empty()
+                && notes.is_empty();
             let mut why = self.passed;
+            why.extend(self.passed_in_containers);
             why.extend(self.off);
             why.extend(refused);
             why.extend(notes);
@@ -191,7 +212,11 @@ impl Found {
             } else {
                 why.join("; ")
             };
-            return Err(Missing { why, is_sure });
+            return Err(Missing {
+                why,
+                is_sure,
+                in_containers,
+            });
         }
         let mut named = self.passed;
         named.extend(refused);
@@ -199,6 +224,7 @@ impl Found {
         Ok(Logs {
             sources: self.logs,
             refused: named,
+            refused_in_containers: self.passed_in_containers,
         })
     }
 }
