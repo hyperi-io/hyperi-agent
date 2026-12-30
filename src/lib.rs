@@ -68,15 +68,14 @@ const HELPER_LIMIT: Duration = Duration::from_secs(25);
 
 pub mod logging;
 
-/// A multi-thread runtime with every driver on, as `#[tokio::main]` builds.
+/// A multi-thread runtime with every driver on, and two workers on a host of one CPU, so a call
+/// that blocks one doesn't hold up the watchdog's ping.
 ///
 /// # Errors
 ///
 /// Returns the OS error when the runtime's threads or drivers don't start.
 pub fn new_runtime() -> std::io::Result<tokio::runtime::Runtime> {
-    tokio::runtime::Builder::new_multi_thread()
-        .enable_all()
-        .build()
+    scalo::runtime::multi_thread().build()
 }
 
 /// Runs `future` to its end on `runtime`, then ends the runtime, waiting `grace` at most for
@@ -1937,6 +1936,23 @@ mod tests {
         ] {
             assert_eq!(running.only_the_log_differs(&next), is_alone);
         }
+    }
+
+    #[test]
+    fn the_runtime_has_two_workers_where_one_would_do() {
+        const ONE: &str = "TOKIO_WORKER_THREADS";
+        if std::env::var(ONE).is_ok_and(|n| n == "1") {
+            assert_eq!(new_runtime().unwrap().metrics().num_workers(), 2);
+            return;
+        }
+        let this = "tests::the_runtime_has_two_workers_where_one_would_do";
+        let child = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([this, "--exact"])
+            .env(ONE, "1")
+            .output()
+            .unwrap();
+        let told = String::from_utf8_lossy(&child.stdout);
+        assert!(told.contains("1 passed"), "{told}");
     }
 
     #[test]

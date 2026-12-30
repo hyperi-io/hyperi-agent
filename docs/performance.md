@@ -23,6 +23,8 @@ A plain run checks each arm's work and records nothing. To run one workload, add
 
 `scripts/gen_instr_fixture.py` writes the fixtures and each arm's expected digest from a fixed seed. `--check` fails when a committed file differs.
 
+`scripts/performance.py` writes the counts below from the newest run in performance.tsv, and CI runs its `--check`.
+
 ## Workloads
 
 Each arm takes one batch of 64 log lines. Some have an email address or a password. `copy_b64` is each workload's control arm.
@@ -37,32 +39,32 @@ W1 is the file tail (`crates/agent-core/src/file_tail.rs`).
 | --- | --- | ---: | ---: |
 | `copy_b64` | copies the file's bytes | 28 | 0.00 |
 | `split_b64` | splits the bytes into lines | 428 | 0.00 |
-| `read_b64` | one read, from the file to the pipeline | 12,510 | 0.00 |
+| `read_b64` | one read, from the file to the pipeline | 12,551 | 0.00 |
 
 W2 is the scrub (`crates/agent-core/src/scrub.rs`).
 
 | Arm | What it does | Instructions a line | Noise [%] |
 | --- | --- | ---: | ---: |
-| `copy_b64` | clones the batch | 2,192 | 0.00 |
-| `secrets_b64` | then scrubs with `pii: false` | 26,571 | 0.28 |
-| `default_b64` | then scrubs as shipped, for secrets and personal data | 35,209 | 0.39 |
+| `copy_b64` | clones the batch | 2,191 | 0.00 |
+| `secrets_b64` | then scrubs with `pii: false` | 26,585 | 0.13 |
+| `default_b64` | then scrubs as shipped, for secrets and personal data | 35,237 | 0.32 |
 
 W3 is the filter rules (`crates/agent-core/src/filter.rs`, `record.rs` and `attack.rs`). The rules are alternatives.
 
 | Arm | What it does | Instructions a line | Noise [%] |
 | --- | --- | ---: | ---: |
-| `copy_b64` | clones the batch | 2,192 | 0.01 |
-| `drop_b64` | then drops debug lines with one CEL rule | 11,838 | 0.00 |
-| `mask_b64` | then masks each request id with one CEL rule | 19,069 | 0.00 |
-| `label_b64` | then looks for ATT&CK ids by the built-in rules, no hits | 4,663 | 3.23 |
-| `label_sudo_b64` | the same on `sudo` lines, all labelled | 5,486 | 2.73 |
-| `label_site_b64` | the built-in rules and 100 of a site's own, no hits | 41,778 | 0.03 |
+| `copy_b64` | clones the batch | 2,192 | 0.00 |
+| `drop_b64` | then drops debug lines with one CEL rule | 11,848 | 0.00 |
+| `mask_b64` | then masks each request id with one CEL rule | 19,079 | 0.00 |
+| `label_b64` | then looks for ATT&CK ids by the built-in rules, no hits | 4,652 | 3.23 |
+| `label_sudo_b64` | the same on `sudo` lines, all labelled | 5,475 | 2.74 |
+| `label_site_b64` | the built-in rules and 100 of a site's own, no hits | 41,768 | 0.03 |
 
 W4 is the encoding. It stops where a sink hands the batch to its transport (`crates/agent-core/src/sink.rs`, `record.rs`, `http_sink.rs` and `otlp_sink.rs`). OTLP is an alternative to HTTP.
 
 | Arm | What it does | Instructions a line | Noise [%] |
 | --- | --- | ---: | ---: |
-| `copy_b64` | clones the batch | 2,192 | 0.00 |
+| `copy_b64` | clones the batch | 2,192 | 6.62 |
 | `json_b64` | writes each record as JSON | 6,807 | 0.00 |
 | `http_b64` | then builds the HTTP transport's records | 6,867 | 0.00 |
-| `otlp_b64` | builds OTLP log entries | 7,322 | 0.04 |
+| `otlp_b64` | builds OTLP log entries | 7,321 | 0.04 |

@@ -17,6 +17,8 @@ from collections.abc import Callable
 
 # Seconds before each new try, for when a CDN is out of connections.
 WAITS = (2, 5, 15)
+# The longest wait a 429 may ask for. A build isn't held for longer.
+MOST_WAIT = 120
 TIMEOUT = 120
 
 
@@ -27,13 +29,28 @@ def read(request: urllib.request.Request) -> bytes:
         return response.read()
 
 
+def wait_after(error: Exception, wait: int) -> int | None:
+    """Return the seconds until the next try, `wait` or what a 429 asks for.
+
+    None where the answer won't change, or not within `MOST_WAIT`.
+    """
+    if not isinstance(error, urllib.error.HTTPError) or error.code >= 500:
+        return wait
+    if error.code != http.HTTPStatus.TOO_MANY_REQUESTS:
+        return None
+    told = error.headers.get("Retry-After", "").strip()
+    wait = max(wait, int(told)) if told.isdecimal() else wait
+    return wait if wait <= MOST_WAIT else None
+
+
 def retry(request: urllib.request.Request) -> bytes:
-    """Return the body, asking again after a 5xx answer or a lost connection."""
-    for wait in WAITS:
+    """Return the body, asking again after a 429, a 5xx or a lost connection."""
+    for least in WAITS:
         try:
             return read(request)
         except (OSError, http.client.HTTPException) as error:
-            if isinstance(error, urllib.error.HTTPError) and error.code < 500:
+            wait = wait_after(error, least)
+            if wait is None:
                 raise
             print(f"{error}, trying again in {wait} s", file=sys.stderr)
         time.sleep(wait)

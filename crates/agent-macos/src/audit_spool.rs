@@ -29,7 +29,7 @@
 
 use std::collections::BTreeSet;
 use std::fs::{self, File};
-use std::io::{self, BufReader, Read, Seek, SeekFrom};
+use std::io::{self, BufRead, BufReader, Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
@@ -766,10 +766,14 @@ fn integration_outputs([managed, config]: &[PathBuf; 2]) -> Vec<String> {
         Some(String::from_utf8_lossy(&out.stdout).trim().to_owned())
     };
     let from_config = || {
-        read_capped(config, 64 << 10)
-            .ok()?
-            .lines()
-            .find_map(|line| line.strip_prefix("outputs=").map(str::to_owned))
+        BufReader::new(File::open(config).ok()?)
+            .split(b'\n')
+            .map_while(Result::ok)
+            .find_map(|line| {
+                let outputs = line.strip_prefix(b"outputs=")?;
+                let outputs = outputs.strip_suffix(b"\r").unwrap_or(outputs);
+                Some(String::from_utf8_lossy(outputs).into_owned())
+            })
     };
     let value = managed
         .is_file()
@@ -1580,33 +1584,38 @@ mod tests {
 
     #[test]
     fn the_integration_outputs_are_read_as_its_config_get_reads_them() {
+        /// The managed preferences, the config file and the outputs read.
+        type Case<'a> = (Option<String>, Option<&'a [u8]>, &'a [&'a str]);
         let plist = |outputs: &str| {
             format!(
                 "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<plist version=\"1.0\"><dict>\
                  <key>outputs</key><string>{outputs}</string></dict></plist>\n"
             )
         };
-        // (managed preferences, config file, outputs read)
-        let cases: [(Option<String>, Option<&str>, &[&str]); 5] = [
+        let mut long = b"# a comment\n# caf\xe9\n".repeat(10_000);
+        long.extend(b"outputs=https\n");
+        let cases: [Case<'_>; 7] = [
+            (None, Some(&long), &["https"]),
             (None, None, &["syslog"]),
             (
                 None,
-                Some("receiver_address=x\noutputs=syslog,hyperi-agent\n"),
+                Some(b"receiver_address=x\noutputs=syslog,hyperi-agent\n"),
                 &["syslog", "hyperi-agent"],
             ),
-            (None, Some("outputs=\n"), &["syslog"]),
+            (None, Some(b"outputs=\n"), &["syslog"]),
+            (None, Some(b"a=b\r\noutputs=https\r\n"), &["https"]),
             (
                 Some(plist("hyperi-agent")),
-                Some("outputs=https\n"),
+                Some(b"outputs=https\n"),
                 &["hyperi-agent"],
             ),
             (
                 Some(plist("")),
-                Some("outputs=https hyperi-agent\n"),
+                Some(b"outputs=https hyperi-agent\n"),
                 &["https", "hyperi-agent"],
             ),
         ];
-        for (managed, config, want) in cases {
+        for (n, (managed, config, want)) in cases.into_iter().enumerate() {
             // Managed preferences are read through macOS's plutil.
             if managed.is_some() && !cfg!(target_os = "macos") {
                 continue;
@@ -1619,11 +1628,7 @@ mod tests {
             if let Some(text) = config {
                 fs::write(&settings[1], text).unwrap();
             }
-            assert_eq!(
-                integration_outputs(&settings),
-                want,
-                "{managed:?} {config:?}"
-            );
+            assert_eq!(integration_outputs(&settings), want, "case {n}");
         }
     }
 

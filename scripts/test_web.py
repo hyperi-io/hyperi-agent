@@ -37,6 +37,7 @@ class Failing(HTTPServer):
     def __init__(self) -> None:
         super().__init__(("127.0.0.1", 0), Handler)
         self.answers: list[int] = []
+        self.retry_after = ""
         self.asked = 0
 
 
@@ -50,6 +51,8 @@ class Handler(BaseHTTPRequestHandler):
         if status == LOST:
             return
         self.send_response(status)
+        if self.server.retry_after:
+            self.send_header("Retry-After", self.server.retry_after)
         self.end_headers()
         self.wfile.write(b"body")
 
@@ -73,7 +76,7 @@ def ask(server: Failing) -> bytes:
     return web.retry(urllib.request.Request(url))  # noqa: S310
 
 
-@pytest.mark.parametrize("answers", [[], [503], [500, LOST, 504]])
+@pytest.mark.parametrize("answers", [[], [503], [500, LOST, 504], [429, 429]])
 def test_a_fault_that_passes_gives_the_body(
     answers: list[int], server: Failing
 ) -> None:
@@ -84,14 +87,47 @@ def test_a_fault_that_passes_gives_the_body(
 
 
 @pytest.mark.parametrize(
-    ("answer", "tries"), [(404, 1), (403, 1), (503, len(web.WAITS) + 1)]
+    ("answer", "tries"),
+    [
+        (404, 1),
+        (403, 1),
+        (429, len(web.WAITS) + 1),
+        (503, len(web.WAITS) + 1),
+    ],
 )
 def test_a_fault_that_stays_is_raised(answer: int, tries: int, server: Failing) -> None:
-    """An answer below 500 is final, and a 5xx one after every wait."""
+    """An answer below 500 but a 429 is final, and the others after every wait."""
     server.answers = [answer] * 9
     with pytest.raises(urllib.error.HTTPError) as raised:
         ask(server)
     assert (raised.value.code, server.asked) == (answer, tries)
+
+
+@pytest.mark.parametrize(
+    ("told", "waits"),
+    [
+        ("", [2]),
+        ("1", [2]),
+        ("3 ", [3]),
+        ("Wed, 30 Dec 2026 00:00:00 GMT", [2]),
+        (str(web.MOST_WAIT), [web.MOST_WAIT]),
+        (str(web.MOST_WAIT + 1), []),
+    ],
+)
+def test_a_429_is_asked_again_when_it_says(
+    told: str, waits: list[int], server: Failing, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """It waits the longer of its own time and the server's, and never too long."""
+    slept: list[int] = []
+    monkeypatch.setattr(web, "WAITS", (2,))
+    monkeypatch.setattr(web.time, "sleep", slept.append)
+    server.answers, server.retry_after = [429], told
+    if waits:
+        assert ask(server) == b"body"
+    else:
+        with pytest.raises(urllib.error.HTTPError):
+            ask(server)
+    assert slept == waits
 
 
 def test_a_connection_lost_each_time_is_raised(server: Failing) -> None:
