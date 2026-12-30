@@ -3,6 +3,13 @@
 Rendered by CI and committed back at the end of a release -- do not edit by
 hand. Release notes also appear on the GitHub Releases page, one per tag.
 
+## [0.6.4](https://github.com/hyperi-io/hyperi-agent/compare/v0.6.3...v0.6.4) (2026-12-30)
+
+### Bug Fixes
+
+* give Kani its stubbing option in Cargo.toml ([13b0cef](https://github.com/hyperi-io/hyperi-agent/commit/13b0cefc6490b9388c4c8b15c428f2d47aea4b31))
+* keep the watchdog's ping on hosts with one CPU ([6bb52c6](https://github.com/hyperi-io/hyperi-agent/commit/6bb52c6aaccfbc327df7c764a1a96a193bb7429d))
+
 ## [0.6.3](https://github.com/hyperi-io/hyperi-agent/compare/v0.6.2...v0.6.3) (2026-12-29)
 
 ### Bug Fixes
