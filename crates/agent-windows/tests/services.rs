@@ -55,6 +55,8 @@ impl Host {
         host.vars.insert("systemdrive".into(), "C:".into());
         host.vars.insert("systemroot".into(), r"C:\Windows".into());
         host.vars.insert("windir".into(), r"C:\Windows".into());
+        host.vars
+            .insert("programdata".into(), r"C:\ProgramData".into());
         host
     }
 
@@ -249,7 +251,7 @@ fn the_catalogue_has_every_windows_entry_in_order() {
         .map(|entry| entry.id.as_str())
         .collect();
     assert_eq!(ids, want);
-    assert_eq!(ids.len(), 8);
+    assert_eq!(ids.len(), 9);
 }
 
 #[test]
@@ -921,6 +923,69 @@ fn ad_cs_and_ad_fs_read_event_channels() {
     assert_eq!(logs.len(), 1, "no Security selection");
     let absent = defined("adfs", &Host::new().machine());
     assert!(not_there(&absent).contains("adfssrv"));
+}
+
+#[test]
+fn docker_reads_its_events_and_the_containers_under_its_data_root() {
+    const SERVICE: &str = r"SYSTEM\CurrentControlSet\Services\docker";
+    const RUN: &str = r"C:\Windows\system32\dockerd.exe --run-service --service-name docker";
+    let default = r"C:\ProgramData\docker\containers\*\*-json.log";
+    let moved = r"D:\docker\containers\*\*-json.log";
+    let flagged = format!(r"{RUN} --data-root E:\docker");
+    let own_config = format!(r"{RUN} --config-file E:\daemon.json");
+    let own_driver = format!(r"{RUN} --log-driver etwlogs");
+    let cases = [
+        (RUN, None, Some(default), None),
+        (RUN, Some("{}"), Some(default), None),
+        (RUN, Some(r#"{"data-root": ""}"#), Some(default), None),
+        (
+            RUN,
+            Some(r#"{"data-root": "D:\\docker", "log-driver": "json-file"}"#),
+            Some(moved),
+            None,
+        ),
+        (
+            RUN,
+            Some(r#"{"log-driver": "etwlogs"}"#),
+            Some(default),
+            Some("`etwlogs` writes no file the agent can read"),
+        ),
+        (&flagged, None, None, Some("use daemon.json instead")),
+        (&own_config, None, None, Some("use daemon.json instead")),
+        (&own_driver, None, None, Some("use daemon.json instead")),
+    ];
+    for (command, daemon, want, refusal) in cases {
+        let mut host = Host::new().text(SERVICE, "ImagePath", command);
+        if let Some(text) = daemon {
+            host = host.file(r"C:\ProgramData\docker\config\daemon.json", text);
+        }
+        let service = defined("docker", &host.machine());
+        let (copy, config, logs) = resolve(service.as_ref()).unwrap().remove(0);
+        let case = format!("{command} {daemon:?}");
+        let SourceSection::WindowsEventLog(events) = &logs[0].section else {
+            panic!("not Event Log: {case}")
+        };
+        assert_eq!(events.channel.as_deref(), Some("Application"), "{case}");
+        let nested: Vec<&agent_core::config::FileSection> =
+            logs[1..].iter().map(files_of).collect();
+        let paths: Vec<&str> = nested.iter().map(|file| file.paths[0].as_str()).collect();
+        assert_eq!(paths, want.into_iter().collect::<Vec<_>>(), "{case}");
+        assert!(
+            nested
+                .iter()
+                .all(|file| file.format == FormatSection::DockerJson),
+            "{case}"
+        );
+        let found = service.logs_from(&copy, &config).unwrap();
+        let refused = [found.refused, found.refused_in_containers].concat();
+        assert_eq!(refused.len(), usize::from(refusal.is_some()), "{refused:?}");
+        assert!(
+            refusal.is_none_or(|why| refused[0].contains(why)),
+            "{case} {refused:?}"
+        );
+    }
+    let absent = defined("docker", &Host::new().machine());
+    assert!(not_there(&absent).contains("docker"));
 }
 
 #[test]

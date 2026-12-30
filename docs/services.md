@@ -7,7 +7,7 @@ The agent reads a site's definitions from:
 - `services.d/*.yaml` beside the agent's config: `/etc/hyperi-agent/services.d/` on Linux, `C:\ProgramData\HyperI\Agent\services.d\` on Windows.
 - Any path or glob listed under `discover.definitions` in the config.
 
-A definition decides which files the agent reads, with read access to every log on the host. So each file is held to the config's own trust check, and one a non-admin user can change stops the config load, naming the file. A service's own config files are held to the same check, except that the Linux accounts a definition lists under `config_owners` may own them too. Name only the account the service runs as. A definition with the same `id` as a built-in replaces it, and `validate --explain` names the file that did.
+A definition decides which files the agent reads, with read access to every log on the host. So each file is held to the config's own trust check, and one a non-admin user can change stops the config load, naming the file. A service's own config files are held to the same check, except that the Linux accounts a definition lists under `config_owners` may own them too. Name only the account the service runs as. A definition with the same `id` and `os` as a built-in replaces it, and `validate --explain` names the file that did.
 
 Discovery runs on Linux and Windows. macOS has no catalogue, so `discover.services` finds nothing there. Discovery is off until `discover.services` selects something, and `all` takes in a site's definitions too, but for logs from inside containers (`cri` and `docker-json` fields), which `discover.containers: true` adds. The agent logs each log it finds and can't read, and the heartbeat's `discover` lists them. A MySQL setting changed with `SET PERSIST` isn't read.
 
@@ -132,6 +132,28 @@ foreach ($id in $ids) {
 
 The log SQL Server starts at its next restart takes the access from its folder.
 
+## Docker on Windows
+
+Docker opens the folder it makes, `%ProgramData%\docker`, to SYSTEM and Administrators alone. With `docker` in `discover.services` the agent reads the daemon's events from the Application log, and warns about the rest. To read the container logs as well, give its account read access from an administrator's PowerShell:
+
+```powershell
+$agent = 'NT SERVICE\HyperIAgent'
+$docker = "$env:ProgramData\docker"
+$settings = "$docker\config\daemon.json"
+$root = if (Test-Path $settings) { (Get-Content -Raw $settings | ConvertFrom-Json).'data-root' }
+if (-not $root) { $root = $docker }
+foreach ($folder in $docker, "$docker\config", $root) {
+    if (Test-Path $folder) { icacls $folder /grant "${agent}:(RX)" }
+}
+if (Test-Path $settings) { icacls $settings /grant "${agent}:(R)" }
+icacls "$root\containers" /grant "${agent}:(OI)(CI)(RX)" /T
+```
+
+- Beside each log Docker keeps the container's settings, with the passwords in its environment variables. The grant opens those to the agent's account too.
+- It follows `data-root` in `daemon.json`. Run it again when you add or replace that file. A new container needs no new grant.
+- The agent refuses a `daemon.json` that ordinary users can change.
+- Pod logs on a Windows node and containers run by containerd alone aren't read.
+
 ## Network Policy Server
 
 NPS writes no accounting file until its log folder is set. That setting is in `%SystemRoot%\System32\ias\ias.xml`, and Windows closes that folder to the agent because the file holds your RADIUS clients' shared secrets. So the agent reads the default folder, `%SystemRoot%\System32\LogFiles`, and warns that it doesn't know what the file sets. For any other folder, name it in the agent's config and leave NPS's file closed:
@@ -167,4 +189,4 @@ hyperi-agent validate --config /etc/hyperi-agent/agent.yaml --explain
 
 Each service found prints with the sources it runs and why. Each one passed over prints the step that failed: not installed, a folder or registry key the agent can't look in, no config found, or a log rejected and the reason. While the agent can't tell whether a service is installed, where its config is or whether that names a log, it keeps reading the logs it already found. A definition that doesn't parse stops the config load, naming the file and the key.
 
-Every key of a definition, with its type, is in the [service definition reference](reference/service-definition.md). `hyperi-agent services show <id>` prints any built-in to start from.
+Every key of a definition, with its type, is in the [service definition reference](reference/service-definition.md). `hyperi-agent services show <id>` prints any built-in to start from, and `--os` picks one where Linux and Windows both have it.

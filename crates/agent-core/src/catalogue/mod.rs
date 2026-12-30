@@ -193,6 +193,10 @@ const BUILT_IN: &[(&str, &str)] = &[
         "catalogue/windows/exchange.yaml",
         include_str!("../../../../catalogue/windows/exchange.yaml"),
     ),
+    (
+        "catalogue/windows/docker.yaml",
+        include_str!("../../../../catalogue/windows/docker.yaml"),
+    ),
 ];
 
 /// Code a definition names, for a service whose logs data cannot describe.
@@ -399,7 +403,7 @@ impl Catalogue {
         Ok(catalogue)
     }
 
-    /// Adds a definition, replacing a built-in of the same id.
+    /// Adds a definition, replacing the built-in of the same id and OS.
     fn add(
         &mut self,
         definition: Definition,
@@ -416,7 +420,8 @@ impl Catalogue {
             definition: Arc::new(definition),
             source,
         };
-        let Some(at) = self.entries.iter().position(|e| e.id == entry.id) else {
+        let is_same = |e: &Entry| e.id == entry.id && e.os == entry.os;
+        let Some(at) = self.entries.iter().position(is_same) else {
             self.entries.push(entry);
             return Ok(());
         };
@@ -458,10 +463,18 @@ impl Catalogue {
         }
     }
 
-    /// The entry for `id`.
+    /// The entry for `id`: this OS's own, else the first of another.
     #[must_use]
     pub fn entry(&self, id: &str) -> Option<&Entry> {
-        self.entries.iter().find(|entry| entry.id == id)
+        self.entry_on(id, std::env::consts::OS)
+            .or_else(|| self.entries.iter().find(|entry| entry.id == id))
+    }
+
+    /// The entry for `id` on `os`.
+    #[must_use]
+    pub fn entry_on(&self, id: &str, os: &str) -> Option<&Entry> {
+        let mut entries = self.entries.iter();
+        entries.find(|entry| entry.id == id && entry.os == os)
     }
 
     /// The services of `os` in catalogue order, each read through `probe` and `handlers`.

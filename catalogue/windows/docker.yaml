@@ -1,0 +1,44 @@
+# Project:   hyperi-agent
+# File:      catalogue/windows/docker.yaml
+# Purpose:   Docker Engine: the daemon's events, and each container's json-file log
+#
+# License:   Apache-2.0 - HYPERI PTY LIMITED
+# Copyright: (c) 2026 HYPERI PTY LIMITED
+#
+# Docker opens the folder it makes to SYSTEM and Administrators alone, so its config and the
+# container logs need a grant. A flag on the service's command line wins over daemon.json, and
+# is not read here.
+
+id: docker
+name: Docker
+os: windows
+installed:
+  - service: docker
+config:
+  - optional_file: '%ProgramData%\docker\config\daemon.json'
+format: json
+values:
+  program_data: { env: ProgramData }
+  root: { setting: data-root, empty_is_unset: true, default: '{program_data}\docker' }
+  log_driver: { setting: log-driver, empty_is_unset: true, default: json-file }
+  command:
+    registry: ImagePath
+    registry_key: 'SYSTEM\CurrentControlSet\Services\docker'
+    default: ''
+logs:
+  - part: service
+    eventlog:
+      channel: Application
+      query: "*[System[Provider[@Name='docker']]]"
+  - part: containers
+    each: { value: command }
+    fields: docker-json
+    rules:
+      - match: ['* --data-root*', '* --config-file*', '* --log-driver*']
+        skip: 'has a flag that is not read here: use daemon.json instead'
+      - { file: '{root}\containers\*\*-json.log' }
+  - part: containers
+    each: { value: log_driver }
+    rules:
+      - { match: json-file, skip: true }
+      - { skip: "writes no file the agent can read: only a container set to json-file is read" }
