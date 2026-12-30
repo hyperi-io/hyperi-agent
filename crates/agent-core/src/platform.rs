@@ -277,6 +277,20 @@ pub trait Platform: Send + Sync {
         secret::check_admin_only(path)
     }
 
+    /// Whether an access list has a say in who reads the file that `fd` holds, or in who passes
+    /// the folder.
+    #[cfg(target_os = "linux")]
+    fn has_access_list(&self, fd: std::os::fd::BorrowedFd<'_>, _is_folder: bool) -> bool {
+        crate::catalogue::holds_acl(fd)
+    }
+
+    /// Whether an access list has a say in who reads the file that `fd` holds, or in who passes
+    /// the folder. Only the OS's own platform can tell.
+    #[cfg(all(unix, not(target_os = "linux")))]
+    fn has_access_list(&self, _fd: std::os::fd::BorrowedFd<'_>, _is_folder: bool) -> bool {
+        false
+    }
+
     /// The room on the filesystem at `path`, which can wait for good on a dead one.
     ///
     /// # Errors

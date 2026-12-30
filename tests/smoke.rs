@@ -124,6 +124,55 @@ fn binary_refuses_an_unknown_argument() {
     assert!(stderr.contains("--no-such-flag"), "{stderr}");
 }
 
+/// On another machine's disk, where whoever broke in may have picked an account's name.
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+#[test]
+fn secrets_list_names_the_files_of_another_system_and_the_homes_it_left_out() {
+    use std::os::unix::fs::MetadataExt as _;
+
+    let dir = tempfile::tempdir_in("/tmp").unwrap();
+    let root = dir.path().canonicalize().unwrap();
+    let home = root.join("srv/ann");
+    fs::create_dir_all(home.join("app")).unwrap();
+    fs::create_dir(root.join("etc")).unwrap();
+    let uid = home.metadata().unwrap().uid();
+    let passwd = format!(
+        "an\x1b[2Jn:x:{uid}:{uid}::/srv/ann:/bin/sh\nbob:x:70:70::/srv/bob:/bin/sh\n\
+         cat:x:71:71::/usr/cat/home:/bin/sh\ndan:x:72:72::/srv/dan:/bin/sh\n"
+    );
+    fs::write(root.join("etc/passwd"), passwd).unwrap();
+    std::os::unix::fs::symlink("/usr", root.join("srv/dan")).unwrap();
+    fs::create_dir(root.join("usr")).unwrap();
+    let token = concat!("T=ghp_", "R2b9Kq7LmX4vT8zW1nY6pC3sD5fG0hJ2kQ9w");
+    fs::write(home.join("app/.env"), token).unwrap();
+    let list = |root: &Path| agent(&["secrets", "list", "--root", root.to_str().unwrap()]);
+    let output = list(&root);
+    assert!(output.status.success(), "{output:?}");
+    let file = home.join("app/.env");
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let lines: Vec<&str> = stdout.lines().collect();
+    assert_eq!(
+        lines[1..],
+        [
+            &*format!(
+                "others\tfolder\tan\\u{{1b}}[2Jn\tgithub-pat\t{}",
+                file.display()
+            ),
+            "not looked through: /srv/dan: system folder",
+        ],
+        "{stdout}"
+    );
+    assert!(!stdout.contains("ghp_"));
+
+    let empty = root.join("usr");
+    let stdout = list(&empty).stdout;
+    let stdout = String::from_utf8_lossy(&stdout);
+    assert!(stdout.contains("no home was found under"), "{stdout}");
+    assert!(!list(&root.join("typo")).status.success());
+    let both = agent(&["secrets", "list", "--root", "/mnt", "--config", "x.yaml"]);
+    assert_eq!(both.status.code(), Some(2));
+}
+
 #[test]
 fn a_command_whose_reader_stops_early_ends_without_an_error() {
     let dir = tempfile::tempdir().unwrap();

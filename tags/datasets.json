@@ -55,6 +55,7 @@
     "custom_file": "custom.file",
     "agent_status": "hyperi.status",
     "agent_checks": "hyperi.compliance",
+    "agent_secrets": "hyperi.secrets",
     "agent_log": "hyperi.log"
   },
   "services": {

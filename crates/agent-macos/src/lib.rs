@@ -144,6 +144,11 @@ impl Platform for MacosPlatform {
         acl::check_admin_only(path)
     }
 
+    #[cfg(target_os = "macos")]
+    fn has_access_list(&self, fd: std::os::fd::BorrowedFd<'_>, is_folder: bool) -> bool {
+        acl::has_say(fd, is_folder)
+    }
+
     fn detect_sources(&self, _host: &HostFacts, _collection: &CollectionSection) -> Vec<Detected> {
         default_sources(&Path::new(STATE_DIR).join(INSTALLED))
     }

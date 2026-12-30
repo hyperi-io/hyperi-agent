@@ -11,17 +11,40 @@
 
 use std::ffi::{CString, c_char, c_int, c_void};
 use std::io;
+use std::os::fd::{AsRawFd as _, BorrowedFd};
 use std::os::unix::ffi::OsStrExt;
 use std::path::Path;
 use std::ptr;
 
 use agent_core::secret::{Distrust, Untrusted, check_admin_only as check_modes, follow};
 
+/// Opens an `unsafe` block, with the reason it is sound and a test of that where one is cheap.
+macro_rules! trust_me {
+    ($why:literal, $code:expr $(,)?) => {
+        trust_me!($why, true, $code)
+    };
+    ($why:literal, $check:expr, $code:expr $(,)?) => {{
+        const { assert!(!$why.is_empty(), "trust_me! needs a reason") };
+        debug_assert!($check, "you said to trust you: {}", $why);
+        #[allow(
+            unsafe_code,
+            reason = "the one place this module opens an `unsafe` block"
+        )]
+        // SAFETY: the caller's reason.
+        let trusted = unsafe { $code };
+        trusted
+    }};
+    ($($code:tt)*) => {
+        compile_error!("says who? trust_me!(\"the reason\", a test of it, the code)")
+    };
+}
+
 type Object = *mut c_void;
 
 #[allow(unsafe_code, reason = "declares macOS library functions")]
 unsafe extern "C" {
     fn acl_get_file(path: *const c_char, kind: c_int) -> Object;
+    fn acl_get_fd_np(fd: c_int, kind: c_int) -> Object;
     fn acl_get_entry(acl: Object, id: c_int, entry: *mut Object) -> c_int;
     fn acl_get_tag_type(entry: Object, tag: *mut c_int) -> c_int;
     fn acl_get_permset_mask_np(entry: Object, mask: *mut u64) -> c_int;
@@ -93,13 +116,31 @@ pub fn is_hidden(path: &Path) -> io::Result<bool> {
     Ok(false)
 }
 
+/// Whether an entry in the ACL of the file that `fd` holds has a say in who reads it, or in who
+/// searches it where it is a folder. One that can't be read counts.
+pub fn has_say(fd: BorrowedFd<'_>, is_folder: bool) -> bool {
+    let right = if is_folder { SEARCHES } else { READS };
+    let acl = trust_me!(
+        "fd is open for as long as it is borrowed",
+        acl_get_fd_np(fd.as_raw_fd(), EXTENDED)
+    );
+    any_entry(acl, |_, mask| mask & right != 0).unwrap_or(true)
+}
+
 /// Whether `is_one` takes the tag and rights of an entry in the ACL of `path`, whoever it names.
 /// One that can't be read counts.
 fn has_entry(path: &Path, is_one: impl Fn(c_int, u64) -> bool) -> io::Result<bool> {
     let text = CString::new(path.as_os_str().as_bytes())?;
-    #[allow(unsafe_code, reason = "calls the macOS ACL library")]
-    // SAFETY: text is NUL-terminated.
-    let acl = unsafe { acl_get_file(text.as_ptr(), EXTENDED) };
+    let acl = trust_me!(
+        "text ends in NUL and outlives the call",
+        acl_get_file(text.as_ptr(), EXTENDED)
+    );
+    any_entry(acl, is_one)
+}
+
+/// Whether `is_one` takes the tag and rights of an entry in `acl`, which the call before this one
+/// gave, and frees it. One that can't be read counts.
+fn any_entry(acl: Object, is_one: impl Fn(c_int, u64) -> bool) -> io::Result<bool> {
     if acl.is_null() {
         let e = io::Error::last_os_error();
         // The first is a file with no ACL, the second a filesystem with none.
@@ -107,24 +148,26 @@ fn has_entry(path: &Path, is_one: impl Fn(c_int, u64) -> bool) -> io::Result<boo
         return if has_none { Ok(false) } else { Err(e) };
     }
     let (mut entry, mut next, mut found) = (ptr::null_mut(), FIRST, false);
-    #[allow(unsafe_code, reason = "calls the macOS ACL library")]
-    // SAFETY: acl is live until it is freed once, below the loop, each entry belongs to it, and
-    // every out pointer is a local a call fills.
-    unsafe {
-        while acl_get_entry(acl, next, &raw mut entry) == 0 {
-            let (mut tag, mut mask) = (0, 0);
-            let is_read = acl_get_tag_type(entry, &raw mut tag) == 0
-                && acl_get_permset_mask_np(entry, &raw mut mask) == 0;
-            found |= !is_read || is_one(tag, mask);
-            next = NEXT;
+    trust_me!(
+        "acl is live until it is freed once, each entry is its own and each out pointer a local",
+        !acl.is_null(),
+        {
+            while acl_get_entry(acl, next, &raw mut entry) == 0 {
+                let (mut tag, mut mask) = (0, 0);
+                let is_read = acl_get_tag_type(entry, &raw mut tag) == 0
+                    && acl_get_permset_mask_np(entry, &raw mut mask) == 0;
+                found |= !is_read || is_one(tag, mask);
+                next = NEXT;
+            }
+            acl_free(acl);
         }
-        acl_free(acl);
-    }
+    );
     Ok(found)
 }
 
 #[cfg(test)]
 mod tests {
+    use std::os::fd::AsFd as _;
     use std::process::Command;
 
     use super::*;
@@ -154,6 +197,24 @@ mod tests {
                 let told = check_entries(path);
                 assert_eq!(told.is_err(), is_refused, "{entry} {told:?}");
             }
+            chmod(&["-N"]);
+        }
+        // Whoever an entry names, it leaves open who reads a file or passes a folder.
+        for (at, entry, is_heard) in [
+            (&*file, "nobody allow read", true),
+            (&file, "nobody deny read", true),
+            (&file, "nobody allow write", false),
+            (dir.path(), "nobody deny search", true),
+            (dir.path(), "nobody allow list", false),
+        ] {
+            let chmod = |args: &[&str]| {
+                let status = Command::new("/bin/chmod").args(args).arg(at).status();
+                assert!(status.unwrap().success(), "{args:?}");
+            };
+            let held = std::fs::File::open(at).unwrap();
+            assert!(!has_say(held.as_fd(), at.is_dir()));
+            chmod(&["+a", entry]);
+            assert_eq!(has_say(held.as_fd(), at.is_dir()), is_heard, "{entry}");
             chmod(&["-N"]);
         }
         check_entries(&file).unwrap();

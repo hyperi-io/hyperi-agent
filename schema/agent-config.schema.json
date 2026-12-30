@@ -257,6 +257,14 @@
         "secrets": true
       }
     },
+    "secrets": {
+      "description": "A daily count of the files on this host that hold tokens. Off by default.",
+      "$ref": "#/$defs/SecretsSection",
+      "default": {
+        "folders": [],
+        "scan": false
+      }
+    },
     "sink": {
       "description": "Where to send it.",
       "$ref": "#/$defs/SinkSection"
@@ -2142,6 +2150,26 @@
           "description": "Finds credentials: by gitleaks' rules and grippo's own, under a field name such as `db_password` or `x-api-key`, and after a credential key in free text such as `password=` or `Authorization:`.",
           "type": "boolean",
           "default": true
+        }
+      },
+      "additionalProperties": false
+    },
+    "SecretsSection": {
+      "description": "A daily count of the files on this host that hold tokens.",
+      "type": "object",
+      "properties": {
+        "folders": {
+          "description": "Folders of the site's own to look through beside the homes, such as `/projects`. Each is an absolute path, and never `/` or a system folder.",
+          "type": "array",
+          "default": [],
+          "items": {
+            "type": "string"
+          }
+        },
+        "scan": {
+          "description": "Once a day counts the login files, shell files and project files, such as `.env`, that hold a token, in each home on Linux and macOS. The record has counts by owner, sort of place and rule. No token, file name or path is sent. `hyperi-agent secrets list` prints the paths on the host itself.",
+          "type": "boolean",
+          "default": false
         }
       },
       "additionalProperties": false

@@ -56,6 +56,7 @@ pub mod route;
 pub mod rules;
 pub mod scrub;
 pub mod secret;
+pub mod secret_files;
 pub mod service_metrics;
 pub mod sink;
 pub mod source;
