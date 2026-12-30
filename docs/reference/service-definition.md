@@ -22,6 +22,7 @@ tried once for each, in order, and an account the host doesn't have is passed ov
 - <a id="properties/handler"></a>**`handler`** *(string or null)*: Code this build holds that reads the logs in place of `logs`, and may list the copies and
 find their configs where `installed` and `config` can't. Default: `null`.
 - <a id="properties/id"></a>**`id`** *(string, required)*: Used in config and in source names: lower case letters, digits and `-`, with no `-` first.
+Linux and Windows can each have a definition with one id.
 - <a id="properties/installed"></a>**`installed`** *(array)*: Step 1: it is installed when any one of these holds. Left out, `copies` or the handler
 decides. Default: `[]`.
   - <a id="properties/installed/items"></a>**Items**: Refer to *[#/$defs/InstallCheck](#-defs/InstallCheck)*.

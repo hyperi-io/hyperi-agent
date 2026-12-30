@@ -54,7 +54,7 @@
       "default": null
     },
     "id": {
-      "description": "Used in config and in source names: lower case letters, digits and `-`, with no `-` first.",
+      "description": "Used in config and in source names: lower case letters, digits and `-`, with no `-` first.\nLinux and Windows can each have a definition with one id.",
       "type": "string"
     },
     "installed": {

@@ -186,6 +186,9 @@ pub enum ServicesAction {
     Show {
         /// The service's id.
         id: String,
+        /// The OS whose definition to print, where two have one. Defaults to this one.
+        #[arg(long, value_parser = ["linux", "windows"])]
+        os: Option<String>,
         /// The config file, for its site definitions. Defaults to this OS's config path.
         #[arg(short, long)]
         config: Option<PathBuf>,
@@ -745,12 +748,12 @@ fn say(text: fmt::Arguments<'_>) -> io::Result<()> {
 fn services(platform: &dyn Platform, action: ServicesAction) -> Result<()> {
     // Nothing loads a config here, and the catalogue checks read scalo's cascade.
     setup_cascade();
-    let (config, id) = match action {
+    let (config, shown) = match action {
         ServicesAction::List { config } => (config, None),
-        ServicesAction::Show { id, config } => (config, Some(id)),
+        ServicesAction::Show { id, os, config } => (config, Some((id, os))),
     };
     let catalogue = catalogue_for(platform, config)?;
-    let Some(id) = id else {
+    let Some((id, os)) = shown else {
         for entry in catalogue.entries() {
             let replaces = entry.replaces.as_ref().map_or_else(String::new, |origin| {
                 format!(", replacing the one {origin}")
@@ -762,9 +765,11 @@ fn services(platform: &dyn Platform, action: ServicesAction) -> Result<()> {
         }
         return Ok(());
     };
-    let entry = catalogue
-        .entry(&id)
-        .with_context(|| format!("no service `{id}` in the catalogue"))?;
+    let (entry, on) = os.map_or_else(
+        || (catalogue.entry(&id), String::new()),
+        |os| (catalogue.entry_on(&id, &os), format!(" for {os}")),
+    );
+    let entry = entry.with_context(|| format!("no service `{id}`{on} in the catalogue"))?;
     say(format_args!("{}", entry.source))?;
     Ok(())
 }

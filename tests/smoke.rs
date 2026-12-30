@@ -190,6 +190,18 @@ fn services_lists_the_catalogue_and_shows_a_site_definition_that_replaces_a_buil
     let output = agent(&["services", "show", "nginx", "--config", &config]);
     assert_eq!(String::from_utf8_lossy(&output.stdout), definition);
 
+    for os in ["linux", "windows"] {
+        let output = agent(&["services", "show", "docker", "--os", os]);
+        let text = String::from_utf8_lossy(&output.stdout);
+        let os = format!("os: {os}");
+        assert!(text.lines().any(|line| line == "id: docker"), "{text}");
+        assert!(text.lines().any(|line| line == os), "{text}");
+    }
+
+    let output = agent(&["services", "show", "nginx", "--os", "windows"]);
+    let text = String::from_utf8_lossy(&output.stderr);
+    assert!(text.contains("no service `nginx` for windows"), "{text}");
+
     let output = agent(&["services", "show", "no-such", "--config", &config]);
     assert!(!output.status.success());
     assert!(String::from_utf8_lossy(&output.stderr).contains("no service `no-such`"));

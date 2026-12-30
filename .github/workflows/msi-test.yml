@@ -65,7 +65,7 @@ jobs:
       # A runner that stops loses the log of the step it was in, so each stage has one.
       - name: Watch for a hang
         shell: powershell
-        run: Start-Process powershell.exe -WindowStyle Hidden -ArgumentList '-NoProfile -ExecutionPolicy Bypass -File installer\test-watch.ps1 -Minutes 18'
+        run: Start-Process powershell.exe -WindowStyle Hidden -ArgumentList '-NoProfile -ExecutionPolicy Bypass -File installer\test-watch.ps1 -Minutes 21'
 
       - name: Install, upgrade and uninstall
         id: first
@@ -85,13 +85,21 @@ jobs:
         run: .\installer\test-msi.ps1 -First "$env:FIRST" -Second "$env:SECOND" -Stage update
 
       - name: Config from ENDPOINT
-        id: last
         shell: powershell
         timeout-minutes: 15
         env:
           FIRST: ${{ inputs.first }}
           SECOND: ${{ inputs.second }}
         run: .\installer\test-msi.ps1 -First "$env:FIRST" -Second "$env:SECOND" -Stage endpoint
+
+      - name: Container logs
+        id: last
+        shell: powershell
+        timeout-minutes: 10
+        env:
+          FIRST: ${{ inputs.first }}
+          SECOND: ${{ inputs.second }}
+        run: .\installer\test-msi.ps1 -First "$env:FIRST" -Second "$env:SECOND" -Stage docker
 
       - name: Keep the installer logs
         if: always()

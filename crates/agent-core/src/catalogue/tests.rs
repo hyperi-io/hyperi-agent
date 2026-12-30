@@ -1884,9 +1884,12 @@ fn every_built_in_parses_names_its_file_and_is_compiled_in() {
             assert!(compiled, "{shown} is not compiled in");
         }
     }
-    let ids: Vec<&str> = catalogue.entries().iter().map(|e| e.id.as_str()).collect();
-    let mut unique = ids.clone();
-    unique.sort_unstable();
-    unique.dedup();
-    assert_eq!(ids.len(), unique.len(), "{ids:?}");
+    assert_eq!(catalogue.entries().len(), BUILT_IN.len());
+    for os in ["linux", "windows"] {
+        let docker = catalogue.entry_on("docker", os).unwrap();
+        assert_eq!(docker.os, os);
+    }
+    let here = std::env::consts::OS;
+    let want = if here == "windows" { here } else { "linux" };
+    assert_eq!(catalogue.entry("docker").unwrap().os, want);
 }
