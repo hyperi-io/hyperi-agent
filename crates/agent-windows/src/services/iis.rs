@@ -67,6 +67,7 @@ impl Handler for IisLogs {
         Ok(Logs {
             sources: logs,
             refused,
+            ..Logs::default()
         })
     }
 }
@@ -288,5 +289,6 @@ fn site_logs(host: Node<'_, '_>, env: &dyn Fn(&str) -> Option<String>) -> Result
             .map(|(kind, set)| w3c_source(kind, set))
             .collect(),
         refused: passed_over,
+        ..Logs::default()
     })
 }

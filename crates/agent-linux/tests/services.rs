@@ -61,7 +61,7 @@ struct Fs {
     name: Option<String>,
     /// Each unit that is a link to another, by its name.
     links: BTreeMap<String, String>,
-    /// The file that fails the trust check.
+    /// The file or folder that fails the trust check.
     loose: Option<String>,
     /// Whether the unit folder can't be listed.
     is_unlisted: bool,
@@ -113,8 +113,9 @@ impl Host for Fs {
             .ok_or_else(|| Unread::Failed("cannot be read".to_owned()))
     }
 
-    fn trust_folder(&self, _dir: &Path) -> Result<(), String> {
-        Ok(())
+    fn trust_folder(&self, dir: &Path) -> Result<(), String> {
+        let is_loose = (self.loose.as_ref()).is_some_and(|loose| dir.starts_with(loose));
+        (!is_loose).ok_or_else(|| "others can write it".to_owned())
     }
 
     fn unseen(&self, path: &Path) -> Option<String> {
@@ -235,7 +236,8 @@ fn logs_and_refused(service: &dyn Service) -> (Vec<LogSource>, Vec<String>) {
     assert_eq!(copies.len(), 1);
     let config = service.config_of(&copies[0]).unwrap();
     let logs = service.logs_from(&copies[0], &config).unwrap();
-    (logs.sources, logs.refused)
+    let refused = [logs.refused, logs.refused_in_containers].concat();
+    (logs.sources, refused)
 }
 
 /// What the one copy of `service` reads, with nothing passed over.
@@ -2336,6 +2338,126 @@ fn discovery_names_each_found_log_and_each_skipped_service() {
 }
 
 #[test]
+fn logs_from_inside_containers_are_read_when_asked_for() {
+    let services = all(&Fs::default()
+        .unit("docker.service", "")
+        .unit("kubelet.service", "")
+        .file(
+            "/etc/kubernetes/manifests/kube-apiserver.yaml",
+            "spec:\n  containers:\n  - command:\n    - --audit-log-path=/var/log/audit/kube.log\n",
+        )
+        .host());
+    let every = ServiceSelection::Keyword(SelectionKeyword::All);
+    let docker = ServiceSelection::List(vec!["docker".into()]);
+    let host = ["docker-journal", "kube-control-plane-audit"];
+    let nested = ["docker-containers", "coredns-pods"];
+    for (services_asked, containers, want, left_out) in [
+        (&every, false, &host[..], &nested[..]),
+        (&every, true, &[host, nested].concat()[..], &[][..]),
+        (
+            &docker,
+            false,
+            &["docker-journal", "docker-containers"][..],
+            &nested[1..],
+        ),
+    ] {
+        let section = DiscoverSection {
+            services: services_asked.clone(),
+            containers,
+            ..DiscoverSection::default()
+        };
+        let report = discover(&built_in(), &services, &section, &HashSet::new());
+        let found: Vec<&str> = report.found.iter().map(|d| d.section.name()).collect();
+        for name in want {
+            assert!(found.contains(name), "{name} {section:?}\n{found:?}");
+        }
+        for name in left_out {
+            assert!(!found.contains(name), "{name} {section:?}\n{found:?}");
+        }
+        let said = "docker: its container logs are read with `discover.containers: true`";
+        assert_eq!(
+            report.left_out.iter().any(|line| line == said),
+            left_out.contains(&"docker-containers"),
+            "{:?}",
+            report.left_out
+        );
+        assert!(
+            !report
+                .skipped
+                .iter()
+                .any(|line| line.contains("container logs")),
+            "{:?}",
+            report.skipped
+        );
+    }
+}
+
+#[test]
+fn a_container_log_left_out_is_no_fault_and_a_taken_name_is_not_left_out() {
+    let services = all(&Fs::default()
+        .unit("docker.service", "")
+        .file("/etc/docker/daemon.json", r#"{"log-driver": "local"}"#)
+        .host());
+    let look = |containers, taken: &[&str]| {
+        let section = DiscoverSection {
+            services: ServiceSelection::Keyword(SelectionKeyword::All),
+            containers,
+            ..DiscoverSection::default()
+        };
+        let taken = strings(taken).into_iter().collect();
+        discover(&built_in(), &services, &section, &taken)
+    };
+    let driver = |line: &String| line.contains("`local`");
+    let off = look(false, &[]);
+    assert!(!off.skipped.iter().any(driver), "{:?}", off.skipped);
+    let on = look(true, &[]);
+    assert!(on.skipped.iter().any(driver), "{:?}", on.skipped);
+    let docker = |report: &agent_core::discover::Report| {
+        (report.left_out.iter()).any(|line| line.starts_with("docker:"))
+    };
+    assert!(docker(&off), "{:?}", off.left_out);
+    assert!(!docker(&look(false, &["docker-containers"])));
+}
+
+#[test]
+fn a_container_folder_others_can_write_is_named_only_with_the_switch_on() {
+    for (unit, service, folder) in [
+        ("docker.service", "docker", "/var/lib/docker"),
+        ("kubelet.service", "coredns", "/var/log/pods"),
+    ] {
+        let mut host = Fs::default()
+            .unit(unit, "")
+            .file(&format!("{folder}/containers/a"), "");
+        host.loose = Some(folder.to_owned());
+        let services = all(&host.host());
+        for containers in [false, true] {
+            let section = DiscoverSection {
+                services: ServiceSelection::Keyword(SelectionKeyword::All),
+                containers,
+                ..DiscoverSection::default()
+            };
+            let report = discover(&built_in(), &services, &section, &HashSet::new());
+            let names = |lines: &[String], text: &str| {
+                let of = |line: &&String| line.starts_with(&format!("{service}:"));
+                lines.iter().filter(of).any(|line| line.contains(text))
+            };
+            assert_eq!(
+                names(&report.skipped, "others can write it"),
+                containers,
+                "{service}: {:?}",
+                report.skipped
+            );
+            assert_eq!(
+                names(&report.left_out, "container logs"),
+                !containers,
+                "{service}: {:?}",
+                report.left_out
+            );
+        }
+    }
+}
+
+#[test]
 fn a_target_the_agent_cannot_read_is_named_beside_the_logs_it_does() {
     let host = Fs::default()
         .unit("nginx.service", "")
@@ -2490,13 +2612,14 @@ fn the_real_platform_accounts_for_every_linux_service_on_this_host() {
             let name = d.section.name();
             name.starts_with(&prefix) && !longer(name)
         });
-        let skipped = report.skipped.iter().any(|line| {
+        let mut told = report.skipped.iter().chain(&report.left_out);
+        let skipped = told.any(|line| {
             let rest = line.strip_prefix(entry.id.as_str());
             rest.is_some_and(|rest| rest.starts_with([':', '-'])) && !longer(line)
         });
         assert!(
             found || skipped,
-            "{} is neither found nor skipped",
+            "{} is neither found nor told as skipped",
             entry.id
         );
     }
@@ -2850,8 +2973,8 @@ fn a_flag_in_a_container_hosts_unit_is_read_as_the_service_does() {
                 ),
             ],
             &[
-                "log_driver `syslog` writes no file",
                 "config /srv/gone.json not read: it does not exist",
+                "log_driver `syslog` writes no file",
             ],
         ),
         (

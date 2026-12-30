@@ -97,6 +97,7 @@ fn or_why(found: Vec<Page>, passed: &Passed, none: &str) -> Result<Vec<Page>, Mi
     Err(Missing {
         why: unread.map_or_else(|| none.to_owned(), |why| format!("{none}: {why}")),
         is_sure: unread.is_none(),
+        in_containers: false,
     })
 }
 
@@ -514,7 +515,7 @@ mod tests {
             (nginx as Find, "include private;"),
             (apache, "Include private"),
         ] {
-            let Missing { why, is_sure } =
+            let Missing { why, is_sure, .. } =
                 find(&One(config), Path::new("/etc/web.conf")).unwrap_err();
             assert!(!is_sure, "a file of it wasn't read");
             assert!(

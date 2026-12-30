@@ -54,7 +54,7 @@ The agents from the big log platforms have all gone back to steering your data i
 ## What we do differently
 
 - Turn on discovery and it finds the host's services and collects their logs.
-- It's opt-in, and one line: `discover: { services: all }`.
+- It's opt-in, and one line: `discover: { services: all }`. Container and pod logs need `containers: true` too.
 - Most agents need a module or a second agent per service, and paths typed in.
 - It reads log paths from each service's own config, so a moved log is found.
 - A service it doesn't know is a short [YAML file](docs/services.md): no code, no plugin.

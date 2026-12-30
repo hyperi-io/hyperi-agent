@@ -108,6 +108,7 @@ impl Service for DirService {
                 .filter_map(|l| l.strip_prefix("refused = "))
                 .map(str::to_owned)
                 .collect(),
+            ..Logs::default()
         })
     }
 }

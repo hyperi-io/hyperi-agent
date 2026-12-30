@@ -80,12 +80,12 @@ On a local disk the agent lets go of a file when another program opens it, as Wi
 
 ## Container hosts
 
-Docker hosts and Kubernetes nodes are read only when `discover.services` names them or is `all`. The agent covers what the host itself holds. Application pod logs, labels, events and the cluster-wide view stay with the cluster's own tooling, such as Rancher.
+`discover.services: all` reads the logs Docker and Kubernetes write on the host. `discover.containers: true` adds those inside containers and system pods. A service you name in `discover.services` needs no switch. Output a runtime sends to the journal (Podman, Docker's `journald` driver) is read with the journal either way. Application pod logs, events and container metrics stay with the cluster's tooling.
 
 - Docker: the daemon's journal, and each container's json-file log under the `data-root` that dockerd's `--data-root` or `/etc/docker/daemon.json` names, or the snap's own daemon.json for `docker-snap`. Each container record has `container_id`, plus `container` and `image` from the container's `config.v2.json`.
 - Kubernetes node: the kubelet, containerd, CRI-O, etcd, k3s and RKE2 logs, and the kube-proxy, CNI, CoreDNS, ingress and control-plane pod logs. Each record has `namespace`, `pod` and `container` from its path.
-- Control plane: the API server audit log, from `--audit-log-path` in the kube-apiserver manifest, or `audit-log-path` in the `kube-apiserver-arg` of k3s and RKE2. RKE2's default, `server/logs/audit.log`, is read too.
+- Control plane: the API server audit log, from `--audit-log-path` in the kube-apiserver manifest, or `audit-log-path` in the `kube-apiserver-arg` of k3s and RKE2. RKE2's default, `server/logs/audit.log`, is read.
 
 Rootless Docker isn't read, because its files belong to the user and fail the trust check. Docker Desktop on macOS and Windows keeps its containers inside its VM. Docker events aren't read either: they need the docker socket, and access to it is as good as root.
 
-With metrics on, a container host's host metrics leave out pod and CSI volumes and the interfaces Docker and the Kubernetes CNIs make per container. So containers coming and going add no series. Per-container metrics stay with the cluster's tooling, as its logs do. The defaults and how to change them are in [metrics.md](metrics.md).
+With metrics on, a container host's host metrics leave out pod and CSI volumes and the interfaces Docker and the Kubernetes CNIs make per container. So containers coming and going add no series. The defaults and how to change them are in [metrics.md](metrics.md).

@@ -826,6 +826,7 @@ pub(super) mod tests {
                 state => Err(Missing {
                     why: "it has none".into(),
                     is_sure: state == GONE,
+                    in_containers: false,
                 }),
             })
         }

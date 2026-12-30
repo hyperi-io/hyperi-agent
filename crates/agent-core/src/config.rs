@@ -840,6 +840,9 @@ pub struct DiscoverSection {
     pub services: ServiceSelection,
     /// With `all`: the ids to leave out. `metrics.services` leaves them out too.
     pub exclude: Vec<String>,
+    /// With `all`: read the logs of Docker containers and Kubernetes pods too. A service that
+    /// `services` names is read whole either way.
+    pub containers: bool,
     /// Seconds between looks for services installed, changed or removed since the last. At least 10.
     #[schemars(range(min = 10))]
     pub rescan_secs: u64,
@@ -856,6 +859,7 @@ impl Default for DiscoverSection {
         Self {
             services: ServiceSelection::default(),
             exclude: Vec::new(),
+            containers: false,
             rescan_secs: 300,
             overrides: BTreeMap::new(),
             definitions: Vec::new(),
@@ -880,6 +884,12 @@ impl DiscoverSection {
     #[must_use]
     pub fn lists(&self, id: &str) -> bool {
         matches!(&self.services, ServiceSelection::List(ids) if ids.iter().any(|i| i == id))
+    }
+
+    /// Whether the logs `id` has inside containers and pods are read.
+    #[must_use]
+    pub fn reads_containers_of(&self, id: &str) -> bool {
+        self.containers || self.lists(id)
     }
 
     /// Whether any service is selected.
@@ -1280,6 +1290,14 @@ pub enum FormatSection {
     /// is but does not parse keeps its message with `event.parse_error`.
     #[serde(rename = "windows-dns-debug")]
     WindowsDnsDebug(DnsDebugSection),
+}
+
+impl FormatSection {
+    /// Whether a container runtime writes it, for its containers.
+    #[must_use]
+    pub const fn is_container(&self) -> bool {
+        matches!(self, Self::Cri | Self::DockerJson)
+    }
 }
 
 /// Windows DNS Server debug log settings.
