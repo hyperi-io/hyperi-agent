@@ -721,7 +721,9 @@ impl RecordFilter {
         if let Some(scrubbing) = &self.scrubbing
             && let Some(mode) = decided.or(scrubbing.fallback)
         {
-            scrubbing.scrubbers.scrub(mode, &mut record.event, work);
+            // A sink sees a record once a route and once a retry, so only a source counts by name.
+            let source = (scrubbing.fallback).map(|_| record.stamp.source.name.as_str());
+            (scrubbing.scrubbers).scrub(mode, &mut record.event, work, source);
         }
         drop(buffers);
         true
@@ -2577,6 +2579,33 @@ mod tests {
                 .is_none(),
             "nothing to do builds no filter"
         );
+    }
+
+    #[test]
+    fn a_source_counts_its_tokens_by_name_and_a_sink_does_not() {
+        for (fallback, want) in [
+            (Some(ScrubModeSection::Enforce), json!("app")),
+            (None, json!(null)),
+        ] {
+            let tally = Arc::new(crate::scrub::Tally::default());
+            let section = crate::config::ScrubSection::default();
+            let scrubbers = Scrubbers::new(&section, None, Arc::clone(&tally)).unwrap();
+            let scrubbing = Scrubbing {
+                scrubbers: Arc::new(scrubbers),
+                fallback,
+            };
+            let rules = [scrub_rule("true", None)];
+            let filter =
+                RecordFilter::with_scrubbing(&rules, false, Arc::new(|| {}), Some(scrubbing))
+                    .unwrap()
+                    .unwrap();
+            let mut record = record("app", &json!({ "message": PAT }));
+            assert!(filter.apply(&mut record));
+            let summary = tally.summary();
+            assert_eq!(summary["redacted"], 1, "{fallback:?}");
+            let source = summary.pointer("/by_source/0/source");
+            assert_eq!(source.unwrap_or(&json!(null)), &want, "{fallback:?}");
+        }
     }
 
     #[test]

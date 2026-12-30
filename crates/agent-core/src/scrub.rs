@@ -11,6 +11,7 @@
 //! The scrubber makes every decision. This module turns the `scrub` section into its build
 //! options and its report into the agent's counts, and is the only one that names its crate.
 
+use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::path::Path;
@@ -124,6 +125,113 @@ impl fmt::Debug for Key {
     }
 }
 
+/// How gitleaks opens a rule that goes by a product's name near a random value, which guesses.
+const NEAR_A_NAME: &str = r"[\w.-]{0,50}?";
+
+/// The other rules that guess: by what comes after `curl -u`, or as 40 hex digits, which a git
+/// commit is too.
+const GUESSES: [&str; 7] = [
+    "curl-auth-header",
+    "curl-auth-user",
+    "facebook-access-token",
+    "freemius-secret-key",
+    "kubernetes-secret-yaml",
+    "nuget-config-password",
+    "sourcegraph-access-token",
+];
+
+/// Rules that want a name near a value with a prefix of its own.
+const HAVE_A_PREFIX_TOO: [&str; 2] = ["new-relic-user-api-key", "typeform-api-token"];
+
+/// The rules that know a token by its own form, such as `github-pat`.
+static TOKEN_RULES: LazyLock<BTreeSet<&'static str>> = LazyLock::new(|| {
+    let rules = shipped().map_or(&[][..], |config| &config.rules);
+    (rules.iter())
+        .filter(|rule| !NET_RULE_IDS.contains(&rule.id.as_str()))
+        .filter(|rule| !GUESSES.contains(&rule.id.as_str()))
+        .filter(|rule| {
+            (rule.regex.as_ref()).is_some_and(|regex| {
+                !regex.contains(NEAR_A_NAME) || HAVE_A_PREFIX_TOO.contains(&rule.id.as_str())
+            })
+        })
+        .map(|rule| rule.id.as_str())
+        .collect()
+});
+
+/// Most sources and rules [`Tally`] keeps tokens by, and the most of them a heartbeat lists.
+const KEPT_TOKENS: usize = 1024;
+const LISTED_TOKENS: usize = 50;
+
+/// The tokens one rule found in one source's records.
+#[derive(Debug, Default)]
+struct Tokens {
+    masked: u64,
+    /// Found by a source that observes, so left as written there.
+    observed: u64,
+    /// The find's place among all of them, so the latest can be listed first.
+    last: u64,
+}
+
+/// The tokens found, by source and rule.
+#[derive(Debug, Default)]
+struct TokensBySource {
+    rows: BTreeMap<(String, &'static str), Tokens>,
+    finds: u64,
+    /// The pairs let go to make room.
+    evicted: usize,
+}
+
+impl TokensBySource {
+    fn add(&mut self, source: &str, found: impl Iterator<Item = (&'static str, bool, u64)>) {
+        for (rule, masked, count) in found {
+            self.finds += 1;
+            let key = (source.to_owned(), rule);
+            if self.rows.len() >= KEPT_TOKENS && !self.rows.contains_key(&key) {
+                let last = |tokens: &Tokens| (tokens.observed > 0, tokens.last);
+                let oldest = self.rows.iter().min_by_key(|(_, tokens)| last(tokens));
+                if let Some(key) = oldest.map(|(key, _)| key.clone()) {
+                    self.rows.remove(&key);
+                    self.evicted += 1;
+                }
+            }
+            let tokens = self.rows.entry(key).or_default();
+            *(if masked {
+                &mut tokens.masked
+            } else {
+                &mut tokens.observed
+            }) += count;
+            tokens.last = self.finds;
+        }
+    }
+
+    /// The rows a heartbeat lists, those left as written first and then the latest, and how many
+    /// it leaves out, those let go included.
+    fn listed(&self) -> (Vec<Value>, usize) {
+        let mut rows: Vec<_> = self.rows.iter().collect();
+        rows.sort_by_key(|(_, tokens)| Reverse((tokens.observed > 0, tokens.last)));
+        let left_out = self.evicted + rows.len().saturating_sub(LISTED_TOKENS);
+        rows.truncate(LISTED_TOKENS);
+        let row = |((source, rule), tokens): (&(String, &str), &Tokens)| {
+            serde_json::json!({ "source": source, "rule": rule, "masked": tokens.masked,
+                "observed": tokens.observed })
+        };
+        (rows.into_iter().map(row).collect(), left_out)
+    }
+}
+
+/// Each token `report` has: its rule, whether it was masked, and how many.
+fn tokens_in(report: &Report) -> impl Iterator<Item = (&'static str, bool, u64)> {
+    report.entries().filter_map(|entry| {
+        let masked = match entry.kind {
+            FindKind::Redacted => true,
+            FindKind::Observed => false,
+            _ => return None,
+        };
+        let &rule = TOKEN_RULES.get(entry.rule)?;
+        Some((rule, masked, u64::from(entry.count)))
+    })
+}
+
 /// One rule's counts, by layer and kind.
 type RuleCounts = BTreeMap<(&'static str, &'static str), u64>;
 
@@ -136,6 +244,8 @@ pub struct Tally {
     skipped: Mutex<Vec<String>>,
     /// Records a scrub changed.
     changed: AtomicU64,
+    /// The tokens found as each source was read.
+    tokens: Mutex<TokensBySource>,
 }
 
 /// One count of the tally.
@@ -153,9 +263,17 @@ pub struct TallyRow {
 }
 
 impl Tally {
-    fn add(&self, report: &Report) {
+    /// Adds what `report` found, in the records of `source` where a source is being read.
+    fn add(&self, report: &Report, source: Option<&str>) {
         if report.is_empty() {
             return;
+        }
+        if let Some(source) = source {
+            let mut found = tokens_in(report).peekable();
+            if found.peek().is_some() {
+                let mut tokens = self.tokens.lock().unwrap_or_else(PoisonError::into_inner);
+                tokens.add(source, found);
+            }
         }
         if report.changed() {
             self.changed.fetch_add(1, Ordering::Relaxed);
@@ -210,8 +328,8 @@ impl Tally {
         out
     }
 
-    /// The records changed, the totals by kind and the rules skipped, as the heartbeat reports
-    /// them.
+    /// The records changed, the totals by kind, the rules skipped and the tokens by source, as
+    /// the heartbeat reports them.
     #[must_use]
     pub fn summary(&self) -> Value {
         let mut summary = serde_json::Map::new();
@@ -236,6 +354,14 @@ impl Tally {
             .unwrap_or_else(PoisonError::into_inner)
             .len();
         summary.insert("skipped_rules".into(), skipped.into());
+        let tokens = self.tokens.lock().unwrap_or_else(PoisonError::into_inner);
+        let (rows, left_out) = tokens.listed();
+        drop(tokens);
+        if !rows.is_empty() {
+            // A key with "token" in it is masked by a sink that scrubs.
+            summary.insert("by_source".into(), rows.into());
+            summary.insert("by_source_omitted".into(), left_out.into());
+        }
         Value::Object(summary)
     }
 
@@ -337,8 +463,14 @@ impl Scrubbers {
         self.policies.is_some() && !matches!(mode, ScrubModeSection::Off)
     }
 
-    /// Scrubs `event` in `mode`, counting what it found.
-    pub fn scrub(&self, mode: ScrubModeSection, event: &mut Value, work: &mut Work) {
+    /// Scrubs `event` in `mode`, counting what it found, by `source` too where one is being read.
+    pub fn scrub(
+        &self,
+        mode: ScrubModeSection,
+        event: &mut Value,
+        work: &mut Work,
+        source: Option<&str>,
+    ) {
         let Some(policies) = &self.policies else {
             return;
         };
@@ -352,7 +484,7 @@ impl Scrubbers {
             .get_or_insert_with(|| (scrubber.scratch(), scrubber.report()));
         report.clear();
         scrubber.scrub_in_place_with(event, scratch, report);
-        self.tally.add(report);
+        self.tally.add(report, source);
     }
 }
 
@@ -572,12 +704,88 @@ mod tests {
         };
         let scrubbers = Scrubbers::new(&section, None, Arc::default()).unwrap();
         let mut event = json!({ "message": format!("pushed with {PAT} today") });
-        scrubbers.scrub(ScrubModeSection::Enforce, &mut event, &mut Work::default());
+        scrubbers.scrub(
+            ScrubModeSection::Enforce,
+            &mut event,
+            &mut Work::default(),
+            None,
+        );
         event["message"].as_str().unwrap().to_owned()
     }
 
     /// Split so secret scanners of this repo pass it over.
     const PAT: &str = concat!("ghp_", "R2b9Kq7LmX4vT8zW1nY6pC3sD5fG0hJ2kQ9w");
+
+    #[test]
+    fn tokens_are_counted_by_the_source_they_were_read_from() {
+        let tally = Arc::new(Tally::default());
+        let scrubbers = Scrubbers::new(&ScrubSection::default(), None, Arc::clone(&tally)).unwrap();
+        let scrub = |mode, message: &str, source| {
+            let mut event = json!({ "message": message });
+            scrubbers.scrub(mode, &mut event, &mut Work::default(), source);
+        };
+        let pat = format!("pushed with {PAT}");
+        let (mask, observe) = (ScrubModeSection::Enforce, ScrubModeSection::Observe);
+        assert!(tally.summary().get("by_source").is_none(), "none found yet");
+        scrub(observe, &pat, Some("ci"));
+        scrub(mask, &pat, Some("app"));
+        scrub(mask, &format!("{pat} then {PAT}"), Some("app"));
+        scrub(mask, &pat, None);
+        // Found by an address's form and by a name beside it, so neither is a known token.
+        scrub(mask, "mailed ops@corp.internal", Some("app"));
+        scrub(mask, "password=hunter2", Some("app"));
+        let summary = tally.summary();
+        assert_eq!(
+            summary["by_source"],
+            json!([
+                { "source": "ci", "rule": "github-pat", "masked": 0, "observed": 1 },
+                { "source": "app", "rule": "github-pat", "masked": 3, "observed": 0 },
+            ]),
+            "one left as written comes first"
+        );
+        assert_eq!(summary["by_source_omitted"], 0);
+        assert_eq!(summary["redacted"], 6, "a sink's finds are in the totals");
+        let mut beat = json!({ "scrub": summary });
+        let sent = beat.clone();
+        scrubbers.scrub(mask, &mut beat, &mut Work::default(), None);
+        assert_eq!(beat, sent, "a sink that scrubs leaves the list");
+    }
+
+    #[test]
+    fn a_heartbeat_lists_the_latest_tokens_and_says_how_many_it_leaves_out() {
+        let tally = Arc::new(Tally::default());
+        let scrubbers = Scrubbers::new(&ScrubSection::default(), None, Arc::clone(&tally)).unwrap();
+        let sources = KEPT_TOKENS + 10;
+        for n in 0..sources {
+            let mut event = json!({ "message": PAT });
+            let source = format!("app-{n}");
+            let mode = ScrubModeSection::Enforce;
+            scrubbers.scrub(mode, &mut event, &mut Work::default(), Some(&source));
+        }
+        let summary = tally.summary();
+        let rows = summary["by_source"].as_array().unwrap();
+        assert_eq!(rows.len(), LISTED_TOKENS);
+        assert_eq!(rows[0]["source"], format!("app-{}", sources - 1));
+        assert_eq!(summary["by_source_omitted"], sources - LISTED_TOKENS);
+    }
+
+    #[test]
+    fn the_token_rules_are_those_that_know_a_token_by_its_form() {
+        for (rule, known) in [
+            ("github-pat", true),
+            ("aws-access-token", true),
+            ("private-key", true),
+            ("typeform-api-token", true),
+            ("generic-api-key", false),
+            ("curl-auth-user", false),
+            ("sourcegraph-access-token", false),
+            ("facebook-secret", false),
+            ("windows-net-use-password", false),
+            ("email", false),
+        ] {
+            assert_eq!(TOKEN_RULES.contains(rule), known, "{rule}");
+        }
+    }
 
     #[test]
     fn a_hash_token_is_the_same_wherever_the_key_is_and_differs_with_another() {
@@ -593,7 +801,12 @@ mod tests {
         let scrubbers = Scrubbers::new(&ScrubSection::default(), None, Arc::default()).unwrap();
         let mut event = json!({ "_SYSTEMD_UNIT": "user@1000.service",
             "MESSAGE": "Started getty@tty1.service, mailed ops@corp.internal" });
-        scrubbers.scrub(ScrubModeSection::Enforce, &mut event, &mut Work::default());
+        scrubbers.scrub(
+            ScrubModeSection::Enforce,
+            &mut event,
+            &mut Work::default(),
+            None,
+        );
         let after = json!({ "_SYSTEMD_UNIT": "user@1000.service",
             "MESSAGE": "Started getty@tty1.service, mailed [EMAIL_REDACTED]" });
         assert_eq!(event, after);
@@ -618,7 +831,12 @@ mod tests {
             ("password", "hunter2"),
         ] {
             let mut event = json!({ "message": line(value, name) });
-            scrubbers.scrub(ScrubModeSection::Enforce, &mut event, &mut Work::default());
+            scrubbers.scrub(
+                ScrubModeSection::Enforce,
+                &mut event,
+                &mut Work::default(),
+                None,
+            );
             let after = event["message"].as_str().unwrap();
             if after.contains(value) || !after.contains("&page=2 HTTP/1.1") {
                 leaks.push(after.to_owned());
@@ -639,12 +857,22 @@ mod tests {
             "user_data": { "EventXML": { "SessionID": "3" } },
         });
         let read = event.clone();
-        scrubbers.scrub(ScrubModeSection::Enforce, &mut event, &mut Work::default());
+        scrubbers.scrub(
+            ScrubModeSection::Enforce,
+            &mut event,
+            &mut Work::default(),
+            None,
+        );
         assert_eq!(event, read);
 
         let mut event = json!({ "event_data": { "AccessToken": "%%1842" } });
         let read = event.clone();
-        scrubbers.scrub(ScrubModeSection::Enforce, &mut event, &mut Work::default());
+        scrubbers.scrub(
+            ScrubModeSection::Enforce,
+            &mut event,
+            &mut Work::default(),
+            None,
+        );
         assert_ne!(event, read, "a token field is masked");
     }
 
@@ -656,7 +884,12 @@ mod tests {
             r#"{"c":"net use \\\\srv\\share p4ss\\","n":1}"#,
         ] {
             let mut event = json!({ "message": text });
-            scrubbers.scrub(ScrubModeSection::Enforce, &mut event, &mut Work::default());
+            scrubbers.scrub(
+                ScrubModeSection::Enforce,
+                &mut event,
+                &mut Work::default(),
+                None,
+            );
             let masked = event["message"].as_str().unwrap();
             assert!(!masked.contains("p4ss"), "{text} -> {masked}");
             let read: Result<Value, _> = serde_json::from_str(masked);
@@ -727,7 +960,12 @@ mod tests {
         for (line, kept, password) in cases {
             let mut event = json!({ "event_data": { "CommandLine": line },
                 "message": format!("Process Command Line:\t{line}\r\n") });
-            scrubbers.scrub(ScrubModeSection::Enforce, &mut event, &mut Work::default());
+            scrubbers.scrub(
+                ScrubModeSection::Enforce,
+                &mut event,
+                &mut Work::default(),
+                None,
+            );
             for text in [&event["event_data"]["CommandLine"], &event["message"]] {
                 let text = text.as_str().unwrap();
                 assert!(text.contains(kept), "{line} -> {text}");
@@ -833,7 +1071,12 @@ mod tests {
         let mut leaks = Vec::new();
         for (what, line, secret) in cases {
             let mut event = json!({ "message": line });
-            scrubbers.scrub(ScrubModeSection::Enforce, &mut event, &mut Work::default());
+            scrubbers.scrub(
+                ScrubModeSection::Enforce,
+                &mut event,
+                &mut Work::default(),
+                None,
+            );
             let after = event["message"].as_str().unwrap();
             if after.contains(secret) {
                 leaks.push(format!("{what}: {after}"));
@@ -855,7 +1098,12 @@ mod tests {
             ),
         ];
         for (at, mut event) in cases {
-            scrubbers.scrub(ScrubModeSection::Enforce, &mut event, &mut Work::default());
+            scrubbers.scrub(
+                ScrubModeSection::Enforce,
+                &mut event,
+                &mut Work::default(),
+                None,
+            );
             assert!(event.is_object(), "{at}: {event}");
             let text = event.to_string();
             assert!(!text.contains(bob) && !text.contains(ann), "{at}: {text}");
@@ -874,7 +1122,12 @@ mod tests {
         };
         let scrubbers = Scrubbers::new(&section, None, Arc::default()).unwrap();
         let mut event = json!({ "MESSAGE": "mailed ops@corp.internal and bob@example.com" });
-        scrubbers.scrub(ScrubModeSection::Enforce, &mut event, &mut Work::default());
+        scrubbers.scrub(
+            ScrubModeSection::Enforce,
+            &mut event,
+            &mut Work::default(),
+            None,
+        );
         let after = json!({ "MESSAGE": "mailed ops@corp.internal and [EMAIL_REDACTED]" });
         assert_eq!(event, after);
     }
@@ -902,7 +1155,12 @@ mod tests {
             assert_eq!(empty_allow_values(&section), [named]);
             let scrubbers = Scrubbers::new(&section, None, Arc::default()).unwrap();
             let mut event = json!({ "MESSAGE": "mailed bob@example.com" });
-            scrubbers.scrub(ScrubModeSection::Enforce, &mut event, &mut Work::default());
+            scrubbers.scrub(
+                ScrubModeSection::Enforce,
+                &mut event,
+                &mut Work::default(),
+                None,
+            );
             assert_eq!(
                 event,
                 json!({ "MESSAGE": "mailed [EMAIL_REDACTED]" }),
