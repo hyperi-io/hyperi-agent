@@ -1732,6 +1732,7 @@ dependencies = [
  "anyhow",
  "bench-harness",
  "clap",
+ "flate2",
  "mimalloc",
  "scalo",
  "serde_json",

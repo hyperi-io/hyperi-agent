@@ -10,7 +10,7 @@
 //! tokio sockets because a flap has to close the listener and every open connection, which
 //! `axum::serve` does not let a caller do.
 
-use std::io::ErrorKind;
+use std::io::{ErrorKind, Read as _};
 use std::net::SocketAddr;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
@@ -263,7 +263,12 @@ async fn read_request(stream: &mut TcpStream, buffered: &mut Vec<u8>) -> Result<
     }
     let body = buffered[body_start..body_start + length].to_vec();
     buffered.drain(..body_start + length);
-    Ok(Some(body))
+    if !head.contains("content-encoding: gzip") {
+        return Ok(Some(body));
+    }
+    let mut text = Vec::new();
+    flate2::read::MultiGzDecoder::new(&body[..]).read_to_end(&mut text)?;
+    Ok(Some(text))
 }
 
 fn find(haystack: &[u8], needle: &[u8]) -> Option<usize> {

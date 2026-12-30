@@ -1,6 +1,6 @@
 // Project:   hyperi-agent
 // File:      tests/soak/probe.rs
-// Purpose:   Reads a process's memory, descriptors or handles, and threads
+// Purpose:   Reads a process's memory, CPU time, descriptors or handles, and threads
 // Language:  Rust
 //
 // License:   Apache-2.0
@@ -20,6 +20,8 @@ pub struct Reading {
     pub fds: f64,
     /// Threads.
     pub threads: f64,
+    /// CPU time used since it started, in seconds.
+    pub cpu_secs: f64,
 }
 
 /// Reads `pid`. Fails when the process is gone, which the caller treats as the agent dying.
@@ -36,7 +38,20 @@ pub fn read(pid: u32) -> Result<Reading> {
         rss_kib,
         fds: count(fds),
         threads,
+        cpu_secs: cpu_secs(&std::fs::read_to_string(format!("/proc/{pid}/stat"))?)?,
     })
+}
+
+/// The user and system time of a `/proc/<pid>/stat`, which counts 100 ticks a second.
+#[cfg(target_os = "linux")]
+fn cpu_secs(stat: &str) -> Result<f64> {
+    // The name comes before these, in brackets, and may hold spaces.
+    let (_, after_name) = stat.rsplit_once(')').context("no name in /proc stat")?;
+    let ticks: Vec<f64> = (after_name.split_whitespace().skip(11).take(2))
+        .map(str::parse)
+        .collect::<Result<_, _>>()?;
+    anyhow::ensure!(ticks.len() == 2, "a short /proc stat");
+    Ok(ticks.iter().sum::<f64>() / 100.0)
 }
 
 #[cfg(target_os = "linux")]
@@ -61,10 +76,14 @@ pub fn read(pid: u32) -> Result<Reading> {
         .lines()
         .count()
         .saturating_sub(1);
+    // `ps` prints it as minutes and seconds, `3:07.52`.
+    let time = run("ps", &["-o", "time=", "-p", &pid.to_string()])?;
+    let (minutes, secs) = (time.trim().split_once(':')).context("ps printed no time")?;
     Ok(Reading {
         rss_kib,
         fds: count(fds),
         threads: count(threads),
+        cpu_secs: minutes.parse::<f64>()?.mul_add(60.0, secs.parse()?),
     })
 }
 
@@ -72,7 +91,8 @@ pub fn read(pid: u32) -> Result<Reading> {
 pub fn read(pid: u32) -> Result<Reading> {
     let script = format!(
         "$p = Get-Process -Id {pid} -ErrorAction Stop; \
-         '{{0}} {{1}} {{2}}' -f $p.WorkingSet64, $p.HandleCount, $p.Threads.Count"
+         '{{0}} {{1}} {{2}} {{3}}' -f $p.WorkingSet64, $p.HandleCount, $p.Threads.Count, \
+         $p.TotalProcessorTime.TotalSeconds"
     );
     let out = run(
         "powershell.exe",
@@ -89,6 +109,7 @@ pub fn read(pid: u32) -> Result<Reading> {
         rss_kib: next()? / 1024.0,
         fds: next()?,
         threads: next()?,
+        cpu_secs: next()?,
     })
 }
 
@@ -125,6 +146,10 @@ mod tests {
         assert!(me.rss_kib > 100.0, "{me:?}");
         assert!(me.fds >= 3.0, "{me:?}");
         assert!(me.threads >= 1.0, "{me:?}");
+        assert!(me.cpu_secs >= 0.0, "{me:?}");
         assert!(read(u32::MAX - 1).is_err());
+        let stat = "7 (a) b) S 1 7 7 0 -1 4194560 1 2 3 4 250 50 9 9 20 0";
+        assert!((cpu_secs(stat).unwrap() - 3.0).abs() < 1e-9);
+        assert!(cpu_secs("7 (a) S 1").is_err());
     }
 }
