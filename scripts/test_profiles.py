@@ -133,6 +133,7 @@ def test_a_broken_label_is_refused(row: dict, said: str) -> None:
     ("path", "more", "said"),
     [
         ("collect/windows", {"collect": ["haproxy"]}, "haproxy is no profile"),
+        ("collect/windows", {"collect": ["tls-check"]}, "tls-check picks up no event"),
         ("collect/windows", {"collect": ["low", "high"]}, "so it names one"),
         ("collect/windows", {"collect": ["iis"], "without": "sysmon"}, "a level alone"),
         ("collect/macos", {"collect": ["compliance"]}, "compliance is no profile"),

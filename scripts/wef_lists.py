@@ -87,8 +87,12 @@ def main() -> int:
     args = parser.parse_args()
     rules = json.loads(RULES.read_text(encoding="utf-8"))["rules"]
     services = json.loads(SERVICES.read_text(encoding="utf-8"))["services"]
+    made = lists(rules, services)
+    extra = sorted({path.name for path in ASSETS.glob("hyperi-wef-*.xml")} - set(made))
+    for name in extra:
+        print(f"{name}: no rule makes this list, so delete it")
     stale = []
-    for name, text in lists(rules, services).items():
+    for name, text in made.items():
         path = ASSETS / name
         if path.exists() and path.read_text(encoding="utf-8") == text:
             continue
@@ -98,7 +102,7 @@ def main() -> int:
     verb = "differs from the rules" if args.check else "written"
     for name in stale:
         print(f"{name}: {verb}")
-    return 1 if args.check and stale else 0
+    return 1 if extra or args.check and stale else 0
 
 
 if __name__ == "__main__":

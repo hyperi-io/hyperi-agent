@@ -933,7 +933,9 @@ fn docker_reads_its_events_and_the_containers_under_its_data_root() {
     let moved = r"D:\docker\containers\*\*-json.log";
     let flagged = format!(r"{RUN} --data-root E:\docker");
     let own_config = format!(r"{RUN} --config-file E:\daemon.json");
+    let quoted = format!(r#"{RUN} "--data-root=E:\Docker Data""#);
     let own_driver = format!(r"{RUN} --log-driver etwlogs");
+    let same_driver = format!(r"{RUN} --log-driver=json-file");
     let cases = [
         (RUN, None, Some(default), None),
         (RUN, Some("{}"), Some(default), None),
@@ -952,7 +954,14 @@ fn docker_reads_its_events_and_the_containers_under_its_data_root() {
         ),
         (&flagged, None, None, Some("use daemon.json instead")),
         (&own_config, None, None, Some("use daemon.json instead")),
-        (&own_driver, None, None, Some("use daemon.json instead")),
+        (&quoted, None, None, Some("use daemon.json instead")),
+        (
+            &own_driver,
+            None,
+            Some(default),
+            Some("only a container set to json-file is read"),
+        ),
+        (&same_driver, None, Some(default), None),
     ];
     for (command, daemon, want, refusal) in cases {
         let mut host = Host::new().text(SERVICE, "ImagePath", command);

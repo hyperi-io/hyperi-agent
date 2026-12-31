@@ -177,12 +177,14 @@ def rule_faults(files: rules.Files) -> Iterator[str]:
         folder, _, os = path.removeprefix("rules/").removesuffix(".json").partition("/")
         if folder not in ("collect", "labels"):
             continue
-        known = names(files, os)
+        known, known_overlays = names(files, os), overlays(files)
         for rule in file["rules"]:
             where = rules.places(rule) if folder == "collect" else ()
             for name in where:
                 if name not in known:
                     yield f"{rule['id']}: {name} is no profile with anything on {os}"
+                elif known_overlays.get(name, {}).get("kind", "service") != "service":
+                    yield f"{rule['id']}: {name} picks up no event, as it stands for no service"
             if len(set(where) & set(rules.LEVELS)) > 1:
                 yield f"{rule['id']}: a level holds those below it, so it names one"
             if "without" in rule and set(where) - set(rules.LEVELS):

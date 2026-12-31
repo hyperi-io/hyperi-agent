@@ -347,6 +347,7 @@ def test_a_file_the_agent_would_refuse_or_never_read_fails() -> None:
         (fields, FILES[fields] | {"windows-event": {"X": other}}, "a test of itself"),
         ("rules/noise/linux.json", {"format": 1, "rules": []}, "nothing reads"),
         ("rules/collect/extra.json", FILES[collect], "nothing reads"),
+        ("rules/profiles/extra.json", {}, "nothing reads"),
     ):
         found = rules.faults(FILES | {name: FILES.get(name, {}) | change})
         assert any(want in fault for fault in found), (name, change, found)

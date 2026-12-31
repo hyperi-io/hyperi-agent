@@ -137,7 +137,7 @@ The log SQL Server starts at its next restart takes the access from its folder.
 Docker opens the folder it makes, `%ProgramData%\docker`, to SYSTEM and Administrators alone. With `docker` in `discover.services` the agent reads the daemon's events from the Application log, and warns about the rest. To read the container logs as well, give its account read access.
 
 - Beside each log Docker keeps the container's settings, with the passwords in its environment variables. This opens those to the agent's account too.
-- The agent reads the daemon's settings from `daemon.json` alone. Where the Docker service is started with `--data-root`, `--config-file` or `--log-driver`, move them to `%ProgramData%\docker\config\daemon.json` first.
+- The agent reads the daemon's settings from `daemon.json` alone. Where the Docker service is started with `--data-root` or `--config-file`, move the settings to `%ProgramData%\docker\config\daemon.json` first.
 
 From an administrator's PowerShell:
 

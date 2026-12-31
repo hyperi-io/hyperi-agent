@@ -75,6 +75,11 @@ SOURCES = {
 
 # Every file something reads. A rule in any other would be checked and never run.
 READ = {
+    # scripts/profiles.py reads these.
+    *(
+        f"rules/profiles/{name}.json"
+        for name in ("schema", "labels", "services", "goals", "standards")
+    ),
     "rules/schema.json",
     "rules/fields.json",
     *(
@@ -430,8 +435,7 @@ def form_faults(name: str, file: Any, schema: Rule) -> Iterator[str]:
 def faults(files: Files, extra: Files | None = None) -> list[str]:
     """Return what is wrong with the rules, and with macOS labels files given by name."""
     schema, fields = files["rules/schema.json"], files["rules/fields.json"]
-    # scripts/profiles.py reads the profiles.
-    mine = (n for n in files if n.startswith("rules/") and "/profiles/" not in n)
+    mine = (n for n in files if n.startswith("rules/"))
     if unread := sorted(n for n in mine if n not in READ):
         return [f"{name}: nothing reads this file" for name in unread]
     folders = tuple(f"rules/{folder}/" for folder in FOLDERS)

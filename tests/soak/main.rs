@@ -748,6 +748,7 @@ async fn soak_run() -> Result<()> {
     // The load ends. The intake comes back and gets time to take what is outstanding.
     if let Some(f) = flapper {
         f.abort();
+        let _ = f.await;
     }
     stop.store(true, Ordering::Relaxed);
     let writer_report = writer_thread

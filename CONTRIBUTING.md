@@ -79,7 +79,7 @@ hyperi-agent collects a host's log files, the Windows Event Log, the journal and
 - A passing Linux run proves nothing about Windows code, because `cfg(windows)` paths compile only on the Windows CI leg. `scripts/windows-check.sh <user@host>` runs both clippy passes and every test on a Windows host over ssh before you push.
 - `scripts/mac_check.py <user@host> setup|binary|put|run|stop|clean` runs a release or a local build on an Apple silicon Mac over ssh, as that user in `~/hyperi-agent-check`, with nothing installed. `run SECONDS SCRIPT` ends the script's whole process group at the limit, because the agent reads SIGHUP as a reload and outlives a closed ssh session.
 
-`cargo kani -p agent-core -j 4` proves that a stored file position reads back as it was written. CI runs the proofs on main and on a release, not on a pull request, so run them after a change to `encode_position`, `decode_position` or `Listed`. It took 4 minutes and 22 GB of memory on a Linux host with 32 threads, after `cargo install --locked kani-verifier` and `cargo kani setup`.
+`cargo kani -p agent-core -j 4` proves that a stored file position reads back as it was written. A CSV or W3C log's column names are left to the ordinary tests. CI runs the proofs on main and on a release, not on a pull request, so run them after a change to `encode_position`, `decode_position` or `Listed`. It took 4 minutes and 22 GB of memory on a Linux host with 32 threads, after `cargo install --locked kani-verifier` and `cargo kani setup`.
 
 ### What tends to bite
 
@@ -93,6 +93,6 @@ hyperi-agent collects a host's log files, the Windows Event Log, the journal and
 
 - Depends on scalo-rs, through the `scalo` crate in the version range `Cargo.toml` pins. It provides the logger, shutdown handling, the YAML reader, the config cascade and its policy layer, and the CEL filter engine. The memory guard, the gRPC Vector client and the OTLP and UDP transports come from it too.
 - Depends on hyperi-ci. `.github/workflows/` calls its reusable `rust-ci.yml` and `linux-repo.yml` workflows and its `setup-uv` action, configured by `.hyperi-ci.yaml`.
-- Gives the edge integrations `rules/`, the shared event rules, which they copy with `scripts/shared_files.py` ([rules/README.md](rules/README.md)). `scripts/rules.py` checks them. After a change to `rules/collect/windows.json`, `uv run scripts/wef_lists.py` writes the query lists in `crates/agent-windows/assets/` that the MSI installs.
+- Gives the edge integrations `rules/`, the shared event rules, which they copy with `scripts/shared_files.py` ([rules/README.md](rules/README.md)). `scripts/rules.py` checks them. After a change to `rules/collect/windows.json`, `uv run scripts/wef_lists.py` writes the query lists in `crates/agent-windows/assets/` that the MSI installs, and `uv run scripts/profiles.py` writes `docs/reference/profiles.md`.
 - Gives the edge integrations `attack/`, the technique ids and names of a MITRE ATT&CK release. `scripts/attack.py` makes it, and `.github/workflows/attack.yml` looks for a new version each week and opens a pull request.
 - Ships records to a receiver over HTTPS, such as EdgeStream Hub's intake, or to a syslog, Vector gRPC, OTLP or one-way UDP receiver. Nothing depends on this repo, and dfe-infra's `suite.yaml` has no edge to it.

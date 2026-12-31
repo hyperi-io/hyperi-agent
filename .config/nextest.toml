@@ -14,7 +14,7 @@ slow-timeout = { period = "60s", terminate-after = 6 }
 
 # Runs for as long as SOAK_SECS says.
 [[profile.default.overrides]]
-filter = 'binary(soak)'
+filter = 'binary(soak) & test(=soak_run)'
 slow-timeout = { period = "60s" }
 
 # The Event Log tests write to the host's Application log and register sources and logs. The

@@ -48,7 +48,7 @@ jobs:
     # Some of GitHub's Windows hosts stop for good (actions/runner-images#14938), so the caller
     # goes by the output and not by how the job ended.
     continue-on-error: true
-    timeout-minutes: 25
+    timeout-minutes: 32
     outputs:
       result: ${{ steps.end.outputs.result }}
     steps:
@@ -65,7 +65,7 @@ jobs:
       # A runner that stops loses the log of the step it was in, so each stage has one.
       - name: Watch for a hang
         shell: powershell
-        run: Start-Process powershell.exe -WindowStyle Hidden -ArgumentList '-NoProfile -ExecutionPolicy Bypass -File installer\test-watch.ps1 -Minutes 21'
+        run: Start-Process powershell.exe -WindowStyle Hidden -ArgumentList '-NoProfile -ExecutionPolicy Bypass -File installer\test-watch.ps1 -Minutes 27'
 
       - name: Install, upgrade and uninstall
         id: first

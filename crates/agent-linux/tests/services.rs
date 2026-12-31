@@ -260,7 +260,7 @@ const NO_FILE: &str = "an include matches no file";
 const NO_HOST_NAME: &str = "slow log not read: base: host is not set";
 
 /// Every Linux built-in, in catalogue order.
-const LINUX_IDS: [&str; 32] = [
+const LINUX_IDS: [&str; 33] = [
     "nginx",
     "httpd",
     "postgresql",
@@ -324,6 +324,8 @@ fn node_services_read_their_journal_files_and_pod_logs() {
         .unit("crio.service", "")
         .unit("etcd.service", "")
         .unit("keepalived.service", "")
+        .unit("falco-kmod.service", "")
+        .file("/var/log/tetragon/tetragon.log", "")
         .host();
     let pod_logs = |part: &'static str, globs: &[&str]| {
         let paths = globs.iter().map(|glob| format!("/var/log/pods/{glob}"));
@@ -473,6 +475,15 @@ fn node_services_read_their_journal_files_and_pod_logs() {
                 ],
             )],
         ),
+        ("falco", vec![("journal", strings(&["falco-kmod.service"]))]),
+        (
+            "falco-pods",
+            vec![pod_logs("pods", &["falco_falco-*_*/falco/*.log"])],
+        ),
+        (
+            "tetragon",
+            vec![("events", strings(&["/var/log/tetragon/tetragon.log"]))],
+        ),
     ];
     for (id, want) in cases {
         let service = svc(&host, id);
@@ -592,6 +603,7 @@ fn each_pod_log_pattern_matches_the_folders_a_kubelet_makes() {
             "kube-scheduler",
         ),
         ("etcd-pods", "pods", "kube-system_etcd-cp1", "etcd"),
+        ("falco-pods", "pods", "falco_falco-8kq2x", "falco"),
         (
             "kube-proxy",
             "pods",
@@ -920,7 +932,7 @@ fn docker_reads_its_containers_under_the_data_root_daemon_json_names() {
 #[test]
 fn a_service_is_not_installed_without_its_unit_or_config_and_the_reason_names_both() {
     let kubernetes: &[&str] = &["kubelet.service", "k3s.service", "rke2-agent.service"];
-    let rows: [(&str, &[&str]); 32] = [
+    let rows: [(&str, &[&str]); 33] = [
         ("nginx", &["nginx.service", "/etc/nginx/nginx.conf"]),
         ("httpd", &["apache2.service", "/etc/httpd/conf/httpd.conf"]),
         ("postgresql", &["/etc/postgresql", "postgresql*.service"]),
