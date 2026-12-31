@@ -23,7 +23,7 @@ The names don't change with the host, the distribution or the file's path. `/var
 - A journal entry is `linux.auditd` from the kernel's audit system, `linux.auth` in the `auth` and `authpriv` facilities and `linux.sysmon` from Sysmon. After those, a built-in [discovered service](services.md)'s entry is `<service>.journal`, your own service's has the `dataset` of the log sent there, and any other is `linux.system`.
 - A discovered service's log has one name for each kind, such as `nginx.access`. Several copies of a service share it, and `source.name` says which copy.
 - The macOS sources are `macos.audit` and `macos.log`.
-- The agent's own records are `hyperi.status` (start and heartbeats), `hyperi.compliance` ([checks](checks.md)), `hyperi.secrets` ([the count of tokens in files](secret-files.md)) and `hyperi.log`.
+- The agent's own records are `hyperi.status` (start and heartbeats), `hyperi.compliance` ([checks](checks.md)), `hyperi.secrets` ([the count of files that hold tokens](secret-files.md)) and `hyperi.log`.
 - Any other file is `custom.file`. A source that reads one of the agent's default files alone keeps that file's name.
 
 ## Naming your own logs

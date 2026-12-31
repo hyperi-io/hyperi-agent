@@ -144,10 +144,10 @@ pub struct AgentConfig {
     /// Catalogue services to find and read, beside `sources`. Off unless named.
     #[serde(default)]
     pub discover: DiscoverSection,
-    /// What this host collects, by name and in any order: a level (`low`, `medium` or `high`), overlays such as `web` and `dns`, and services such as `nginx`. `docs/reference/profiles.md` lists them. They add up, and the highest level counts. With no level named it starts at `medium`. The Linux, Windows and macOS endpoint integrations take the same names.
+    /// What this host collects, by name and in any order: a level (`low`, `medium` or `high`), overlays such as `web` and `dns`, and services such as `nginx`. Every name is in `docs/reference/profiles.md`. They add up. The highest level counts, and with none named it starts at `medium`. With `sources` set, a level and a service's Event Log list do nothing. The Linux, Windows and macOS endpoint integrations take the same names.
     #[serde(default)]
     pub profiles: Vec<String>,
-    /// Overlays and services to leave off, though `profiles` or the host has them. A name in both lists is left out.
+    /// Overlays and services to turn off, whether `profiles` names them or the agent found them. A name in both lists is left out. It takes no level.
     #[serde(default)]
     pub leave_out: Vec<String>,
     /// The load budget and the masks of the platform's default selection, when `sources` is left out.
@@ -180,7 +180,7 @@ pub struct AgentConfig {
     /// Checks of this host's settings, sent as records. Off until `tls-check` in `profiles` or `site` turns one on.
     #[serde(default)]
     pub checks: ChecksSection,
-    /// A daily count of the files on this host that hold tokens. Off by default.
+    /// A daily count of the files on this host that hold tokens, on Linux and macOS. Off by default.
     #[serde(default)]
     pub secrets: SecretsSection,
     /// Retired, and refused at load: TLS 1.2 is a sink's `tls.exception`.
@@ -582,9 +582,9 @@ impl ChecksSection {
 #[derive(Debug, Clone, Default, Deserialize, Serialize, JsonSchema)]
 #[serde(default, deny_unknown_fields)]
 pub struct SecretsSection {
-    /// Once a day counts the login files, shell files and project files, such as `.env`, that hold a token, in each home on Linux and macOS. The record has counts by owner, sort of place and rule. No token, file name or path is sent. `hyperi-agent secrets list` prints the paths on the host itself.
+    /// Once a day counts the files that hold a token in the homes on this host's disks: a tool's login file, a shell file or a project file such as `.env`. The record has counts by owner, sort of place and rule, and says which homes it didn't finish. No token, file name or path is sent. `hyperi-agent secrets list` looks again and prints the paths on the host itself.
     pub scan: bool,
-    /// Folders of the site's own to look through beside the homes, such as `/projects`. Each is an absolute path, and never `/` or a system folder.
+    /// Folders of the site's own to look through beside the homes, such as `/projects`. Each is an absolute path with no `..` in it. `/` and system folders are rejected.
     pub folders: Vec<PathBuf>,
 }
 
@@ -858,11 +858,9 @@ impl SourceSection {
 pub struct DiscoverSection {
     /// `none`, `all`, or a list of catalogue ids.
     pub services: ServiceSelection,
-    /// The ids to leave out, whatever turns them on. `metrics.services` leaves them out too.
+    /// The ids to leave out of discovery, whatever turns them on. `metrics.services` leaves them out too. A Windows service's Event Log list stays on: `leave_out` turns off both.
     pub exclude: Vec<String>,
-    /// With `all` or a service from `profiles`: read the logs of Docker containers and Kubernetes
-    /// pods too. A service that `services` names is read whole either way. On Linux it also adds the container to each
-    /// record of auditd's log.
+    /// With `all` or a service from `profiles`: also read the container logs the service's definition names, such as Docker's containers or Traefik's pods. A service that `services` names is read whole either way. On Linux it also adds the container to auditd's records where the agent can tell which it was.
     pub containers: bool,
     /// Seconds between looks for services installed, changed or removed since the last. At least 10.
     #[schemars(range(min = 10))]
@@ -929,11 +927,11 @@ impl DiscoverSection {
             ServiceSelection::Keyword(SelectionKeyword::All) => true,
             ServiceSelection::List(ids) => ids.iter().any(|id| self.selects(id)),
         };
-        is_named || !self.by_profile.is_empty()
+        is_named || self.by_profile.iter().any(|id| self.selects(id))
     }
 }
 
-/// How much the platform's default selection collects.
+/// The load budget and the credential masks of the platform's default selection.
 #[derive(Debug, Clone, Default, Deserialize, Serialize, JsonSchema)]
 #[serde(default, deny_unknown_fields)]
 pub struct CollectionSection {
@@ -943,14 +941,9 @@ pub struct CollectionSection {
     /// The config's `leave_out`.
     #[serde(skip)]
     leave_out: Vec<String>,
-    /// A load budget that steps the level down and back up while `profiles` names none. Off unless set.
+    /// A load budget that steps the level down and back up on Linux and Windows while `profiles` names none. Off unless set.
     pub budget: BudgetSection,
-    /// `true` turns off the Windows credential masks. By default the Windows selection masks
-    /// passwords and tokens in process command lines (Security 4688, Sysmon 1), PowerShell script
-    /// blocks and pipeline output (4104, 4103), and Windows PowerShell's 400, 403, 600 and 800,
-    /// in the event's fields and its message text alike, whatever `scrub.mode` says. On a Mac it
-    /// turns off the mask on the arguments of a denied `sudo` for a tool that takes a password. The
-    /// scrub still masks the credentials it finds.
+    /// `true` turns off the default selection's own credential masks. On Windows they cover passwords and tokens in process command lines (Security 4688, Sysmon 1), PowerShell script blocks and pipeline output (4104, 4103) and Windows PowerShell's 400, 403, 600 and 800, in the event's fields and its message text alike. On a Mac without the macOS endpoint integration they cover the arguments of a denied `sudo` for a tool that takes a password. The masks run whatever `scrub.mode` says, and `scrub` goes on as it is set.
     pub keep_credentials: bool,
     /// The level the budget stepped to, which detection uses in place of the one it starts at.
     #[serde(skip)]
@@ -961,7 +954,7 @@ pub struct CollectionSection {
 #[derive(Debug, Clone, Default, Deserialize, Serialize, JsonSchema)]
 #[serde(default, deny_unknown_fields)]
 pub struct BudgetSection {
-    /// Events per second the default selection may send, over 5 minutes. Over it for 10 minutes, the level steps down one, never below `low`. It steps back up after an hour under half of it, never above `medium`. A level `profiles` names never steps, and the heartbeat reports the volume. At least 1. Left out, nothing steps.
+    /// Events per second the default selection may send, over 5 minutes. Over it for 10 minutes, the level steps down one, never below `low`. It steps back up after an hour under half of it, never above `medium`. A level `profiles` names never steps, nor does one on macOS. The heartbeat reports the volume either way. At least 1. Left out, nothing steps.
     #[schemars(range(min = 1))]
     pub eps: Option<u64>,
 }
@@ -1837,7 +1830,7 @@ impl HyperiAuditStream {
 pub struct UnifiedLogSection {
     /// Unique among sources.
     pub name: String,
-    /// A `log` predicate picking the records read. Left out, the agent's own: sign-ins by SSH and at the console, refused passwords and privacy requests, a sudo that was turned down, what Gatekeeper and `XProtect` stopped, and at `high` every privacy request and what an MDM does.
+    /// A `log` predicate picking the records read. Left out, the agent's own at `medium`, whatever level `profiles` names: sign-ins, account changes, screen locks, system extensions, Gatekeeper's and `XProtect`'s findings, broken code signatures and any sudo, password or privacy request that was turned down.
     #[serde(default)]
     pub predicate: Option<String>,
     /// The level the agent's own predicate is for, [`Level::START`] where none is set.
@@ -6635,6 +6628,11 @@ sink:
                 "profiles: [web, postgresql]\ndiscover: { exclude: [nginx] }",
                 [false, true],
                 true,
+            ),
+            (
+                "profiles: [nginx]\ndiscover: { exclude: [nginx] }",
+                [false, false],
+                false,
             ),
         ];
         for (more, reads, is_on) in cases {

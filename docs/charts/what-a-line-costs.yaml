@@ -2,7 +2,7 @@ kind: dot
 data: what-a-line-costs.tsv
 title: Masking secrets and personal data is most of what a log line costs
 subtitle: CPU instructions a line for each step, before gzip and TLS
-conclusion: As shipped, masking secrets and personal data takes more than twice the instructions of reading the line from its file, and encoding it for HTTP takes the least. A filter rule you add takes less than the masking.
+conclusion: As shipped, masking secrets and personal data takes more than twice the instructions of reading the line from its file, and encoding it for HTTP takes the least. Each of the two filter rules takes less than the masking.
 axis: Instructions a line
 scale: linear
 domain: [0, 40000]

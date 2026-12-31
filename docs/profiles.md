@@ -4,10 +4,12 @@ A profile is a name for what a host should collect. The agent and the [Linux, Wi
 
 ```yaml
 profiles: [high, web, tls-check]
-leave_out: [rras]
+leave_out: [iis]
 ```
 
-With neither set, the agent starts at `medium` and adds the services it finds on Windows, but for OpenSSH and RD Gateway, which are read only when named. The names are in [the reference](reference/profiles.md). Name `file-server` where an image build or `dism` put the role in, as Windows notes that only once Server Manager or `Get-WindowsFeature` has run.
+That host collects at `high`, reads every web server it has but IIS and checks its TLS settings. The names are in [the reference](reference/profiles.md).
+
+With neither set, the agent starts at `medium`. On Windows it also reads the Event Log list of each service it finds, but for OpenSSH and RD Gateway, which need naming (`jump` names both). A service's log files are read only where `profiles` or `discover.services` picks it. Name `file-server` where an image build or `dism` put the role in, as Windows notes that only once Server Manager or `Get-WindowsFeature` has run.
 
 ## Three kinds
 
@@ -18,15 +20,15 @@ With neither set, the agent starts at `medium` and adds the services it finds on
 ## They add up
 
 - The order doesn't matter, and naming one twice changes nothing.
-- Of two levels the higher counts. So one team can ask for `low` everywhere, and another for `high` on its web servers.
+- Of two levels the higher counts. So a tool that joins its groups' lists can ask for `low` everywhere and `high` on the web servers. A policy's list replaces the file's and isn't added to it.
 - No profile takes away what another collects. `leave_out` is the one thing that does: it takes off an overlay or a service, however it was turned on.
 - A name in both lists is left out. A name that isn't a profile is an error. `leave_out` takes no level: to go lower, take the higher one out of `profiles`.
 - A level you name stays put. With none named, the [load budget](collection.md#the-load-budget) may step it.
 
 ## What a name does
 
-- A level sizes the [default collection](collection.md).
-- A service adds its Event Log list on Windows, and its log files where the agent has a [definition](services.md) of it. The logs it has inside containers wait for `discover.containers`.
+- A level sizes the [default collection](collection.md). The agent reads what the host logs, so what a person ran shows only where auditd's rules, Sysmon, Windows' audit policy or the macOS endpoint integration records it.
+- A service adds its Event Log list on Windows where there is one, and its log files where the agent has a [definition](services.md) of it. The logs it has inside containers wait for `discover.containers: true`, unless `discover.services` names it.
 - `tls-check` turns on the [TLS check](checks.md).
 - A name with nothing for this OS is fine, and `validate --explain` lists it. One inventory group can then hold hosts of several OSes.
 

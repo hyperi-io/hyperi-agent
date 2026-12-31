@@ -21,6 +21,7 @@ is in the file that has it, and every technique is one MITRE still has.
 """
 
 import argparse
+import re
 import sys
 from collections.abc import Iterable, Iterator, Mapping
 from typing import Any
@@ -38,9 +39,18 @@ EVERY = "every-service"
 PAGE = "docs/reference/profiles.md"
 HEADER = "<!-- Written from rules/profiles/ by scripts/profiles.py. Don't edit it here. -->\n"
 READS = (
-    "What the agent reads of each: `events` is an Event Log list, `logs` its log files or journal. "
-    "A service with neither is a name the endpoint integrations use."
+    "What the agent reads of each. `events` is an Event Log list in the default collection. "
+    "`logs` is what its service definition reads: log files, the journal or an Event Log channel. "
+    "`pod logs` need `discover.containers: true`, or the service named in `discover.services`. "
+    "A service with none is a name the endpoint integrations use. "
+    "The agent has no service definitions for macOS."
 )
+FOR_INTEGRATIONS = (
+    "The OSes where the agent or an endpoint integration uses the name. "
+    "`developer`, `connections`, `dns-lookups` and `compliance` add nothing to the agent."
+)
+PART = re.compile(r"^ +(?:- )?part:", re.MULTILINE)
+IN_CONTAINER = re.compile(r"^    fields: (?:cri|docker-json)$", re.MULTILINE)
 OSES = {"linux": "Linux", "windows": "Windows", "macos": "macOS"}
 
 type Row = dict[str, Any]
@@ -73,6 +83,9 @@ def form_faults(files: rules.Files) -> Iterator[str]:
     wanted = {SCHEMA, *(f"{FOLDER}{kind}.json" for kind in KINDS)}
     for name in sorted(n for n in files if n.startswith(FOLDER) and n not in wanted):
         yield f"{name}: nothing reads this file"
+    if SCHEMA not in files:
+        yield f"{SCHEMA}: it isn't there"
+        return
     for kind in KINDS:
         name = f"{FOLDER}{kind}.json"
         if name not in files:
@@ -206,13 +219,20 @@ def faults(files: rules.Files) -> list[str]:
     ]
 
 
+def in_pods(os: str, id: str) -> bool:
+    """Return True when a service definition reads nothing but logs from inside containers."""
+    text = (rules.ROOT / f"catalogue/{os}/{id}.yaml").read_text(encoding="utf-8")
+    inside = len(IN_CONTAINER.findall(text))
+    return inside > 0 and inside == len(PART.findall(text))
+
+
 def page(files: rules.Files, listed: Iterable[str]) -> str:
     """Return the reference page, given the services with an Event Log list."""
     lines = [
         HEADER,
         "# Profile names",
         "",
-        "Every name `profiles` and `leave_out` take. How they add up is in [profiles](../profiles.md).",
+        "Every name `profiles` takes. `leave_out` takes the overlays and services. How they add up is in [profiles](../profiles.md).",
         "",
         "## Levels",
         "",
@@ -228,7 +248,7 @@ def page(files: rules.Files, listed: Iterable[str]) -> str:
         "",
         "## Overlays",
         "",
-        "Where a name does something in at least one of the four products.",
+        FOR_INTEGRATIONS,
         "",
         "| Overlay | For | OS |",
         "|---|---|---|",
@@ -244,20 +264,22 @@ def page(files: rules.Files, listed: Iterable[str]) -> str:
         READS,
         "",
         "<details>",
-        "<summary>Every service, and what the agent reads of it on each OS</summary>",
+        "<summary>Every service and what the agent reads of it</summary>",
         "",
-        "| Service | Overlays | Linux | Windows | macOS |",
-        "|---|---|---|---|---|",
+        "| Service | Overlays | Linux | Windows |",
+        "|---|---|---|---|",
     ]
     listed = set(listed)
     for row in sorted(rows(files, "services"), key=lambda row: row["id"]):
         cells = []
-        for os in OSES:
-            on = row["on"].get(os, {})
+        for os in ("linux", "windows"):
+            ids = row["on"].get(os, {}).get("catalogue", [])
             reads = ["events"] if os == "windows" and row["id"] in listed else []
-            cells.append(
-                " and ".join(reads + ["logs"] * bool(on.get("catalogue"))) or "-"
-            )
+            if ids:
+                reads.append(
+                    "pod logs" if all(in_pods(os, id) for id in ids) else "logs"
+                )
+            cells.append(" and ".join(reads) or "-")
         lines.append(
             f"| `{row['id']}` | {', '.join(row['overlays'])} | {' | '.join(cells)} |"
         )

@@ -1,7 +1,7 @@
 {"format": 1, "labels": [
-  {"level": "low", "for": "Every host: which security changes happened"},
-  {"level": "medium", "for": "The default: and what people did as an administrator"},
-  {"level": "high", "for": "Sensitive hosts: and what each person ran"},
+  {"level": "low", "for": "Every host. The security changes made on it"},
+  {"level": "medium", "for": "The default. Adds what people did as an administrator"},
+  {"level": "high", "for": "Sensitive hosts. Adds what each person ran"},
   {"overlay": "web", "kind": "service", "for": "Web servers and app runtimes"},
   {"overlay": "proxy", "kind": "service", "for": "Proxies and load balancers"},
   {"overlay": "dns", "kind": "service", "for": "Name servers"},

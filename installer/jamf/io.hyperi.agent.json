@@ -351,7 +351,7 @@
     },
     "profiles": {
       "title": "Profiles",
-      "description": "What this host collects, by name and in any order: a level (low, medium or high), overlays such as web and dns, and services such as nginx. docs/reference/profiles.md lists them. They add up, and the highest level counts. With no level named it starts at medium. The Linux, Windows and macOS endpoint integrations take the same names. docs/reference/profiles.md in the hyperi-agent repo lists the names.",
+      "description": "What this host collects, by name and in any order: a level (low, medium or high), overlays such as web and dns, and services such as nginx. Every name is in docs/reference/profiles.md. They add up. The highest level counts, and with none named it starts at medium. With sources set, a level and a service's Event Log list do nothing. The Linux, Windows and macOS endpoint integrations take the same names. docs/reference/profiles.md in the hyperi-agent repo lists the names.",
       "property_order": 14,
       "type": "array",
       "items": {
@@ -363,7 +363,7 @@
     },
     "leave_out": {
       "title": "Profiles to leave out",
-      "description": "Overlays and services to leave off, though profiles or the host has them. A name in both lists is left out.",
+      "description": "Overlays and services to turn off, whether profiles names them or the agent found them. A name in both lists is left out. It takes no level.",
       "property_order": 15,
       "type": "array",
       "items": {
@@ -416,7 +416,7 @@
         },
         "exclude": {
           "title": "Services to leave out",
-          "description": "The ids to leave out, whatever turns them on. metrics.services leaves them out too.",
+          "description": "The ids to leave out of discovery, whatever turns them on. metrics.services leaves them out too. A Windows service's Event Log list stays on: leave_out turns off both.",
           "property_order": 17,
           "type": "array",
           "items": {
@@ -1250,7 +1250,7 @@
                 "type": "string"
               },
               "predicate": {
-                "description": "A log predicate picking the records read. Left out, the agent's own: sign-ins by SSH and at the console, refused passwords and privacy requests, a sudo that was turned down, what Gatekeeper and XProtect stopped, and at high every privacy request and what an MDM does.",
+                "description": "A log predicate picking the records read. Left out, the agent's own at medium, whatever level profiles names: sign-ins, account changes, screen locks, system extensions, Gatekeeper's and XProtect's findings, broken code signatures and any sudo, password or privacy request that was turned down.",
                 "type": "string"
               },
               "start": {

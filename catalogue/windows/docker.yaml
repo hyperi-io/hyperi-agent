@@ -46,7 +46,7 @@ logs:
   - part: containers
     each: { value: command }
     rules:
-      - { match: ['*[ "]--log-driver[= ]json-file*'], skip: true }
+      - { match: ['*[ "]--log-driver[= ]json-file*', '*[ "]--log-driver[= ]"json-file"*'], skip: true }
       - match: ['*[ "]--log-driver*']
         skip: "sets another log driver: only a container set to json-file is read"
       - { skip: true }

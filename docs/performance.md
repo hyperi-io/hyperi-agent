@@ -1,6 +1,6 @@
 # Performance
 
-What the agent costs a host, then the instruction counts of the paths every record takes: the file read, the scrub, the filter rules and the encoding for a sink. Pattern matching is benched in [grippo](https://github.com/hyperi-io/grippo-rs) and wire encoding in [scalo](https://github.com/hyperi-io/scalo-rs).
+What the agent costs a host, then the instruction counts of the file read, the scrub, two filter rules and the encoding for a sink. Pattern matching is benched in [grippo](https://github.com/hyperi-io/grippo-rs) and wire encoding in [scalo](https://github.com/hyperi-io/scalo-rs).
 
 ## What it costs a host
 
@@ -8,7 +8,7 @@ At 1,000 log lines a second the agent uses about 1% of one CPU core and 60 MiB o
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="charts/what-a-host-pays-dark.svg">
-  <img alt="The agent uses under 0.1% of one CPU core idle, about 1% at 1,000 log lines a second and 13% to 15% at 10,000." src="charts/what-a-host-pays-light.svg">
+  <img alt="The agent uses about 0.2% of one CPU core at 100 log lines a second, 1.2% to 1.4% at 1,000 and 13% to 15% at 10,000." src="charts/what-a-host-pays-light.svg">
 </picture>
 
 | Lines a second | Linux CPU [%] | Linux memory [MiB] | Mac CPU [%] | Mac memory [MiB] |
@@ -21,7 +21,7 @@ CPU is the share of one core over the second half of a run, and memory is the hi
 
 TLS to the receiver isn't in it. Nor are filter rules of yours or other sources such as the journal.
 
-The installed service has a ceiling too. On Linux it's one core, and the agent gives way to other work (`CPUQuota=100%`, `CPUWeight=20`, `Nice=10`). On Windows it's 25% of the host's CPU ([`pipeline.cpu_cap_percent`](configuration.md)).
+The installed service has a ceiling too. With systemd it's one core, and the agent gives way to other work (`CPUQuota=100%`, `CPUWeight=20`, `Nice=10`). On Alpine, OpenRC sets `Nice` alone. On Windows it's 25% of the host's CPU ([`pipeline.cpu_cap_percent`](configuration.md)).
 
 To measure a host of yours (on a Mac the program is `/usr/local/bin/hyperi-agent`):
 
@@ -36,7 +36,7 @@ env SOAK_AGENT_BIN=/usr/bin/hyperi-agent SOAK_RATE=1000 SOAK_SECS=60 \
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="charts/what-a-line-costs-dark.svg">
-  <img alt="As shipped, masking secrets and personal data takes more than twice the instructions of reading the line from its file, and encoding it for HTTP takes the least. A filter rule you add takes less than the masking." src="charts/what-a-line-costs-light.svg">
+  <img alt="As shipped, masking secrets and personal data takes more than twice the instructions of reading the line from its file, and encoding it for HTTP takes the least. Each of the two filter rules takes less than the masking." src="charts/what-a-line-costs-light.svg">
 </picture>
 
 Gzip and TLS aren't in these counts, which are for comparing one revision with another.
@@ -62,15 +62,15 @@ A plain run checks each arm's work and records nothing. To run one workload, add
 
 `scripts/gen_instr_fixture.py` writes the fixtures and each arm's expected digest from a fixed seed. `--check` fails when a committed file differs.
 
-`scripts/performance.py` writes the counts below from the newest run in performance.tsv, and CI runs its `--check`. After a change, draw both charts again in `docs/charts` with `merrow chart render <chart>.yaml --out .`.
+`scripts/performance.py` writes the counts below from the newest run in performance.tsv, and CI runs its `--check`. After a change to a chart's `.tsv`, draw it again in `docs/charts` with `merrow chart render <chart>.yaml --out .`.
 
 ## Workloads
 
 Each arm takes one batch of 64 log lines. Some have an email address or a password. `copy_b64` is each workload's control arm.
 
-The counts are the median of 6 reads on an Intel i7-1255U, over the 64 lines of a batch. Each full row and its revision are in [performance.tsv](performance.tsv), whose newest run these are. In W2 and W3 an arm that adds a step includes the copy.
+The counts are the median of 6 reads on an Intel i7-1255U, over the 64 lines of a batch. They are from the newest run in [performance.tsv](performance.tsv), which has each full row and its revision. In W2 and W3 an arm that adds a step includes the copy.
 
-A change is judged against the arm's noise (the spread of those reads). Where performance.tsv has a build floor (the spread between builds of the same code), the larger of the two counts. An arm over 1% gets no verdict. In each run a few arms have reads that take about 9,600 instructions a batch more, and the cause isn't known.
+A change is judged against the arm's noise (the spread of those reads). Where performance.tsv has a build floor (the spread between builds of the same code), the larger of the two counts. An arm over 1% gets no verdict. In each run a few arms have reads that take about 9,600 instructions a batch more. The cause isn't known.
 
 W1 is the file tail (`crates/agent-core/src/file_tail.rs`).
 

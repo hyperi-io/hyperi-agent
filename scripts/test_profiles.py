@@ -149,10 +149,12 @@ def test_an_event_rule_names_what_is_there(path: str, more: dict, said: str) -> 
     assert any(said in one for one in found), found
 
 
-def test_a_missing_file_is_told() -> None:
+@pytest.mark.parametrize("kind", ["goals", "schema"])
+def test_a_missing_file_is_told(kind: str) -> None:
     """The check says so, and doesn't fall over."""
-    files = {name: file for name, file in FILES.items() if "goals" not in name}
-    assert profiles.faults(files) == ["rules/profiles/goals.json: it isn't there"]
+    gone = f"rules/profiles/{kind}.json"
+    files = {name: file for name, file in FILES.items() if name != gone}
+    assert profiles.faults(files) == [f"{gone}: it isn't there"]
 
 
 def test_a_file_nothing_reads_is_told() -> None:

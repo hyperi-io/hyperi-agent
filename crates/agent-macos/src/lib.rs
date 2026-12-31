@@ -54,7 +54,7 @@ const LABELS_FILE: &str = "/Library/Application Support/HyperI/audit/labels.json
 /// A refused sudo's command from the name of an Apple tool that takes a password as an argument,
 /// some of them, such as `dscl`, with no flag before it. The first such name counts, in any case as
 /// most Macs' disks take either.
-const PASSWORD_TOOL: &str = r#"(?is)(COMMAND=(?:.*?[\s/"'`;|&(])??(?:bputil|diskutil|dscl|dsconfigad|dseditgroup|dsenableroot|dsimport|networksetup|pwpolicy|security|sysadminctl))[\s"'`\\].*"#;
+const PASSWORD_TOOL: &str = r#"(?is)(COMMAND=(?:.*?[\s/"'`;|&({\\])??(?:bputil|diskutil|dscl|dsconfigad|dseditgroup|dsenableroot|dsimport|networksetup|pwpolicy|security|sysadminctl))[\s"'`\\<>].*"#;
 
 /// The mask that leaves out what follows a [`PASSWORD_TOOL`]'s name.
 fn password_tools() -> FilterSection {
@@ -339,6 +339,16 @@ mod detect_tests {
                 "sudo",
                 "/bin/sh -c 'true;DSCL . -passwd /Users/a \nhunter2'",
                 format!("/bin/sh -c 'true;DSCL {cut}"),
+            ),
+            (
+                "sudo",
+                r"/bin/sh -c '\dscl . -passwd /Users/a hunter2'",
+                format!(r"/bin/sh -c '\dscl {cut}"),
+            ),
+            (
+                "sudo",
+                "/bin/sh -c '{dscl</dev/null . -passwd /Users/a hunter2;}'",
+                format!("/bin/sh -c '{{dscl {cut}"),
             ),
             (
                 "sudo",

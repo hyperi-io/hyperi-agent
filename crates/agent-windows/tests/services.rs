@@ -936,6 +936,7 @@ fn docker_reads_its_events_and_the_containers_under_its_data_root() {
     let quoted = format!(r#"{RUN} "--data-root=E:\Docker Data""#);
     let own_driver = format!(r"{RUN} --log-driver etwlogs");
     let same_driver = format!(r"{RUN} --log-driver=json-file");
+    let quoted_driver = format!(r#"{RUN} --log-driver "json-file""#);
     let cases = [
         (RUN, None, Some(default), None),
         (RUN, Some("{}"), Some(default), None),
@@ -962,6 +963,7 @@ fn docker_reads_its_events_and_the_containers_under_its_data_root() {
             Some("only a container set to json-file is read"),
         ),
         (&same_driver, None, Some(default), None),
+        (&quoted_driver, None, Some(default), None),
     ];
     for (command, daemon, want, refusal) in cases {
         let mut host = Host::new().text(SERVICE, "ImagePath", command);

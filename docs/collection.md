@@ -14,11 +14,11 @@ On Linux each level holds the one below, and with none named the agent starts at
 - `medium`: the `system` source reads the journal at notice and above, and the kernel's lines on a program that crashed or a USB device put in. With no journal it reads `/var/log/syslog` or `/var/log/messages`.
 - `high`: the `system` source reads the journal down to info.
 
-RHEL and its rebuilds keep auth entries, such as systemd-logind's sessions, out of `secure`, so `auth-journal` reads those from the journal. Once nothing has written the auth log for 24 hours, the journal is read in its place from a minute before the log's last line until the log is written again. A log that old at the first start is left as history. That source is `auth-journal` beside `auth.log` and `auth-journal-secure` beside `secure`.
+RHEL and its rebuilds keep some auth entries (systemd-logind's sessions) out of `secure`. `auth-journal` reads those from the journal. Once nothing has written the auth log for 24 hours, the journal is read in its place from a minute before the log's last line until the log is written again. A log that old at the first start is left as history. That source is `auth-journal` beside `auth.log` and `auth-journal-secure` beside `secure`.
 
 A log that is a pipe or has a second hard link counts as missing, but the agent keeps trying auditd's.
 
-From the journal, `system` leaves out the auth facilities, which `auth` reads, the agent's lines, and audit records where auditd's log can be read.
+From the journal, `system` leaves out the auth facilities (which `auth` reads), the agent's lines and audit records where auditd's log can be read.
 
 On a host edge-integration-linux set up, set its `hyperi_audit_forward: false` so its rsyslog forwarder stops and each record reaches the receiver once. auditd keeps its rules, and the agent ships `audit.log` and the journal.
 
@@ -33,15 +33,13 @@ Each source reads a spool segment once a later one exists or its minute has pass
 
 The integration's spool cap still deletes the oldest segments when the spool is full. A deleted segment the agent had listed or part read is a gap record. So are the records it deleted while the agent was stopped, with their number, the last segment and the first where it is known. The number can be too high by the part of a segment the agent had read.
 
-After the clock steps back the writer can append to the newest segment, which is why the cursor file never names it. The agent reads the new lines from where it stopped.
-
-Set the integration's `forward` to `false` in its config file, the `io.hyperi.audit` managed preferences, or Ansible's `hyperi_forward`. Then restart its forwarder to read the change: `sudo launchctl kickstart -k system/io.hyperi.audit.forwarder`. The forwarder then sends nothing, and the agent sends each record at least once. The spool is root's alone, so run `sudo hyperi-agent validate --explain` to see this selection.
+Set the integration's `forward` to `false` in its `io.hyperi.audit` managed preferences if they set it, else in its config file. Then restart its forwarder to read the change: `sudo launchctl kickstart -k system/io.hyperi.audit.forwarder`. The forwarder then sends nothing, and the agent sends each record it reads at least once. A line over 1 MiB is dropped with a gap record. The spool is root's alone, so run `sudo hyperi-agent validate --explain` to see this selection.
 
 ## macOS without the integration
 
-The `syslog` source runs `log stream`. Every level reads SSH and console sign-ins, account changes, screen locks, what Gatekeeper or XProtect stopped, and any sudo, password or privacy request that was turned down. An allowed sudo's command and an install aren't in that log. `high` adds every privacy request and what an MDM does. The predicates are in [the event rules](../rules/README.md). Each record has `time`, `host` and `key`, and the integration's other fields where the log has them: `process`, `pid`, `uid`, `subsystem`, `category`, `level` and `message`.
+The `syslog` source runs `log stream`. Every level reads sign-ins (SSH, console and screen sharing), account changes, screen locks, system extensions, Gatekeeper's and XProtect's findings, broken code signatures and any sudo, password or privacy request that was turned down. An allowed sudo's command and an install aren't in that log. `high` adds the other privacy requests and what an MDM does. The predicates are in [macos.json](../rules/collect/macos.json). Each record has `time`, `host` and `key`, and the integration's other fields where the log has them: `process`, `pid`, `uid`, `subsystem`, `category`, `level` and `message`.
 
-After a restart `log show` reads from a second before the last record stored and skips what was sent. The 50 ms before that record can go out twice, or 30 seconds in a boot's first 3 minutes. macOS keeps sshd's sign-in lines in memory alone, so one from while the agent was stopped can be lost. A `lossEvent` sends a gap record ahead of it. When the live stream reports one, or more than 8 MB of it waits to be sent, the agent reads on through `log show` from the last record sent. A `unified_log` source's `predicate` replaces the default.
+After a restart `log show` reads from a second before the last record stored and skips what was sent. The 50 ms before that record can go out twice, or 30 seconds in a boot's first 3 minutes, and more where `log show` no longer has it. macOS keeps sshd's sign-in lines in memory alone, so one from while the agent was stopped can be lost. A `lossEvent` sends a gap record ahead of it. When the live stream reports one, or more than 8 MB of it waits to be sent, the agent reads on through `log show` from the last record sent. A `unified_log` source's `predicate` replaces the default.
 
 macOS's `log stream` leaves records out for the first seconds after a boot and reports no loss. So for a Mac's first 3 minutes the agent reads through `log show` every 10 seconds, then opens the stream.
 
@@ -49,23 +47,23 @@ Both sources drop the agent's own records.
 
 ## Windows levels and services
 
-The MSI installs one query list per level, each holding the level below, and one per service: Active Directory, AD FS, DNS Server, File Server, IIS, NPS, OpenSSH, RD Gateway, Routing and Remote Access and SQL Server. A service's list is read where the host has it or `profiles` names it. OpenSSH and RD Gateway need naming. A host with no Sysmon log also gets `hyperi-wef-no-sysmon-<level>.xml`, with the events that stand in for Sysmon's. The agent looks for Sysmon as it starts, so restart it once you add or remove Sysmon. Each channel but Security, System and Application is optional: one the host lacks or loses is looked for every 60 seconds.
+The MSI installs one query list per level, each holding the level below, and one per service: Active Directory, AD FS, DNS Server, File Server, IIS, NPS, OpenSSH, RD Gateway, Routing and Remote Access and SQL Server. A service's list is read where the host has it or `profiles` names it. OpenSSH and RD Gateway need naming. A host with no Sysmon log also reads `hyperi-wef-no-sysmon-<level>.xml`, with the events that stand in for Sysmon's. The agent looks for Sysmon as it starts, so restart it once you add or remove Sysmon. Each channel but Security, System and Application is optional: one the host lacks or loses is looked for every 60 seconds.
 
 Each level reads `ForwardedEvents`, so a Windows Event Collector sends what other hosts forward, with the origin in `host.name` and the collector in `host.via`. To send fewer, select `ForwardedEvents` in each level's list.
 
 Once you change what a list selects, the agent sends the [known noise](filters.md#known-noise) of all of them. A list that is gone, that the Event Log rejects or that others can change is replaced by the built-in one, with a warning.
 
-The lists are written from [rules/collect/windows.json](../rules/README.md), which edge-integration-windows builds its WEF subscriptions from too. The MSI enables DriverFrameworks-UserMode, LSA and TaskScheduler Operational, which Windows ships off. A full uninstall disables those it enabled.
+The lists are written from the [event rules](../rules/README.md), which edge-integration-windows builds its WEF subscriptions from too. The MSI enables DriverFrameworks-UserMode, LSA and TaskScheduler Operational, which Windows ships off. A full uninstall disables those it enabled.
 
-Where the agent runs, keep edge-integration-windows' audit policy GPO and Sysmon but keep its WEF client GPO off so each record arrives once. Put those hosts in a group with a Deny "Apply group policy" entry on the WEF client GPO, in GPMC under Delegation, Advanced.
+Where the agent runs, keep edge-integration-windows' audit policy GPO and Sysmon but keep its WEF client GPO off, or each event is collected twice. Put those hosts in a group with a Deny "Apply group policy" entry on it, in GPMC under Delegation, Advanced.
 
-SMBClient/Operational, SMBServer/Audit and IIS-Configuration/Operational grant read to Administrators alone, and a domain controller has no local Event Log Readers group for Security. So the MSI adds a read entry for the agent's own account to each, and puts the original back on uninstall. IIS-Configuration/Operational is off on a fresh IIS host until a site turns it on with `wevtutil sl Microsoft-IIS-Configuration/Operational /e:true`.
+SMBClient/Operational, SMBServer/Audit and IIS-Configuration/Operational grant read to Administrators alone, and a domain controller has no local Event Log Readers group for Security. So the MSI adds a read entry for the agent's account to each and takes it off on uninstall. IIS-Configuration/Operational is off until a site turns it on with `wevtutil sl Microsoft-IIS-Configuration/Operational /e:true`.
 
 ## The load budget
 
-`collection.budget.eps` sets a budget for the default selection, measured over 5 minutes. Over it for 10 minutes, the level steps down one, never below `low`. It steps back up after an hour under half the budget, never above `medium`. A level `profiles` names never steps. Forwarded events don't count.
+`collection.budget.eps` sets a budget for the default selection, measured over 5 minutes. Over it for 10 minutes, the level steps down one, never below `low`. It steps back up after an hour under half the budget, never above `medium`. A level `profiles` names never steps. On macOS it only reports, as `low` and `medium` read the same there. Forwarded events don't count.
 
-Each step resumes every channel from its last position and is logged with its reason. A channel the higher level adds catches up from where it last stopped.
+Each step is logged with its reason. Every channel read before resumes from where it stopped.
 
 The heartbeat's `collection` field has the level, whether it's pinned, the budget, the measured rate, the 10 busiest streams and the last step.
 
@@ -77,13 +75,13 @@ On a local disk the agent lets go of a file when another program opens it, as Wi
 
 ## Container hosts
 
-`discover.services: all` reads the logs Docker and Kubernetes write on the host. `discover.containers: true` adds those inside containers and system pods. A service you name in `discover.services` needs no switch. Output a runtime sends to the journal (Podman, Docker's `journald` driver) comes with the journal. Application pod logs, events and container metrics stay with the cluster's tooling.
+`profiles: [container]` or `discover.services: all` reads the logs Docker and Kubernetes write on the host. `discover.containers: true` adds those inside containers and system pods. A service you name in `discover.services` needs no switch. Output a runtime sends to the journal (Podman, Docker's `journald` driver) comes with the journal. Application pod logs, events and container metrics stay with the cluster's tooling.
 
-- Docker: the daemon's journal, and each container's json-file log under the `data-root` that dockerd's `--data-root` or `/etc/docker/daemon.json` names, or the snap's own daemon.json for `docker-snap`. On Windows Server, its events and the same logs, once the agent [may read them](services.md#docker-on-windows). Each container record has `container_id`, plus `container` and `image` from the container's `config.v2.json`.
+- Docker: the daemon's journal, and each container's json-file log under the `data-root` that dockerd's `--data-root` or `/etc/docker/daemon.json` names, or the snap's own daemon.json for `docker-snap`. On Windows Server, its events and the same logs, once the agent [may read them](services.md#docker-on-windows). Each container record has `container_id`, plus `container` and `image` where the container's `config.v2.json` can be read.
 - Kubernetes node: kubelet, containerd, CRI-O, etcd, k3s and RKE2 logs, and the kube-proxy, CNI, CoreDNS, ingress and control-plane pod logs. Each record has `namespace`, `pod` and `container` from its path.
 - Falco's alerts and Tetragon's events.
 - Control plane: the API server audit log, from `--audit-log-path` in the kube-apiserver manifest, or `audit-log-path` in the `kube-apiserver-arg` of k3s and RKE2. RKE2's default, `server/logs/audit.log`, is read.
 
-The switch also names the container on auditd's records, but not of a short `docker exec`, a rootless container or one in LXC.
+`discover.containers: true` also names the container on auditd's records where it can tell. It can't for a rootless container, one in LXC or most short `docker exec` runs.
 
-Rootless Docker isn't read, because its files belong to the user and fail the trust check. Docker Desktop on macOS and Windows keeps its containers inside its VM. Docker events aren't read on Linux: the socket they need is as good as root. Metrics leave out pod volumes and container interfaces.
+Rootless Docker isn't read. Docker Desktop on macOS and Windows keeps its containers inside its VM. Docker events aren't read on Linux: the socket they need is as good as root. Metrics leave out pod volumes and container interfaces.

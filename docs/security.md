@@ -43,15 +43,16 @@ macOS doesn't compare the opened path, so a watched folder's fixed part there sh
 
 ## Credentials in events
 
-Every source is [scrubbed](filters.md#scrubbing) for credentials and personal data by default. On Windows the default selection also masks passwords and tokens in process command lines and PowerShell script blocks before a record leaves the source. It masks both the event's fields and its rendered `message`, and [filters](filters.md#masks-on-the-windows-default) lists what it matches. On a Mac it masks the arguments of a denied `sudo` for a tool that takes a password, such as `dscl`. `collection.keep_credentials: true` turns those masks off and leaves the scrub on.
+Every log the agent reads is [scrubbed](filters.md#scrubbing) for credentials and personal data by default. On Windows the default selection also masks passwords and tokens in process command lines and PowerShell script blocks before a record leaves the source. It masks both the event's fields and its rendered `message`, and [filters](filters.md#masks-on-the-windows-default) lists what it matches. On a Mac without the macOS endpoint integration it masks the arguments of a denied `sudo` for a tool that takes a password, such as `dscl`. The integration's spool gets the scrub alone. `collection.keep_credentials: true` turns those masks off and leaves the scrub on.
 
 ## Files in people's homes
 
-With `secrets.scan` on, the agent reads files that their owners can change, as an account that can read everything. [Counting tokens in files](secret-files.md) lists them.
+With `secrets.scan` on, the agent reads files that their owners can change, with the agent's own rights. [Counting files that hold tokens](secret-files.md) lists them.
 
-- Each folder and file is opened from the one above it, never through a link, and has to be on the same disk and owned by the home's owner. In `secrets.folders` a file can be anybody's.
+- Inside a home each folder and file is opened from the one above it and never through a link. It has to be on the same disk and owned by the home's owner. In `secrets.folders` and `/Users/Shared` a file can be anybody's.
+- A home that is itself a link is followed when root or the agent's account made the link and nobody else can replace it.
 - On Linux a file is looked at through a handle that can't act on a device before it's opened. macOS has no such handle, so a file swapped for a device in that moment is opened, seen for what it is and closed.
-- It runs only while an administrator alone can change the config and the program.
+- Before each count the agent checks that an administrator alone can change the config and the program.
 - `hyperi-agent secrets list` prints paths. Its output is a list of where the tokens are, so don't leave it in a ticket.
 
 ## Service metrics

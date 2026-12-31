@@ -13,11 +13,11 @@ hyperi-agent is the last resort below agentless and platform-native collection, 
 
 Each step is a box or arrow in Figure 1.
 
-1. Service discovery, when `profiles` or `discover.services` names a service, or an overlay brings some, finds each installed catalogue service, reads its log locations from its config, and starts a source per log. Every `discover.rescan_secs` it starts sources for services it hadn't found and restarts a source whose log locations changed from its stored position. Each rescan stops the source of a service that is gone.
+1. Service discovery runs when `profiles` or `discover.services` selects a service. It finds each one that is installed, reads its log locations from its config and starts a source per kind of log. Every `discover.rescan_secs` it starts sources for services it hadn't found and restarts a source whose log locations changed from its stored position. Each rescan stops the source of a service that is gone.
 2. File tail lists its globs every `scan_ms` and reads each file every `poll_ms`, from the stored cursor. Each line's record id hashes the install's id, the stream, the byte offset, the line's bytes and how often the file has been rewritten in place. So a resent line keeps its id and a line whose bytes changed gets a different one. Past `max_events_per_sec` a source stops reading until the next second, so nothing is dropped.
 3. Pipeline batches records by count, size and wait, stamps the config's `tags` and `fields`, and numbers each record in its stream (`stream` and `seq`, from 1). A missing `seq` is a record that was lost, rejected or dropped by the sink's filters.
 4. Sink delivers the batch, retries it, holds it, or narrows a rejected batch to the one bad record ([delivery.md](delivery.md)).
-5. Once every record in a batch is delivered, rejected or synced to the disk queue, Pipeline writes every stream's position to one cursor file: temp file, sync, rename. A crash before that resends the batch. A stream's first position is stored at once, so a restart never moves `start: now` forward. If that write fails, the position goes with the next batch. A log made while the agent was down is read from its first line. A graceful stop gives the batch in hand up to 5 seconds.
+5. Once every record in a batch is delivered, rejected or synced to the disk queue, Pipeline writes every stream's position to one cursor file: temp file, sync, rename. A crash before that resends the batch. A stream's first position is stored at once, so a restart never moves `start: now` forward. A log made while the agent was down is read from its first line. A graceful stop gives the batch in hand up to 5 seconds.
 
 ## Components
 
@@ -26,7 +26,7 @@ The boxes inside the agent in Figure 1, and the page for each:
 | Part | Role | Page |
 |---|---|---|
 | Service discovery | Finds installed services and their logs, off by default | [services.md](services.md) |
-| Sources | Files, the journal, Event Log, unified log and host checks | [collection.md](collection.md), [checks.md](checks.md) |
+| Sources | Logs, host checks and the daily token count | [collection.md](collection.md), [checks.md](checks.md) |
 | Pipeline | Filters, batches, retries, rejects and cursor commits | [filters.md](filters.md) |
 | Sink | HTTPS, syslog, gRPC, OTLP, one-way UDP or an NDJSON file | [delivery.md](delivery.md) |
 
@@ -41,7 +41,7 @@ One receiver, chosen by `sink.type`: an HTTPS intake, a syslog receiver, a gRPC 
 
 ## Deployment variants
 
-One binary per OS, from a shared core and one crate per OS, all running the same pipeline and sinks. With no `sources` in the config, the agent picks a default from the host and its [`profiles`](profiles.md). Linux reads its auth and audit logs, the system log and the package logs. Windows reads an Event Log selection, a list per service found and `ForwardedEvents`. macOS reads the macOS endpoint integration's spool, or the unified log where the integration isn't installed ([collection.md](collection.md)).
+Each OS has one binary, built from the shared core and that OS's crate. All three run the same pipeline and sinks. With no `sources` in the config, the agent picks a default from the host and its [`profiles`](profiles.md). Linux reads its auth and audit logs, the system log and the package logs. Windows reads an Event Log selection, a list for each service found or named and `ForwardedEvents`. macOS reads the macOS endpoint integration's spool, or the unified log where the integration isn't installed ([collection.md](collection.md)).
 
 Each Linux, macOS and Windows release artefact has a CycloneDX 1.6 SBOM of the crates in its binary. On the download host the files are `hyperi-agent-linux-<arch>.cdx.json`, `hyperi-agent-macos-<arch>.cdx.json` and, beside the MSI, `hyperi-agent-<version>.cdx.json`. On the GitHub release each is `hyperi-agent-<version>-<os>-<arch>.cdx.json`. A FIPS 140-3 build is a cargo feature that no release uses ([delivery.md](delivery.md)).
 

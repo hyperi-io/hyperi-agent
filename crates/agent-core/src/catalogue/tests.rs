@@ -1413,6 +1413,20 @@ logs:
             missing.why
         );
     }
+    // Another log is found, so the fault is told beside it.
+    let body = format!("{body}\n  - {{ part: fixed, file: /v/fixed.log }}");
+    let host = Mem::default().file("/c/a.json", r#"{"host": "yes""#);
+    let service = service(&body, &host, &Handlers::new()).unwrap();
+    let copies = service.installed().unwrap();
+    let config = service.config_of(&copies[0]).unwrap();
+    let logs = service.logs_from(&copies[0], &config).unwrap();
+    assert_eq!(logs.sources.len(), 1);
+    assert_eq!(logs.refused_in_containers, Vec::<String>::new());
+    assert!(
+        logs.refused.iter().any(|why| why.contains("/c/a.json")),
+        "{:?}",
+        logs.refused
+    );
 }
 
 #[cfg(unix)]

@@ -1,18 +1,16 @@
 # Endpoint alignment
 
-hyperi-agent and the endpoint integrations for Linux, Windows and macOS grew up apart, some over years and each with a different team. Each had its own names for the same setting, its own list of what to collect and its own way to test. The Endpoint alignment reworks each a little so that they match.
+hyperi-agent and the endpoint integrations for Linux, Windows and macOS grew up apart, some over years and each with a different team. Each had its own names for the same setting and its own list of what to collect. The Endpoint alignment reworks each a little so that they match.
 
 ## What is the same
 
 - [Profiles](profiles.md): the levels, overlays and services, and what each is there to show.
-- Settings and words: one name for one thing, in config files, Ansible, installers and docs.
 - Event rules: what to collect, the known noise to leave out and the [ATT&CK labels](attack-labels.md).
-- The [TLS check](checks.md): the profiles it compares with, and the record it sends.
-- Ansible: the same inventory, variables and rollout.
+- The [TLS check](checks.md): the profiles it compares with and the record it sends.
 
 ## How it stays that way
 
-hyperi-agent holds the master of each list. Each integration keeps a copy pinned to a commit, and a weekly pull request brings in what changed. CI checks the copy against its hash and the repo against the copy. Each repo works by itself: an install fetches nothing from here.
+hyperi-agent holds the master of each list. Each integration keeps a copy pinned to a commit. Once a week it looks for a newer release and opens a pull request with what changed. CI checks each copy against its hash. Each repo works by itself: an install fetches nothing from here.
 
 ## What stays different
 
@@ -20,7 +18,7 @@ The integrations set up what the OS has: auditd and rsyslog, Sysmon and Windows 
 
 ## Coming from an older version
 
-No old name still works.
+No old name still works. Put everything in one `profiles` list, such as `[high, iis, tls-check]`.
 
 | Before | Now |
 |---|---|
