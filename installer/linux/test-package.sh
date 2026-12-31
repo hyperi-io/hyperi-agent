@@ -59,7 +59,7 @@ agent_pid() {
 snapshot() {
 	{
 		find /etc /opt /usr /var/lib /var/log ! -type d ! -path '/var/lib/dpkg/*' ! -path '/var/lib/rpm/*' \
-			! -path '/usr/lib/sysimage/*' ! -path '/usr/lib/apk/*' ! -path '/var/lib/systemd/*' ! -path '/var/log/journal/*' \
+			! -path '/usr/lib/sysimage/*' ! -path '/usr/lib/apk/*' ! -path '/var/lib/systemd/*' ! -path '/var/lib/apt/*' ! -path '/var/log/journal/*' \
 			! -name '*-' ! -name '*.log' ! -name 'ld.so.cache' ! -name '*.cache' ! -path '/etc/apk/world' ! -path '/etc/apk/scripts*'
 		cut -d: -f1,5 /etc/passwd
 		cut -d: -f1,4 /etc/group
@@ -329,7 +329,7 @@ echo "ok: the removal stopped the agent and kept the config"
 HYPERI_AGENT_URL="${pkgs}" sh "${pkgs}/install.sh" || fail "the install over the kept config failed"
 wait_for "${running}" "the service runs after a reinstall"
 service stop
-cp /etc/hyperi-agent/agent.yaml /root/agent.yaml
+cp /etc/hyperi-agent/agent.yaml /etc/hyperi-agent/collector.pem /root/
 mkdir -p /var/lib/hyperi-agent/spool
 echo "not sent" >/var/lib/hyperi-agent/spool/0.q
 : >/var/lib/hyperi-agent/spool/1.q
@@ -346,6 +346,7 @@ sh "${pkgs}/install.sh" --uninstall --purge || fail "a second purge failed"
 as_before "a second purge"
 mkdir -p /etc/hyperi-agent
 mv /root/agent.yaml /etc/hyperi-agent/agent.yaml
+mv /root/collector.pem /etc/hyperi-agent/collector.pem
 echo "only root reads this" >"${log}"
 chmod 0600 "${log}"
 

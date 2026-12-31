@@ -40,6 +40,11 @@ case "${1:-}" in
 upgrade | [2-9]) upgrade=true ;;
 *) if [ -n "${2:-}" ]; then upgrade=true; fi ;;
 esac
+# preinstall.sh leaves this where deb installs a package that was removed.
+if [ -e /run/hyperi-agent.reinstall ]; then
+	upgrade=false
+	rm -f /run/hyperi-agent.reinstall
+fi
 
 # A failure here would leave the package half installed, which stops the package manager's later runs.
 warn() {
