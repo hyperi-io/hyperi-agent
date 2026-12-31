@@ -387,7 +387,7 @@
       "type_uid": 200301,
       "time": "2035-02-01T00:00:00Z",
       "severity_id": 4,
-      "message": "TLS compliance, made-up-3: 4 checked, 3 passed, 0 warned, 1 failed, 0 could not be checked, 0 not applicable",
+      "message": "TLS check, made-up-3: 4 checked, 3 passed, 0 warned, 1 failed, 0 could not be checked, 0 not applicable",
       "metadata": {
         "version": "1.10.0",
         "product": {
@@ -406,7 +406,7 @@
       },
       "finding_info": {
         "uid": "web1.example/11111111111111111111111111111111/summary/tls.summary",
-        "title": "TLS compliance summary"
+        "title": "TLS check summary"
       },
       "compliance": {
         "control": "tls.summary",

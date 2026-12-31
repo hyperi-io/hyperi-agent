@@ -279,7 +279,7 @@
       "type_uid": 200301,
       "time": "2031-12-31T23:59:59Z",
       "severity_id": 2,
-      "message": "TLS compliance, cnsa2: 3 checked, 0 passed, 3 warned, 0 failed, 0 could not be checked, 0 not applicable",
+      "message": "TLS check, cnsa2: 3 checked, 0 passed, 3 warned, 0 failed, 0 could not be checked, 0 not applicable",
       "metadata": {
         "version": "1.10.0",
         "product": {
@@ -298,7 +298,7 @@
       },
       "finding_info": {
         "uid": "web1.example/11111111111111111111111111111111/summary/tls.summary",
-        "title": "TLS compliance summary"
+        "title": "TLS check summary"
       },
       "compliance": {
         "control": "tls.summary",
