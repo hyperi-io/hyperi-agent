@@ -43,6 +43,7 @@
     "/var/log/secure": "linux.auth",
     "/var/log/messages": "linux.system",
     "/var/log/syslog": "linux.system",
+    "/var/log/install.log": "macos.packages",
     "/var/log/dnf.rpm.log": "linux.packages",
     "/var/log/dpkg.log": "linux.packages",
     "/var/log/yum.log": "linux.packages",
