@@ -15,8 +15,8 @@ use std::time::{Duration, SystemTime};
 
 use agent_core::cursor::{Cursors, StoredCursors};
 use agent_core::file_tail::{
-    DateOrder, FileTailConfig, FileTailSource, Format, Identity, Lease, Links, Multiline, Start,
-    set_lender,
+    DateOrder, FileTailConfig, FileTailSource, Format, Identity, Lease, LineFacts, Links,
+    Multiline, Start, set_lender,
 };
 use agent_core::source::{Envelope, Source, SourceCtx};
 
@@ -99,6 +99,39 @@ fn line_ids(fixture: &Fixture) -> Vec<String> {
         .filter(|r| &*r.stamp.source.kind == "file" && r.event.get("gap").is_none())
         .map(|r| r.id)
         .collect()
+}
+
+/// Knows the line before the one it is asked for.
+#[derive(Debug, Default)]
+struct Before(std::sync::Mutex<String>);
+
+impl LineFacts for Before {
+    fn fields(&self, line: &str) -> Option<serde_json::Map<String, serde_json::Value>> {
+        let before = std::mem::replace(&mut *self.0.lock().unwrap(), line.to_owned());
+        (!before.is_empty())
+            .then(|| std::iter::once(("before".to_owned(), before.into())).collect())
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn what_the_host_knows_of_a_line_is_asked_of_the_dropped_ones_too() {
+    let fixture = Fixture::new();
+    let mut tail = fixture.tail_config("*.log");
+    tail.exclude = vec![regex("drop")];
+    tail.facts = Some(Arc::new(Before::default()));
+    append(
+        &fixture.log("app.log"),
+        &["a".into(), "drop".into(), "b".into()],
+    );
+    let running = fixture.start(tail);
+    assert!(eventually(WAIT, || fixture.delivered().len() >= 2).await);
+    running.stop().await;
+    let events = file_events(&fixture);
+    let fields: Vec<_> = events.iter().map(|event| event.get("fields")).collect();
+    assert_eq!(
+        fields,
+        [None, Some(&serde_json::json!({ "before": "drop" }))]
+    );
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]

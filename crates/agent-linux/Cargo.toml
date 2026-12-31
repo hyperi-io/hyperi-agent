@@ -31,7 +31,7 @@ netlink-packet-core.workspace = true
 netlink-packet-route.workspace = true
 netlink-sys.workspace = true
 rusqlite.workspace = true
-rustix = { workspace = true, features = ["fs"] }
+rustix = { workspace = true, features = ["fs", "param"] }
 
 [dev-dependencies]
 scalo = { workspace = true, features = ["grippo-regex"] }

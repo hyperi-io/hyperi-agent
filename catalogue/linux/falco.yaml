@@ -1,0 +1,20 @@
+# Project:   hyperi-agent
+# File:      catalogue/linux/falco.yaml
+# Purpose:   Falco from its package: its alerts, which reach the journal
+#
+# License:   Apache-2.0 - HYPERI PTY LIMITED
+# Copyright: (c) 2026 HYPERI PTY LIMITED
+#
+# syslog_output is on as shipped. A file that file_output names isn't read.
+
+id: falco
+name: Falco
+os: linux
+installed:
+  - unit: falco-modern-bpf.service
+  - unit: falco-kmod.service
+  - unit: falco-bpf.service
+  - unit: falco-custom.service
+logs:
+  - part: journal
+    journal: true

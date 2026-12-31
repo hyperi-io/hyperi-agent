@@ -164,6 +164,18 @@ const BUILT_IN: &[(&str, &str)] = &[
         include_str!("../../../../catalogue/linux/traefik.yaml"),
     ),
     (
+        "catalogue/linux/falco.yaml",
+        include_str!("../../../../catalogue/linux/falco.yaml"),
+    ),
+    (
+        "catalogue/linux/falco-pods.yaml",
+        include_str!("../../../../catalogue/linux/falco-pods.yaml"),
+    ),
+    (
+        "catalogue/linux/tetragon.yaml",
+        include_str!("../../../../catalogue/linux/tetragon.yaml"),
+    ),
+    (
         "catalogue/windows/dhcp.yaml",
         include_str!("../../../../catalogue/windows/dhcp.yaml"),
     ),

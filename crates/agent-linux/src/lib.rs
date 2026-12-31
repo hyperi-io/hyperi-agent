@@ -11,6 +11,8 @@
 #![forbid(unsafe_code)]
 
 #[cfg(target_os = "linux")]
+mod audit;
+#[cfg(target_os = "linux")]
 pub mod host;
 pub mod journald;
 #[cfg(target_os = "linux")]
@@ -45,6 +47,8 @@ use agent_core::config::{
     SourceSection, StartSection,
 };
 use agent_core::discover::Service;
+#[cfg(target_os = "linux")]
+use agent_core::file_tail::LineFacts;
 use agent_core::platform::{
     BuildError, DefaultPaths, Detected, HostFacts, Platform, UnsupportedSource, host_name,
 };
@@ -180,6 +184,21 @@ impl Platform for LinuxPlatform {
             }
             _ => Err(UnsupportedSource::new(section).into()),
         }
+    }
+
+    #[cfg(target_os = "linux")]
+    fn container_facts(&self, paths: &[String]) -> Option<Arc<dyn LineFacts>> {
+        // One that reads the older files too, or by a pattern, reads the same records.
+        if !paths.iter().any(|path| path.starts_with("/var/log/audit/")) {
+            return None;
+        }
+        let containers = audit::Containers::new();
+        if containers.is_none() {
+            tracing::warn!(
+                "audit records have no container named: the agent runs in one itself, or can't tell"
+            );
+        }
+        Some(Arc::new(containers?))
     }
 
     /// The name set in `/etc/hostname`, as DHCP can change the kernel's.
