@@ -200,10 +200,19 @@ remove_user() {
 # Removes the repo entry, its key and what was downloaded from it. A key another entry uses stays.
 remove_repo() {
 	rm -f /etc/apt/sources.list.d/hyperi-agent.list /etc/yum.repos.d/hyperi-agent.repo /etc/zypp/repos.d/hyperi-agent.repo
-	rm -rf /var/lib/apt/lists/downloads.hyperi.io_hyperi-agent_* /var/cache/dnf/hyperi-agent* \
+	# apt names a repo's lists by its URL.
+	lists=$(printf %s "${repo#*://}" | tr / _)
+	rm -rf "/var/lib/apt/lists/${lists}_"* /var/cache/dnf/hyperi-agent* /var/lib/dnf/repos/hyperi-agent* \
 		/var/cache/libdnf5/hyperi-agent* /var/cache/zypp/*/hyperi-agent
 	rm -f /var/cache/apt/archives/hyperi-agent_*.deb /etc/pki/rpm-gpg/RPM-GPG-KEY-hyperi-agent
-	if [ -f /etc/apk/repositories ]; then sed -i "\\|^${repo}/apk/|d" /etc/apk/repositories; fi
+	# SUSE has no such folder until an install makes it.
+	rmdir /etc/pki/rpm-gpg 2>/dev/null || true
+	if [ -f /etc/apk/repositories ]; then
+		sed -i "\\|^${repo}/apk/|d" /etc/apk/repositories
+		# apk names a repo's index by the hash of its URL.
+		index=$(printf %s "${repo}/apk/${channel}/$(uname -m)/APKINDEX.tar.gz" | sha1sum | cut -c1-8)
+		rm -f "/var/cache/apk/APKINDEX.${index}.tar.gz"
+	fi
 	# apk can't read the repo of a mirror's entry without the key.
 	grep -qs "/apk/${channel}\$" /etc/apk/repositories || rm -f /etc/apk/keys/hyperi-agent.rsa.pub
 	! grep -rqs -e hyperi-packages.asc -e downloads.hyperi.io /etc/apt/sources.list /etc/apt/sources.list.d \
