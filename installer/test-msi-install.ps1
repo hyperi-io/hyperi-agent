@@ -152,7 +152,16 @@ $gapUser = 'hyperigap' + (Get-Random -Maximum 99999)
 # Out of one, as an account that an earlier release made is.
 Remove-LocalGroupMember -SID 'S-1-5-32-558' -Member $Account
 Check ((ReaderGroupsJoined) -eq 1) 'the account is in one group before the upgrade'
+# What an earlier version left: a channel it read and turned on, which this one leaves alone.
+$gone = 'Microsoft-Windows-CAPI2/Operational'
+$goneAccess = ChannelAccess $gone
+& wevtutil.exe sl $gone /e:true "/ca:$goneAccess$ChannelEntry"
+New-ItemProperty -Path 'HKLM:\SOFTWARE\HyperI\Agent\ChannelAccess' -Name $gone -Value $goneAccess -PropertyType String | Out-Null
+New-ItemProperty -Path 'HKLM:\SOFTWARE\HyperI\Agent\ChannelEnabled' -Name $gone -Value 1 -PropertyType DWord | Out-Null
+Check ((ChannelOn $gone) -and (ChannelAccess $gone).Contains($ChannelEntry)) "$gone is as an earlier version left it"
 Msiexec 'i' $Second 'upgrade.log'
+Check (-not (ChannelOn $gone)) "the upgrade turned $gone off"
+Check ((ChannelAccess $gone) -eq $goneAccess) "the upgrade restored the access on $gone (was $goneAccess, now $(ChannelAccess $gone))"
 Check ((Get-ExeVersion) -eq $SecondVersion) "the upgrade put in the $SecondVersion exe (found $(Get-ExeVersion))"
 Check ((ReaderGroupsJoined) -eq 2) 'the upgrade put the account in both groups'
 WaitFor { (Get-Service $Service).Status -eq 'Running' } 60 'the service runs after the upgrade'

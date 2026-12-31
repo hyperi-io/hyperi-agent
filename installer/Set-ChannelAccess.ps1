@@ -24,7 +24,8 @@ channel the host does not have is passed over.
 
 -Grant also enables DriverFrameworks-UserMode, LSA and TaskScheduler Operational, which
 Windows ships off. The edge-integration-windows WEF client GPO turns the first two on.
--Revoke disables only the ones -Grant enabled.
+-Revoke disables only the ones -Grant enabled. -Grant puts back, in the same way, a channel an
+earlier version changed and this one leaves alone.
 
 .PARAMETER Sid
 The service account's SID.
@@ -77,8 +78,41 @@ function ForEachChannel([string[]] $names, [scriptblock] $change) {
     }
 }
 
-function SavedNames($key) {
-    if ($key) { $key.PSObject.Properties | ForEach-Object { $_.Name } | Where-Object { $_ -notlike 'PS*' } }
+# The names saved under a registry key, less the ones to leave out.
+function SavedNames([string] $key, [string[]] $except) {
+    $item = Get-Item -Path $key -ErrorAction SilentlyContinue
+    if ($item) { $item.GetValueNames() | Where-Object { $except -notcontains $_ } }
+}
+
+function RestoreAccess([string[]] $except) {
+    ForEachChannel (SavedNames $Saved $except) {
+        param($name)
+        $log = Log $name
+        if ($log) {
+            $original = Get-ItemPropertyValue -Path $Saved -Name $name
+            $current = $log.SecurityDescriptor
+            $restored = if ($current -eq (WithEntry $original)) { $original } else { $current.Replace($Entry, '') }
+            if ($restored -ne $current) {
+                SetAccess $log $restored
+                Write-Host "restored access on $name"
+            }
+        }
+        # Not reached for a channel that failed, so its original is there for the next run.
+        Remove-ItemProperty -Path $Saved -Name $name
+    }
+}
+
+function TurnOff([string[]] $except) {
+    ForEachChannel (SavedNames $Enabled $except) {
+        param($name)
+        $log = Log $name
+        if ($log -and $log.IsEnabled) {
+            $log.IsEnabled = $false
+            $log.SaveChanges()
+            Write-Host "disabled $name"
+        }
+        Remove-ItemProperty -Path $Enabled -Name $name
+    }
 }
 
 if ($Grant -eq $Revoke) { throw 'give one of -Grant or -Revoke' }
@@ -86,7 +120,10 @@ if ($Grant -eq $Revoke) { throw 'give one of -Grant or -Revoke' }
 if ($Grant) {
     # New-Item -Force on a registry key that exists empties it, which would lose the originals.
     if (-not (Test-Path $Saved)) { New-Item -Path $Saved -Force | Out-Null }
-    ForEachChannel (Channels) {
+    $channels = Channels
+    RestoreAccess $channels
+    TurnOff $ShippedOff
+    ForEachChannel $channels {
         param($name)
         $log = Log $name
         if (-not $log) { return }
@@ -112,38 +149,8 @@ if ($Grant) {
 
 if ($Revoke) {
     # Access goes back while each channel is still enabled, as it was when -Grant set it.
-    $values = Get-ItemProperty -Path $Saved -ErrorAction SilentlyContinue
-    if ($values) {
-        ForEachChannel (SavedNames $values) {
-            param($name)
-            $log = Log $name
-            if ($log) {
-                $original = $values.$name
-                $current = $log.SecurityDescriptor
-                $restored = if ($current -eq (WithEntry $original)) { $original } else { $current.Replace($Entry, '') }
-                if ($restored -ne $current) {
-                    SetAccess $log $restored
-                    Write-Host "restored access on $name"
-                }
-            }
-            # Not reached for a channel that failed, so its original is there for the next -Revoke.
-            Remove-ItemProperty -Path $Saved -Name $name
-        }
-    }
-    # Variable names ignore case, so this one must differ from the key's.
-    $turnedOn = Get-ItemProperty -Path $Enabled -ErrorAction SilentlyContinue
-    if ($turnedOn) {
-        ForEachChannel (SavedNames $turnedOn) {
-            param($name)
-            $log = Log $name
-            if ($log -and $log.IsEnabled) {
-                $log.IsEnabled = $false
-                $log.SaveChanges()
-                Write-Host "disabled $name"
-            }
-            Remove-ItemProperty -Path $Enabled -Name $name
-        }
-    }
+    RestoreAccess @()
+    TurnOff @()
     # The keys above them, which the agent's scripts alone make, go too once nothing is in them.
     foreach ($key in $Saved, $Enabled, 'HKLM:\SOFTWARE\HyperI\Agent', 'HKLM:\SOFTWARE\HyperI') {
         $item = Get-Item -Path $key -ErrorAction SilentlyContinue
