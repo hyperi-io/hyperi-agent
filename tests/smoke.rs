@@ -143,8 +143,15 @@ fn secrets_list_names_the_files_of_another_system_and_the_homes_it_left_out() {
     fs::write(root.join("etc/passwd"), passwd).unwrap();
     std::os::unix::fs::symlink("/usr", root.join("srv/dan")).unwrap();
     fs::create_dir(root.join("usr")).unwrap();
+    let allow = |at: &Path, mode| {
+        fs::set_permissions(at, std::os::unix::fs::PermissionsExt::from_mode(mode)).unwrap();
+    };
+    for folder in ["srv", "srv/ann", "srv/ann/app"] {
+        allow(&root.join(folder), 0o755);
+    }
     let token = concat!("T=ghp_", "R2b9Kq7LmX4vT8zW1nY6pC3sD5fG0hJ2kQ9w");
     fs::write(home.join("app/.env"), token).unwrap();
+    allow(&home.join("app/.env"), 0o644);
     let list = |root: &Path| agent(&["secrets", "list", "--root", root.to_str().unwrap()]);
     let output = list(&root);
     assert!(output.status.success(), "{output:?}");
@@ -171,6 +178,9 @@ fn secrets_list_names_the_files_of_another_system_and_the_homes_it_left_out() {
     assert!(!list(&root.join("typo")).status.success());
     let both = agent(&["secrets", "list", "--root", "/mnt", "--config", "x.yaml"]);
     assert_eq!(both.status.code(), Some(2));
+    // The count's own command takes a request, which this has none of.
+    let count = agent(&[agent_core::secret_files::HELPER]);
+    assert_eq!(count.status.code(), Some(1), "{count:?}");
 }
 
 #[test]

@@ -44,12 +44,13 @@ The first count goes 2 minutes after the agent starts, then one a day, with the 
 }
 ```
 
+- `owner` is the account's name in `/etc/passwd`. An account that isn't there goes by its number, as most people on a Mac and those from a directory do.
 - `place` is `login` for a tool's own login file, where that tool keeps it, and `shell` for history and start-up files. A project file is `repo` with a `.git` above it, and `folder` anywhere else.
 - `rule` is the [scrubbing](filters.md#scrubbing) rule that knew the token, or the login file's own name, such as `aws-login`.
 - `unknown` counts files where an access list may let another account in.
 - `homes` counts the homes and folders looked through in whole, in part and not at all, and `homes_left` says why not in whole. `sudo hyperi-agent secrets list` names them.
 - `passed_over` counts the files and folders left out, by reason.
-- `status` is `done`, or `partial` when some homes weren't reached, and the next count starts with those. With `untrusted`, `busy` or `failed` nothing was counted, and the agent's log says why. A Windows host says `unsupported`.
+- `status` is `done`, or `partial` when the time ran out first, and the next count starts with the homes it didn't get to. With `untrusted`, `busy` or `failed` nothing was counted, and the agent's log says why. A Windows host says `unsupported`.
 
 It lists up to 500 rows of counts, and `counts_omitted` is how many more there were.
 
@@ -61,11 +62,11 @@ On the host itself, as root:
 sudo hyperi-agent secrets list
 ```
 
-It looks again and prints each file's path, its owner, who can read it and the rule, then each home it didn't look through. Nothing is sent. `--root /mnt/image` reads the homes on another machine's disk, which is the way to look at one that has been broken into.
+It looks again and prints each file's path, its owner, who can read it and the rule, then each home it didn't look through. Nothing is sent. `--root /mnt/image` reads the homes on another machine's disk, which is the way to look at one that has been broken into. It has no time limit, so a home on a disk that doesn't answer holds it.
 
 ## What it looks at
 
-The homes are the folders in `/home` and `/root`, or `/Users` and `/var/root` on a Mac, and those of the accounts in `/etc/passwd` that can log in. A home on a network share is passed over.
+The homes are the folders in `/home` and `/root`, or `/Users` and `/var/root` on a Mac, and those of the accounts in `/etc/passwd` that can log in. A home on a network share or right under `/` is passed over.
 
 These hold a login and nothing else, so one that is there and not empty counts. It isn't read:
 
@@ -87,7 +88,8 @@ Names ending `.example`, `.sample`, `.template` or `.dist` are left out. So are 
 - Google API keys and JWTs aren't counted, as public ones look the same.
 - It doesn't say whether a token was committed to git. [gitleaks](https://github.com/gitleaks/gitleaks) before a commit and in CI does that.
 - A home's project files get 20 seconds and 20,000 names, and the whole count 5 minutes.
-- In a home it never opens a link, a file with a second hard link or a file somebody else owns. A home that is itself a link is read when root made the link.
+- In a home it never opens a link, a file with a second hard link or a file somebody else owns. A home that is itself a link is read when root made the link in a folder only root can change.
+- Another disk inside a home is passed over, a btrfs subvolume included.
 - Browsers' stores, keychains, password managers and AI agents' chat logs are never opened.
 
 The reading is done by a process of its own, `hyperi-agent secret-files`, at the lowest CPU priority. It opens many login files in a row, which is also what a thief's tool does. If a rule of yours picks that up, look for that command with the agent as its parent.

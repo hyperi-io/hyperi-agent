@@ -3181,6 +3181,11 @@ impl AgentConfig {
         for (i, folder) in self.secrets.folders.iter().enumerate() {
             let key = format!("secrets.folders[{i}]");
             check.absolute(&key, folder)?;
+            let mut parts = folder.components();
+            if parts.any(|part| part == std::path::Component::ParentDir) {
+                let why = format!("`{}` has a `..` in it", folder.display());
+                return Err(check.invalid(&key, why));
+            }
             if crate::secret_files::is_system(folder) {
                 let why = format!("`{}` is `/` or a system folder", folder.display());
                 return Err(check.invalid(&key, why));
@@ -5696,6 +5701,10 @@ sink:
             (
                 &GOOD.replace("state_dir:", "secrets: { folders: [/srv, /etc/x] }\nstate_dir:"),
                 "secrets.folders[1]: `/etc/x` is `/` or a system folder",
+            ),
+            (
+                &GOOD.replace("state_dir:", "secrets: { folders: [/srv/../etc] }\nstate_dir:"),
+                "secrets.folders[0]: `/srv/../etc` has a `..` in it",
             ),
             (
                 &GOOD.replace("state_dir:", "checks: { tls: { profiles: [] } }\nstate_dir:"),

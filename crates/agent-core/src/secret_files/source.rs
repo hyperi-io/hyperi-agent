@@ -10,6 +10,7 @@
 //!
 //! The program is checked first, as the child reads every home on the host.
 
+use std::io::{Error, ErrorKind};
 use std::path::PathBuf;
 use std::process::Stdio;
 use std::sync::{Arc, Mutex, PoisonError};
@@ -126,7 +127,12 @@ impl SecretsSource {
         let Settings {
             config, program, ..
         } = &*self.settings;
-        let program = program.clone()?;
+        let Some(program) = program.clone() else {
+            tracing::warn!(
+                "tokens in files are not counted: the OS doesn't say where this program is"
+            );
+            return None;
+        };
         for path in config.iter().chain([&program]) {
             if let Err(e) = self.platform.check_admin_only(path) {
                 tracing::warn!(path = %path.display(), error = %e.detail, "tokens in files are not counted: an administrator may not control this file alone");
@@ -142,10 +148,6 @@ impl SecretsSource {
         if !cfg!(any(target_os = "linux", target_os = "macos")) {
             return summary.event(Status::Unsupported);
         }
-        if is_stuck() {
-            tracing::warn!("tokens in files are not counted: an earlier count is still running");
-            return summary.event(Status::Busy);
-        }
         let me = self.clone();
         let trusted = tokio::task::spawn_blocking(move || me.trusted()).await;
         let Ok(Some(program)) = trusted else {
@@ -157,7 +159,12 @@ impl SecretsSource {
         };
         if let Err(error) = ask(program, &request, self.settings.limit, &mut summary).await {
             tracing::warn!(%error, "tokens in files are not counted");
-            return summary.event(Status::Failed);
+            let is_busy = error.kind() == ErrorKind::ResourceBusy;
+            return summary.event(if is_busy {
+                Status::Busy
+            } else {
+                Status::Failed
+            });
         }
         summary.close(&mut held.order);
         summary.event(if summary.is_whole() {
@@ -203,13 +210,20 @@ impl Source for SecretsSource {
             let held = ctx.cursors.get(&stream);
             let held = held.and_then(|cursor| serde_json::from_slice(&cursor.0).ok());
             let mut held: Held = held.unwrap_or_default();
-            let mut wait = me.wait(&held).max(me.settings.first);
+            let mut wait = me.settings.first;
+            let mut is_first = true;
             loop {
                 tokio::select! {
                     () = ctx.shutdown.cancelled() => return Ok(()),
                     () = tokio::time::sleep(wait.min(NAP)) => {}
                 }
-                wait = wait.saturating_sub(NAP).min(me.wait(&held));
+                // The clock may be wrong until some time after a boot, so it isn't asked before.
+                let by_clock = me.wait(&held);
+                wait = if std::mem::take(&mut is_first) {
+                    by_clock
+                } else {
+                    by_clock.min(wait.saturating_sub(NAP))
+                };
                 if !wait.is_zero() {
                     continue;
                 }
@@ -250,18 +264,24 @@ fn is_stuck() -> bool {
     false
 }
 
-/// Has the child process at `program` answer `request`, and adds each line to `summary`.
+/// Has the child process at `program` answer `request`, and adds each line to `summary`. It is
+/// busy while an earlier child is still there.
 async fn ask(
     program: PathBuf,
     request: &Request,
     limit: Duration,
     summary: &mut Summary,
 ) -> std::io::Result<()> {
+    if is_stuck() {
+        let why = "an earlier count is still running";
+        return Err(Error::new(ErrorKind::ResourceBusy, why));
+    }
     let child = Command::new(program)
         .arg(HELPER)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
-        .stderr(Stdio::null())
+        // What stops it is an error with no path or token in it.
+        .stderr(Stdio::inherit())
         .kill_on_drop(true)
         .spawn()?;
     let mut running = Running(Some(child));
@@ -269,7 +289,7 @@ async fn ask(
         return Ok(());
     };
     let (Some(mut input), Some(output)) = (child.stdin.take(), child.stdout.take()) else {
-        return Err(std::io::ErrorKind::BrokenPipe.into());
+        return Err(ErrorKind::BrokenPipe.into());
     };
     let request = serde_json::to_vec(request)?;
     let mut output = BufReader::new(output.take(MOST_ANSWER));
@@ -292,16 +312,18 @@ async fn ask(
         let _ = child.start_kill();
     }
     let ended = tokio::time::timeout(REAP_LIMIT, child.wait()).await;
-    if has_ended && !summary.is_finished {
-        let how = match ended {
-            Ok(Ok(status)) => status.to_string(),
-            _ => "it closed its output and went on".to_owned(),
-        };
-        if summary.homes.is_empty() {
-            return Err(std::io::Error::other(how));
-        }
-        tracing::warn!(%how, "the count of tokens in files ended before it was through");
+    if summary.is_finished {
+        return Ok(());
     }
+    let how = match ended {
+        _ if !has_ended => "its time ran out".to_owned(),
+        Ok(Ok(status)) => status.to_string(),
+        _ => "it closed its output and went on".to_owned(),
+    };
+    if summary.homes.is_empty() {
+        return Err(Error::other(how));
+    }
+    tracing::warn!(%how, "the count of tokens in files ended before it was through");
     Ok(())
 }
 
@@ -312,23 +334,48 @@ mod tests {
     use super::*;
 
     #[tokio::test]
-    async fn a_count_that_is_dropped_leaves_its_child_to_be_waited_for() {
+    async fn a_count_that_is_dropped_takes_its_child_along_and_none_joins_one_that_stays() {
         let dir = tempfile::tempdir().unwrap();
         let program = dir.path().join("hung");
-        std::fs::write(&program, "#!/bin/sh\nexec sleep 60\n").unwrap();
+        std::fs::write(&program, "#!/bin/sh\necho $$ > \"$0.pid\"\nexec sleep 60\n").unwrap();
         std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
         let mut summary = Summary::default();
         let request = Request {
             folders: Vec::new(),
             order: Order::default(),
         };
-        let counting = ask(program, &request, Duration::from_hours(1), &mut summary);
-        let soon = Duration::from_millis(100);
-        assert!(tokio::time::timeout(soon, counting).await.is_err());
-        assert!(STUCK.lock().unwrap().is_some());
+        let limit = Duration::from_hours(1);
+        let mut counting = Box::pin(ask(program.clone(), &request, limit, &mut summary));
+        let nap = Duration::from_millis(10);
+        let pid = loop {
+            assert!(tokio::time::timeout(nap, &mut counting).await.is_err());
+            let text = std::fs::read_to_string(dir.path().join("hung.pid")).unwrap_or_default();
+            if let Some(pid) = text.strip_suffix('\n') {
+                break pid.parse().unwrap();
+            }
+        };
+        drop(counting);
         while is_stuck() {
-            tokio::time::sleep(Duration::from_millis(10)).await;
+            tokio::time::sleep(nap).await;
         }
-        assert!(STUCK.lock().unwrap().is_none());
+        let pid = rustix::process::Pid::from_raw(pid).unwrap();
+        rustix::process::test_kill_process(pid).unwrap_err();
+
+        // Another one doesn't join it while it is there.
+        let still = Command::new("sleep").arg("60").spawn().unwrap();
+        *STUCK.lock().unwrap() = Some(still);
+        let mut summary = Summary::default();
+        let refused = ask(program, &request, limit, &mut summary).await;
+        assert_eq!(refused.unwrap_err().kind(), ErrorKind::ResourceBusy);
+        STUCK
+            .lock()
+            .unwrap()
+            .as_mut()
+            .unwrap()
+            .start_kill()
+            .unwrap();
+        while is_stuck() {
+            tokio::time::sleep(nap).await;
+        }
     }
 }

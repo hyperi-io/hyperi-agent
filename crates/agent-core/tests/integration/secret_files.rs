@@ -66,7 +66,7 @@ impl Platform for FakeHost {
 
 /// How long a child that ends by itself may take, and one that hangs.
 const LONG: Duration = Duration::from_mins(1);
-const SHORT: Duration = Duration::from_secs(3);
+const SHORT: Duration = Duration::from_secs(10);
 
 /// Runs the source on `program` from `cursors` and gives what it sends first, if that is soon.
 /// Its config is a file beside the program, called `config`.
@@ -121,7 +121,7 @@ async fn a_count_is_sent_once_a_day_and_says_how_far_it_got() {
     let homes = r#"echo '{"homes":["/home/ann","/home/bob"]}'"#;
     // It has to be asked for the site's folder, in the order the last count left.
     let asked = "cat > \"$0.asked\"; test \"$1\" = secret-files && grep -q /projects \"$0.asked\" && \
-                 grep -q '\"done\":\\[\"/home/old\"\\],\"stuck\":\\[\"/home/bob\"\\]' \"$0.asked\" || exit 1";
+                 grep -q '\"done\":\\[\"/home/old\"\\],\"stuck\":\\[\"/home/was\"\\]' \"$0.asked\" || exit 1";
     let ann = format!(
         "{asked}; {homes}; {}; echo '{ended}'",
         started(0, "projects")
@@ -134,8 +134,8 @@ async fn a_count_is_sent_once_a_day_and_says_how_far_it_got() {
         json!([{ "owner": "ann", "place": "repo", "rule": "github-pat", "files": files,
             "others_can_read": 0, "unknown": 0 }])
     };
-    let held = order(&["/home/old"], &["/home/bob"]);
-    let cut = order(&["/home/old", "/home/ann"], &["/home/bob"]);
+    let held = order(&["/home/old"], &["/home/was"]);
+    let cut = order(&["/home/old", "/home/ann"], &["/home/was", "/home/bob"]);
     let none = json!([]);
     for (name, script, config, limit, status, counts, homes, after) in [
         (
@@ -199,6 +199,17 @@ async fn a_count_is_sent_once_a_day_and_says_how_far_it_got() {
             [0; 3],
             &held,
         ),
+        // It hung before it could say what homes there are.
+        (
+            "mute",
+            "exec sleep 300",
+            "ok",
+            Duration::from_secs(1),
+            "failed",
+            none.clone(),
+            [0; 3],
+            &held,
+        ),
         (
             "missing",
             "",
@@ -228,11 +239,19 @@ async fn a_count_is_sent_once_a_day_and_says_how_far_it_got() {
         let [whole, part, none] = homes;
         let homes = json!({ "whole": whole, "part": part, "none": none });
         assert_eq!(event["homes"], homes, "{name}");
+        if *after == cut {
+            assert_eq!(
+                event["homes_left"],
+                json!({ "did_not_answer": 1 }),
+                "{name}"
+            );
+        }
         assert_eq!(record.threat, None);
         let now: Value = serde_json::from_slice(&sent.cursor.0).unwrap();
         assert_eq!(now["order"], *after, "{name}");
         // The day's count is done, a restart included.
         let ran = path.with_file_name(format!("{name}.asked"));
+        assert_eq!(ran.exists(), matches!(status, "done" | "partial"), "{name}");
         let _ = std::fs::remove_file(&ran);
         let cursors = Cursors::from([(sent.stream, sent.cursor)]);
         let again = first(&path, config, limit, cursors, Duration::from_millis(300)).await;

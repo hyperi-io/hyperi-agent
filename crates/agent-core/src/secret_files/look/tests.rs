@@ -27,6 +27,7 @@ impl Fixture {
     /// An empty home every account can get to.
     fn new() -> Self {
         // macOS keeps an account's usual temp folder closed to every other.
+        rustix::process::umask(Mode::from_raw_mode(0o022));
         let dir = tempfile::tempdir_in("/tmp").unwrap();
         let me = Self {
             accounts: vec![Account {
@@ -63,7 +64,7 @@ impl Fixture {
     fn look(
         &self,
         part: Part,
-        grants: &dyn Fn(BorrowedFd<'_>, bool) -> bool,
+        grants: &dyn Fn(BorrowedFd<'_>, Right) -> bool,
     ) -> (Vec<(String, Place, &'static str, Readers)>, Left) {
         let mut looker = Looker {
             finder: &mut TokenFinder::new().unwrap(),
@@ -212,8 +213,9 @@ fn project_files_are_found_below_the_home_and_nowhere_else() {
 
     // An access list on the closed folder leaves open who else gets in.
     let shut = me.home().join("shut").metadata().unwrap().ino();
-    let has_list = |fd: BorrowedFd<'_>, is_folder| {
-        is_folder && fstat(fd).is_ok_and(|stat| u128::from(stat.st_ino) == u128::from(shut))
+    let has_list = |fd: BorrowedFd<'_>, right| {
+        right == Right::Search
+            && fstat(fd).is_ok_and(|stat| u128::from(stat.st_ino) == u128::from(shut))
     };
     let (rows, _) = me.look(Part::Projects, &has_list);
     assert_eq!(rows, expected(Readers::Unknown));
@@ -224,8 +226,12 @@ fn project_files_are_found_below_the_home_and_nowhere_else() {
     let (rows, _) = me.look(Part::Projects, &|_, _| false);
     assert_eq!(rows[3].3, Readers::Others);
 
-    // What everybody may do holds beside an access list on Linux, where it can only add.
-    let (rows, _) = me.look(Part::Projects, &|_, is_folder| !is_folder);
+    // A list on a folder above may keep that one account out.
+    let (rows, _) = me.look(Part::Projects, &|_, right| right == Right::Search);
+    assert_eq!(rows[3].3, Readers::Unknown);
+
+    // What everybody may do holds beside a list on Linux, for an account it doesn't name.
+    let (rows, _) = me.look(Part::Projects, &|_, right| right == Right::Read);
     let is_linux = cfg!(target_os = "linux");
     let by_all = if is_linux {
         Readers::Others

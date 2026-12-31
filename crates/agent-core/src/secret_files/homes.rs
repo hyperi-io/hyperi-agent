@@ -12,10 +12,12 @@
 //! `/etc/group` are read as files, so no directory server is asked.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::fs::File;
 use std::io::Read as _;
 use std::path::{Component, Path, PathBuf};
 
-use rustix::fs::Stat;
+use rustix::fs::{FileType, Mode, OFlags, Stat, fstat, openat};
+use rustix::io::Errno;
 
 use super::is_system;
 use super::look::Account;
@@ -71,17 +73,16 @@ impl Homes {
     #[must_use]
     pub fn find(system: &System, folders: &[PathBuf]) -> Self {
         let mut me = Self::default();
-        let listed = me.people.read(system);
+        let listed = me.people.read(system, &mut me.passed);
         let mut seen = BTreeSet::new();
         for (place, is_shared) in me.places(system, &listed, folders) {
             // A service's home is often `/` or a system folder.
-            if is_system(&place) || (!is_shared && is_too_high(&place)) {
+            if is_system(&place) || !seen.insert(place.clone()) {
                 continue;
             }
-            if !seen.insert(place.clone()) {
-                continue;
-            }
-            if place.to_str().is_none() {
+            if !is_shared && is_too_high(&place) {
+                me.passed.push((place, "right_under_root"));
+            } else if place.to_str().is_none() {
                 me.passed.push((place, "odd_name"));
             } else if system.is_local(&place) {
                 me.all.push(Home { place, is_shared });
@@ -108,7 +109,7 @@ impl Homes {
         });
         let names = names
             .into_iter()
-            .filter(|name| !name.as_encoded_bytes().starts_with(b"."));
+            .filter(|name| !name.as_encoded_bytes().starts_with(b".") && name != "lost+found");
         let mut places: Vec<_> = names
             .map(|name| (base.join(&name), is_mac && name == "Shared"))
             .collect();
@@ -123,11 +124,16 @@ impl Homes {
 }
 
 impl People {
-    /// Reads the accounts of `system`, and gives the lines they came from.
-    fn read(&mut self, system: &System) -> Vec<Listed> {
-        let passwd = text(&system.on_host(Path::new("/etc/passwd")));
-        let groups = text(&system.on_host(Path::new("/etc/group")));
-        let listed: Vec<Listed> = passwd.lines().filter_map(listed).collect();
+    /// Reads the accounts of `system`, and gives the lines they came from. A file that isn't read
+    /// goes in `passed`.
+    fn read(&mut self, system: &System, passed: &mut Vec<(PathBuf, &'static str)>) -> Vec<Listed> {
+        let [accounts, groups] = ["passwd", "group"].map(|name| {
+            text(system, name).unwrap_or_else(|why| {
+                passed.push((Path::new("/etc").join(name), why));
+                String::new()
+            })
+        });
+        let listed: Vec<Listed> = accounts.lines().filter_map(listed).collect();
         for line in groups.lines() {
             let mut fields = line.split(':').skip(2);
             let gid = fields.next().and_then(|gid| gid.parse().ok());
@@ -154,19 +160,24 @@ impl People {
     /// Adds the owner of `home`, which is at `path`, where nothing lists that account: a
     /// directory's accounts and a Mac's people are in no file.
     pub fn add_owner(&mut self, path: &Path, home: &Stat) {
-        if self.accounts.iter().any(|one| one.uid == home.st_uid) {
+        let uid = home.st_uid;
+        if self.names.contains_key(&uid) {
             return;
         }
+        // `/etc/group` goes by name, and most homes are called what their owner is.
         let name = path.file_name().unwrap_or_default().to_string_lossy();
-        self.add(home.st_uid, home.st_gid, &name);
-        if cfg!(target_os = "macos")
-            && let Some(added) = self.accounts.last_mut()
-        {
-            added.groups.push(STAFF);
+        let more = self.groups.get(&*name).into_iter().flatten();
+        if let Some(known) = self.accounts.iter_mut().find(|one| one.uid == uid) {
+            known.groups.extend(more);
+            return;
         }
+        let staff = cfg!(target_os = "macos").then_some(&STAFF);
+        let groups = std::iter::once(&home.st_gid).chain(staff).chain(more);
+        let groups = groups.copied().collect();
+        self.accounts.push(Account { uid, groups });
     }
 
-    /// What `uid` is called.
+    /// What `/etc/passwd` calls `uid`, or its number, as a folder's name may say anything.
     #[must_use]
     pub fn name(&self, uid: u32) -> String {
         let name = self.names.get(&uid).cloned();
@@ -190,15 +201,26 @@ fn listed(line: &str) -> Option<Listed> {
     })
 }
 
-/// The text of the file at `path`, or nothing for one that isn't there, isn't a file or can't be
-/// read.
-fn text(path: &Path) -> String {
-    let is_file = std::fs::symlink_metadata(path).is_ok_and(|about| about.is_file());
-    let mut bytes = Vec::new();
-    if is_file && let Ok(file) = std::fs::File::open(path) {
-        let _ = file.take(MOST_READ).read_to_end(&mut bytes);
+/// The text of `name` in the `/etc` of `system`, or nothing where it has none.
+fn text(system: &System, name: &str) -> Result<String, &'static str> {
+    let Some((etc, _)) = system.follow(Path::new("/etc"))? else {
+        return Ok(String::new());
+    };
+    let flags = OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::NONBLOCK | OFlags::CLOEXEC;
+    let file = match openat(&etc.end.fd, name, flags, Mode::empty()) {
+        Ok(file) => file,
+        Err(Errno::NOENT) => return Ok(String::new()),
+        Err(Errno::LOOP) => return Err("link"),
+        Err(_) => return Err("unread"),
+    };
+    let stat = fstat(&file).map_err(|_| "unread")?;
+    if FileType::from_raw_mode(stat.st_mode) != FileType::RegularFile {
+        return Err("unread");
     }
-    String::from_utf8_lossy(&bytes).into_owned()
+    let mut bytes = Vec::new();
+    let read = File::from(file).take(MOST_READ).read_to_end(&mut bytes);
+    read.map_err(|_| "unread")?;
+    Ok(String::from_utf8_lossy(&bytes).into_owned())
 }
 
 /// Whether `path` is right under `/`, where only root's home is.
@@ -217,12 +239,13 @@ mod tests {
 
     #[test]
     fn homes_come_from_the_accounts_and_the_folders_on_a_local_disk() {
+        rustix::process::umask(Mode::from_raw_mode(0o022));
         let dir = tempfile::tempdir_in("/tmp").unwrap();
         let root = dir.path().canonicalize().unwrap();
         let is_mac = cfg!(target_os = "macos");
         let base = if is_mac { "/Users" } else { "/home" };
         let below = root.join(&base[1..]);
-        for folder in ["bob", "ann", "nfs", ".hidden"] {
+        for folder in ["bob", "ann", "nfs", ".hidden", "lost+found"] {
             std::fs::create_dir_all(below.join(folder)).unwrap();
         }
         // A Mac's disk takes no such name.
@@ -270,6 +293,7 @@ mod tests {
         let mut far = vec![
             (PathBuf::from(&nfs), "not_a_local_disk"),
             ("/srv/far".into(), "not_a_local_disk"),
+            ("/srv".into(), "right_under_root"),
         ];
         let odd = found.passed.iter().filter(|(_, why)| *why == "odd_name");
         assert_eq!(odd.count(), usize::from(has_odd));
@@ -283,15 +307,20 @@ mod tests {
         (stat.st_uid, stat.st_gid) = (2002, 2002);
         found.people.add_owner(Path::new(&bob), &stat);
         found.people.add_owner(Path::new("/srv/other"), &stat);
-        let groups = |uid| {
+        for uid in [1001, 2002] {
             let one = found.people.accounts.iter().find(|one| one.uid == uid);
-            one.unwrap().groups[..2].to_vec()
-        };
-        assert_eq!(
-            (groups(1001), groups(2002)),
-            (vec![1001, 50], vec![2002, 50])
-        );
+            let groups = &one.unwrap().groups;
+            assert!(groups.contains(&uid) && groups.contains(&50), "{groups:?}");
+        }
+        // The name of a folder is never given out as an account's.
         let names = [1001, 2002, 9].map(|uid| found.people.name(uid));
-        assert_eq!(names, ["ann", "bob", "9"]);
+        assert_eq!(names, ["ann", "2002", "9"]);
+
+        // A link in another system leads nowhere on this one.
+        let etc = system.root.join("etc");
+        std::fs::remove_dir_all(&etc).unwrap();
+        std::os::unix::fs::symlink("/etc", &etc).unwrap();
+        let lost = Homes::find(&system, &[]).passed;
+        assert!(lost.contains(&("/etc/passwd".into(), "unread")), "{lost:?}");
     }
 }

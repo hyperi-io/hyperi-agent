@@ -820,25 +820,38 @@ fn list_secrets(
     root: Option<PathBuf>,
     config: Option<&Path>,
 ) -> Result<()> {
-    use agent_core::config::ConfigError;
-
     let root = root.unwrap_or_else(|| "/".into());
+    let root = root
+        .canonicalize()
+        .with_context(|| root.display().to_string())?;
     let default = platform.paths().config;
     // The site's folders are this host's, and never the other machine's.
     let folders = if root == Path::new("/") {
-        match AgentConfig::load(config.unwrap_or(&default)) {
-            Ok(config) => config.secrets.folders,
-            // No file and no policy: the agent isn't set up here.
-            Err(ConfigError::Untrusted(_)) if config.is_none() && !default.exists() => Vec::new(),
-            Err(e) => return Err(e.into()),
+        match (AgentConfig::load(config.unwrap_or(&default)), config) {
+            (Ok(config), _) => config.secrets.folders,
+            (Err(e), Some(_)) => return Err(e.into()),
+            // Such as a credential file that belongs to the agent's own account.
+            (Err(e), None) if !is_missing(&default) => {
+                eprintln!("without the folders in `secrets.folders`: {e}");
+                Vec::new()
+            }
+            (Err(_), None) => Vec::new(),
         }
     } else {
         Vec::new()
     };
-    helper::list(platform, &root, &folders, &mut |line| {
-        say(format_args!("{line}\n"))
-    })?;
-    Ok(())
+    let mut print = |line: &str| writeln!(io::stdout().lock(), "{line}");
+    match helper::list(platform, &root, &folders, &mut print) {
+        // The reader has seen enough, as `head` does.
+        Err(e) if e.kind() == io::ErrorKind::BrokenPipe => Ok(()),
+        listed => Ok(listed?),
+    }
+}
+
+#[cfg(unix)]
+fn is_missing(path: &Path) -> bool {
+    let about = path.symlink_metadata();
+    about.is_err_and(|e| e.kind() == io::ErrorKind::NotFound)
 }
 
 /// The agent's child process that counts them.

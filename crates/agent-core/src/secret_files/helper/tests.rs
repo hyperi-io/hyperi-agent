@@ -48,13 +48,14 @@ fn scanned(system: &System, order: &Order, until: Option<Instant>) -> Vec<String
 
 #[test]
 fn every_login_file_is_read_before_any_project_and_a_home_that_hung_goes_last() {
+    rustix::process::umask(rustix::fs::Mode::from_raw_mode(0o022));
     let dir = tempfile::tempdir_in("/tmp").unwrap();
     let root = dir.path().canonicalize().unwrap();
     let is_mac = cfg!(target_os = "macos");
     let base = if is_mac { "/Users" } else { "/home" };
     let admin = if is_mac { "/var/root" } else { "/root" };
     let below = root.join(&base[1..]);
-    for folder in ["bob", "cat/app", "far"] {
+    for folder in ["abe", "bob", "cat/app", "far"] {
         std::fs::create_dir_all(below.join(folder)).unwrap();
     }
     for folder in ["data/ann/app", "work", "etc"] {
@@ -73,7 +74,7 @@ fn every_login_file_is_read_before_any_project_and_a_home_that_hung_goes_last() 
     };
     let order = Order {
         done: vec![format!("{base}/bob").into()],
-        stuck: vec![format!("{base}/cat").into()],
+        stuck: vec![format!("{base}/cat").into(), format!("{base}/abe").into()],
     };
     let far = format!("omitted {base}/far not_a_local_disk");
     assert_eq!(
@@ -100,8 +101,11 @@ fn every_login_file_is_read_before_any_project_and_a_home_that_hung_goes_last() 
             "found github-pat",
             &format!("Projects {base}/bob"),
             &format!("Open {base}/cat"),
+            &format!("Open {base}/abe"),
             &format!("Known {base}/cat"),
+            &format!("Known {base}/abe"),
             &format!("Projects {base}/cat"),
+            &format!("Projects {base}/abe"),
             "finished",
         ]
     );

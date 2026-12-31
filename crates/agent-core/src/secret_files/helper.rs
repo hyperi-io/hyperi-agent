@@ -18,7 +18,7 @@ use super::homes::{Home, Homes, People};
 use super::look::{Found, Limits, Looker, Part};
 use super::way::{System, Way};
 use super::{Count, Left, Order, Place, Readers, Request, Stage, TOO_MANY, Told};
-use crate::platform::Platform;
+use crate::platform::{Platform, Right};
 use crate::scrub::TokenFinder;
 
 /// How long the child process takes over every home.
@@ -58,7 +58,7 @@ type Tell<'a> = &'a mut dyn FnMut(Seen<'_>) -> io::Result<()>;
 struct Scan<'a> {
     system: &'a System,
     finder: TokenFinder,
-    grants: &'a dyn Fn(BorrowedFd<'_>, bool) -> bool,
+    grants: &'a dyn Fn(BorrowedFd<'_>, Right) -> bool,
     limits: Limits,
     until: Option<Instant>,
 }
@@ -82,13 +82,13 @@ pub fn helper(
     let Request { folders, order } = serde_json::from_slice(&text)?;
     let system = System {
         root: "/".into(),
-        mounts: platform.mounts(),
+        mounts: platform.own_mounts(),
     };
     let homes = Homes::find(&system, &folders);
     let scan = Scan {
         system: &system,
         finder: TokenFinder::new().map_err(io::Error::other)?,
-        grants: &|fd, is_folder| platform.has_access_list(fd, is_folder),
+        grants: &|fd, right| platform.has_access_list(fd, right),
         limits: Limits::default(),
         until: Some(until),
     };
@@ -140,6 +140,11 @@ fn told(seen: Seen<'_>, counts: &mut Counts) -> Option<Told> {
     })
 }
 
+/// Where each of `list` is in it, from 1.
+fn turns(list: &[PathBuf]) -> BTreeMap<&Path, usize> {
+    list.iter().map(PathBuf::as_path).zip(1..).collect()
+}
+
 impl Scan<'_> {
     /// Looks through each of `homes` until the time is up. The ones a scan got through go after
     /// those none has, and one that held a scan goes after all of them.
@@ -152,11 +157,10 @@ impl Scan<'_> {
         for (home, why) in &passed {
             tell(Seen::Omitted(home, why))?;
         }
-        let done: BTreeMap<&Path, usize> =
-            (order.done.iter().map(PathBuf::as_path)).zip(1..).collect();
-        let stuck: BTreeSet<&Path> = order.stuck.iter().map(PathBuf::as_path).collect();
-        let is_stuck = |home: &Home| stuck.contains(&*home.place);
-        all.sort_by_key(|home| (is_stuck(home), done.get(&*home.place).copied()));
+        let (done, stuck) = (turns(&order.done), turns(&order.stuck));
+        let turn = |list: &BTreeMap<_, _>, home: &Home| list.get(&*home.place).copied();
+        all.sort_by_key(|home| (turn(&stuck, home), turn(&done, home)));
+        let is_stuck = |home: &Home| stuck.contains_key(&*home.place);
         for home in all.iter().skip(MOST_HOMES) {
             tell(Seen::Omitted(&home.place, TOO_MANY))?;
         }
@@ -196,9 +200,12 @@ impl Scan<'_> {
                 (Stage::Known, Part::Known),
                 (Stage::Projects, Part::Projects),
             ] {
-                for &at in &ready {
+                // One that isn't opened again is through, or its next stage would hide why.
+                let mut still = Vec::with_capacity(ready.len());
+                for at in ready {
                     let home = &all[at];
                     if home.is_shared && part == Part::Known {
+                        still.push(at);
                         continue;
                     }
                     let Some(way) = self.open(home, at, stage, tell)? else {
@@ -222,7 +229,9 @@ impl Scan<'_> {
                     });
                     said?;
                     tell(Seen::Ended(left))?;
+                    still.push(at);
                 }
+                ready = still;
             }
         }
         tell(Seen::Finished)
@@ -268,7 +277,7 @@ pub fn list(
     let root = root.canonicalize()?;
     // Another system's disk has no mount table of its own here.
     let mounts = if root == Path::new("/") {
-        platform.mounts()
+        platform.own_mounts()
     } else {
         Vec::new()
     };
@@ -280,7 +289,7 @@ pub fn list(
     let scan = Scan {
         system: &system,
         finder: TokenFinder::new().map_err(io::Error::other)?,
-        grants: &|fd, is_folder| platform.has_access_list(fd, is_folder),
+        grants: &|fd, right| platform.has_access_list(fd, right),
         limits: LISTING,
         until: None,
     };
@@ -303,17 +312,17 @@ pub fn list(
         }
         Ok(())
     })?;
+    if looked == 0 && left.is_empty() {
+        say(&format!(
+            "no home was found under {}",
+            system.root.display()
+        ))?;
+    }
     for (home, why) in left {
         let home = shown(&home.to_string_lossy());
         say(&format!(
             "not looked through: {home}: {}",
             why.replace('_', " ")
-        ))?;
-    }
-    if looked == 0 {
-        say(&format!(
-            "no home was found under {}",
-            system.root.display()
         ))?;
     }
     Ok(())

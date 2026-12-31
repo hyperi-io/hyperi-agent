@@ -35,7 +35,7 @@ pub const HELPER: &str = "secret-files";
 /// The most rows of counts a record lists.
 const LISTED_COUNTS: usize = 500;
 /// The most homes that are kept in the order of the next scan.
-const MOST_KEPT: usize = 5000;
+const MOST_KEPT: usize = 20_000;
 
 /// What every record says of its counts.
 const NOTE: &str = "These counts say where tokens are kept. They don't show that anybody read or \
@@ -100,9 +100,9 @@ pub struct Request {
 /// What a scan leaves until last, from the ones before it.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Order {
-    /// The homes a scan got through, the longest ago first.
+    /// The homes a scan got through or didn't find, the longest ago first.
     pub done: Vec<PathBuf>,
-    /// The homes a scan never came back from, which go after all others.
+    /// The homes a scan never came back from, which go after all others, the newest last.
     pub stuck: Vec<PathBuf>,
 }
 
@@ -255,10 +255,7 @@ impl Summary {
             |place: &PathBuf| !settled.contains(&**place) && stuck.as_ref() != Some(place);
         order.done.retain(is_open);
         order.stuck.retain(is_open);
-        let done = self
-            .homes
-            .iter()
-            .filter(|home| home.is_settled() && !home.is_absent);
+        let done = self.homes.iter().filter(|home| home.is_settled());
         order.done.extend(done.map(|home| home.place.clone()));
         let extra = order.done.len().saturating_sub(MOST_KEPT);
         order.done.drain(..extra);
@@ -338,7 +335,7 @@ impl Status {
 /// Whether `path` is `/` or in a folder of the system's own, where no home or project is.
 #[must_use]
 pub fn is_system(path: &Path) -> bool {
-    const SYSTEM: [&str; 17] = [
+    const SYSTEM: [&str; 18] = [
         "/Applications",
         "/Library",
         "/System",
@@ -350,6 +347,7 @@ pub fn is_system(path: &Path) -> bool {
         "/lib32",
         "/lib64",
         "/private/etc",
+        "/private/tmp",
         "/proc",
         "/run",
         "/sbin",

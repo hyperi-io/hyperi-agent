@@ -92,9 +92,22 @@ impl System {
     ///
     /// Why it isn't opened, as a record says it.
     pub fn open(&self, place: &Path) -> Result<Option<Way>, &'static str> {
+        match self.follow(place)? {
+            Some((_, inside)) if is_system(&inside) => Err("system_folder"),
+            opened => Ok(opened.map(|(way, _)| way)),
+        }
+    }
+
+    /// Opens a folder that may be the system's own, and says where that is on it.
+    ///
+    /// # Errors
+    ///
+    /// Why it isn't opened, as a record says it.
+    pub fn follow(&self, place: &Path) -> Result<Option<(Way, PathBuf)>, &'static str> {
         let unread = |_: Errno| "unread";
         let top = FOLDER.difference(OFlags::NOFOLLOW);
         let top = open(&self.root, top, Mode::empty()).map_err(unread)?;
+        let top_stat = fstat(&top).map_err(unread)?;
         let mut steps: Vec<Step> = Vec::new();
         let mut inside = PathBuf::from("/");
         let mut names = Vec::new();
@@ -110,7 +123,8 @@ impl System {
             if !self.is_local(&next) {
                 return Err("not_a_local_disk");
             }
-            let at = steps.last().map_or(&top, |step| &step.fd);
+            let last = steps.last().map(|step| (&step.fd, &step.stat));
+            let (at, holder) = last.unwrap_or((&top, &top_stat));
             let stat = match statat(at, &name, AtFlags::SYMLINK_NOFOLLOW) {
                 Ok(stat) => stat,
                 Err(Errno::NOENT | Errno::NOTDIR) => return Ok(None),
@@ -120,7 +134,8 @@ impl System {
                 FileType::Directory => {}
                 FileType::Symlink => {
                     links += 1;
-                    if !is_ours(stat.st_uid) {
+                    // Whoever can change its folder could swap it before it is read.
+                    if !is_ours(stat.st_uid) || !is_kept(holder) {
                         return Err("link");
                     }
                     if links > MOST_LINKS {
@@ -142,14 +157,13 @@ impl System {
             steps.push(Step { fd, stat });
             inside = next;
         }
-        match steps.pop() {
-            Some(end) if !is_system(&inside) => Ok(Some(Way {
-                above: steps,
-                end,
-                path: self.on_host(&inside),
-            })),
-            _ => Err("system_folder"),
-        }
+        let end = steps.pop().ok_or("system_folder")?;
+        let way = Way {
+            above: steps,
+            end,
+            path: self.on_host(&inside),
+        };
+        Ok(Some((way, inside)))
     }
 
     /// Where this host has the system's own `path`.
@@ -201,6 +215,20 @@ fn is_ours(uid: u32) -> bool {
     uid == 0 || uid == rustix::process::geteuid().as_raw()
 }
 
+/// Whether nobody but root and the agent can take a name out of the folder that `stat` is of.
+fn is_kept(stat: &Stat) -> bool {
+    const OTHERS_WRITE: u32 = 0o022;
+    const STICKY: u32 = 0o1000;
+    let mode = mode(stat);
+    is_ours(stat.st_uid) && (mode & OTHERS_WRITE == 0 || mode & STICKY != 0)
+}
+
+/// The type and rights that `stat` has.
+#[allow(clippy::useless_conversion, reason = "macOS has 16 bits here")]
+pub fn mode(stat: &Stat) -> u32 {
+    u32::from(stat.st_mode)
+}
+
 /// Puts the names in `path` on `names`, the first of them last.
 fn push(names: &mut Vec<OsString>, path: &Path) {
     let parts = path.components().rev();
@@ -225,15 +253,16 @@ pub(super) fn mount(at: &str, fs_type: &str) -> Mount {
 
 #[cfg(test)]
 mod tests {
-    use std::os::unix::fs::symlink;
+    use std::os::unix::fs::{PermissionsExt as _, symlink};
 
     use super::*;
 
     #[test]
     fn a_folder_is_opened_through_our_links_and_never_onto_a_share_or_out_of_the_root() {
+        rustix::process::umask(Mode::from_raw_mode(0o022));
         let dir = tempfile::tempdir_in("/tmp").unwrap();
         let root = dir.path().canonicalize().unwrap();
-        for folder in ["home/ann/app", "data/bob", "usr/games", "nfs/cat"] {
+        for folder in ["home/ann/app", "data/bob", "usr/games", "nfs/cat", "open"] {
             std::fs::create_dir_all(root.join(folder)).unwrap();
         }
         std::fs::write(root.join("home/file"), "").unwrap();
@@ -243,9 +272,13 @@ mod tests {
             ("/nfs/cat", "home/cat"),
             ("/usr/games", "home/games"),
             ("round", "home/round"),
+            ("/data/bob", "open/bob"),
         ] {
             symlink(to, root.join(at)).unwrap();
         }
+        // Others in its group could put a link of their own there.
+        let shared = std::fs::Permissions::from_mode(0o775);
+        std::fs::set_permissions(root.join("open"), shared).unwrap();
         let system = System {
             root: root.clone(),
             mounts: vec![mount("/", "ext4"), mount("/nfs", "nfs4")],
@@ -264,6 +297,7 @@ mod tests {
             ("/home/games", Err("system_folder")),
             ("/", Err("system_folder")),
             ("/home/round", Err("unread")),
+            ("/open/bob", Err("link")),
         ] {
             let got = system.open(Path::new(place));
             let got = got.map(|way| way.map(|way| (way.above.len(), way.path)));

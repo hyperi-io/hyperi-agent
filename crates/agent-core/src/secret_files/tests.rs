@@ -144,14 +144,18 @@ fn the_next_count_starts_with_what_this_one_did_not_get_to() {
     let event = hung.event(Status::Partial);
     assert_eq!(event["homes_left"], json!({ NO_ANSWER: 1, OUT_OF_TIME: 1 }));
 
-    // More homes than one scan takes on are left for the next.
+    // More homes than one scan takes on are left for the next, and one that isn't there goes
+    // behind them.
     let mut many = summed(vec![
         Told::Omitted(TOO_MANY.into()),
-        homes(&[]),
+        homes(&["/none"]),
+        Told::Started(0, Stage::Open),
+        Told::Absent(0),
         Told::Finished,
     ]);
     many.close(&mut order);
     assert!(!many.is_whole());
+    assert_eq!(order.done, paths(&["/a", "/gone", "/b", "/none"]));
 }
 
 #[test]
@@ -161,6 +165,7 @@ fn a_system_folder_is_no_place_for_a_home() {
         ("/usr/games", true),
         ("/etc", true),
         ("/run/user/1000", true),
+        ("/private/tmp/x", true),
         ("/usrlocal", false),
         ("/home/ann", false),
         ("/var/lib/postgresql", false),

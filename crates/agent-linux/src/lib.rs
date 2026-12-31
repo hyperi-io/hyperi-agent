@@ -241,6 +241,11 @@ impl Platform for LinuxPlatform {
     }
 
     #[cfg(target_os = "linux")]
+    fn own_mounts(&self) -> Vec<agent_core::host::Mount> {
+        host::own_mounts()
+    }
+
+    #[cfg(target_os = "linux")]
     fn space(&self, path: &Path) -> std::io::Result<agent_core::host::Space> {
         host::space(path)
     }

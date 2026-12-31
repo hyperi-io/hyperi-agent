@@ -17,12 +17,13 @@ use std::fs::File;
 use std::io::{self, Read, Seek, SeekFrom};
 use std::os::fd::{AsFd, BorrowedFd, OwnedFd};
 use std::os::unix::ffi::OsStrExt;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
-use super::way::{FOLDER, Way, device, names_in};
+use super::way::{FOLDER, Way, device, mode, names_in};
 use super::{Left, Place, Readers, names};
+use crate::platform::Right;
 use crate::scrub::TokenFinder;
 use rustix::fs::{AtFlags, FileType, Mode, OFlags, Stat, fstat, openat, statat};
 use rustix::io::Errno;
@@ -90,9 +91,8 @@ pub struct Looker<'a> {
     pub finder: &'a mut TokenFinder,
     /// The accounts of the host, which decide who `others` are.
     pub accounts: &'a [Account],
-    /// Whether an access list has a say in who reads a file, or gets past a folder where the
-    /// second one says it is one.
-    pub grants: &'a dyn Fn(BorrowedFd<'_>, bool) -> bool,
+    /// Whether an access list has a say in who has that right to a file or folder.
+    pub grants: &'a dyn Fn(BorrowedFd<'_>, Right) -> bool,
     /// The folders a look never touches, and why, such as another filesystem's mount point.
     pub closed: &'a BTreeMap<PathBuf, &'static str>,
     /// What each home may cost.
@@ -110,9 +110,6 @@ enum Gets {
 
 /// How far each account got, by its place in the list, with one more for an account in no group.
 type Reach = Box<[Gets]>;
-
-const SEARCH: u32 = 1;
-const READ: u32 = 4;
 
 struct Folder {
     fd: OwnedFd,
@@ -152,12 +149,13 @@ impl Looker<'_> {
     ) -> Left {
         let Way { above, end, path } = way;
         let mut reach: Reach = vec![Gets::Yes; self.accounts.len() + 1].into();
-        let mut in_repo = false;
         for step in above.iter().chain([&end]) {
-            let has_list = (self.grants)(step.fd.as_fd(), true);
-            reach = self.step(&reach, &step.stat, SEARCH, has_list);
-            in_repo |= has_git(&step.fd);
+            let has_list = (self.grants)(step.fd.as_fd(), Right::Search);
+            reach = self.step(&reach, &step.stat, Right::Search, has_list);
         }
+        let steps = std::iter::once(&end).chain(above.iter().rev());
+        let mut steps = steps.zip(path.ancestors());
+        let in_repo = steps.any(|(step, at)| self.is_repo(&step.fd, at));
         let top = Rc::new(Folder {
             reach,
             in_repo,
@@ -195,9 +193,20 @@ impl Looker<'_> {
         }
     }
 
+    /// Whether the folder at `path`, which `fd` holds, is the top of a git repository. A mount
+    /// there counts and isn't touched, as a dead one would hold the look.
+    fn is_repo(&self, fd: &OwnedFd, path: &Path) -> bool {
+        self.closed.contains_key(&path.join(".git"))
+            || statat(fd, c".git", AtFlags::SYMLINK_NOFOLLOW).is_ok()
+    }
+
     /// How far each account of `reach` gets once it needs `right` to what `stat` is of.
-    fn step(&self, reach: &Reach, stat: &Stat, right: u32, has_list: bool) -> Reach {
+    fn step(&self, reach: &Reach, stat: &Stat, right: Right, has_list: bool) -> Reach {
         let mode = mode(stat);
+        let bit = match right {
+            Right::Read => 4,
+            Right::Search => 1,
+        };
         let nobody = Account {
             uid: u32::MAX,
             groups: Vec::new(),
@@ -213,10 +222,10 @@ impl Looker<'_> {
             } else {
                 mode
             };
-            let is_let = bits & right != 0;
-            // Beside a list on Linux the group's bits are the widest it allows anyone, and the
-            // owner's and everybody's still hold.
-            let holds = cfg!(target_os = "linux") && (is_owner || (is_let && !is_member));
+            let is_let = bits & bit != 0;
+            // Beside a list on Linux the owner's bits hold, and everybody's do for an account that
+            // no entry can be for.
+            let holds = cfg!(target_os = "linux") && (is_owner || account.uid == nobody.uid);
             let gets = match (has_list && !holds, is_let) {
                 (true, _) => Gets::Maybe,
                 (false, true) => Gets::Yes,
@@ -296,13 +305,10 @@ impl Look<'_, '_> {
                 return;
             }
             let text = name.to_string_lossy();
-            if self.is_closed(folder, &name) {
-                continue;
-            }
             if names::is_project_file(&text) {
                 self.file(folder, &name, names::Look::Start, place);
-            } else if statat(&folder.fd, &*name, AtFlags::SYMLINK_NOFOLLOW)
-                .is_ok_and(|stat| FileType::from_raw_mode(stat.st_mode) == FileType::Directory)
+            } else if (self.stat(folder, &name))
+                .is_some_and(|stat| FileType::from_raw_mode(stat.st_mode) == FileType::Directory)
             {
                 if text.starts_with('.') {
                     self.pass("hidden");
@@ -351,14 +357,18 @@ impl Look<'_, '_> {
                 return None;
             }
         };
-        let stat = fstat(&fd).ok()?;
+        let Ok(stat) = fstat(&fd) else {
+            self.pass("unread");
+            return None;
+        };
         if !self.is_own(&stat) {
             return None;
         }
         let path = at.path.join(OsStr::from_bytes(name.to_bytes()));
-        let has_list = (self.looker.grants)(fd.as_fd(), true);
-        let reach = self.looker.step(&at.reach, &stat, SEARCH, has_list);
-        let in_repo = at.in_repo || has_git(&fd);
+        let right = Right::Search;
+        let has_list = (self.looker.grants)(fd.as_fd(), right);
+        let reach = self.looker.step(&at.reach, &stat, right, has_list);
+        let in_repo = at.in_repo || self.looker.is_repo(&fd, &path);
         Some(Folder {
             fd,
             path,
@@ -377,6 +387,19 @@ impl Look<'_, '_> {
         why.is_some()
     }
 
+    /// What `name` in `at` is, or None for one that isn't there or can't be looked at.
+    fn stat(&mut self, at: &Folder, name: &CStr) -> Option<Stat> {
+        if self.is_closed(at, name) {
+            return None;
+        }
+        match statat(&at.fd, name, AtFlags::SYMLINK_NOFOLLOW) {
+            Ok(stat) => return Some(stat),
+            Err(Errno::NOENT) => {}
+            Err(_) => self.pass("unread"),
+        }
+        None
+    }
+
     /// Whether what `stat` describes is on the home's disk and its owner's.
     fn is_own(&mut self, stat: &Stat) -> bool {
         let why = if device(stat) != self.device {
@@ -392,7 +415,7 @@ impl Look<'_, '_> {
 
     /// Looks at the file `name` in `at`, and tells of each token in it.
     fn file(&mut self, at: &Folder, name: &CStr, look: names::Look, place: Place) {
-        let Ok(stat) = statat(&at.fd, name, AtFlags::SYMLINK_NOFOLLOW) else {
+        let Some(stat) = self.stat(at, name) else {
             return;
         };
         match FileType::from_raw_mode(stat.st_mode) {
@@ -425,8 +448,8 @@ impl Look<'_, '_> {
             }
         };
         let path = at.path.join(OsStr::from_bytes(name.to_bytes()));
-        let has_list = (self.looker.grants)(file.as_fd(), false);
-        let reach = self.looker.step(&at.reach, &stat, READ, has_list);
+        let has_list = (self.looker.grants)(file.as_fd(), Right::Read);
+        let reach = (self.looker).step(&at.reach, &stat, Right::Read, has_list);
         let readers = self.looker.readers(&reach, stat.st_uid);
         for rule in rules {
             (self.found)(Found {
@@ -438,11 +461,6 @@ impl Look<'_, '_> {
             });
         }
     }
-}
-
-/// Whether the folder that `fd` holds is the top of a git repository.
-fn has_git(fd: &OwnedFd) -> bool {
-    statat(fd, c".git", AtFlags::SYMLINK_NOFOLLOW).is_ok()
 }
 
 /// `file`'s text, up to the most that is read, from its start or up to its end.
@@ -479,11 +497,6 @@ fn open_same(at: &OwnedFd, name: &CStr, stat: &Stat) -> Option<File> {
 fn is_same(one: &Stat, other: &Stat) -> bool {
     (one.st_dev, one.st_ino) == (other.st_dev, other.st_ino)
         && FileType::from_raw_mode(one.st_mode) == FileType::RegularFile
-}
-
-#[allow(clippy::useless_conversion, reason = "macOS has 16 bits here")]
-fn mode(stat: &Stat) -> u32 {
-    u32::from(stat.st_mode)
 }
 
 #[cfg(test)]
