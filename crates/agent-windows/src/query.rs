@@ -664,50 +664,86 @@ mod tests {
     #[test]
     fn the_shipped_lists_select_what_they_did() {
         let lists = [
-            ("low", include_str!("../assets/hyperi-wef-low.xml"), ""),
+            (
+                "low",
+                include_str!("../assets/hyperi-wef-low.xml"),
+                "d91bd7c4ce5158792cf707a3bff4fe99",
+            ),
             (
                 "medium",
                 include_str!("../assets/hyperi-wef-medium.xml"),
-                "",
+                "90edc1e9cfea47257c099146f1e2a037",
             ),
-            ("high", include_str!("../assets/hyperi-wef-high.xml"), ""),
+            (
+                "high",
+                include_str!("../assets/hyperi-wef-high.xml"),
+                "51b4829ced5784ecd49f7f70e748b951",
+            ),
             (
                 "no-sysmon-low",
                 include_str!("../assets/hyperi-wef-no-sysmon-low.xml"),
-                "",
+                "7208f2ca5409f707c9c8323815f519db",
             ),
             (
                 "no-sysmon-medium",
                 include_str!("../assets/hyperi-wef-no-sysmon-medium.xml"),
-                "",
+                "f1fc9cd9eb0d066128ebc9f519c3067c",
             ),
             (
                 "no-sysmon-high",
                 include_str!("../assets/hyperi-wef-no-sysmon-high.xml"),
-                "",
+                "f1fc9cd9eb0d066128ebc9f519c3067c",
             ),
-            ("ad-ds", include_str!("../assets/hyperi-wef-ad-ds.xml"), ""),
-            ("ad-fs", include_str!("../assets/hyperi-wef-ad-fs.xml"), ""),
+            (
+                "ad-ds",
+                include_str!("../assets/hyperi-wef-ad-ds.xml"),
+                "af0068543dd4e2f8de4812a73263b27e",
+            ),
+            (
+                "ad-fs",
+                include_str!("../assets/hyperi-wef-ad-fs.xml"),
+                "284e91cda05410389effa41492f3a3a8",
+            ),
             (
                 "dns-server",
                 include_str!("../assets/hyperi-wef-dns-server.xml"),
-                "",
+                "bfeccb5677c678b0b52ac4f947885dcd",
             ),
             (
                 "file-server",
                 include_str!("../assets/hyperi-wef-file-server.xml"),
-                "",
+                "8dd8ae92e55b189699df01df533bf91e",
             ),
-            ("iis", include_str!("../assets/hyperi-wef-iis.xml"), ""),
-            ("mssql", include_str!("../assets/hyperi-wef-mssql.xml"), ""),
-            ("nps", include_str!("../assets/hyperi-wef-nps.xml"), ""),
+            (
+                "iis",
+                include_str!("../assets/hyperi-wef-iis.xml"),
+                "9b5111f1125be85a7fc87c29c8b20b7c",
+            ),
+            (
+                "mssql",
+                include_str!("../assets/hyperi-wef-mssql.xml"),
+                "ae1f857c76a1b0f62bf991181ffe499c",
+            ),
+            (
+                "nps",
+                include_str!("../assets/hyperi-wef-nps.xml"),
+                "81e4c4288ba09e3b35be13e88f81be6a",
+            ),
             (
                 "rd-gateway",
                 include_str!("../assets/hyperi-wef-rd-gateway.xml"),
-                "",
+                "8873b29a990f24fce752afc18a471c21",
             ),
-            ("rras", include_str!("../assets/hyperi-wef-rras.xml"), ""),
-            ("sshd", include_str!("../assets/hyperi-wef-sshd.xml"), ""),
+            (
+                "rras",
+                include_str!("../assets/hyperi-wef-rras.xml"),
+                "58915a8ad11bd58a50c3fd92b9421e3b",
+            ),
+            (
+                "sshd",
+                include_str!("../assets/hyperi-wef-sshd.xml"),
+                "0095de9c5f0795bc2b66e3fab65767ac",
+            ),
         ];
         for (name, text, _) in lists {
             for query in from_query_list(text).unwrap() {

@@ -45,7 +45,7 @@ After a restart `log show` reads from a second before the last record stored and
 
 macOS's `log stream` leaves records out for the first seconds after a boot and reports no loss. So for a Mac's first 3 minutes the agent reads through `log show` every 10 seconds, then opens the stream.
 
-Both sources drop the records of a root process named `hyperi-agent`, the agent's TLS checks, which log through securityd.
+Both sources drop the agent's own records.
 
 ## Windows levels and services
 
