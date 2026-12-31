@@ -14,13 +14,13 @@ On Linux each level holds the one below, and with none named the agent starts at
 - `medium`: the `system` source reads the journal at notice and above, and the kernel's lines on a program that crashed or a USB device put in. With no journal it reads `/var/log/syslog` or `/var/log/messages`.
 - `high`: the `system` source reads the journal down to info.
 
-RHEL and its rebuilds keep some auth entries (systemd-logind's sessions) out of `secure`. `auth-journal` reads those from the journal. Once nothing has written the auth log for 24 hours, the journal is read in its place from a minute before the log's last line until the log is written again. A log that old at the first start is left as history. That source is `auth-journal` beside `auth.log` and `auth-journal-secure` beside `secure`.
+RHEL and its rebuilds keep some auth entries (systemd-logind's sessions) out of `secure`. `auth-journal` reads those from the journal. Once nothing has written the auth log for 24 hours, the journal is read in its place from a minute before the log's last line until the log is written again. A log that old at the first start is left as history, and the journal is read from that start. That source is `auth-journal` beside `auth.log` and `auth-journal-secure` beside `secure`.
 
 A log that is a pipe or has a second hard link counts as missing, but the agent keeps trying auditd's.
 
 From the journal, `system` leaves out the auth facilities (which `auth` reads), the agent's lines and audit records where auditd's log can be read.
 
-On a host edge-integration-linux set up, set its `hyperi_audit_forward: false` so its rsyslog forwarder stops and each record reaches the receiver once. auditd keeps its rules, and the agent ships `audit.log` and the journal.
+On a host edge-integration-linux set up, set its `hyperi_audit_forward: false` so its rsyslog forwarder stops and each record reaches the receiver once. auditd keeps its rules.
 
 ## macOS
 
@@ -29,11 +29,11 @@ Where the macOS endpoint integration's marker, `/var/db/hyperi-audit/installed.s
 - `audit` reads the Endpoint Security events the integration's rules match, each keyed by its rule, such as `T1548.003_sudo`, and the integration's `hyperi_canary`, `hyperi_audit_gap` and `hyperi_audit_restart` markers.
 - `syslog` reads the unified log records its predicate picks, keyed `syslog`, or `hyperi_syslog_loss` where `log` reported records lost.
 
-Each source reads a spool segment once a later one exists or its minute has passed. It skips `.last` and `raw.fifo`. It writes the integration's cursor file, `/var/db/hyperi-audit/cursor/hyperi-agent.<stream>`, with the newest segment it has stored that has a later one after it. The forwarder deletes no segment past that one.
+Each source reads a spool segment once a later one exists or its minute has passed. It skips `.last` and `raw.fifo`. It writes the integration's cursor file, `/var/db/hyperi-audit/cursor/hyperi-agent.<stream>`, with the newest segment it has stored that has a later one after it. The clock can step back and put records in the last segment, so the file never names it. The forwarder deletes no segment past that one.
 
-The integration's spool cap still deletes the oldest segments when the spool is full. A deleted segment the agent had listed or part read is a gap record. So are the records it deleted while the agent was stopped, with their number, the last segment and the first where it is known. The number can be too high by the part of a segment the agent had read.
+The integration's spool cap still deletes the oldest segments when the spool is full. A deleted segment the agent had listed or part read is a gap record. So are the records it deleted while the agent was stopped, with their number, the last segment and the first where it is known. The number can include part of a segment the agent had read.
 
-Set the integration's `forward` to `false` in its `io.hyperi.audit` managed preferences if they set it, else in its config file. Then restart its forwarder to read the change: `sudo launchctl kickstart -k system/io.hyperi.audit.forwarder`. The forwarder then sends nothing, and the agent sends each record it reads at least once. A line over 1 MiB is dropped with a gap record. The spool is root's alone, so run `sudo hyperi-agent validate --explain` to see this selection.
+Set the integration's `forward` to `false` in its `io.hyperi.audit` managed preferences if they set it, else in its config file. Then restart its forwarder: `sudo launchctl kickstart -k system/io.hyperi.audit.forwarder`. A line over 1 MiB is dropped with a gap record. The spool is root's alone, so run `sudo hyperi-agent validate --explain` to see this selection.
 
 ## macOS without the integration
 
@@ -43,11 +43,11 @@ After a restart `log show` reads from a second before the last record stored and
 
 macOS's `log stream` leaves records out for the first seconds after a boot and reports no loss. So for a Mac's first 3 minutes the agent reads through `log show` every 10 seconds, then opens the stream.
 
-Both sources drop the agent's own records.
+Both sources drop the records of a root process named `hyperi-agent`, as its TLS checks log there.
 
 ## Windows levels and services
 
-The MSI installs one query list per level, each holding the level below, and one per service: Active Directory, AD FS, DNS Server, File Server, IIS, NPS, OpenSSH, RD Gateway, Routing and Remote Access and SQL Server. A service's list is read where the host has it or `profiles` names it. OpenSSH and RD Gateway need naming. A host with no Sysmon log also reads `hyperi-wef-no-sysmon-<level>.xml`, with the events that stand in for Sysmon's. The agent looks for Sysmon as it starts, so restart it once you add or remove Sysmon. Each channel but Security, System and Application is optional: one the host lacks or loses is looked for every 60 seconds.
+The MSI installs one query list per level, each holding the level below, and one per service with `events` in [the profile names](reference/profiles.md#services). A service's list is read where the host has it or `profiles` names it. OpenSSH and RD Gateway need naming. A host with no Sysmon log also reads `hyperi-wef-no-sysmon-<level>.xml`, with the events that stand in for Sysmon's. The agent looks for Sysmon as it starts, so restart it once you add or remove Sysmon. Each channel but Security, System and Application is optional: one the host lacks or loses is looked for every 60 seconds.
 
 Each level reads `ForwardedEvents`, so a Windows Event Collector sends what other hosts forward, with the origin in `host.name` and the collector in `host.via`. To send fewer, select `ForwardedEvents` in each level's list.
 
@@ -55,7 +55,7 @@ Once you change what a list selects, the agent sends the [known noise](filters.m
 
 The lists are written from the [event rules](../rules/README.md), which edge-integration-windows builds its WEF subscriptions from too. The MSI enables DriverFrameworks-UserMode, LSA and TaskScheduler Operational, which Windows ships off. A full uninstall disables those it enabled.
 
-Where the agent runs, keep edge-integration-windows' audit policy GPO and Sysmon but keep its WEF client GPO off, or each event is collected twice. Put those hosts in a group with a Deny "Apply group policy" entry on it, in GPMC under Delegation, Advanced.
+Where the agent runs, keep edge-integration-windows' audit policy GPO and Sysmon but keep its WEF client GPO off, or each event is collected twice. Put those hosts in a group with a Deny "Apply group policy" entry.
 
 SMBClient/Operational, SMBServer/Audit and IIS-Configuration/Operational grant read to Administrators alone, and a domain controller has no local Event Log Readers group for Security. So the MSI adds a read entry for the agent's account to each and takes it off on uninstall. IIS-Configuration/Operational is off until a site turns it on with `wevtutil sl Microsoft-IIS-Configuration/Operational /e:true`.
 
@@ -75,7 +75,7 @@ On a local disk the agent lets go of a file when another program opens it, as Wi
 
 ## Container hosts
 
-`profiles: [container]` or `discover.services: all` reads the logs Docker and Kubernetes write on the host. `discover.containers: true` adds those inside containers and system pods. A service you name in `discover.services` needs no switch. Output a runtime sends to the journal (Podman, Docker's `journald` driver) comes with the journal. Application pod logs, events and container metrics stay with the cluster's tooling.
+`profiles: [container]` or `discover.services: all` reads the logs Docker and Kubernetes write on the host. Name `dns` and `proxy` beside `container` for CoreDNS and ingress. `discover.containers: true` adds those inside containers and system pods. A service you name in `discover.services` needs no switch. Output a runtime sends to the journal (Podman, Docker's `journald` driver) comes with the journal. Application pod logs, events and container metrics stay with the cluster's tooling.
 
 - Docker: the daemon's journal, and each container's json-file log under the `data-root` that dockerd's `--data-root` or `/etc/docker/daemon.json` names, or the snap's own daemon.json for `docker-snap`. On Windows Server, its events and the same logs, once the agent [may read them](services.md#docker-on-windows). Each container record has `container_id`, plus `container` and `image` where the container's `config.v2.json` can be read.
 - Kubernetes node: kubelet, containerd, CRI-O, etcd, k3s and RKE2 logs, and the kube-proxy, CNI, CoreDNS, ingress and control-plane pod logs. Each record has `namespace`, `pod` and `container` from its path.
@@ -84,4 +84,4 @@ On a local disk the agent lets go of a file when another program opens it, as Wi
 
 `discover.containers: true` also names the container on auditd's records where it can tell. It can't for a rootless container, one in LXC or most short `docker exec` runs.
 
-Rootless Docker isn't read. Docker Desktop on macOS and Windows keeps its containers inside its VM. Docker events aren't read on Linux: the socket they need is as good as root. Metrics leave out pod volumes and container interfaces.
+Rootless Docker isn't read, as its files belong to a user and fail the trust check. Docker Desktop on macOS and Windows keeps its containers inside its VM. Docker events aren't read on Linux: the socket they need is as good as root. Metrics leave out pod volumes and container interfaces [by default](metrics.md).

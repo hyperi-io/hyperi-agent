@@ -174,7 +174,6 @@ CHOICES = (
         "Profiles",
         "Names",
         example="web",
-        note="docs/reference/profiles.md in the hyperi-agent repo lists the names.",
     ),
     Choice("leave_out", "Profiles", "Profiles to leave out", "Names"),
     Choice(
@@ -208,7 +207,6 @@ CHOICES = (
         "metrics.enabled",
         "Metrics",
         "Send metrics",
-        note="Turns on host and agent metrics, sent to the collector URL below, else over the OTLP sink. A collector URL turns metrics on without this, and false turns them off even with one. Set to true with neither, the agent refuses the config.",
     ),
     Choice("metrics.host.enabled", "Metrics", "Measure the host"),
     Choice("metrics.interval_secs", "Metrics", "Metrics interval", "Seconds"),

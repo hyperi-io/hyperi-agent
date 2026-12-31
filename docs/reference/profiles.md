@@ -45,7 +45,7 @@ The OSes where the agent or an endpoint integration uses the name. `developer`, 
 
 ## Services
 
-What the agent reads of each. `events` is an Event Log list in the default collection. `logs` is what its service definition reads: log files, the journal or an Event Log channel. `pod logs` need `discover.containers: true`, or the service named in `discover.services`. A service with none is a name the endpoint integrations use. The agent has no service definitions for macOS.
+What the agent reads of each. `events` is an Event Log list in the default collection. `logs` is what its service definition reads: log files, the journal or an Event Log channel. `container logs` need `discover.containers: true`, or the service named in `discover.services`. A service with none is a name the endpoint integrations use. The agent has no service definitions for macOS.
 
 <details>
 <summary>Every service and what the agent reads of it</summary>
@@ -55,7 +55,7 @@ What the agent reads of each. `events` is an Event Log list in the default colle
 | `389-ds` | directory | - | - |
 | `ad-cs` | directory | - | logs |
 | `ad-ds` | directory | - | events |
-| `ad-fs` | directory | - | events and logs |
+| `ad-fs` | directory | - | events, logs |
 | `apache` | web | logs | - |
 | `argo-cd` | container | - | - |
 | `awx` | automation | - | - |
@@ -63,28 +63,28 @@ What the agent reads of each. `events` is an Event Log list in the default colle
 | `bacula` | backup | - | - |
 | `bind` | dns | logs | - |
 | `caddy` | web, proxy | - | - |
-| `calico` | container | pod logs | - |
-| `cilium` | container | pod logs | - |
+| `calico` | container | container logs | - |
+| `cilium` | container | container logs | - |
 | `clickhouse` | database | - | - |
 | `configuration-manager` | automation | - | - |
 | `containerd` | container | logs | - |
-| `coredns` | dns | pod logs | - |
+| `coredns` | dns | container logs | - |
 | `cri-o` | container | logs | - |
 | `culvert` | vpn | - | - |
 | `dex` | directory | - | - |
 | `dhcp-server` | dhcp | - | logs |
-| `dns-server` | dns | - | events and logs |
+| `dns-server` | dns | - | events, logs |
 | `dnsmasq` | dns | - | - |
-| `docker` | container | logs | logs |
+| `docker` | container | logs, container logs | logs, container logs |
 | `dovecot` | mail | logs | - |
 | `entra-connect` | directory | - | - |
 | `envoy` | proxy | - | - |
-| `etcd` | container | logs | - |
+| `etcd` | container | logs, container logs | - |
 | `exchange` | mail | - | logs |
 | `exim` | mail | - | - |
-| `falco` | container | logs | - |
+| `falco` | container | logs, container logs | - |
 | `file-server` | file | - | events |
-| `flannel` | container | pod logs | - |
+| `flannel` | container | container logs | - |
 | `freeipa` | directory | - | - |
 | `freeradius` | directory | - | - |
 | `gitea` | automation | - | - |
@@ -95,8 +95,8 @@ What the agent reads of each. `events` is an Event Log list in the default colle
 | `haproxy` | proxy | logs | - |
 | `harbor` | container | - | - |
 | `hyper-v` | hypervisor | - | - |
-| `iis` | web | - | events and logs |
-| `ingress-nginx` | proxy | pod logs | - |
+| `iis` | web | - | events, logs |
+| `ingress-nginx` | proxy | container logs | - |
 | `isc-dhcpd` | dhcp | - | - |
 | `jenkins` | automation | - | - |
 | `k3s` | container | logs | - |
@@ -106,19 +106,19 @@ What the agent reads of each. `events` is an Event Log list in the default colle
 | `keycloak` | directory | - | - |
 | `knot` | dns | - | - |
 | `krb5-kdc` | directory | - | - |
-| `kube-control-plane` | container | logs | - |
-| `kube-proxy` | container | pod logs | - |
+| `kube-control-plane` | container | logs, container logs | - |
+| `kube-proxy` | container | container logs | - |
 | `kubelet` | container | logs | - |
 | `libvirt` | hypervisor | - | - |
 | `minio` | file | - | - |
 | `mongodb` | database | - | - |
-| `mssql` | database | - | events and logs |
+| `mssql` | database | - | events, logs |
 | `mysql` | database | logs | - |
 | `nats` | messaging | - | - |
 | `nfs` | file | - | - |
 | `nginx` | web, proxy | logs | - |
 | `node` | web | - | - |
-| `nps` | vpn | - | events and logs |
+| `nps` | vpn | - | events, logs |
 | `nsd` | dns | - | - |
 | `openbao` | secrets | - | - |
 | `openldap` | directory | logs | - |
@@ -134,7 +134,7 @@ What the agent reads of each. `events` is an Event Log list in the default colle
 | `proxmox-ve` | hypervisor | - | - |
 | `puppet` | automation | - | - |
 | `rabbitmq` | messaging | - | - |
-| `rancher` | container | pod logs | - |
+| `rancher` | container | container logs | - |
 | `rd-gateway` | jump | - | events |
 | `redis` | database | - | - |
 | `redpanda` | messaging | - | - |
@@ -150,7 +150,7 @@ What the agent reads of each. `events` is an Event Log list in the default colle
 | `tailscale` | vpn | - | - |
 | `tetragon` | container | logs | - |
 | `tomcat` | web | - | - |
-| `traefik` | proxy | pod logs | - |
+| `traefik` | proxy | container logs | - |
 | `unbound` | dns | - | - |
 | `valkey` | database | - | - |
 | `varnish` | proxy | - | - |

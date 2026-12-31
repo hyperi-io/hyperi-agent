@@ -351,7 +351,7 @@
     },
     "profiles": {
       "title": "Profiles",
-      "description": "What this host collects, by name and in any order: a level (low, medium or high), overlays such as web and dns, and services such as nginx. Every name is in docs/reference/profiles.md. They add up. The highest level counts, and with none named it starts at medium. With sources set, a level and a service's Event Log list do nothing. The Linux, Windows and macOS endpoint integrations take the same names. docs/reference/profiles.md in the hyperi-agent repo lists the names.",
+      "description": "What this host collects, by name and in any order: a level (low, medium or high), overlays such as web and dns, and services such as nginx. Every name is in docs/reference/profiles.md in the hyperi-agent repo. They add up. The highest level counts, and with none named it starts at medium. With sources set, a level and a service's Event Log list do nothing. The Linux, Windows and macOS endpoint integrations take the same names.",
       "property_order": 14,
       "type": "array",
       "items": {
@@ -1333,7 +1333,7 @@
       "properties": {
         "enabled": {
           "title": "Send metrics",
-          "description": "Turns metrics on or off. Left out, metrics are on when otlp is set and off otherwise. True sends them to otlp when that is set, else over the OTLP log sink's connection, and true with neither is a config error. False turns them off even with otlp set, so a site can switch them off and keep the destination. An OTLP log sink alone sends none. Turns on host and agent metrics, sent to the collector URL below, else over the OTLP sink. A collector URL turns metrics on without this, and false turns them off even with one. Set to true with neither, the agent refuses the config.",
+          "description": "Turns metrics on or off. Left out, metrics are on when otlp is set and off otherwise. True sends them to otlp when that is set, else over the OTLP log sink's connection, and true with neither is a config error. False turns them off even with otlp set, so a site can switch them off and keep the destination. An OTLP log sink alone sends none.",
           "property_order": 22,
           "type": "boolean",
           "options": {
@@ -1688,7 +1688,7 @@
           "properties": {
             "profile": {
               "title": "TLS reporting profile",
-              "description": "What the settings are compared with: cnsa2, cnsa2-strict or a whole profile, as in compliance/schema/profile.schema.json. It never changes what the agent's own connections accept. A mistake in it stops the TLS checks and is reported. The config still loads. Default: cnsa2",
+              "description": "What tls-check in profiles compares TLS versions, cipher suites, key exchange groups, signature algorithms and certificate keys with: cnsa2, cnsa2-strict or a whole profile, as in compliance/schema/profile.schema.json. It never changes what the agent's own connections accept. A mistake in it stops the TLS checks and is reported. The config still loads. Default: cnsa2",
               "property_order": 41,
               "default": "cnsa2",
               "anyOf": [

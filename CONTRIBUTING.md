@@ -79,7 +79,7 @@ hyperi-agent collects a host's log files, the Windows Event Log, the journal and
 - A passing Linux run proves nothing about Windows code, because `cfg(windows)` paths compile only on the Windows CI leg. `scripts/windows-check.sh <user@host>` runs both clippy passes and every test on a Windows host over ssh before you push.
 - `scripts/mac_check.py <user@host> setup|binary|put|run|stop|clean` runs a release or a local build on an Apple silicon Mac over ssh, as that user in `~/hyperi-agent-check`, with nothing installed. `run SECONDS SCRIPT` ends the script's whole process group at the limit, because the agent reads SIGHUP as a reload and outlives a closed ssh session.
 
-`cargo kani -p agent-core -j 4` proves that a stored file position decodes to what was encoded. A CSV or W3C log's column names are left to the ordinary tests. Install it first with `cargo install --locked kani-verifier` and `cargo kani setup`. hyperi-ci's `rust-ci.yml` runs the proofs on main and on a release, not on a pull request. So run them after a change to `encode_position`, `decode_position` or `Listed`. They need far more memory than the tests: lower `-j` on a small host.
+`cargo kani -p agent-core -j 4` proves that a stored file position decodes to what was encoded. A CSV or W3C log's column names, and a count of rewrites outside a long line, are left to the ordinary tests. Install it first with `cargo install --locked kani-verifier` and `cargo kani setup`. hyperi-ci's `rust-ci.yml` runs the proofs on main and on a release, not on a pull request. So run them after a change to `encode_position`, `decode_position` or `Listed`. They need far more memory than the tests: lower `-j` on a small host.
 
 ### What tends to bite
 

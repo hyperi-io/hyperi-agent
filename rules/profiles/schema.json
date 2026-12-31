@@ -119,7 +119,7 @@
           "description": "The programs that read a secret in the ordinary way.",
           "type": "object",
           "minProperties": 1,
-          "propertyNames": {"pattern": "^/"},
+          "propertyNames": {"$ref": "#/$defs/text", "pattern": "^/"},
           "additionalProperties": {"$ref": "#/$defs/paths"}
         },
         "starts_programs_if": {

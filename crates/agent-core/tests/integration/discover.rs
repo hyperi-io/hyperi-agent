@@ -300,7 +300,11 @@ fn selection_none_all_exclude_and_a_service_for_another_os() {
         assert_eq!(report.found.len(), expected, "{:?}", selection.services);
     }
 
-    let elsewhere = section(ServiceSelection::List(vec!["dhcp".into(), "iis".into()]));
+    let elsewhere = section(ServiceSelection::List(vec![
+        "dhcp".into(),
+        "docker".into(),
+        "iis".into(),
+    ]));
     let report = discover(&catalogue(), &services, &elsewhere, &HashSet::new());
     assert!(report.found.is_empty());
     let mut skipped = report.skipped;
@@ -309,9 +313,10 @@ fn selection_none_all_exclude_and_a_service_for_another_os() {
         skipped,
         vec![
             "dhcp: DHCP Server runs on windows, not on this host",
+            "docker: Docker runs on linux and windows, not on this host",
             "iis: IIS runs on windows, not on this host",
         ],
-        "each service of another OS is named"
+        "each service of another OS is named once"
     );
 }
 

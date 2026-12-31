@@ -144,7 +144,7 @@ pub struct AgentConfig {
     /// Catalogue services to find and read, beside `sources`. Off unless named.
     #[serde(default)]
     pub discover: DiscoverSection,
-    /// What this host collects, by name and in any order: a level (`low`, `medium` or `high`), overlays such as `web` and `dns`, and services such as `nginx`. Every name is in `docs/reference/profiles.md`. They add up. The highest level counts, and with none named it starts at `medium`. With `sources` set, a level and a service's Event Log list do nothing. The Linux, Windows and macOS endpoint integrations take the same names.
+    /// What this host collects, by name and in any order: a level (`low`, `medium` or `high`), overlays such as `web` and `dns`, and services such as `nginx`. Every name is in `docs/reference/profiles.md` in the hyperi-agent repo. They add up. The highest level counts, and with none named it starts at `medium`. With `sources` set, a level and a service's Event Log list do nothing. The Linux, Windows and macOS endpoint integrations take the same names.
     #[serde(default)]
     pub profiles: Vec<String>,
     /// Overlays and services to turn off, whether `profiles` names them or the agent found them. A name in both lists is left out. It takes no level.
@@ -582,7 +582,7 @@ impl ChecksSection {
 #[derive(Debug, Clone, Default, Deserialize, Serialize, JsonSchema)]
 #[serde(default, deny_unknown_fields)]
 pub struct SecretsSection {
-    /// Once a day counts the files that hold a token in the homes on this host's disks: a tool's login file, a shell file or a project file such as `.env`. The record has counts by owner, sort of place and rule, and says which homes it didn't finish. No token, file name or path is sent. `hyperi-agent secrets list` looks again and prints the paths on the host itself.
+    /// Once a day counts the files that hold a token in the homes on this host's disks: a tool's login file, a shell file or a project file such as `.env`. The record has counts by owner, sort of place and rule, and of the homes it skipped by reason. No token, file name or path is sent. `hyperi-agent secrets list` looks again and prints the paths on the host itself.
     pub scan: bool,
     /// Folders of the site's own to look through beside the homes, such as `/projects`. Each is an absolute path with no `..` in it. `/` and system folders are rejected.
     pub folders: Vec<PathBuf>,
@@ -595,7 +595,7 @@ pub struct TlsChecksSection {
     /// Whether `profiles` names `tls-check`.
     #[serde(skip)]
     pub enabled: bool,
-    /// What the settings are compared with: `cnsa2`, `cnsa2-strict` or a whole profile, as in `compliance/schema/profile.schema.json`. It never changes what the agent's own connections accept. A mistake in it stops the TLS checks and is reported. The config still loads.
+    /// What `tls-check` in `profiles` compares TLS versions, cipher suites, key exchange groups, signature algorithms and certificate keys with: `cnsa2`, `cnsa2-strict` or a whole profile, as in `compliance/schema/profile.schema.json`. It never changes what the agent's own connections accept. A mistake in it stops the TLS checks and is reported. The config still loads.
     #[schemars(with = "ReportingProfileSchema")]
     pub profile: serde_json::Value,
     /// Also asks each running nginx, Apache and PostgreSQL on Linux what it accepts. A test that can't run changes no result. PostgreSQL logs a line for each connection that gets as far as TLS and one for each TLS version it rejects.

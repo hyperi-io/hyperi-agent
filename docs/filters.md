@@ -73,6 +73,10 @@ Each becomes `[CREDENTIAL_FIELD_REDACTED]`, except the `net use` and `net user` 
 
 The same masks cover each of these events' rendered `message`, which repeats the command line or script. They cover 4103's `ContextInfo`, which holds its host's command line, and the raw `xml` of an event that did not parse. `collection.keep_credentials: true` turns these masks off, though the scrub still masks the credentials it finds. `scrub.mode` doesn't turn them off. These masks are source rules, so `hyperi-agent tap --before-filter` shows the masked text. It shows records after the source's rules and before the sink's.
 
+## Masks on the macOS default
+
+A `sudo` that was turned down is logged with its whole command. Where that runs an Apple tool that takes a password as an argument, everything after the tool's name becomes `[CREDENTIAL_FIELD_REDACTED]`. The tools are `bputil`, `diskutil`, `dscl`, `dsconfigad`, `dseditgroup`, `dsenableroot`, `dsimport`, `networksetup`, `pwpolicy`, `security` and `sysadminctl`. `collection.keep_credentials: true` turns this off too.
+
 ## Known noise
 
 The agent's own Windows and macOS selections can leave out events known to be noise. Each drop is a rule in [rules/noise/](../rules/README.md), with what it hides and the share it saves, and a file with no rules there leaves out nothing. The Event Log or macOS drops the event, so the agent never reads it. Linux has none.

@@ -144,7 +144,7 @@ pub fn has_say(fd: BorrowedFd<'_>, right: Right) -> bool {
 }
 
 /// Whether `is_one` takes an entry in the ACL of `path` that has a say on it, whoever it names.
-/// One that can't be read counts.
+/// An entry that can't be read counts. An ACL that can't be is the error.
 fn has_entry(path: &Path, is_one: impl Fn(&Entry) -> bool) -> io::Result<bool> {
     let text = CString::new(path.as_os_str().as_bytes())?;
     let acl = trust_me!(
@@ -155,7 +155,7 @@ fn has_entry(path: &Path, is_one: impl Fn(&Entry) -> bool) -> io::Result<bool> {
 }
 
 /// Whether `is_one` takes an entry in `acl`, which the call before this one gave, and frees it.
-/// One that can't be read counts.
+/// An entry that can't be read counts. An ACL that can't be is the error.
 fn any_entry(acl: Object, is_one: impl Fn(&Entry) -> bool) -> io::Result<bool> {
     if acl.is_null() {
         let e = io::Error::last_os_error();

@@ -1,12 +1,12 @@
 // Project:   hyperi-agent
 // File:      crates/agent-core/src/secret_files.rs
-// Purpose:   Counts the tokens kept in files, for one record a day
+// Purpose:   Counts the files that hold tokens, for one record a day
 // Language:  Rust
 //
 // License:   Apache-2.0
 // Copyright: (c) 2026 HYPERI PTY LIMITED
 
-//! Counts the tokens kept in files, for one record a day.
+//! Counts the files that hold tokens, for one record a day. A file counts once a rule.
 //!
 //! A token in a file is how most local development works, so a record has counts and never a path,
 //! a token or an alarm. A child process does the reading, as a read of a dead disk can hang.
@@ -334,7 +334,7 @@ fn trim(places: &mut Vec<PathBuf>, most: usize) {
 /// How a day's count went.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Status {
-    /// Every home was reached.
+    /// Every home was looked through or skipped for a reason another count would meet again.
     Done,
     /// Some homes were not, and the next count starts with those.
     Partial,

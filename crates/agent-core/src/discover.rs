@@ -290,14 +290,22 @@ pub fn discover(
     };
     let here: HashSet<&str> = services.iter().map(|s| s.id()).collect();
     let is_ours = |entry: &Entry| entry.os == std::env::consts::OS;
+    let mut told = HashSet::new();
     for entry in catalogue.entries() {
         // One id can have a definition for each OS.
         let is_other_ones = !is_ours(entry)
             && (catalogue.entries().iter()).any(|other| other.id == entry.id && is_ours(other));
-        if section.lists(&entry.id) && !here.contains(entry.id.as_str()) {
+        let is_elsewhere = section.lists(&entry.id) && !here.contains(entry.id.as_str());
+        if is_elsewhere && told.insert(&entry.id) {
+            let oses: Vec<&str> = (catalogue.entries().iter())
+                .filter(|other| other.id == entry.id)
+                .map(|other| other.os.as_str())
+                .collect();
             report.skipped.push(format!(
                 "{}: {} runs on {}, not on this host",
-                entry.id, entry.name, entry.os
+                entry.id,
+                entry.name,
+                oses.join(" and ")
             ));
         }
         if let Origin::Site(path) = &entry.origin

@@ -41,7 +41,7 @@ HEADER = "<!-- Written from rules/profiles/ by scripts/profiles.py. Don't edit i
 READS = (
     "What the agent reads of each. `events` is an Event Log list in the default collection. "
     "`logs` is what its service definition reads: log files, the journal or an Event Log channel. "
-    "`pod logs` need `discover.containers: true`, or the service named in `discover.services`. "
+    "`container logs` need `discover.containers: true`, or the service named in `discover.services`. "
     "A service with none is a name the endpoint integrations use. "
     "The agent has no service definitions for macOS."
 )
@@ -219,11 +219,12 @@ def faults(files: rules.Files) -> list[str]:
     ]
 
 
-def in_pods(os: str, id: str) -> bool:
-    """Return True when a service definition reads nothing but logs from inside containers."""
+def reads(os: str, id: str) -> set[str]:
+    """Return which of `logs` and `container logs` a service definition reads."""
     text = (rules.ROOT / f"catalogue/{os}/{id}.yaml").read_text(encoding="utf-8")
     inside = len(IN_CONTAINER.findall(text))
-    return inside > 0 and inside == len(PART.findall(text))
+    kinds = {"container logs"} if inside else set()
+    return kinds if inside and inside == len(PART.findall(text)) else {"logs", *kinds}
 
 
 def page(files: rules.Files, listed: Iterable[str]) -> str:
@@ -274,12 +275,10 @@ def page(files: rules.Files, listed: Iterable[str]) -> str:
         cells = []
         for os in ("linux", "windows"):
             ids = row["on"].get(os, {}).get("catalogue", [])
-            reads = ["events"] if os == "windows" and row["id"] in listed else []
-            if ids:
-                reads.append(
-                    "pod logs" if all(in_pods(os, id) for id in ids) else "logs"
-                )
-            cells.append(" and ".join(reads) or "-")
+            kinds = {"events"} if os == "windows" and row["id"] in listed else set()
+            kinds = kinds.union(*(reads(os, id) for id in ids))
+            order = ("events", "logs", "container logs")
+            cells.append(", ".join(one for one in order if one in kinds) or "-")
         lines.append(
             f"| `{row['id']}` | {', '.join(row['overlays'])} | {' | '.join(cells)} |"
         )

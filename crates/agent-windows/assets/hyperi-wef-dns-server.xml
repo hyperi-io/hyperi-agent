@@ -5,7 +5,7 @@
     <Select Path="Microsoft-Windows-DNSServer/Audit">*</Select>
   </Query>
   <Query Id="93" Path="DNS Server">
-    <!-- win-dc-dns-plugins: Domain controllers: DNS server plug-in loaded (770) or not (150, 771). -->
+    <!-- win-dc-dns-plugins: DNS server plug-in loaded (770) or not (150, 771). -->
     <Select Path="DNS Server">*[System[(EventID=150 or EventID=770 or EventID=771)]]</Select>
   </Query>
 </QueryList>

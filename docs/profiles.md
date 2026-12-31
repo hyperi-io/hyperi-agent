@@ -21,7 +21,7 @@ With neither set, the agent starts at `medium`. On Windows it also reads the Eve
 
 - The order doesn't matter, and naming one twice changes nothing.
 - Of two levels the higher counts. So a tool that joins its groups' lists can ask for `low` everywhere and `high` on the web servers. A policy's list replaces the file's and isn't added to it.
-- No profile takes away what another collects. `leave_out` is the one thing that does: it takes off an overlay or a service, however it was turned on.
+- No profile takes away what another collects. `leave_out` does: it takes off an overlay or a service, however it was turned on. `discover.exclude` stops a service's log files and leaves its Event Log list.
 - A name in both lists is left out. A name that isn't a profile is an error. `leave_out` takes no level: to go lower, take the higher one out of `profiles`.
 - A level you name stays put. With none named, the [load budget](collection.md#the-load-budget) may step it.
 

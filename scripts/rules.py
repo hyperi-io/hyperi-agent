@@ -550,7 +550,10 @@ def hosts(rule: Rule) -> set[tuple[str, str]]:
 
 
 def places(rule: Rule) -> list[str]:
-    """Return the level, overlays and services a rule names. One had a single name before."""
+    """Return the level, overlays and services a rule names.
+
+    The revision a change is compared with can hold one name in place of a list.
+    """
     where = rule["collect"]
     return [where] if isinstance(where, str) else where
 

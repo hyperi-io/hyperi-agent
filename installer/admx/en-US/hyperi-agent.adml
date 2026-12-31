@@ -192,9 +192,7 @@ Not configured or Disabled leaves the config file's value.
 
 Registry: HKLM\Software\Policies\HyperI\Agent\sink\tls, value exception (REG_SZ). Config key: sink.tls.exception.</string>
       <string id="Profiles">Profiles</string>
-      <string id="Profiles_Help">What this host collects, by name and in any order: a level (low, medium or high), overlays such as web and dns, and services such as nginx. Every name is in docs/reference/profiles.md. They add up. The highest level counts, and with none named it starts at medium. With sources set, a level and a service's Event Log list do nothing. The Linux, Windows and macOS endpoint integrations take the same names.
-
-docs/reference/profiles.md in the hyperi-agent repo lists the names.
+      <string id="Profiles_Help">What this host collects, by name and in any order: a level (low, medium or high), overlays such as web and dns, and services such as nginx. Every name is in docs/reference/profiles.md in the hyperi-agent repo. They add up. The highest level counts, and with none named it starts at medium. With sources set, a level and a service's Event Log list do nothing. The Linux, Windows and macOS endpoint integrations take the same names.
 
 One per line.
 
@@ -271,8 +269,6 @@ Not configured or Disabled leaves the config file's value.
 Registry: HKLM\Software\Policies\HyperI\Agent\pipeline, value heartbeat_secs (REG_DWORD). Config key: pipeline.heartbeat_secs.</string>
       <string id="MetricsEnabled">Send metrics</string>
       <string id="MetricsEnabled_Help">Turns metrics on or off. Left out, metrics are on when otlp is set and off otherwise. True sends them to otlp when that is set, else over the OTLP log sink's connection, and true with neither is a config error. False turns them off even with otlp set, so a site can switch them off and keep the destination. An OTLP log sink alone sends none.
-
-Turns on host and agent metrics, sent to the collector URL below, else over the OTLP sink. A collector URL turns metrics on without this, and false turns them off even with one. Set to true with neither, the agent refuses the config.
 
 Enabled sets it true and Disabled sets it false. Not configured leaves the config file's value.
 
@@ -460,7 +456,7 @@ Not configured or Disabled leaves the config file's value.
 
 Registry: HKLM\Software\Policies\HyperI\Agent\scrub, value hash_key_file (REG_SZ). Config key: scrub.hash_key_file.</string>
       <string id="ChecksTlsProfile">TLS reporting profile</string>
-      <string id="ChecksTlsProfile_Help">What the settings are compared with: cnsa2, cnsa2-strict or a whole profile, as in compliance/schema/profile.schema.json. It never changes what the agent's own connections accept. A mistake in it stops the TLS checks and is reported. The config still loads.
+      <string id="ChecksTlsProfile_Help">What tls-check in profiles compares TLS versions, cipher suites, key exchange groups, signature algorithms and certificate keys with: cnsa2, cnsa2-strict or a whole profile, as in compliance/schema/profile.schema.json. It never changes what the agent's own connections accept. A mistake in it stops the TLS checks and is reported. The config still loads.
 
 The text is read as an environment variable's value is: a list in [ ], and a section in { } of key=value pairs. Quote a value that holds a comma or a bracket, and double each backslash inside quotes: "C:\\Logs\\*.log".
 

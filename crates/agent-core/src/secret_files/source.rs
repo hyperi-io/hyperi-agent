@@ -1,12 +1,12 @@
 // Project:   hyperi-agent
 // File:      crates/agent-core/src/secret_files/source.rs
-// Purpose:   Has a child process count the tokens in files once a day
+// Purpose:   Has a child process count the files that hold tokens once a day
 // Language:  Rust
 //
 // License:   Apache-2.0
 // Copyright: (c) 2026 HYPERI PTY LIMITED
 
-//! Has a child process count the tokens in files once a day, and sends what it found.
+//! Has a child process count the files that hold tokens once a day, and sends what it found.
 //!
 //! The program is checked first, as the child reads every home on the host.
 
@@ -147,7 +147,7 @@ impl SecretsSource {
         Some(program)
     }
 
-    /// Does one count.
+    /// Returns the record of one count, or of why there was none.
     async fn count(&self, held: &mut Held) -> Value {
         let mut summary = Summary::default();
         if !cfg!(any(target_os = "linux", target_os = "macos")) {

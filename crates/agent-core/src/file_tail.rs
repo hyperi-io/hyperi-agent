@@ -5786,7 +5786,7 @@ mod proofs {
     #[kani::proof]
     #[kani::unwind(52)]
     #[kani::stub(Names::decode, never_names)]
-    fn an_offset_alone_decodes_to_what_was_encoded() {
+    fn an_offset_alone_decodes_to_what_was_encoded_with_names_stubbed() {
         let position = Position {
             offset: kani::any(),
             head: None,
@@ -5802,21 +5802,21 @@ mod proofs {
     #[kani::proof]
     #[kani::unwind(52)]
     #[kani::stub(Names::decode, never_names)]
-    fn a_position_with_its_head_alone_decodes_to_what_was_encoded() {
+    fn a_position_with_its_head_alone_decodes_to_what_was_encoded_with_names_stubbed() {
         round_trip(None, 0, false);
     }
 
     #[kani::proof]
     #[kani::unwind(52)]
     #[kani::stub(Names::decode, never_names)]
-    fn a_position_with_a_tail_decodes_to_what_was_encoded() {
+    fn a_position_with_a_tail_decodes_to_what_was_encoded_with_names_stubbed() {
         round_trip(Some(kani::any()), 0, false);
     }
 
     #[kani::proof]
     #[kani::unwind(52)]
     #[kani::stub(Names::decode, never_names)]
-    fn a_position_inside_a_long_line_decodes_to_what_was_encoded() {
+    fn a_position_inside_a_long_line_decodes_to_what_was_encoded_with_names_stubbed() {
         round_trip(Some(kani::any()), kani::any(), true);
     }
 
