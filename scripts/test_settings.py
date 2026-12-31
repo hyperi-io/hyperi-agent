@@ -17,6 +17,7 @@
 
 import copy
 import json
+import os
 import re
 import subprocess
 import sys
@@ -38,6 +39,10 @@ OWN = [{"name": "spool_max_mb", "why": "a test"}]
 SPEC = "roles/hyperi_test/meta/argument_specs.yml"
 SPECS = {"kind": "argument-specs", "path": "roles/*/meta/argument_specs.yml"}
 PS1 = {"kind": "powershell", "path": "set.ps1"}
+SH = {"kind": "shell-flags", "path": "in.sh"}
+LIST = {"kind": "shell-list", "path": "in.sh", "variable": "KEYS"}
+# Joined here, as this file is held to the names too.
+VARIABLE, KEY = "_".join(("hyperi_tls", "check")), ".".join(("collection", "level"))
 
 
 def told(
@@ -47,8 +52,10 @@ def told(
     for name, text in {"keep.sh": "", **files}.items():
         (repo / name).parent.mkdir(parents=True, exist_ok=True)
         (repo / name).write_text(text, encoding="utf-8")
+    # A git hook sets GIT_DIR and the like, which win over -C.
+    env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
     for args in (["init", "-q"], ["add", "."]):
-        subprocess.run(["git", "-C", str(repo), *args], check=True)  # noqa: S607
+        subprocess.run(["git", "-C", str(repo), *args], check=True, env=env)  # noqa: S607
     flag = {"kind": "shell-list", "path": "names.sh", "variable": "SETTINGS"}
     (repo / "names.sh").write_text('SETTINGS="profiles"\n', encoding="utf-8")
     every = {"format": 1, "surfaces": [surface or flag], "own": OWN, "history": []}
@@ -59,6 +66,11 @@ def spec(name: str, **option: object) -> dict[str, str]:
     """Return a role that takes one setting."""
     main = {"options": {name: option}}
     return {SPEC: yaml.safe_dump({"argument_specs": {"main": main}})}
+
+
+def case(text: str) -> dict[str, str]:
+    """Return a script with one flag that is right, and another arm."""
+    return {"in.sh": f"case $1 in\n--uninstall) x ;;\n{text}\nesac\n"}
 
 
 def param(text: str) -> dict[str, str]:
@@ -83,6 +95,26 @@ def param(text: str) -> dict[str, str]:
             SPECS,
             "takes a choice",
         ),
+        (spec("attack_labels", type="bool"), SPECS, "starts with neither"),
+        (spec("hyperi_forward", type="bool", default=1), SPECS, "defaults to 1"),
+        (spec("hyperi_forward", type="bool", default="{{ x }}"), SPECS, None),
+        (
+            {
+                **spec("hyperi_attack_labels", type="bool", default=False),
+                "roles/hyperi_test/defaults/main.yml": "hyperi_attack_labels: true\n",
+            },
+            SPECS,
+            "defaults to true",
+        ),
+        (
+            {
+                SPEC: "argument_specs:\n  main: {}\n"
+                "  check: {options: {hyperi_level: {}, hyperi_forward: {type: bool}}}\n"
+            },
+            SPECS,
+            "hyperi_level is in neither",
+        ),
+        ({SPEC: "a: 1"}, SPECS, "can't be read: KeyError"),
         ({}, SPECS, "is not there"),
         (param("[string[]]$LeaveOut = @()"), PS1, None),
         (param("[int]$SpoolMaxMB = 9"), PS1, None),
@@ -102,21 +134,41 @@ def param(text: str) -> dict[str, str]:
         (param("[string]$TlsCheckProfile = 'cnsa'"), PS1, 'defaults to "cnsa"'),
         (param("[switch]$Purge,\n    [string]$DnsTier"), PS1, "-DnsTier is in neither"),
         (param(""), PS1, "takes no setting"),
+        (param('[string]$TlsCheckProfile = "cnsa"'), PS1, 'defaults to "cnsa"'),
+        (param("[string]$TlsCheckProfile = $env:X"), PS1, "can't read"),
+        (param("[int]$ReceiverPortAudit = 12201 + 5"), PS1, "can't read"),
+        (param("[string[]]$LeaveOut = @('iis')"), PS1, 'defaults to ["iis"]'),
+        (param("[string]$LeaveOut = ''"), PS1, None),
+        (param("[bool]$Forward = $False"), PS1, "defaults to false"),
+        (param("[switch]$Purge = $false"), PS1, None),
+        (param("[switch]$Forward"), PS1, "defaults to false"),
+        (param("[switch]$Purge, $Level"), PS1, "-Level is in neither"),
+        (param("[switch]$Purge, $AttackLabels"), PS1, "has no type"),
+        (param("[Nullable[int]]$ReceiverPortAudit"), PS1, "is a nullable[int]"),
+        (param("[ValidateSet('true','false')][int]$Forward"), PS1, "is a int"),
+        (param('[ValidateSet("false", "true")][string]$AttackLabels'), PS1, None),
+        (param("[ValidatePattern('^[(,]')][string]$ReceiverAddress"), PS1, None),
+        (param("[switch]$Purge # was [string]$Level"), PS1, None),
+        ({"set.ps1": "<# param([int]$X) #>\nParam([switch]$Purge)\n"}, PS1, None),
         (
-            {"in.sh": "case $1 in\n--uninstall) x ;;\n--profiles=* | -p) y ;;\nesac\n"},
-            {"kind": "shell-flags", "path": "in.sh"},
+            case(
+                "--profiles=* | -p) y ;;\n--) ;;\n--*) no ;;\n'--uninstall --purge') z ;;"
+            ),
+            SH,
             None,
         ),
-        (
-            {"in.sh": "case $1 in\n--level) x ;;\nesac\n"},
-            {"kind": "shell-flags", "path": "in.sh"},
-            "--level is in neither",
-        ),
+        (case("--level|--level=*) y ;;"), SH, "--level is in neither"),
+        (case("-l|--level) y ;;"), SH, "--level is in neither"),
+        (case('"--level") y ;;'), SH, "--level is in neither"),
+        (case("--purge) y ;; --ip6) z ;;"), SH, "--ip6 is in neither"),
+        (case("--le*) y ;;"), SH, "no flag in '--le*'"),
+        (case("-h) cat <<EOF\n --level) x\nEOF\n;;"), SH, None),
         (
             {"in.sh": 'KEYS="profiles \\\nleave_out level"\n'},
-            {"kind": "shell-list", "path": "in.sh", "variable": "KEYS"},
+            LIST,
             "in.sh: level is in neither",
         ),
+        ({"in.sh": 'KEYS="profiles"\nKEYS+=" level"\n'}, LIST, "isn't set once"),
     ],
 )
 def test_a_setting_has_its_shared_name_type_and_default(
@@ -141,23 +193,52 @@ def test_a_setting_is_only_where_its_os_has_it(tmp_path: Path) -> None:
 @pytest.mark.parametrize(
     ("name", "line", "said"),
     [
-        ("a.yml", "x: hyperi_tls_check", "it's `tls-check` in `profiles` now"),
+        ("a.yml", f"x: {VARIABLE}", "it's `tls-check` in `profiles` now"),
+        ("a.yml", f"x: {{{{ vars.{VARIABLE} }}}}", "it's `tls-check` in"),
         ("a.yml", "x: hyperi_tls_check_profile", None),
-        ("a.yml", "x: my.collection.level", None),
-        ("a.md", "Set `collection.level`.", "it's `profiles` now"),
+        ("a.yml", f"x: my.{KEY}", None),
+        ("a.md", f"Set `{KEY}`.", "it's `profiles` now"),
         ("a.md", "Our tls compliance", 'say "TLS check"'),
+        ("a.md", "Our CNSA checks", 'say "TLS check"'),
         ("a.py", "# TLS compliance", None),
-        ("old/a.yml", "x: hyperi_tls_check", None),
-        ("a.bin", "\0 hyperi_tls_check", None),
+        ("old/a.yml", f"x: {VARIABLE}", None),
+        ("shared/a.json", VARIABLE, None),
+        ("shared/a.md", VARIABLE, "it's `tls-check` in"),
+        ("a.bin", f"\0 {VARIABLE}", None),
     ],
 )
 def test_an_old_name_or_word_is_told(
     tmp_path: Path, name: str, line: str, said: str | None
 ) -> None:
     """A retired name counts in any file but the history, and a word in the docs alone."""
-    found = told(tmp_path, {name: f"\n{line}\n"}, None, history=["old"])
+    pin = {settings.PIN: json.dumps({"files": {"a.json": ""}})}
+    found = told(tmp_path, {name: f"\n{line}\n", **pin}, None, history=["old"])
     assert found == [] if said is None else (len(found) == 1 and said in found[0])
     assert said is None or found[0].startswith(f"{name}:2: ")
+
+
+def test_an_old_name_is_told_however_a_file_spells_it(tmp_path: Path) -> None:
+    """A YAML file has a dotted name as one mapping in another, and Windows writes UTF-16."""
+    outer, inner = KEY.split(".")
+    files = {
+        "a.yml": f"config:\n  {outer}:\n    {inner}: high\n",
+        "b.yml": f"{inner}: 1",
+    }
+    (found,) = told(tmp_path, files, None)
+    assert found == f"a.yml: {KEY}: it's `profiles` now"
+    (tmp_path / "a.yml").write_text(f"# {VARIABLE}", encoding="utf-16")
+    (found,) = told(tmp_path, {}, None)
+    assert found.startswith(f"a.yml:1: {VARIABLE}")
+
+
+def test_this_repo_has_the_shared_settings() -> None:
+    """The check passes here, so CI fails on a change alone."""
+    own = rules.parse((rules.ROOT / settings.OWN).read_text(encoding="utf-8"))
+    assert settings.faults(rules.ROOT, own, FILES) == []
+    assert (
+        "tap is in neither"
+        in settings.faults(rules.ROOT, {**own, "own": []}, FILES)[-1]
+    )
 
 
 @pytest.mark.parametrize(
@@ -170,6 +251,11 @@ def test_an_old_name_or_word_is_told(
         ({"name": "profiles"}, "two settings have this name"),
         ({"type": "words"}, "is not one of"),
         ({"extra": 1}, "extra"),
+        ({"what": "One | two"}, "does not match"),
+        (
+            {"type": "text", "default": "", "agent": "checks.tls.profile"},
+            "another default",
+        ),
     ],
 )
 def test_a_wrong_shared_list_is_told(edit: dict[str, object], said: str) -> None:
@@ -187,7 +273,7 @@ def test_the_page_has_the_tables() -> None:
     marks = f"{settings.START}\nold\n{settings.END}"
     page = settings.filled(f"before\n{marks}\nafter\n", FILES[settings.SHARED])
     assert page.startswith("before\n") and page.endswith("\nafter\n")
-    assert "| `leave_out` | `[]` |" in page and "old" not in page
+    assert "| `leave_out` | `[]` |" in page and "\nold\n" not in page
     with pytest.raises(ValueError, match="no <!--"):
         settings.filled("no marks", FILES[settings.SHARED])
 

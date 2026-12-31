@@ -18,11 +18,12 @@
 
 A repo's settings-own.json lists the files that take settings, and the settings only it has. A name
 in neither list fails, and so does a shared one with another type or default, a retired name in any
-file git tracks and a word the docs don't use.
+file git tracks and a word the docs don't use. A setting this can't read fails too.
 """
 
 import argparse
 import json
+import os
 import re
 import subprocess
 import sys
@@ -31,27 +32,32 @@ from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
 from typing import Any
 
-import jsonschema
-import yaml
+# A compiled module beside the copies would be a file no pin lists.
+sys.dont_write_bytecode = True
 
-import rules
+import jsonschema  # noqa: E402
+import yaml  # noqa: E402
+
+import rules  # noqa: E402
 
 SHARED = "rules/settings.json"
 SCHEMA = "rules/settings.schema.json"
 OWN = "settings-own.json"
 PAGE = "docs/endpoint-alignment.md"
+# Where another repo says which of its files are copies of this one's.
+PIN = "shared/pin.json"
 START, END = "<!-- settings: written by scripts/settings.py -->", "<!-- /settings -->"
 OSES = {"linux": "Linux", "windows": "Windows", "macos": "macOS"}
-# A param block's parameter: what is in front of it, its type, its name and a plain default.
-PARAMETER = re.compile(
-    r"(?P<before>(?:\[[A-Za-z]+\((?:'[^']*'|[^()'])*\)\]\s*)*)"
-    r"\[(?P<type>[A-Za-z.]+(?:\[\])?)\]\s*\$(?P<name>\w+)"
-    r"(?:\s*=\s*(?P<default>'[^']*'|\d+|\$true|\$false|@\(\)))?"
+# A string, a comment or one other character of PowerShell.
+PIECE = re.compile(
+    r"""'(?:[^']|'')*'|"(?:[^"`]|`.|"")*"|<\#.*?\#>|\#[^\n]*|.""", re.DOTALL
 )
-CHOICES = re.compile(r"ValidateSet\(([^)]*)\)")
-FLAG = re.compile(
-    r"^\s*(?:-\w \| )?--([a-z][a-z-]*)(?:=\*)?(?: \| -\w)?\)", re.MULTILINE
-)
+# A PowerShell string with nothing in it to expand.
+QUOTED = re.compile(r"""'((?:[^']|'')*)'|"([^"$`]*)\"""")
+HEREDOC = re.compile(r"""(?ms)<<-?\s*(['"]?)(\w+)\1[^\n]*\n.*?^\s*\2$""")
+# One pattern of a shell's case arm, and all of an arm's up to the bracket.
+PATTERN = r"""(?:'[^'\n]*'|"[^"\n]*"|[^()\s;|'"]+)"""
+ARM = re.compile(rf"(?m)(?:^|;;|\bin\b)[ \t]*\(?({PATTERN}(?:\s*\|\s*{PATTERN})*)\s*\)")
 # How each kind of file says a shared type.
 ANSIBLE = {
     "list": {"list", "raw"},
@@ -67,9 +73,15 @@ POWERSHELL = {
     "number": {"int"},
     "text or mapping": {"string"},
 }
-SCHEMA_TYPES = {"list": "array", "switch": "boolean", "number": "integer"}
-# A file that says nothing of a default isn't held to one.
-UNSAID = object()
+AGENT = {
+    "list": {"array"},
+    "switch": {"boolean"},
+    "text": {"string"},
+    "number": {"integer"},
+    "text or mapping": {"string", "object"},
+}
+# A file that says nothing of a default isn't held to one. One this can't read is a fault.
+UNSAID, UNREAD = object(), object()
 
 type Row = dict[str, Any]
 
@@ -90,67 +102,139 @@ class Taken:
 
 
 def argument_specs(path: Path, _: Row) -> Iterator[Taken]:
-    """Yield a role's settings, from its meta/argument_specs.yml."""
-    role = path.parent.parent.name
-    main = yaml.safe_load(path.read_text(encoding="utf-8"))["argument_specs"]["main"]
-    for shown, option in main["options"].items():
-        prefix = f"{role}_" if shown.startswith(f"{role}_") else "hyperi_"
-        yield Taken(
-            shown,
-            shown.removeprefix(prefix),
-            is_roles=prefix != "hyperi_",
-            types=ANSIBLE,
-            type=option.get("type", "str"),
-            default=option.get("default", UNSAID),
-            choices=tuple(option.get("choices", ())),
-        )
+    """Yield a role's settings, from its meta/argument_specs.yml.
+
+    Ansible checks what a play gives against that file, and takes the defaults themselves from
+    defaults/main.yml, so both are read.
+    """
+    folder = path.parent.parent
+    real = folder / "defaults/main.yml"
+    given = yaml.safe_load(real.read_text(encoding="utf-8")) if real.is_file() else None
+    points = yaml.safe_load(path.read_text(encoding="utf-8"))["argument_specs"]
+    for point in points.values():
+        for shown, option in (point.get("options") or {}).items():
+            is_roles = shown.startswith(f"{folder.name}_")
+            prefix = f"{folder.name}_" if is_roles else "hyperi_"
+            if not shown.startswith(prefix):
+                raise ValueError(f"{shown} starts with neither hyperi_ nor the role")
+            said = [option["default"]] if "default" in option else []
+            said += [given[shown]] if shown in (given or {}) else []
+            for default in said or [UNSAID]:
+                yield Taken(
+                    shown,
+                    shown.removeprefix(prefix),
+                    is_roles=is_roles,
+                    types=ANSIBLE,
+                    type=option.get("type", "str"),
+                    default=UNSAID if "{{" in str(default) else default,
+                    choices=tuple(option.get("choices", ())),
+                )
 
 
 def powershell(path: Path, _: Row) -> Iterator[Taken]:
     """Yield the parameters of a script's own param block."""
-    text = re.sub(r"(?m)^\s*#.*$", "", path.read_text(encoding="utf-8-sig"))
-    block = re.search(r"(?ms)^param\s*\((.*?)^\)", text)
-    for one in PARAMETER.finditer(block[1] if block else ""):
-        sets = CHOICES.search(one["before"])
-        choices = tuple(re.findall(r"'([^']*)'", sets[1])) if sets else ()
-        kind, default = one["type"].lower(), one["default"]
-        if choices == ("true", "false"):
+    for code, outline in parameters(path.read_text(encoding="utf-8-sig")):
+        kind, choices = "", ()
+        while outline.lstrip().startswith("["):
+            start = outline.index("[")
+            end = closing(outline, start)
+            inner = code[start + 1 : end].strip()
+            if "(" not in outline[start:end]:
+                kind = inner.lower()
+            elif inner.lower().startswith("validateset"):
+                choices = tuple(strings(inner))
+            code, outline = code[end + 1 :], outline[end + 1 :]
+        found = re.fullmatch(r"\s*\$(\w+)\s*(?:=\s*(.*?))?\s*", code, re.DOTALL)
+        if not found:
+            raise ValueError(f"no parameter in {code.strip()[:60]!r}")
+        name, said = found.groups()
+        default = UNSAID if said is None else literal(said)
+        if kind == "string" and {one.lower() for one in choices} == {"true", "false"}:
             # `powershell.exe -File` passes text alone, so this is how a script takes a switch.
             kind, choices = "bool", ()
+            default = {"true": True, "false": False}.get(str(default), default)
+        elif kind == "switch" and default is UNSAID:
+            default = False
         yield Taken(
-            f"-{one['name']}",
-            re.sub(r"(?<=[a-z0-9])(?=[A-Z])", "_", one["name"]).lower(),
+            f"-{name}",
+            re.sub(r"(?<=[a-z0-9])(?=[A-Z])", "_", name).lower(),
             types=POWERSHELL,
             type=kind,
-            default=UNSAID if default is None else plain(default, kind),
+            default=default,
             choices=choices,
         )
 
 
-def plain(default: str, kind: str) -> Any:
-    """Return what a PowerShell literal stands for."""
-    if default == "@()":
-        return []
-    word = default.strip("'").removeprefix("$")
-    if kind == "bool":
-        return word == "true"
-    return int(word) if kind == "int" else word
+def parameters(text: str) -> Iterator[tuple[str, str]]:
+    """Yield each parameter of a script's own param block, and its outline with no strings."""
+    pieces = [one for one in PIECE.findall(text) if not one.startswith(("#", "<#"))]
+    code = "".join(pieces)
+    outline = "".join(one if len(one) == 1 else "_" * len(one) for one in pieces)
+    # The script's own block comes before any brace, and a function's after one.
+    block = re.match(r"(?i)[^{]*?\bparam\s*\(", outline)
+    if not block:
+        return
+    start, depth = block.end(), 0
+    for at in range(start, closing(outline, start - 1) + 1):
+        depth += (outline[at] in "([{") - (outline[at] in ")]}")
+        if depth < 0 or (depth == 0 and outline[at] == ","):
+            if code[start:at].strip():
+                yield code[start:at], outline[start:at]
+            start = at + 1
+
+
+def closing(outline: str, start: int) -> int:
+    """Return where the bracket at `start` closes."""
+    depth = 0
+    for at in range(start, len(outline)):
+        depth += (outline[at] in "([{") - (outline[at] in ")]}")
+        if depth == 0:
+            return at
+    raise ValueError("a bracket in the param block never closes")
+
+
+def strings(code: str) -> list[str]:
+    """Return the plain strings in some PowerShell."""
+    return [one.replace("''", "'") or two for one, two in QUOTED.findall(code)]
+
+
+def literal(said: str) -> Any:
+    """Return what a PowerShell literal stands for, or UNREAD for any other expression."""
+    if said.lower() in ("$true", "$false"):
+        return said.lower() == "$true"
+    if re.fullmatch(r"-?\d+", said):
+        return int(said)
+    if QUOTED.fullmatch(said):
+        return strings(said)[0]
+    many = re.fullmatch(r"@\((.*)\)", said, re.DOTALL)
+    if many and not QUOTED.sub("", many[1]).strip(", \n\t"):
+        return strings(many[1])
+    return UNREAD
 
 
 def shell_flags(path: Path, _: Row) -> Iterator[Taken]:
-    """Yield the long flags of a script's case statement."""
-    for flag in FLAG.findall(path.read_text(encoding="utf-8")):
-        yield Taken(f"--{flag}", flag.replace("-", "_"))
+    """Yield the long flags of a script's case statements."""
+    text = HEREDOC.sub("", path.read_text(encoding="utf-8"))
+    for arm in ARM.findall(re.sub(r"(?m)^\s*#.*$", "", text)):
+        # One quoted pattern can hold two flags.
+        parts = [one.strip("'\"").split() for one in re.findall(PATTERN, arm)]
+        for word in (word for part in parts for word in part):
+            if not word.startswith("--") or word in ("--", "--*"):
+                continue
+            flag = re.fullmatch(r"--([a-z0-9][a-z0-9-]*)(?:=\*)?", word)
+            if not flag:
+                raise ValueError(f"no flag in {word!r}")
+            yield Taken(f"--{flag[1]}", flag[1].replace("-", "_"))
 
 
 def shell_list(path: Path, surface: Row) -> Iterator[Taken]:
     """Yield the names a shell variable lists."""
-    text = path.read_text(encoding="utf-8")
-    found = re.search(rf'(?ms)^{re.escape(surface["variable"])}="([^"]*)"', text)
-    if not found:
-        raise ValueError(f"{path}: no {surface['variable']} is set")
-    for name in found[1].replace("\\\n", " ").split():
-        yield Taken(name, name)
+    text, name = path.read_text(encoding="utf-8"), re.escape(surface["variable"])
+    found = re.findall(rf'(?m)^{name}="([^"]*)"', text)
+    if len(found) != 1 or len(re.findall(rf"(?m)^\s*{name}\+?=", text)) != 1:
+        raise ValueError(f"{surface['variable']} isn't set once, to a quoted list")
+    for one in found[0].replace("\\\n", " ").split():
+        yield Taken(one, one)
 
 
 READERS: dict[str, Callable[[Path, Row], Iterator[Taken]]] = {
@@ -198,51 +282,66 @@ def taken_faults(where: str, one: Taken, shared: Row, own: Row) -> Iterator[str]
         yield f"{where}: {one.shown} is not for {' or '.join(sorted(has))}"
     if one.types is None:
         return
+    default, wanted = one.default, json.dumps(row["default"])
+    if row["type"] == "list" and isinstance(default, str):
+        default = [part.strip() for part in default.split(",") if part.strip()]
     if one.type not in one.types[row["type"]]:
-        yield f"{where}: {one.shown} is a {one.type}, and it's a {row['type']}"
-    elif one.default is not UNSAID and one.default != row["default"]:
-        yield (
-            f"{where}: {one.shown} defaults to {json.dumps(one.default)}, "
-            f"and it's {json.dumps(row['default'])}"
-        )
+        kind = f"is a {one.type}" if one.type else "has no type"
+        yield f"{where}: {one.shown} {kind}, and it's a {row['type']}"
+    elif default is UNREAD:
+        yield f"{where}: {one.shown} has a default this can't read, and it's {wanted}"
+    # As text, since Python takes 1 for True.
+    elif default is not UNSAID and (said := json.dumps(default, default=str)) != wanted:
+        yield f"{where}: {one.shown} defaults to {said}, and it's {wanted}"
     elif set(one.choices) - set(row.get("choices", ())):
         yield f"{where}: {one.shown} takes a choice {SHARED} doesn't have"
 
 
-def agent_faults(where: str, schema: Row, shared: Row) -> Iterator[str]:
-    """Yield each shared setting hyperi-agent's config has in another way."""
+def agent_faults(where: str, schema: Row, shared: Row, own: Row) -> Iterator[str]:
+    """Yield each key of hyperi-agent's config in no list, and each shared one that differs."""
 
     def inside(node: Row) -> Row:
         while "$ref" in node:
             node = schema["$defs"][node["$ref"].rpartition("/")[2]]
         return node
 
-    for row in shared["settings"]:
-        if "agent" not in row:
-            continue
+    def types(node: Row) -> set[str]:
+        node = inside(node)
+        said = node.get("type", [])
+        found = {said} if isinstance(said, str) else set(said)
+        return found.union(*map(types, node.get("anyOf", ()))) - {"null"}
+
+    rows = [row for row in shared["settings"] if "agent" in row]
+    known = {row["agent"].partition(".")[0] for row in rows}
+    known |= {row["name"] for row in own["own"]}
+    for key in sorted(schema["properties"].keys() - known):
+        yield f"{where}: {key} is in neither {SHARED} nor {OWN}"
+    for row in rows:
         node: Row | None = schema
         for part in row["agent"].split("."):
             node = inside(node).get("properties", {}).get(part) if node else None
         if node is None:
             yield f"{where}: it has no {row['agent']}"
-        elif node.get("default") != row["default"]:
+        elif json.dumps(node.get("default")) != json.dumps(row["default"]):
             yield f"{where}: {row['agent']} has another default than {row['name']}"
-        elif node.get("type") != (wanted := SCHEMA_TYPES.get(row["type"])) and wanted:
+        elif types(node) != AGENT[row["type"]]:
             yield f"{where}: {row['agent']} is not a {row['type']}"
 
 
 def tracked(repo: Path, own: Row) -> list[str]:
-    """Return the text files git tracks, less the history and another repo's copies."""
+    """Return the files git tracks, less the history, the list here and the copies a pin holds."""
     done = subprocess.run(
         ["git", "-C", str(repo), "ls-files", "-z"],  # noqa: S607
-        check=True, capture_output=True, encoding="utf-8",
+        check=True, capture_output=True,
     )  # fmt: skip
-    skipped = {*own["history"], OWN, SHARED, PAGE}
-    if repo in rules.ROOT.parents:
-        skipped.add(rules.ROOT.relative_to(repo).as_posix())
+    skipped = {*own["history"], SHARED, PAGE}
+    if (repo / PIN).is_file():
+        pin = rules.parse((repo / PIN).read_text(encoding="utf-8"))
+        copies = [*pin["files"], *pin.get("folders", ())]
+        skipped |= {str(PurePosixPath(PIN).parent / one) for one in copies}
     return [
         name
-        for name in done.stdout.split("\0")
+        for name in map(os.fsdecode, done.stdout.split(b"\0"))
         if name and not any(PurePosixPath(name).is_relative_to(s) for s in skipped)
     ]
 
@@ -255,26 +354,70 @@ def text_faults(repo: Path, names: Iterable[str], shared: Row) -> Iterator[str]:
         for row in shared["words"]
         for word in row["not"]
     }
-    old = finder(now)
-    other = finder(words, re.IGNORECASE)
+    dotted = [name for name in now if re.fullmatch(r"\w+(\.\w+)+", name)]
+    # A longer dotted name can end in one of these, and a template has a variable after a dot.
+    keys, others = finder(dotted, r"[\w.-]"), finder(now.keys() - set(dotted))
+    # One word or more, as `TLS checks` is as wrong as `TLS check`.
+    other = finder(words, plural="s?", flags=re.IGNORECASE | re.ASCII)
     for name in names:
-        path = repo / name
-        if path.is_symlink() or not path.is_file():
-            continue
-        body = path.read_bytes()
-        if b"\0" in body:
-            continue
-        for number, line in enumerate(body.decode("utf-8", "replace").splitlines(), 1):
-            for found in old.findall(line):
+        text = read_text(repo / name)
+        for number, line in enumerate(text.splitlines(), 1):
+            for found in (*keys.findall(line), *others.findall(line)):
                 yield f"{name}:{number}: {found}: {now[found]}"
             for found in other.findall(line) if name.endswith(".md") else ():
                 yield f"{name}:{number}: {found}: {words[found.lower()]}"
+        if name.endswith((".yml", ".yaml", ".json")):
+            likely = [one for one in dotted if all(p in text for p in one.split("."))]
+            for found in nested(text, likely):
+                yield f"{name}: {found}: {now[found]}"
 
 
-def finder(names: Iterable[str], flags: re.RegexFlag = re.NOFLAG) -> re.Pattern[str]:
+def read_text(path: Path) -> str:
+    """Return a file's text, and none for a link or a binary."""
+    if path.is_symlink() or not path.is_file():
+        return ""
+    body = path.read_bytes()
+    if body.startswith((b"\xff\xfe", b"\xfe\xff")):
+        return body.decode("utf-16", "replace")
+    return "" if b"\0" in body else body.decode("utf-8", "replace")
+
+
+def nested(text: str, names: list[str]) -> Iterator[str]:
+    """Yield each dotted name that a YAML or JSON file has as one mapping in another."""
+    if not names:
+        return
+    try:
+        left = list(yaml.safe_load_all(text))
+    except yaml.YAMLError:
+        # A template, which only the search by line can read.
+        return
+    while left:
+        node = left.pop()
+        if isinstance(node, list):
+            left += node
+        elif isinstance(node, dict):
+            left += node.values()
+            yield from (name for name in names if has(node, name.split(".")))
+
+
+def has(node: Any, parts: list[str]) -> bool:
+    """Return True when a mapping has each part inside the one before."""
+    for part in parts:
+        if not isinstance(node, dict) or part not in node:
+            return False
+        node = node[part]
+    return True
+
+
+def finder(
+    names: Iterable[str],
+    before: str = r"[\w-]",
+    plural: str = "",
+    flags: re.RegexFlag = re.NOFLAG,
+) -> re.Pattern[str]:
     """Return what finds any of the names standing by itself."""
     every = "|".join(map(re.escape, sorted(names, key=len, reverse=True)))
-    return re.compile(rf"(?<![\w.-])(?:{every or '(?!)'})(?![\w-])", flags)
+    return re.compile(rf"(?<!{before})({every or '(?!)'}){plural}(?![\w-])", flags)
 
 
 def faults(repo: Path, own: Row, files: rules.Files) -> list[str]:
@@ -293,16 +436,27 @@ def faults(repo: Path, own: Row, files: rules.Files) -> list[str]:
             found.append(f"{OWN}: {surface['path']} is not there")
         for path in paths:
             where = path.relative_to(repo).as_posix()
-            if surface["kind"] == "agent-schema":
-                config = json.loads(path.read_text(encoding="utf-8"))
-                found += agent_faults(where, config, shared)
-                continue
-            taken = list(READERS[surface["kind"]](path, surface))
-            if not taken:
-                found.append(f"{where}: it takes no setting this can read")
-            for one in taken:
-                found += taken_faults(where, one, shared, own)
-    return [*found, *text_faults(repo, tracked(repo, own), shared)]
+            try:
+                found += file_faults(where, path, surface, shared, own)
+            except (AttributeError, KeyError, TypeError, ValueError) as error:
+                found.append(f"{where}: can't be read: {error!r}")
+            except yaml.YAMLError as error:
+                found.append(f"{where}: can't be read: {error}")
+    # A role can take one setting at two entry points.
+    return [*dict.fromkeys(found), *text_faults(repo, tracked(repo, own), shared)]
+
+
+def file_faults(
+    where: str, path: Path, surface: Row, shared: Row, own: Row
+) -> list[str]:
+    """Return what is wrong with the settings of one file."""
+    if surface["kind"] == "agent-schema":
+        config = json.loads(path.read_text(encoding="utf-8"))
+        return list(agent_faults(where, config, shared, own))
+    taken = list(READERS[surface["kind"]](path, surface))
+    if not taken:
+        return [f"{where}: it takes no setting this can read"]
+    return [fault for one in taken for fault in taken_faults(where, one, shared, own)]
 
 
 def table(shared: Row) -> str:
@@ -344,12 +498,16 @@ def main() -> int:
     args = parser.parse_args()
     files = rules.load(rules.ROOT)
     own = rules.parse(args.own.read_text(encoding="utf-8"))
-    found = faults(args.own.resolve().parent, own, files)
+    repo = args.own.resolve().parent
+    found = faults(repo, own, files)
     for one in found:
         print(one, file=sys.stderr)
     if found:
         return 1
     print(f"{len(files[SHARED]['settings'])} settings")
+    if repo != rules.ROOT:
+        # Its copy of the page is held by its pin.
+        return 0
     path = rules.ROOT / PAGE
     text = path.read_text(encoding="utf-8")
     if (new := filled(text, files[SHARED])) == text:

@@ -4,6 +4,20 @@
     {"kind": "agent-schema", "path": "schema/agent-config.schema.json"},
     {"kind": "shell-flags", "path": "installer/linux/install.sh"}
   ],
-  "own": [],
+  "own": [
+    {"name": "agent", "why": "How the agent names itself in records"},
+    {"name": "collection", "why": "The load budget and masks of the agent's own selections"},
+    {"name": "filters", "why": "Rules the agent runs on records"},
+    {"name": "log", "why": "The agent's own log"},
+    {"name": "metrics", "why": "What the agent measures and sends over OTLP"},
+    {"name": "pipeline", "why": "How the agent batches and retries"},
+    {"name": "scrub", "why": "Secrets and personal data replaced in each record"},
+    {"name": "secrets", "why": "The daily count of files that hold tokens"},
+    {"name": "sink", "why": "Where the agent sends, which can be any open protocol"},
+    {"name": "sources", "why": "What the agent reads, when a site lists it itself"},
+    {"name": "spool", "why": "The agent's queue on disk"},
+    {"name": "state_dir", "why": "Where the agent keeps its state"},
+    {"name": "tap", "why": "The live local view"}
+  ],
   "history": ["CHANGELOG.md"]
 }

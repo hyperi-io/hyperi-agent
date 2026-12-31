@@ -20,10 +20,10 @@
     {"name": "receiver_tls_client_cert_file", "type": "text", "default": "", "what": "The host's certificate, for a receiver that asks for one", "os": ["linux"]},
     {"name": "receiver_tls_client_key_file", "type": "text", "default": "", "what": "The key of that certificate", "os": ["linux"]},
     {"name": "receiver_tls_server_name", "type": "text", "default": "", "what": "The name the certificate has to have. Empty, the address", "os": ["linux"]},
-    {"name": "receiver_tls_verify", "type": "switch", "default": true, "what": "`false` encrypts and checks no certificate", "os": ["linux"], "note": "With `relp-tls` rsyslog checks both ends or neither, so `true` needs the host's own certificate."},
+    {"name": "receiver_tls_verify", "type": "switch", "default": true, "what": "`false` encrypts and checks no certificate", "os": ["linux"], "note": "`relp-tls` needs the two client files to check the receiver. Without them librelp checks nobody."},
     {"name": "state", "type": "text", "default": "present", "choices": ["present", "absent"], "what": "`absent` takes the product off the host", "ansible": "role"},
     {"name": "uninstall", "type": "switch", "default": false, "what": "What `state: absent` is in a script"},
-    {"name": "purge", "type": "switch", "default": false, "what": "Takes the unsent records off as well", "ansible": "role"},
+    {"name": "purge", "type": "switch", "default": false, "what": "Takes the unsent records off as well", "ansible": "role", "note": "On Linux it takes /var/log/audit too, as auditd's package owns that folder on Debian."},
     {"name": "arrival_check", "type": "text", "default": "", "what": "A task file run last, to check that events arrived", "ansible": "role"}
   ],
   "retired": [
@@ -38,7 +38,8 @@
     {"name": "hyperi_audit_level", "now": "`hyperi_profiles_<group>`"},
     {"name": "hyperi_audit_use_cases", "now": "`hyperi_profiles_<group>`"},
     {"name": "hyperi_audit_profile_override", "now": "`hyperi_profiles_<group>`"},
-    {"name": "hyperi_audit_forward", "now": "`hyperi_forward`"}
+    {"name": "hyperi_audit_forward", "now": "`hyperi_forward`"},
+    {"name": "outputs=hyperi-agent", "now": "`forward=false`"}
   ],
   "words": [
     {"say": "ATT&CK labels", "not": ["MITRE tags", "MITRE labels", "ATT&CK tags"]},

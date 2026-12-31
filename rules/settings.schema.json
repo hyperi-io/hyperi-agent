@@ -67,7 +67,7 @@
         "type": {"enum": ["list", "switch", "text", "number", "text or mapping"]},
         "default": {},
         "choices": {"type": "array", "minItems": 2, "uniqueItems": true, "items": {"$ref": "#/$defs/text"}},
-        "what": {"description": "A cell of the page's table, so short and with no full stop.", "$ref": "#/$defs/text", "maxLength": 60, "pattern": "[^.]$"},
+        "what": {"description": "A cell of the page's table, so short and with no full stop.", "$ref": "#/$defs/text", "maxLength": 60, "pattern": "^[^|]*[^.|]$"},
         "os": {"$ref": "#/$defs/os"},
         "note": {"$ref": "#/$defs/text"},
         "agent": {"description": "Where hyperi-agent's config has it.", "$ref": "#/$defs/text"},
@@ -93,7 +93,10 @@
               "kind": {"enum": ["agent-schema", "argument-specs", "powershell", "shell-flags", "shell-list"]},
               "path": {"$ref": "#/$defs/text"},
               "variable": {"description": "The variable of a shell-list, whose value is the names.", "$ref": "#/$defs/text"}
-            }
+            },
+            "if": {"properties": {"kind": {"const": "shell-list"}}},
+            "then": {"required": ["variable"]},
+            "else": {"properties": {"variable": false}}
           }
         },
         "own": {
@@ -107,7 +110,7 @@
           }
         },
         "history": {
-          "description": "Files that keep old names on purpose.",
+          "description": "Files and folders that keep old names on purpose.",
           "type": "array",
           "uniqueItems": true,
           "items": {"$ref": "#/$defs/text"}
