@@ -181,9 +181,8 @@ CHOICES = (
         "Discovery",
         "Services to discover",
         "Services",
-        example="all, none, or [iis, mssql]",
+        example="all or none",
     ),
-    Choice("discover.exclude", "Discovery", "Services to leave out", "Service ids"),
     Choice(
         "discover.definitions",
         "Discovery",
@@ -300,7 +299,6 @@ ENTRIES = {
 INLINE_PATHS = {
     "sink.endpoints",
     "sources",
-    "discover.services",
     "sink.tls.exception",
     "metrics.otlp.tls.exception",
     "checks.tls.profile",

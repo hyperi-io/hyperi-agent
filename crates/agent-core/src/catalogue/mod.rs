@@ -23,7 +23,7 @@ mod read;
 mod tests;
 pub mod unit;
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -52,8 +52,8 @@ const BUILT_IN: &[(&str, &str)] = &[
         include_str!("../../../../catalogue/linux/nginx.yaml"),
     ),
     (
-        "catalogue/linux/httpd.yaml",
-        include_str!("../../../../catalogue/linux/httpd.yaml"),
+        "catalogue/linux/apache.yaml",
+        include_str!("../../../../catalogue/linux/apache.yaml"),
     ),
     (
         "catalogue/linux/postgresql.yaml",
@@ -84,8 +84,8 @@ const BUILT_IN: &[(&str, &str)] = &[
         include_str!("../../../../catalogue/linux/dovecot.yaml"),
     ),
     (
-        "catalogue/linux/slapd.yaml",
-        include_str!("../../../../catalogue/linux/slapd.yaml"),
+        "catalogue/linux/openldap.yaml",
+        include_str!("../../../../catalogue/linux/openldap.yaml"),
     ),
     (
         "catalogue/linux/samba.yaml",
@@ -148,8 +148,8 @@ const BUILT_IN: &[(&str, &str)] = &[
         include_str!("../../../../catalogue/linux/containerd.yaml"),
     ),
     (
-        "catalogue/linux/crio.yaml",
-        include_str!("../../../../catalogue/linux/crio.yaml"),
+        "catalogue/linux/cri-o.yaml",
+        include_str!("../../../../catalogue/linux/cri-o.yaml"),
     ),
     (
         "catalogue/linux/etcd.yaml",
@@ -228,24 +228,24 @@ const BUILT_IN: &[(&str, &str)] = &[
         include_str!("../../../../catalogue/linux/tetragon.yaml"),
     ),
     (
-        "catalogue/windows/dhcp.yaml",
-        include_str!("../../../../catalogue/windows/dhcp.yaml"),
+        "catalogue/windows/dhcp-server.yaml",
+        include_str!("../../../../catalogue/windows/dhcp-server.yaml"),
     ),
     (
-        "catalogue/windows/dns.yaml",
-        include_str!("../../../../catalogue/windows/dns.yaml"),
+        "catalogue/windows/dns-server.yaml",
+        include_str!("../../../../catalogue/windows/dns-server.yaml"),
     ),
     (
         "catalogue/windows/iis.yaml",
         include_str!("../../../../catalogue/windows/iis.yaml"),
     ),
     (
-        "catalogue/windows/adcs.yaml",
-        include_str!("../../../../catalogue/windows/adcs.yaml"),
+        "catalogue/windows/ad-cs.yaml",
+        include_str!("../../../../catalogue/windows/ad-cs.yaml"),
     ),
     (
-        "catalogue/windows/adfs.yaml",
-        include_str!("../../../../catalogue/windows/adfs.yaml"),
+        "catalogue/windows/ad-fs.yaml",
+        include_str!("../../../../catalogue/windows/ad-fs.yaml"),
     ),
     (
         "catalogue/windows/mssql.yaml",
@@ -460,6 +460,14 @@ impl Catalogue {
                 message: "not UTF-8, or UTF-16 with a byte order mark".into(),
             })?;
             let mut definition = parse(&text, &shown)?;
+            let id = &definition.id;
+            if crate::profiles::level(id).is_some() || crate::profiles::is_overlay(id) {
+                return Err(ConfigError::Invalid {
+                    file: shown,
+                    key: "id".into(),
+                    message: format!("`{id}` is a level or an overlay in `profiles`"),
+                });
+            }
             for log in (definition.logs.iter_mut()).filter(|log| log.eventlog.is_none()) {
                 let custom = || tags::sources().custom_file.as_str().to_owned();
                 log.dataset.get_or_insert_with(custom);
@@ -518,6 +526,23 @@ impl Catalogue {
             Origin::Site(path) => Some(path.as_path()),
             Origin::BuiltIn(_) => None,
         })
+    }
+
+    /// Each OS a site's own definition of `id` is for.
+    pub fn site_oses(&self, id: &str) -> impl Iterator<Item = &str> {
+        (self.entries.iter())
+            .filter(move |entry| entry.id == id && matches!(entry.origin, Origin::Site(_)))
+            .map(|entry| entry.os.as_str())
+    }
+
+    /// The ids under `os` of the site's own definitions that `name` turns on: the one with that
+    /// id, or those of an overlay's services.
+    #[must_use]
+    pub fn sites<'a>(&'a self, name: &'a str, os: &str) -> BTreeSet<&'a str> {
+        let mut ids: BTreeSet<&str> = crate::profiles::members(name).collect();
+        ids.insert(name);
+        ids.retain(|id| self.site_oses(id).any(|one| one == os));
+        ids
     }
 
     /// The definition of `id` alone, so another that can't be used costs it nothing.

@@ -302,6 +302,18 @@ impl Check {
             }
     }
 
+    /// The service whose config it reads.
+    #[must_use]
+    pub fn service(&self) -> Option<&str> {
+        match &self.read {
+            Some(Read::Setting(Setting {
+                place: Place::Service(id),
+                ..
+            })) => Some(id),
+            _ => None,
+        }
+    }
+
     /// The target of a site's own check, or None for one that is not a site's.
     #[must_use]
     pub fn site_target(&self) -> Option<Target> {

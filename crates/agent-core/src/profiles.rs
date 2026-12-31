@@ -105,7 +105,13 @@ pub fn level(name: &str) -> Option<Level> {
 /// Whether `name` is a level, an overlay or a service, on any OS.
 #[must_use]
 pub fn is_known(name: &str) -> bool {
-    level(name).is_some() || overlay(name).is_some() || service(name).is_some()
+    level(name).is_some() || is_overlay(name) || service(name).is_some()
+}
+
+/// Whether `name` is an overlay, on any OS.
+#[must_use]
+pub fn is_overlay(name: &str) -> bool {
+    overlay(name).is_some()
 }
 
 fn overlay(name: &str) -> Option<&'static Label> {
@@ -140,6 +146,15 @@ pub fn stands_for(name: &str, os: &str) -> BTreeSet<&'static str> {
         found.extend(label.overlay.as_deref());
     }
     found
+}
+
+/// The services `name` stands for on any OS, as a site can define one for an OS the agent
+/// doesn't have it on.
+pub fn members(name: &str) -> impl Iterator<Item = &'static str> {
+    let services = NAMES.services.iter();
+    let named =
+        services.filter(move |one| one.id == name || one.overlays.iter().any(|o| o == name));
+    named.map(|service| service.id.as_str())
 }
 
 /// The agent's own definitions of the service `id` on `os`.

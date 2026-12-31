@@ -374,7 +374,6 @@ impl Measured {
         let mut measured = Self::default();
         let here = (catalogue.entries().iter())
             .filter(|entry| entry.os == std::env::consts::OS)
-            .filter(|entry| !discover.exclude.contains(&entry.id))
             .filter(|entry| !discover.left_out.contains(&entry.id));
         for entry in here {
             let (id, origin) = (&entry.id, &entry.origin);

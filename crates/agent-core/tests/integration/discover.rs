@@ -15,8 +15,8 @@ use std::time::Duration;
 
 use agent_core::catalogue::Catalogue;
 use agent_core::config::{
-    DiscoverSection, FileSection, IdentitySection, SelectionKeyword, ServiceOverride,
-    ServiceSelection, SourceSection, StartSection,
+    DiscoverSection, FileSection, IdentitySection, ServiceOverride, ServiceSelection,
+    SourceSection, StartSection,
 };
 use agent_core::cursor::{Cursors, StoredCursors, StreamId};
 use agent_core::discover::{
@@ -133,7 +133,10 @@ fn section(services: ServiceSelection) -> DiscoverSection {
 }
 
 fn listed() -> DiscoverSection {
-    section(ServiceSelection::List(vec!["testsvc".into()]))
+    DiscoverSection {
+        by_profile: ["testsvc".to_owned()].into(),
+        ..DiscoverSection::default()
+    }
 }
 
 fn names(report: &agent_core::discover::Report) -> Vec<String> {
@@ -290,41 +293,32 @@ fn an_override_replaces_the_config_step_or_the_logs_step() {
 }
 
 #[test]
-fn selection_none_all_exclude_and_a_service_for_another_os() {
+fn a_service_is_read_where_all_are_or_a_profile_names_it_unless_left_out() {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path();
     fs::write(root.join("installed"), "-\n").unwrap();
     fs::write(root.join("default.conf"), "log_dir = /x\n").unwrap();
     let services: Vec<Arc<dyn Service>> = vec![Arc::new(DirService { root: root.into() })];
 
-    let none = section(ServiceSelection::Keyword(SelectionKeyword::None));
-    let all = section(ServiceSelection::Keyword(SelectionKeyword::All));
-    let mut all_but = all.clone();
-    all_but.exclude = vec!["testsvc".into()];
-    let cases = [(none, 0), (all, 1), (all_but, 0)];
+    let (none, all) = (
+        section(ServiceSelection::None),
+        section(ServiceSelection::All),
+    );
+    let without = |section: &DiscoverSection| DiscoverSection {
+        left_out: ["testsvc".to_owned()].into(),
+        ..section.clone()
+    };
+    let cases = [
+        (without(&all), 0),
+        (without(&listed()), 0),
+        (none, 0),
+        (all, 1),
+        (listed(), 1),
+    ];
     for (selection, expected) in cases {
         let report = discover(&catalogue(), &services, &selection, &HashSet::new());
-        assert_eq!(report.found.len(), expected, "{:?}", selection.services);
+        assert_eq!(report.found.len(), expected, "{selection:?}");
     }
-
-    let elsewhere = section(ServiceSelection::List(vec![
-        "dhcp".into(),
-        "docker".into(),
-        "iis".into(),
-    ]));
-    let report = discover(&catalogue(), &services, &elsewhere, &HashSet::new());
-    assert!(report.found.is_empty());
-    let mut skipped = report.skipped;
-    skipped.sort();
-    assert_eq!(
-        skipped,
-        vec![
-            "dhcp: DHCP Server runs on windows, not on this host",
-            "docker: Docker runs on linux and windows, not on this host",
-            "iis: IIS runs on windows, not on this host",
-        ],
-        "each service of another OS is named once"
-    );
 }
 
 /// `DirService` at `root`, rescanned every 50 ms, read into `fixture`'s file sink.
@@ -822,11 +816,11 @@ fn a_site_definition_beside_the_config_or_listed_is_read_and_replaces_a_built_in
     fs::write(root.join("marker"), "").unwrap();
     let config = format!(
         "sink: {{ type: file, path: '{}' }}\nsources: [{{ type: file, name: a, paths: ['/x/*.log'] }}]\n\
-         discover: {{ services: [acme-billing, nginx], definitions: ['{}/*.yaml'] }}\n",
+         profiles: [acme-billing, nginx]\ndiscover: {{ definitions: ['{}/*.yaml'] }}\n",
         root.join("out.ndjson").display(),
         root.join("extra").display()
     );
-    fs::write(root.join("agent.yaml"), config).unwrap();
+    fs::write(root.join("agent.yaml"), &config).unwrap();
     let loaded = AgentConfig::load(&root.join("agent.yaml")).unwrap();
     let catalogue = &loaded.catalogue;
     let nginx = catalogue.entry("nginx").unwrap();
@@ -836,6 +830,39 @@ fn a_site_definition_beside_the_config_or_listed_is_read_and_replaces_a_built_in
         nginx.replaces,
         Some(Origin::BuiltIn("catalogue/linux/nginx.yaml"))
     );
+    let reads = |more: &str| {
+        let config = format!("{more}\n{config}");
+        fs::write(root.join("agent.yaml"), config).unwrap();
+        AgentConfig::load(&root.join("agent.yaml"))
+    };
+    #[cfg(target_os = "linux")]
+    {
+        assert_eq!(loaded.collection.idle("linux", &[], catalogue), [""; 0]);
+        assert!(loaded.discover.selects("acme-billing") && loaded.discover.selects("nginx"));
+        // A definition of its own goes by its id, and the one of a service by its overlay too.
+        let left = reads("leave_out: [web, acme-billing]").unwrap().discover;
+        assert!(!left.selects("acme-billing") && !left.selects("nginx"));
+        // Services the agent has on Windows alone, defined here by the site.
+        for id in ["iis", "hyper-v"] {
+            fs::write(root.join(format!("extra/{id}.yaml")), site(root, id)).unwrap();
+        }
+        let config = config.replace("[acme-billing, nginx]", "[web, hypervisor]");
+        let named = |more: &str| {
+            fs::write(root.join("agent.yaml"), format!("{more}\n{config}")).unwrap();
+            AgentConfig::load(&root.join("agent.yaml")).unwrap()
+        };
+        let on = named("");
+        assert!(on.discover.selects("iis") && on.discover.selects("hyper-v"));
+        assert_eq!(on.collection.idle("linux", &[], &on.catalogue), [""; 0]);
+        let left = named("leave_out: [web]").discover;
+        assert!(!left.selects("iis") && left.selects("hyper-v"));
+        for id in ["iis", "hyper-v"] {
+            fs::remove_file(root.join(format!("extra/{id}.yaml"))).unwrap();
+        }
+    }
+    let why = reads("leave_out: [acme]").unwrap_err().to_string();
+    assert!(why.contains("leave_out[0]: `acme` is no level"), "{why}");
+    fs::write(root.join("agent.yaml"), &config).unwrap();
     // A kept copy elsewhere, read in the config's place, still takes the config's services.d.
     fs::create_dir_all(root.join("state")).unwrap();
     fs::copy(root.join("agent.yaml"), root.join("state/kept.yaml")).unwrap();
@@ -852,6 +879,11 @@ fn a_site_definition_beside_the_config_or_listed_is_read_and_replaces_a_built_in
         .collect();
     let services = catalogue.services("linux", &probe, &handlers).unwrap();
     let report = discover(catalogue, &services, &loaded.discover, &HashSet::new());
+    // `profiles` turns on definitions for the host's own OS, and these are for Linux.
+    if cfg!(not(target_os = "linux")) {
+        assert!(report.found.is_empty() && report.defined.is_empty());
+        return;
+    }
     let mut found: Vec<(&str, Option<&str>)> = (report.found.iter())
         .map(|one| match &one.section {
             SourceSection::File(file) => (file.name.as_str(), file.dataset.as_deref()),
@@ -894,7 +926,7 @@ fn a_site_definition_that_fails_a_check_stops_the_load_naming_the_file_and_the_k
     let (cfg, more) = (config.display(), root.join("more"));
     let listed = |pattern: &str| vec![pattern.to_owned()];
     // (file written to services.d, its text, discover.definitions, the whole error)
-    let cases: [(&str, String, Vec<String>, String); 9] = [
+    let cases: [(&str, String, Vec<String>, String); 10] = [
         (
             "a.yaml",
             "id: a\n".to_owned(),
@@ -963,6 +995,15 @@ fn a_site_definition_that_fails_a_check_stops_the_load_naming_the_file_and_the_k
             format!(
                 "{}: logs[0].dataset: `hyperi.d` starts with `hyperi.`, which the agent keeps for its own records",
                 defs.join("d.yaml").display()
+            ),
+        ),
+        (
+            "web.yaml",
+            site(root, "web"),
+            Vec::new(),
+            format!(
+                "{}: id: `web` is a level or an overlay in `profiles`",
+                defs.join("web.yaml").display()
             ),
         ),
         (

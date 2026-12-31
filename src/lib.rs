@@ -816,7 +816,7 @@ fn idle_profiles(platform: &dyn Platform, config: &AgentConfig) -> Vec<String> {
         None => platform.profiles(),
         Some(_) => &[],
     };
-    let idle = config.collection.idle(os, selected).into_iter();
+    let idle = (config.collection.idle(os, selected, &config.catalogue)).into_iter();
     let mut lines: Vec<String> = idle
         .map(|name| format!("`{name}` in profiles adds nothing to the agent on {os}"))
         .collect();
@@ -1357,6 +1357,7 @@ fn assemble(
             checker_hash: hashes.binary().map(str::to_owned),
             catalogue: setup.config.catalogue.clone(),
             overrides: setup.config.discover.overrides.clone(),
+            left_out: setup.config.discover.left_out.clone(),
         },
         Arc::clone(shared.platform),
         setup.host.clone(),

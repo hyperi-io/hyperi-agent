@@ -6261,9 +6261,9 @@
     }
   },
   "services": {
-    "httpd": {
+    "apache": {
       "schema": 1,
-      "id": "httpd",
+      "id": "apache",
       "name": "Apache httpd",
       "packages": [
         "httpd",

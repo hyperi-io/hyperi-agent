@@ -17,7 +17,7 @@ use std::sync::Arc;
 use agent_core::catalogue::{Catalogue, Unread};
 use agent_core::config::{
     DateOrderSection, DiscoverSection, EncodingSection, FilterSection, FormatSection,
-    SelectionKeyword, ServiceOverride, ServiceSelection, SourceSection,
+    ServiceOverride, ServiceSelection, SourceSection,
 };
 use agent_core::discover::{Installed, LogSource, Service, discover};
 use agent_core::filter::RecordFilter;
@@ -250,7 +250,7 @@ fn defined(id: &str, machine: &Arc<dyn Machine>) -> Arc<dyn Service> {
 
 /// DHCP Server.
 fn dhcp(machine: &Arc<dyn Machine>) -> Arc<dyn Service> {
-    defined("dhcp", machine)
+    defined("dhcp-server", machine)
 }
 
 /// Runs the three steps by hand, returning the first step's error.
@@ -946,7 +946,7 @@ fn ad_cs_and_ad_fs_read_event_channels() {
     let cs = Host::new()
         .key(r"SYSTEM\CurrentControlSet\Services\CertSvc")
         .key(r"SYSTEM\CurrentControlSet\Services\CertSvc\Configuration");
-    let adcs = defined("adcs", &cs.machine());
+    let adcs = defined("ad-cs", &cs.machine());
     let logs = resolve(adcs.as_ref()).unwrap().remove(0).2;
     let got: Vec<(&str, &str, bool)> = logs
         .iter()
@@ -969,13 +969,13 @@ fn ad_cs_and_ad_fs_read_event_channels() {
     assert_eq!(got, [("service", "Application", true)]);
 
     let unconfigured = Host::new().key(r"SYSTEM\CurrentControlSet\Services\CertSvc");
-    let why = resolve(defined("adcs", &unconfigured.machine()).as_ref()).unwrap_err();
+    let why = resolve(defined("ad-cs", &unconfigured.machine()).as_ref()).unwrap_err();
     assert!(why.contains(r"CertSvc\Configuration is absent"), "{why}");
-    let absent = defined("adcs", &Host::new().machine());
+    let absent = defined("ad-cs", &Host::new().machine());
     assert!(not_there(&absent).contains("CertSvc"));
 
     let fs = Host::new().key(r"SYSTEM\CurrentControlSet\Services\adfssrv");
-    let logs = resolve(defined("adfs", &fs.machine()).as_ref())
+    let logs = resolve(defined("ad-fs", &fs.machine()).as_ref())
         .unwrap()
         .remove(0)
         .2;
@@ -985,7 +985,7 @@ fn ad_cs_and_ad_fs_read_event_channels() {
     assert_eq!(admin.channel.as_deref(), Some("AD FS/Admin"));
     assert_eq!(admin.optional_channels, ["AD FS/Admin"]);
     assert_eq!(logs.len(), 1, "no Security selection");
-    let absent = defined("adfs", &Host::new().machine());
+    let absent = defined("ad-fs", &Host::new().machine());
     assert!(not_there(&absent).contains("adfssrv"));
 }
 
@@ -1076,7 +1076,7 @@ fn discovery_names_each_found_log_and_each_skipped_service() {
         );
     let services = all(&host.machine());
     let section = DiscoverSection {
-        services: ServiceSelection::Keyword(SelectionKeyword::All),
+        services: ServiceSelection::All,
         ..DiscoverSection::default()
     };
     let report = discover(&built_in(), &services, &section, &HashSet::new());
@@ -1085,7 +1085,7 @@ fn discovery_names_each_found_log_and_each_skipped_service() {
     assert_eq!(
         names,
         [
-            "dhcp-audit",
+            "dhcp-server-audit",
             "iis-httperr",
             "iis-ncsa",
             "iis-w3c",
@@ -1094,8 +1094,8 @@ fn discovery_names_each_found_log_and_each_skipped_service() {
     );
     let skipped = report.skipped.join("\n");
     for needle in [
-        "adcs: not installed: none of service CertSvc is present",
-        "adfs: not installed: none of service adfssrv is present",
+        "ad-cs: not installed: none of service CertSvc is present",
+        "ad-fs: not installed: none of service adfssrv is present",
         r"exchange: not installed: none of HKLM\SOFTWARE\Microsoft\ExchangeServer\v15\Setup value MsiInstallPath",
         r"mssql-SQLEXPRESS: installed, but its config was not found: HKLM\SOFTWARE\Microsoft\Microsoft SQL Server\MSSQL16.SQLEXPRESS\MSSQLServer\Parameters is absent",
     ] {
@@ -1153,7 +1153,7 @@ fn dns_host() -> Host {
 }
 
 fn dns_logs(host: Host) -> Result<Vec<LogSource>, String> {
-    resolve(defined("dns", &host.machine()).as_ref()).map(|mut found| found.remove(0).2)
+    resolve(defined("dns-server", &host.machine()).as_ref()).map(|mut found| found.remove(0).2)
 }
 
 fn dns_order(logs: &[LogSource]) -> DateOrderSection {
@@ -1206,7 +1206,7 @@ fn dns_debug_log_follows_the_level_the_rollover_and_the_path() {
             (got, want) => panic!("{label}: got {got:?}, want {want:?}"),
         }
     }
-    let absent = defined("dns", &Host::new().machine());
+    let absent = defined("dns-server", &Host::new().machine());
     assert!(not_there(&absent).contains("DNS"));
 }
 
@@ -1251,7 +1251,7 @@ fn dns_record(direction: &str, kind: &str) -> Record {
 #[test]
 fn each_dns_profile_keeps_the_legs_it_names() {
     let host = dns_host().number(DNS_PARAMS, "LogLevel", 1);
-    let service = defined("dns", &host.machine());
+    let service = defined("dns-server", &host.machine());
     let legs = [
         ("inbound", "query"),
         ("outbound", "answer"),
@@ -1330,8 +1330,8 @@ fn a_profile_override_picks_the_rules_and_filters_override_it() {
     let services = all(&host.machine());
     let run = |over: ServiceOverride| -> Vec<String> {
         let section = DiscoverSection {
-            services: ServiceSelection::List(vec!["dns".into()]),
-            overrides: BTreeMap::from([("dns".into(), over)]),
+            by_profile: ["dns-server".to_owned()].into(),
+            overrides: BTreeMap::from([("dns-server".into(), over)]),
             ..DiscoverSection::default()
         };
         let report = discover(&built_in(), &services, &section, &HashSet::new());

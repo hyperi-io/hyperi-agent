@@ -192,7 +192,7 @@ Not configured or Disabled leaves the config file's value.
 
 Registry: HKLM\Software\Policies\HyperI\Agent\sink\tls, value exception (REG_SZ). Config key: sink.tls.exception.</string>
       <string id="Profiles">Profiles</string>
-      <string id="Profiles_Help">What this host collects, by name and in any order: a level (low, medium or high), overlays such as web and dns, and services such as nginx. Every name is in docs/reference/profiles.md in the hyperi-agent repo. They add up. The highest level counts, and with none named it starts at medium. With sources set, a level and a service's Event Log list do nothing. The Linux, Windows and macOS endpoint integrations take the same names.
+      <string id="Profiles_Help">What this host collects, by name and in any order: a level (low, medium or high), overlays such as web and dns, and services such as nginx. Every name is in docs/reference/profiles.md in the hyperi-agent repo, and the id of a service definition of your own counts too. They add up. The highest level counts, and with none named it starts at medium. With sources set, a level and a service's Event Log list do nothing. The Linux, Windows and macOS endpoint integrations take the same names.
 
 One per line.
 
@@ -210,25 +210,20 @@ Not configured or Disabled leaves the config file's value.
 
 Registry: HKLM\Software\Policies\HyperI\Agent, value leave_out (REG_MULTI_SZ). Config key: leave_out.</string>
       <string id="DiscoverServices">Services to discover</string>
-      <string id="DiscoverServices_Help">none, all, or a list of catalogue ids.
+      <string id="DiscoverServices_Help">all reads the log files of every service found, those of a site's own definitions with them. none reads those of the services profiles names.
 
-The text is read as an environment variable's value is: a list in [ ], and a section in { } of key=value pairs. Quote a value that holds a comma or a bracket, and double each backslash inside quotes: "C:\\Logs\\*.log".
+none: None of them.
+all: Every service found on this host.
 
-Example: all, none, or [iis, mssql]
+Example: all or none
 
 Default: none
 
 Not configured or Disabled leaves the config file's value.
 
 Registry: HKLM\Software\Policies\HyperI\Agent\discover, value services (REG_SZ). Config key: discover.services.</string>
-      <string id="DiscoverExclude">Services to leave out</string>
-      <string id="DiscoverExclude_Help">The ids to leave out of discovery, whatever turns them on. metrics.services leaves them out too. A Windows service's Event Log list stays on: leave_out turns off both.
-
-One per line.
-
-Not configured or Disabled leaves the config file's value.
-
-Registry: HKLM\Software\Policies\HyperI\Agent\discover, value exclude (REG_MULTI_SZ). Config key: discover.exclude.</string>
+      <string id="DiscoverServices_none">none</string>
+      <string id="DiscoverServices_all">all</string>
       <string id="DiscoverDefinitions">Extra service definitions</string>
       <string id="DiscoverDefinitions_Help">Service definition files, absolute paths or globs, read beside services.d/*.yaml in the config's folder. Each is held to the config's trust check.
 
@@ -532,10 +527,7 @@ Registry: HKLM\Software\Policies\HyperI\Agent\checks, value interval_secs (REG_D
         <multiTextBox refId="LeaveOut">Names</multiTextBox>
       </presentation>
       <presentation id="DiscoverServices">
-        <textBox refId="DiscoverServices"><label>Services</label><defaultValue>none</defaultValue></textBox>
-      </presentation>
-      <presentation id="DiscoverExclude">
-        <multiTextBox refId="DiscoverExclude">Service ids</multiTextBox>
+        <dropdownList refId="DiscoverServices" noSort="true" defaultItem="0">Services</dropdownList>
       </presentation>
       <presentation id="DiscoverDefinitions">
         <multiTextBox refId="DiscoverDefinitions">Files or globs</multiTextBox>

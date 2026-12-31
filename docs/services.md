@@ -9,7 +9,7 @@ The agent reads a site's definitions from:
 
 A definition decides which files the agent reads, and on Linux the agent can read every log on the host. So each one is held to the config's own trust check: one an ordinary user can change stops the config load, naming the file. A service's own config files are held to the same check, except that the Linux accounts a definition lists under `config_owners` may own them too. Name only the account the service runs as. A group of the same name as the account may write to them, where it's the account's main group. A definition with the same `id` and `os` as a built-in replaces it. For each service found that way, `validate --explain` names the file.
 
-Discovery runs on Linux and Windows. macOS has no catalogue, so `discover.services` finds nothing there. Discovery is off until `profiles` or `discover.services` selects something. `all` takes in a site's definitions too. Logs from inside containers (`cri` and `docker-json` fields) wait for `discover.containers: true`, unless `discover.services` names the definition. The agent logs each log it finds and can't read. The heartbeat's `discover` source counts them and has the last one, and `validate --explain` lists them all. A MySQL setting changed with `SET PERSIST` isn't read.
+Discovery runs on Linux and Windows. macOS has no catalogue, so `discover.services` finds nothing there. Discovery is off until `profiles` names a service or `discover.services` is `all`. A definition of your own goes by its `id` in `profiles` and `leave_out`, and `all` takes it in too. That `id` can't be the name of a level or an overlay. Logs from inside containers (`cri` and `docker-json` fields) wait for `discover.containers: true`. The agent logs each log it finds and can't read. The heartbeat's `discover` source counts them and has the last one, and `validate --explain` lists them all. A MySQL setting changed with `SET PERSIST` isn't read.
 
 ## Writing one
 
@@ -64,7 +64,7 @@ logs:
 On Windows the same keys read the registry. The built-in DHCP Server definition reads its log folder from a registry value, with a default:
 
 ```yaml
-id: dhcp
+id: dhcp-server
 name: DHCP Server
 os: windows
 installed:
@@ -84,7 +84,7 @@ A `registry` value can name its own `registry_key`, under `HKLM` or, when it sta
 
 ## IIS
 
-Windows opens IIS's config and site logs to SYSTEM and Administrators alone, and the agent runs as neither. With `iis` in `discover.services`, a default install reads the HTTP.sys error log and warns about the rest. To read the site logs, set `IISACCESS=1` on an install or upgrade of the MSI once IIS is there. It gives the agent's account read access to IIS's config and the log folders that config names, upgrades keep it and an uninstall takes it back.
+Windows opens IIS's config and site logs to SYSTEM and Administrators alone, and the agent runs as neither. With `iis` in `profiles`, a default install reads the HTTP.sys error log and warns about the rest. To read the site logs, set `IISACCESS=1` on an install or upgrade of the MSI once IIS is there. It gives the agent's account read access to IIS's config and the log folders that config names, upgrades keep it and an uninstall takes it back.
 
 On a host where the agent is installed already, the script beside it does the same from an administrator's PowerShell:
 
@@ -113,7 +113,7 @@ icacls "$env:SystemDrive\inetpub\logs\LogFiles" /grant "${agent}:(OI)(CI)(RX)" /
 
 ## SQL Server
 
-SQL Server opens its startup settings in the registry and its log folder to administrators and its own accounts, so the agent finds neither. Failed logins and setting changes are in the Application log, which it reads without this, and so are the records of an audit set to write there. To read each instance's `ERRORLOG` as well, put `mssql` in `discover.services` and give the agent's account read access from an administrator's PowerShell. It opens the log's whole folder, so check first that a log you moved shares its folder with nothing else:
+SQL Server opens its startup settings in the registry and its log folder to administrators and its own accounts, so the agent finds neither. Failed logins and setting changes are in the Application log, which it reads without this, and so are the records of an audit set to write there. To read each instance's `ERRORLOG` as well, put `mssql` in `profiles` and give the agent's account read access from an administrator's PowerShell. It opens the log's whole folder, so check first that a log you moved shares its folder with nothing else:
 
 ```powershell
 $agent = 'NT SERVICE\HyperIAgent'
@@ -134,7 +134,7 @@ The log SQL Server starts at its next restart takes the access from its folder.
 
 ## Docker on Windows
 
-Docker opens the folder it makes, `%ProgramData%\docker`, to SYSTEM and Administrators alone. With `docker` in `discover.services` the agent reads the daemon's events from the Application log and warns about the rest. To read the container logs as well, give its account read access.
+Docker opens the folder it makes, `%ProgramData%\docker`, to SYSTEM and Administrators alone. With `docker` in `profiles` the agent reads the daemon's events from the Application log and warns about the rest. To read the container logs as well, set `discover.containers: true` and give its account read access.
 
 - Beside each log Docker keeps the container's settings, with the passwords in its environment variables. This opens those to the agent's account too.
 - The agent reads the daemon's settings from `daemon.json` alone. Where the Docker service is started with `--data-root` or `--config-file`, move the settings to `%ProgramData%\docker\config\daemon.json` first.
@@ -163,8 +163,8 @@ icacls "$root\containers" /grant "${agent}:(OI)(CI)(RX)" /T
 NPS writes no accounting file until its log folder is set. That setting is in `%SystemRoot%\System32\ias\ias.xml`, and Windows closes that folder to the agent because the file holds your RADIUS clients' shared secrets. So the agent reads the default folder, `%SystemRoot%\System32\LogFiles`, and warns that it doesn't know what the file sets. For any other folder, name it in the agent's config and leave NPS's file closed:
 
 ```yaml
+profiles: [nps]
 discover:
-  services: [nps]
   overrides:
     nps:
       paths: ['D:\npslogs\IN*.log']

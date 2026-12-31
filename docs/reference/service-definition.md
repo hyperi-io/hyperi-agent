@@ -162,7 +162,7 @@ other of month and day, with no error. A day over 12 in the month place is an er
     - <a id="-defs/FilterActionSection/oneOf/4"></a>*string*: The record gets the ATT&CK `techniques` under `threat`, and goes on. On a source or the
 top-level `filters`, never on a sink, and only with `attack_labels` on. Must be: `"label"`.
 - <a id="-defs/FilterSection"></a>**`FilterSection`** *(object)*: One filter rule, in [CEL](https://cel.dev/overview/cel-overview), read against the record as it stands where the rule runs, such as
-`event.level == "debug"` or `source.name == "dns" && event.dns.question.type == "PTR"`.<br>  Label rules read the record as its source emits it. Mask rules run next, in order, each on the
+`event.level == "debug"` or `source.name == "dns-server-debug" && event.dns.question.type == "PTR"`.<br>  Label rules read the record as its source emits it. Mask rules run next, in order, each on the
 record the one before left. Then drop rules run in order, and the first that matches drops the record. Keep and scrub rules each read a record
 that is sent as it was before any keep rule cut it. The first scrub rule that matches says how
 it is scrubbed. A rule that fails on a record lets it through unchanged. Cannot contain additional properties.

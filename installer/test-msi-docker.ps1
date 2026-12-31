@@ -41,13 +41,14 @@ try {
 sink:
   type: file
   path: '$Out'
+profiles: [docker]
 discover:
-  services: [docker]
+  containers: true
 "@ | Set-Content -Encoding utf8 $Config
     & icacls.exe $Config /setowner '*S-1-5-32-544' | Out-Null
 
     Msiexec 'i' $First 'install-docker.log'
-    WaitFor { (Get-Service $Service).Status -eq 'Running' } 60 'the service runs with docker in discover.services'
+    WaitFor { (Get-Service $Service).Status -eq 'Running' } 60 'the service runs with docker in profiles'
     # The daemon writes events as it starts, and the agent reads those from its own start on, which
     # comes some time after the service says it runs.
     for ($try = 1; $try -le 4; $try++) {

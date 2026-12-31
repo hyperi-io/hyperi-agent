@@ -228,7 +228,7 @@ fn a_command_for_openssl_that_can_change_the_versions_leaves_an_error() {
             "http {{ server {{ listen 443 ssl; ssl_protocols TLSv1.3; ssl_conf_command {line}; }} }}"
         )
     };
-    let httpd =
+    let apache =
         |line: &str| format!("SSLEngine on\nSSLProtocol TLSv1.3\nSSLOpenSSLConfCmd {line}\n");
     for (command, is_read) in [
         ("Protocol ALL", false),
@@ -236,7 +236,7 @@ fn a_command_for_openssl_that_can_change_the_versions_leaves_an_error() {
         ("MaxProtocol TLSv1.2", false),
         ("Curves P-384", true),
     ] {
-        for (id, text) in [("nginx", nginx(command)), ("httpd", httpd(command))] {
+        for (id, text) in [("nginx", nginx(command)), ("apache", apache(command))] {
             let files = Held::deserialize(json!({ "/etc/main": text })).unwrap();
             let facts = read(
                 &shared.services[id],
@@ -491,7 +491,7 @@ fn hosts_that_may_each_be_the_first_are_counted_up_to_a_limit() {
             config: Path::new("/etc/apache2/apache2.conf"),
             library,
         };
-        let facts = read(&shared.services["httpd"], &shared, &files, &at);
+        let facts = read(&shared.services["apache"], &shared, &files, &at);
         let too_large = Found::Unreadable(Unreadable::TooLarge);
         for check in [
             "tls.versions",
@@ -521,7 +521,7 @@ fn a_scan_out_of_time_says_so_wherever_it_stopped() {
     };
     let facts_after = |looks: usize| {
         let files = Late(Held::deserialize(&conf).unwrap(), Cell::new(looks));
-        read(&shared.services["httpd"], &shared, &files, &at)
+        read(&shared.services["apache"], &shared, &files, &at)
     };
     let whole = facts_after(usize::MAX);
     let late = Found::Unreadable(Unreadable::Timeout);

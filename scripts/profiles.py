@@ -42,8 +42,7 @@ HEADER = "<!-- Written from rules/profiles/ by scripts/profiles.py. Don't edit i
 READS = (
     "What the agent reads of each. `events` is an Event Log list in the default collection. "
     "`logs` is what its service definition reads: log files, the journal or an Event Log channel. "
-    "`container logs` need `discover.containers: true`, or their definition named in `discover.services`. "
-    "That is the service's own name, except for `etcd-pods`, `falco-pods` and `docker-snap`. "
+    "`container logs` need `discover.containers: true`. "
     "A service with none is a name the endpoint integrations use. "
     "The agent has no service definitions for macOS."
 )
@@ -128,9 +127,14 @@ def service_faults(files: rules.Files) -> Iterator[str]:
                 yield f"{row['id']}: {name} is not an overlay of services"
         for os, on in row["on"].items():
             yield from path_faults(f"{row['id']} on {os}", on)
-            for id in on.get("catalogue", ()):
+            defined = on.get("catalogue", ())
+            if defined and row["id"] not in defined:
+                yield f"{row['id']} on {os}: no definition in catalogue/ has its id"
+            for id in defined:
                 if not definition(os, id).is_file():
                     yield f"{row['id']} on {os}: catalogue/ has no {id}"
+                elif f"\nid: {id}\n" not in f"\n{text_of(os, id)}":
+                    yield f"{row['id']} on {os}: catalogue/{os}/{id}.yaml has another id"
 
 
 def path_faults(where: str, on: Mapping[str, Any]) -> Iterator[str]:
@@ -231,9 +235,14 @@ def definition(os: str, id: str) -> Path:
     return rules.ROOT / f"catalogue/{os}/{id}.yaml"
 
 
+def text_of(os: str, id: str) -> str:
+    """Return a service definition as written."""
+    return definition(os, id).read_text(encoding="utf-8")
+
+
 def reads(os: str, id: str) -> set[str]:
     """Return which of `logs` and `container logs` a service definition reads."""
-    text = definition(os, id).read_text(encoding="utf-8")
+    text = text_of(os, id)
     inside = len(IN_CONTAINER.findall(text))
     kinds = {"container logs"} if inside else set()
     return kinds if inside and inside == len(PART.findall(text)) else {"logs", *kinds}

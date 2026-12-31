@@ -144,7 +144,7 @@ pub struct AgentConfig {
     /// Catalogue services to find and read, beside `sources`. Off unless named.
     #[serde(default)]
     pub discover: DiscoverSection,
-    /// What this host collects, by name and in any order: a level (`low`, `medium` or `high`), overlays such as `web` and `dns`, and services such as `nginx`. Every name is in `docs/reference/profiles.md` in the hyperi-agent repo. They add up. The highest level counts, and with none named it starts at `medium`. With `sources` set, a level and a service's Event Log list do nothing. The Linux, Windows and macOS endpoint integrations take the same names.
+    /// What this host collects, by name and in any order: a level (`low`, `medium` or `high`), overlays such as `web` and `dns`, and services such as `nginx`. Every name is in `docs/reference/profiles.md` in the hyperi-agent repo, and the id of a service definition of your own counts too. They add up. The highest level counts, and with none named it starts at `medium`. With `sources` set, a level and a service's Event Log list do nothing. The Linux, Windows and macOS endpoint integrations take the same names.
     #[serde(default)]
     pub profiles: Vec<String>,
     /// Overlays and services to turn off, whether `profiles` names them or the agent found them. A name in both lists is left out. It takes no level.
@@ -856,11 +856,9 @@ impl SourceSection {
 #[derive(Debug, Clone, Deserialize, Serialize, JsonSchema)]
 #[serde(default, deny_unknown_fields)]
 pub struct DiscoverSection {
-    /// `none`, `all`, or a list of catalogue ids.
+    /// `all` reads the log files of every service found, those of a site's own definitions with them. `none` reads those of the services `profiles` names.
     pub services: ServiceSelection,
-    /// The ids to leave out of discovery, whatever turns them on. `metrics.services` leaves them out too. A Windows service's Event Log list stays on: `leave_out` turns off both.
-    pub exclude: Vec<String>,
-    /// With `all` or a service from `profiles`: also read the container logs the service's definition names, such as Docker's containers or Traefik's pods. A service that `services` names is read whole either way. On Linux it also adds the container to auditd's records where the agent can tell which it was.
+    /// Also read the container logs a service's definition names, such as Docker's containers or Traefik's pods. On Linux it also adds the container to auditd's records where the agent can tell which it was.
     pub containers: bool,
     /// Seconds between looks for services installed, changed or removed since the last. At least 10.
     #[schemars(range(min = 10))]
@@ -883,7 +881,6 @@ impl Default for DiscoverSection {
     fn default() -> Self {
         Self {
             services: ServiceSelection::default(),
-            exclude: Vec::new(),
             containers: false,
             rescan_secs: 300,
             overrides: BTreeMap::new(),
@@ -898,36 +895,14 @@ impl DiscoverSection {
     /// Whether discovery looks for `id`.
     #[must_use]
     pub fn selects(&self, id: &str) -> bool {
-        let is_named = match &self.services {
-            ServiceSelection::Keyword(SelectionKeyword::None) => false,
-            ServiceSelection::Keyword(SelectionKeyword::All) => true,
-            ServiceSelection::List(ids) => ids.iter().any(|i| i == id),
-        };
-        let is_left_out = self.left_out.contains(id) || self.exclude.iter().any(|e| e == id);
-        (is_named || self.by_profile.contains(id)) && !is_left_out
-    }
-
-    /// Whether `services` names `id` itself, as opposed to `all`.
-    #[must_use]
-    pub fn lists(&self, id: &str) -> bool {
-        matches!(&self.services, ServiceSelection::List(ids) if ids.iter().any(|i| i == id))
-    }
-
-    /// Whether the logs `id` has inside containers and pods are read.
-    #[must_use]
-    pub fn reads_containers_of(&self, id: &str) -> bool {
-        self.containers || self.lists(id)
+        let is_on = self.services == ServiceSelection::All || self.by_profile.contains(id);
+        is_on && !self.left_out.contains(id)
     }
 
     /// Whether any service is selected.
     #[must_use]
     pub fn is_on(&self) -> bool {
-        let is_named = match &self.services {
-            ServiceSelection::Keyword(SelectionKeyword::None) => false,
-            ServiceSelection::Keyword(SelectionKeyword::All) => true,
-            ServiceSelection::List(ids) => ids.iter().any(|id| self.selects(id)),
-        };
-        is_named || self.by_profile.iter().any(|id| self.selects(id))
+        self.services == ServiceSelection::All || self.by_profile.iter().any(|id| self.selects(id))
     }
 }
 
@@ -1044,7 +1019,7 @@ impl CollectionSection {
     /// The names in `profiles` the agent has nothing for under `os`, where the default selection
     /// has something for each of `selected`.
     #[must_use]
-    pub fn idle(&self, os: &str, selected: &[&str]) -> Vec<&str> {
+    pub fn idle(&self, os: &str, selected: &[&str], catalogue: &Catalogue) -> Vec<&str> {
         let does_something = |id: &str| {
             id == profiles::TLS_CHECK
                 || selected.contains(&id)
@@ -1053,17 +1028,19 @@ impl CollectionSection {
         let names: BTreeSet<&str> = self.profiles.iter().map(String::as_str).collect();
         let idle = names.into_iter().filter(|name| {
             let mut found = profiles::stands_for(name, os).into_iter();
-            profiles::level(name).is_none() && !found.any(does_something)
+            let is_the_sites = !catalogue.sites(name, os).is_empty();
+            profiles::level(name).is_none() && !is_the_sites && !found.any(does_something)
         });
         idle.collect()
     }
 
     /// The first name that can't be used, as its key and what is wrong with it.
-    fn fault(&self) -> Option<(String, String)> {
+    fn fault(&self, catalogue: &Catalogue) -> Option<(String, String)> {
         for (key, names) in [("profiles", &self.profiles), ("leave_out", &self.leave_out)] {
             for (i, name) in names.iter().enumerate() {
-                let why = if !profiles::is_known(name) {
-                    "is no level, overlay or service: docs/reference/profiles.md lists them"
+                let is_the_sites = catalogue.site_oses(name).next().is_some();
+                let why = if !profiles::is_known(name) && !is_the_sites {
+                    "is no level, overlay or service in docs/reference/profiles.md, and no definition of your own has that id"
                 } else if key == "leave_out" && profiles::level(name).is_some() {
                     "is a level: take the higher one out of `profiles` instead"
                 } else {
@@ -1122,32 +1099,14 @@ impl fmt::Display for Level {
     }
 }
 
-/// Which catalogue services discovery looks for.
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize, JsonSchema)]
-#[serde(
-    untagged,
-    expecting = "`discover.services`: `none`, `all` or a list of service ids"
-)]
-pub enum ServiceSelection {
-    /// `none` or `all`.
-    Keyword(SelectionKeyword),
-    /// These ids, where found.
-    List(Vec<String>),
-}
-
-impl Default for ServiceSelection {
-    fn default() -> Self {
-        Self::Keyword(SelectionKeyword::None)
-    }
-}
-
-/// `none` or `all`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize, JsonSchema)]
+/// The services whose log files are read without `profiles` naming them.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize, Serialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
-pub enum SelectionKeyword {
-    /// No services.
+pub enum ServiceSelection {
+    /// None of them.
+    #[default]
     None,
-    /// Every catalogue service on this host.
+    /// Every service found on this host.
     All,
 }
 
@@ -1473,7 +1432,7 @@ pub enum IdentitySection {
 }
 
 /// One filter rule, in [CEL](https://cel.dev/overview/cel-overview), read against the record as it stands where the rule runs, such as
-/// `event.level == "debug"` or `source.name == "dns" && event.dns.question.type == "PTR"`.
+/// `event.level == "debug"` or `source.name == "dns-server-debug" && event.dns.question.type == "PTR"`.
 ///
 /// Label rules read the record as its source emits it. Mask rules run next, in order, each on the
 /// record the one before left. Then drop rules run in order, and the first that matches drops the record. Keep and scrub rules each read a record
@@ -3042,8 +3001,8 @@ impl AgentConfig {
 
     /// Reads the catalogue and the secrets the config names, and checks what parsing cannot.
     fn check_whole(&mut self, file: &str, path: &Path) -> Result<(), ConfigError> {
-        self.apply_profiles(std::env::consts::OS);
         self.catalogue = Catalogue::load(path, &self.discover.definitions)?;
+        self.apply_profiles(std::env::consts::OS);
         self.validate(file)?;
         self.warnings = self.find_warnings();
         self.resolve_secrets(file)
@@ -3054,11 +3013,17 @@ impl AgentConfig {
     fn apply_profiles(&mut self, os: &str) {
         let collection = std::mem::take(&mut self.collection);
         self.collection = collection.naming(&self.profiles, &self.leave_out);
-        let definitions = |id: &&'static str| profiles::catalogue(id, os).iter().cloned();
+        // A site's own definition can be of a service the profiles know, or of one they don't.
+        let defined = |services: Vec<&str>, names: &[String]| -> BTreeSet<String> {
+            let built_in = services.iter().flat_map(|id| profiles::catalogue(id, os));
+            let own = names.iter().flat_map(|name| self.catalogue.sites(name, os));
+            built_in.cloned().chain(own.map(str::to_owned)).collect()
+        };
         let on = self.collection.in_force(os, &BTreeMap::new());
-        let left_out = self.collection.left_out(os);
-        self.discover.by_profile = on.keys().flat_map(definitions).collect();
-        self.discover.left_out = left_out.iter().flat_map(definitions).collect();
+        let left_out = self.collection.left_out(os).into_iter().collect();
+        let by_profile = defined(on.keys().copied().collect(), &self.profiles);
+        self.discover.left_out = defined(left_out, &self.leave_out);
+        self.discover.by_profile = by_profile;
         self.checks.tls.enabled = on.contains_key(profiles::TLS_CHECK);
     }
 
@@ -3230,7 +3195,7 @@ impl AgentConfig {
         if let Some(eps) = self.collection.budget.eps {
             check.at_least("collection.budget.eps", eps, 1)?;
         }
-        if let Some((key, why)) = self.collection.fault() {
+        if let Some((key, why)) = self.collection.fault(&self.catalogue) {
             return Err(check.invalid(key, why));
         }
         check.filters(
@@ -3701,18 +3666,6 @@ impl AgentConfig {
     fn validate_discover(&self, check: &Checker<'_>) -> Result<(), ConfigError> {
         let d = &self.discover;
         let known = |id: &str| self.catalogue.entry(id).is_some();
-        let listed = match &d.services {
-            ServiceSelection::List(ids) => ids.as_slice(),
-            ServiceSelection::Keyword(_) => &[],
-        };
-        for (key, ids) in [
-            ("discover.services", listed),
-            ("discover.exclude", &d.exclude),
-        ] {
-            if let Some(id) = ids.iter().find(|id| !known(id)) {
-                return Err(check.invalid(key, format!("`{id}` is not in the service catalogue")));
-            }
-        }
         for (id, fixed) in &d.overrides {
             if !known(id) {
                 return Err(check.invalid(
@@ -5307,29 +5260,15 @@ sink:
         );
         assert_eq!(config.discover.rescan_secs, 300);
 
-        let listed = load(&GOOD.replace(
-            "state_dir:",
-            "discover: { services: [iis, mssql], overrides: { mssql: { config: 'D:\\x.ini' } } }\nstate_dir:",
-        ))
-        .unwrap();
-        assert!(listed.discover.selects("mssql") && listed.discover.lists("iis"));
         let profiled = load(&GOOD.replace(
             "state_dir:",
-            "discover: { services: [dns], overrides: { dns: { profile: standard } } }\nstate_dir:",
+            "discover: { services: all, overrides: { dns-server: { profile: standard } } }\nstate_dir:",
         ))
         .unwrap();
         assert_eq!(
-            profiled.discover.overrides["dns"].profile.as_deref(),
+            profiled.discover.overrides["dns-server"].profile.as_deref(),
             Some("standard")
         );
-        assert!(!listed.discover.selects("exchange"));
-        let all = load(&GOOD.replace(
-            "state_dir:",
-            "discover: { services: all, exclude: [exchange] }\nstate_dir:",
-        ))
-        .unwrap();
-        assert!(all.discover.selects("iis") && !all.discover.selects("exchange"));
-        assert!(!all.discover.lists("iis"), "all names no service itself");
     }
 
     #[test]
@@ -5648,15 +5587,8 @@ sink:
                 "empty list collects nothing",
             ),
             (
-                &GOOD.replace("state_dir:", "discover: { services: [iis, mysqll] }\nstate_dir:"),
-                "discover.services",
-            ),
-            (
-                &GOOD.replace(
-                    "state_dir:",
-                    "discover: { services: all, exclude: [exchnage] }\nstate_dir:",
-                ),
-                "discover.exclude",
+                &GOOD.replace("state_dir:", "discover: { services: [iis] }\nstate_dir:"),
+                "expected scalar or mapping at line 1, column 23",
             ),
             (
                 &GOOD.replace(
@@ -5668,9 +5600,9 @@ sink:
             (
                 &GOOD.replace(
                     "state_dir:",
-                    "discover: { services: all, overrides: { dns: { profile: loud } } }\nstate_dir:",
+                    "discover: { services: all, overrides: { dns-server: { profile: loud } } }\nstate_dir:",
                 ),
-                "discover.overrides.dns.profile: `loud` is not a profile of `dns`: it has full, standard, targeted",
+                "discover.overrides.dns-server.profile: `loud` is not a profile of `dns-server`: it has full, standard, targeted",
             ),
             (
                 &GOOD.replace(
@@ -5685,7 +5617,7 @@ sink:
             ),
             (
                 &GOOD.replace("state_dir:", "discover: { services: some }\nstate_dir:"),
-                "`none`, `all` or a list of service ids",
+                "expected one of none, all",
             ),
             (
                 &GOOD.replace("state_dir:", "profiles: [web, hihg]\nstate_dir:"),
@@ -6263,9 +6195,9 @@ sink:
             (
                 GOOD.replace(
                     "state_dir:",
-                    "discover: { overrides: { dns: { paths: ['/a.log'], profile: full } } }\nstate_dir:",
+                    "discover: { overrides: { dns-server: { paths: ['/a.log'], profile: full } } }\nstate_dir:",
                 ),
-                &["discover.overrides.dns.profile: it does nothing"],
+                &["discover.overrides.dns-server.profile: it does nothing"],
             ),
             (
                 proven("pin: ['CA_FILE']", "", &["https://hub.example/x"]),
@@ -6625,22 +6557,7 @@ sink:
                 [false, true],
                 true,
             ),
-            (
-                "discover: { services: [nginx] }\nleave_out: [web]",
-                [false, false],
-                false,
-            ),
-            ("discover: { services: [] }", [false, false], false),
-            (
-                "profiles: [web, postgresql]\ndiscover: { exclude: [nginx] }",
-                [false, true],
-                true,
-            ),
-            (
-                "profiles: [nginx]\ndiscover: { exclude: [nginx] }",
-                [false, false],
-                false,
-            ),
+            ("discover: { services: none }", [false, false], false),
         ];
         for (more, reads, is_on) in cases {
             let text = GOOD.replace("state_dir:", &format!("{more}\nstate_dir:"));
@@ -6669,6 +6586,10 @@ sink:
     #[test]
     fn checks_are_off_until_turned_on_and_a_mistake_in_one_still_loads() {
         let site = "{ id: site.root, title: Root login, read: { setting: { file: /etc/ssh/sshd_config, format: words, key: PermitRootLogin } }, want: { one_of: [no] } }";
+        let gone = site.replace(
+            "file: /etc/ssh/sshd_config, format: words",
+            "service: httpd",
+        );
         // config, TLS checks on, site checks, what the warning says
         let cases = [
             ("", false, 0, None),
@@ -6707,6 +6628,14 @@ sink:
                 false,
                 1,
                 Some("checks.site: nothing is checked, as check 1 is not valid"),
+            ),
+            (
+                &format!("checks: {{ site: [{gone}] }}\n"),
+                false,
+                1,
+                Some(
+                    "checks.site: nothing is checked, as site.root reads `httpd`, which is no service the checks know",
+                ),
             ),
         ];
         for (checks, tls, site, says) in cases {

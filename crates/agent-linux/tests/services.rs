@@ -19,8 +19,7 @@ use std::sync::Arc;
 
 use agent_core::catalogue::Catalogue;
 use agent_core::config::{
-    DiscoverSection, FormatSection, SelectionKeyword, ServiceOverride, ServiceSelection,
-    SourceSection,
+    DiscoverSection, FormatSection, ServiceOverride, ServiceSelection, SourceSection,
 };
 use agent_core::discover::{Installed, LogSource, Missing, Service, discover};
 use agent_core::platform::Platform;
@@ -286,7 +285,7 @@ const NO_HOST_NAME: &str = "slow log not read: base: host is not set";
 /// Every Linux built-in, in catalogue order.
 const LINUX_IDS: [&str; 45] = [
     "nginx",
-    "httpd",
+    "apache",
     "postgresql",
     "mysql",
     "haproxy",
@@ -294,7 +293,7 @@ const LINUX_IDS: [&str; 45] = [
     "bind",
     "postfix",
     "dovecot",
-    "slapd",
+    "openldap",
     "samba",
     "tomcat",
     "php-fpm",
@@ -310,7 +309,7 @@ const LINUX_IDS: [&str; 45] = [
     "openvpn",
     "kubelet",
     "containerd",
-    "crio",
+    "cri-o",
     "etcd",
     "etcd-pods",
     "keepalived",
@@ -438,7 +437,7 @@ fn node_services_read_their_journal_files_and_pod_logs() {
                 ),
             ],
         ),
-        ("crio", vec![("journal", strings(&["crio.service"]))]),
+        ("cri-o", vec![("journal", strings(&["crio.service"]))]),
         ("etcd", vec![("journal", strings(&["etcd.service"]))]),
         (
             "keepalived",
@@ -970,7 +969,7 @@ fn a_service_is_not_installed_without_its_unit_or_config_and_the_reason_names_bo
     let kubernetes: &[&str] = &["kubelet.service", "k3s.service", "rke2-agent.service"];
     let rows: [(&str, &[&str]); 45] = [
         ("nginx", &["nginx.service", "/etc/nginx/nginx.conf"]),
-        ("httpd", &["apache2.service", "/etc/httpd/conf/httpd.conf"]),
+        ("apache", &["apache2.service", "/etc/httpd/conf/httpd.conf"]),
         ("postgresql", &["/etc/postgresql", "postgresql*.service"]),
         ("mysql", &["mysql.service", "mariadb.service"]),
         ("haproxy", &["haproxy.service", "/etc/haproxy/haproxy.cfg"]),
@@ -978,7 +977,7 @@ fn a_service_is_not_installed_without_its_unit_or_config_and_the_reason_names_bo
         ("bind", &["named.service", "/etc/bind/named.conf"]),
         ("postfix", &["postfix.service", "/etc/postfix/main.cf"]),
         ("dovecot", &["dovecot.service", "/etc/dovecot/dovecot.conf"]),
-        ("slapd", &["slapd.service", "/etc/ldap/slapd.conf"]),
+        ("openldap", &["slapd.service", "/etc/ldap/slapd.conf"]),
         ("samba", &["smbd.service", "samba.service"]),
         ("tomcat", &["tomcat11.service", "tomcat.service"]),
         ("php-fpm", &["php-fpm.service", "/etc/php-fpm.d"]),
@@ -1000,7 +999,7 @@ fn a_service_is_not_installed_without_its_unit_or_config_and_the_reason_names_bo
         ("openvpn", &["/etc/openvpn/*.conf", "/etc/openvpn/*/*.conf"]),
         ("kubelet", &["kubelet.service"]),
         ("containerd", &["containerd.service"]),
-        ("crio", &["crio.service"]),
+        ("cri-o", &["crio.service"]),
         ("etcd", &["etcd.service"]),
         ("etcd-pods", kubernetes),
         ("keepalived", &["keepalived.service"]),
@@ -1209,7 +1208,7 @@ fn apache_fills_debians_log_dir_from_envvars_and_skips_a_piped_log() {
         .file("/etc/apache2/sites-enabled/example.conf", APACHE2_SITE)
         .host();
     let logs = logs_beside(
-        svc(&host, "httpd").as_ref(),
+        svc(&host, "apache").as_ref(),
         &["is piped to a program", NO_FILE],
     );
     assert_eq!(
@@ -1242,7 +1241,7 @@ fn apache_reads_relative_logs_against_server_root_on_rhel() {
         .file("/etc/httpd/conf.d/vhost.conf", "ErrorLog syslog:local3\n")
         .file("/etc/httpd/logs/error_log", "")
         .host();
-    let logs = logs_of(svc(&host, "httpd").as_ref());
+    let logs = logs_of(svc(&host, "apache").as_ref());
     assert_eq!(
         shape(&logs),
         [
@@ -1260,7 +1259,7 @@ fn apache_reads_suses_httpd_conf() {
         .unit("apache2.service", "")
         .file("/etc/apache2/httpd.conf", conf)
         .host();
-    let logs = logs_of(svc(&host, "httpd").as_ref());
+    let logs = logs_of(svc(&host, "apache").as_ref());
     assert_eq!(
         shape(&logs),
         [
@@ -1274,7 +1273,7 @@ fn apache_reads_suses_httpd_conf() {
 fn apache_reports_a_log_with_an_unset_variable_and_a_missing_server_root() {
     let conf = "ErrorLog ${NOPE}/e.log\nCustomLog logs/a.log combined\n";
     let host = Fs::default().file("/etc/apache2/apache2.conf", conf).host();
-    let why = resolve(svc(&host, "httpd").as_ref()).unwrap_err();
+    let why = resolve(svc(&host, "apache").as_ref()).unwrap_err();
     assert!(
         why.contains("names a variable the config does not set"),
         "{why}"
@@ -2305,7 +2304,7 @@ fn slapd_reads_its_log_file_from_the_config_database_or_slapd_conf() {
         .unit("slapd.service", "")
         .file("/etc/ldap/slapd.d/cn=config.ldif", SLAPD_LDIF)
         .host();
-    let found = resolve(svc(&host, "slapd").as_ref()).unwrap();
+    let found = resolve(svc(&host, "openldap").as_ref()).unwrap();
     assert_eq!(found[0].1, Path::new("/etc/ldap/slapd.d/cn=config.ldif"));
     assert_eq!(
         shape(&found[0].2),
@@ -2318,14 +2317,14 @@ fn slapd_reads_its_log_file_from_the_config_database_or_slapd_conf() {
     let host = Fs::default()
         .file("/etc/openldap/slapd.conf", SLAPD_CONF)
         .host();
-    let logs = logs_of(svc(&host, "slapd").as_ref());
+    let logs = logs_of(svc(&host, "openldap").as_ref());
     assert_eq!(shape(&logs), [("log", strings(&["/var/log/slapd.log"]))]);
 
     let host = Fs::default()
         .unit("slapd.service", "")
         .file("/etc/ldap/slapd.d/cn=config.ldif", "dn: cn=config\n")
         .host();
-    let logs = logs_of(svc(&host, "slapd").as_ref());
+    let logs = logs_of(svc(&host, "openldap").as_ref());
     assert_eq!(shape(&logs), [("journal", strings(&["slapd.service"]))]);
 }
 
@@ -2403,7 +2402,7 @@ fn discovery_names_each_found_log_and_each_skipped_service() {
         .host();
     let services = all(&host);
     let section = DiscoverSection {
-        services: ServiceSelection::Keyword(SelectionKeyword::All),
+        services: ServiceSelection::All,
         ..DiscoverSection::default()
     };
     let report = discover(&built_in(), &services, &section, &HashSet::new());
@@ -2442,8 +2441,8 @@ fn logs_from_inside_containers_are_read_when_asked_for() {
             "spec:\n  containers:\n  - command:\n    - --audit-log-path=/var/log/audit/kube.log\n",
         )
         .host());
-    let every = ServiceSelection::Keyword(SelectionKeyword::All);
-    let docker = ServiceSelection::List(vec!["docker".into()]);
+    let every = ServiceSelection::All;
+    let docker = ServiceSelection::None;
     let host = ["docker-journal", "kube-control-plane-audit"];
     let nested = ["docker-containers", "coredns-pods"];
     for (services_asked, containers, want, left_out) in [
@@ -2452,12 +2451,19 @@ fn logs_from_inside_containers_are_read_when_asked_for() {
         (
             &docker,
             false,
+            &["docker-journal"][..],
+            &["docker-containers", "kube-control-plane-audit"],
+        ),
+        (
+            &docker,
+            true,
             &["docker-journal", "docker-containers"][..],
-            &nested[1..],
+            &["coredns-pods"],
         ),
     ] {
         let section = DiscoverSection {
-            services: services_asked.clone(),
+            services: *services_asked,
+            by_profile: ["docker".to_owned()].into(),
             containers,
             ..DiscoverSection::default()
         };
@@ -2495,7 +2501,7 @@ fn a_container_log_left_out_is_no_fault_and_a_taken_name_is_not_left_out() {
         .host());
     let look = |containers, taken: &[&str]| {
         let section = DiscoverSection {
-            services: ServiceSelection::Keyword(SelectionKeyword::All),
+            services: ServiceSelection::All,
             containers,
             ..DiscoverSection::default()
         };
@@ -2527,7 +2533,7 @@ fn a_container_folder_others_can_write_is_named_only_with_the_switch_on() {
         let services = all(&host.host());
         for containers in [false, true] {
             let section = DiscoverSection {
-                services: ServiceSelection::Keyword(SelectionKeyword::All),
+                services: ServiceSelection::All,
                 containers,
                 ..DiscoverSection::default()
             };
@@ -2560,7 +2566,7 @@ fn a_target_the_agent_cannot_read_is_named_beside_the_logs_it_does() {
         .file("/etc/nginx/sites-enabled/default", NGINX_SITE)
         .host();
     let section = DiscoverSection {
-        services: ServiceSelection::Keyword(SelectionKeyword::All),
+        services: ServiceSelection::All,
         ..DiscoverSection::default()
     };
     let report = discover(&built_in(), &all(&host), &section, &HashSet::new());
@@ -2590,7 +2596,7 @@ fn an_override_replaces_the_logs_of_every_copy_with_one_source() {
         .unit("postgresql@.service", "")
         .host();
     let mut section = DiscoverSection {
-        services: ServiceSelection::Keyword(SelectionKeyword::All),
+        services: ServiceSelection::All,
         ..DiscoverSection::default()
     };
     section.overrides.insert(
@@ -2686,7 +2692,7 @@ fn the_real_platform_accounts_for_every_linux_service_on_this_host() {
     let catalogue = built_in();
     let services = LinuxPlatform.services(&catalogue).unwrap();
     let section = DiscoverSection {
-        services: ServiceSelection::Keyword(SelectionKeyword::All),
+        services: ServiceSelection::All,
         ..DiscoverSection::default()
     };
     let report = discover(&catalogue, &services, &section, &HashSet::new());
@@ -2744,7 +2750,7 @@ fn each_condition_of_a_service_decides_what_is_read() {
     let rows: Vec<Read> = vec![
         (
             "a ServerRoot is taken before the config's own folders",
-            "httpd",
+            "apache",
             with(
                 "httpd.service",
                 "/etc/httpd/conf/httpd.conf",
@@ -2775,7 +2781,7 @@ fn each_condition_of_a_service_decides_what_is_read() {
         ),
         (
             "olcLogFileOnly",
-            "slapd",
+            "openldap",
             slapd(
                 "/etc/ldap/slapd.d/cn=config.ldif",
                 "olcLogFile: /srv/l/s.log\nolcLogFileOnly: TRUE\n",
@@ -2785,7 +2791,7 @@ fn each_condition_of_a_service_decides_what_is_read() {
         ),
         (
             "logfile-only",
-            "slapd",
+            "openldap",
             slapd(
                 "/etc/ldap/slapd.conf",
                 "logfile /srv/l/s.log\nlogfile-only on\n",
@@ -3730,7 +3736,7 @@ fn a_flag_a_comment_or_an_empty_value_is_read_as_the_service_does() {
         ),
         (
             "httpd logging to its own stderr",
-            "httpd",
+            "apache",
             with(
                 "httpd.service",
                 "/srv/h.conf",
@@ -3745,7 +3751,7 @@ fn a_flag_a_comment_or_an_empty_value_is_read_as_the_service_does() {
         ),
         (
             "httpd logging to its own stdout",
-            "httpd",
+            "apache",
             with(
                 "httpd.service",
                 "/etc/httpd/conf/httpd.conf",
@@ -3756,7 +3762,7 @@ fn a_flag_a_comment_or_an_empty_value_is_read_as_the_service_does() {
         ),
         (
             "a `;` after a value of envvars",
-            "httpd",
+            "apache",
             with(
                 "apache2.service",
                 "/etc/apache2/apache2.conf",
@@ -3774,7 +3780,7 @@ fn a_flag_a_comment_or_an_empty_value_is_read_as_the_service_does() {
         ),
         (
             "a `;` in quotes in envvars, and one before a command that exports nothing",
-            "httpd",
+            "apache",
             with(
                 "apache2.service",
                 "/etc/apache2/apache2.conf",
@@ -3792,7 +3798,7 @@ fn a_flag_a_comment_or_an_empty_value_is_read_as_the_service_does() {
         ),
         (
             "a comment after a value of envvars",
-            "httpd",
+            "apache",
             with(
                 "apache2.service",
                 "/etc/apache2/apache2.conf",
@@ -3927,7 +3933,7 @@ fn logs_that_share_a_part_name_are_each_read() {
         None,
     ));
     let section = DiscoverSection {
-        services: ServiceSelection::Keyword(SelectionKeyword::All),
+        services: ServiceSelection::All,
         ..DiscoverSection::default()
     };
     let report = discover(&Catalogue::default(), &[service], &section, &HashSet::new());
