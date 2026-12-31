@@ -1,0 +1,49 @@
+# Project:   hyperi-agent
+# File:      tests/arrival/compose.yaml
+# Purpose:   dfe-receiver and its broker, for the test that events arrive
+#
+# License:   Apache-2.0
+# Copyright: (c) 2026 HYPERI PTY LIMITED
+#
+# Each record is a JSON line in the topic main_land, which README.md shows how to read. The receiver
+# waits for that topic and never makes it. Syslog over TCP takes both ports the Linux integration sends to.
+
+services:
+  kafka:
+    image: apache/kafka:4.3.1@sha256:77e3df9054047a88b520d0cc46e16696d3b22022e1d580aeccd2632df6532837
+    environment:
+      CLUSTER_ID: 4L6g3nShT-eMCtK--X86sw
+      KAFKA_NODE_ID: 1
+      KAFKA_PROCESS_ROLES: broker,controller
+      KAFKA_CONTROLLER_QUORUM_VOTERS: 1@localhost:29092
+      KAFKA_CONTROLLER_LISTENER_NAMES: CONTROLLER
+      KAFKA_LISTENERS: PLAINTEXT://:9092,CONTROLLER://:29092
+      KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://kafka:9092
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: CONTROLLER:PLAINTEXT,PLAINTEXT:PLAINTEXT
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: 1
+      KAFKA_HEAP_OPTS: -Xmx512M -Xms256M
+    healthcheck:
+      test: ["CMD-SHELL", "/opt/kafka/bin/kafka-broker-api-versions.sh --bootstrap-server localhost:9092 > /dev/null 2>&1"]
+      interval: 5s
+      timeout: 10s
+      retries: 20
+
+  topic:
+    image: apache/kafka:4.3.1@sha256:77e3df9054047a88b520d0cc46e16696d3b22022e1d580aeccd2632df6532837
+    depends_on: { kafka: { condition: service_healthy } }
+    command: ["/opt/kafka/bin/kafka-topics.sh", "--bootstrap-server", "kafka:9092", "--create", "--if-not-exists", "--topic", "main_land"]
+
+  receiver:
+    image: ${RECEIVER_IMAGE:-ghcr.io/hyperi-io/dfe-receiver:v1.15.74@sha256:73e78d8fb0892df5bd195d82a49b460c2a87ff6fc4d5edff70fc0996586e646f}
+    depends_on: { topic: { condition: service_completed_successfully } }
+    environment:
+      DFE_RECEIVER_VERSION_CHECK__ENABLED: "false"
+    ports:
+      - "12201:1514/tcp"
+      - "12205:1514/tcp"
+      - "1514:1514/udp"
+      - "8080:8080/tcp"
+    volumes:
+      - ./receiver.yaml:/etc/dfe-receiver/config.yaml:ro

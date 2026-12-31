@@ -1,0 +1,18 @@
+# Project:   hyperi-agent
+# File:      tests/arrival/receiver.yaml
+# Purpose:   dfe-receiver as the arrival test runs it
+#
+# License:   Apache-2.0
+# Copyright: (c) 2026 HYPERI PTY LIMITED
+
+server:
+  bind_address: "0.0.0.0:8080"
+syslog:
+  enabled: true
+  udp_bind_address: "0.0.0.0:1514"
+  tcp_bind_address: "0.0.0.0:1514"
+  accept_unauthenticated: true
+kafka:
+  brokers: ["kafka:9092"]
+routing:
+  dlq: { enabled: false }
