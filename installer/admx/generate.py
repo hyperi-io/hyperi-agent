@@ -779,8 +779,23 @@ def mobileconfig() -> str:
         "PayloadDisplayName": "HyperI Agent settings",
         **EXAMPLE,
     }
+    # https://github.com/apple/device-management/blob/release/mdm/profiles/com.apple.servicemanagement.yaml
+    login_items = {
+        "PayloadType": "com.apple.servicemanagement",
+        "PayloadIdentifier": f"{DOMAIN}.example.login-items",
+        "PayloadUUID": "C4E07B92-1D5A-4E36-8F7B-60A2D93B5E18",
+        "PayloadVersion": 1,
+        "PayloadDisplayName": "HyperI Agent in Login Items",
+        "Rules": [
+            {
+                "RuleType": "Label",
+                "RuleValue": DOMAIN,
+                "Comment": "Keeps a user from switching the agent off",
+            }
+        ],
+    }
     profile = {
-        "PayloadContent": [payload],
+        "PayloadContent": [payload, login_items],
         "PayloadDisplayName": "HyperI Agent (example)",
         "PayloadIdentifier": f"{DOMAIN}.example",
         "PayloadScope": "System",

@@ -31,3 +31,5 @@ Unlinking or deleting the GPO and running `gpupdate` removes the key, and the ne
 ## Jamf and macOS
 
 `jamf/io.hyperi.agent.json` in the same zip is Jamf Pro's custom schema for the same settings, and `jamf/io.hyperi.agent.example.mobileconfig` is a profile to start from. Deployed as a configuration profile, the payload lands in `/Library/Managed Preferences/io.hyperi.agent.plist` and `validate --explain` names its keys as managed preferences. A list or section is a plist array or dictionary rather than text. Managed preferences reject `headers` values as Group Policy does, so headers go in the config file.
+
+The example's second payload manages the agent's entry in Login Items, so a user can't switch it off there. It needs macOS 13 or later and an MDM. macOS rejects it in a profile installed by hand.
