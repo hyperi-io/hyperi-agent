@@ -3,7 +3,7 @@
   "subcategories": [
     {"name": "Account Lockout", "id": "9217", "success": [], "failure": [4625]},
     {"name": "Application Generated", "id": "9222", "success": [33205], "failure": [33205], "providers": ["AD FS Auditing"]},
-    {"name": "Audit Policy Change", "id": "922F", "success": [4715, 4719, 4906, 4908, 4912], "failure": []},
+    {"name": "Audit Policy Change", "id": "922F", "success": [], "failure": [], "always": [4715, 4719, 4906, 4908, 4912]},
     {"name": "Authentication Policy Change", "id": "9230", "success": [4706, 4707, 4713, 4716, 4717, 4718, 4739, 4865, 4866, 4867], "failure": []},
     {"name": "Authorization Policy Change", "id": "9231", "success": [4704, 4705], "failure": []},
     {"name": "Certification Services", "id": "9221", "success": [4868, 4869, 4870, 4871, 4872, 4873, 4874, 4875, 4876, 4877, 4878, 4879, 4880, 4881, 4882, 4883, 4884, 4885, 4886, 4887, 4888, 4889, 4890, 4891, 4892, 4893, 4894, 4895, 4896, 4897, 4898, 4899, 4900, 5122, 5123, 5124], "failure": [4868, 4888]},

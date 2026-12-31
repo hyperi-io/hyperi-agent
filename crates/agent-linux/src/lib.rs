@@ -325,7 +325,9 @@ fn has_log(path: &str) -> bool {
 fn audit_gap(chosen: &[&SourceSection], cmdline: &str) -> Option<String> {
     let folder = AUDIT_LOG.trim_end_matches("audit.log");
     let is_read = chosen.iter().any(|section| match section {
-        SourceSection::File(file) => file.paths.iter().any(|path| path.starts_with(folder)),
+        SourceSection::File(file) => {
+            file.takes(AUDIT_LOG) || file.paths.iter().any(|path| path.starts_with(folder))
+        }
         _ => false,
     });
     (is_read && !audits_from_boot(cmdline)).then(|| {

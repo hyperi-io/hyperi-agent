@@ -4311,6 +4311,13 @@ fn hidden_dataset(paths: &[String]) -> Option<&'static str> {
 }
 
 impl FileSection {
+    /// Whether one of its globs matches `path`.
+    #[must_use]
+    pub fn takes(&self, path: &str) -> bool {
+        let mut globs = self.paths.iter().filter_map(|p| glob::Pattern::new(p).ok());
+        globs.any(|glob| glob.matches(path))
+    }
+
     /// A source reading `paths` with every other setting at its default.
     #[must_use]
     pub fn new(name: impl Into<String>, paths: Vec<String>) -> Self {

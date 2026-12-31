@@ -486,15 +486,16 @@ def test_each_security_event_has_one_audit_subcategory() -> None:
     span = "*[System[(EventID >= 9000 and EventID <= 9001)]]"
     # (what a query selects, what the check says of it)
     for xpath, told in (
-        (span, ["event 9000, which a query", "event 9001, which a query"]),
+        (span, ["has event 9000, which a query", "has event 9001, which a query"]),
         ("*[System[Provider[@Name='Nobody']]]", [f"what {rule['id']} selects"]),
         ("*", [f"what {rule['id']} selects"]),
+        ("*[System[(EventID >= 9000)]]", ["tests an event id by more than"]),
     ):
         rule["select"] = [{"channel": "security", "xpath": xpath}]
         found = rules.faults(files)
         assert len(found) == len(told), found
         for one, part in zip(found, told, strict=True):
-            assert f"no subcategory has {part}" in one, found
+            assert part in one, found
     del files["rules/windows-audit.json"]
     assert rules.faults(files) == [
         "rules/windows-audit.json: missing, and rules/collect/windows.json needs it"

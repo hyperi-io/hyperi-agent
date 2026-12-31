@@ -320,7 +320,8 @@ pub async fn dispatch(args: Args) -> Result<()> {
                         section.kind()
                     ))?;
                 }
-                let chosen = setup.sections();
+                let mut chosen = setup.sections();
+                chosen.extend(found.iter().map(|one| &one.section));
                 for line in platform.explain_audit(&chosen) {
                     say(format_args!("{line}\n"))?;
                 }

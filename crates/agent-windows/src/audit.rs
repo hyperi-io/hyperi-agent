@@ -67,18 +67,31 @@ struct Subcategory {
 }
 
 impl Subcategory {
-    /// The events in `wanted` that `setting` keeps Windows from writing.
-    fn lost(&self, setting: Setting, wanted: &Wanted) -> Option<String> {
+    /// Whether `setting` has Windows write some of the events `id`.
+    fn writes(&self, setting: Setting, id: u16) -> bool {
+        setting.success && self.success.contains(&id)
+            || setting.failure && self.failure.contains(&id)
+    }
+
+    /// The events in `wanted` that `setting` keeps Windows from writing. `writer` names a
+    /// subcategory that still writes some of one.
+    fn lost<'a>(
+        &self,
+        setting: Setting,
+        wanted: &Wanted,
+        writer: impl Fn(u16) -> Option<&'a str>,
+    ) -> Option<String> {
         let lists = [
             (&self.success, setting.success, "successful"),
             (&self.failure, setting.failure, "failed"),
         ];
-        let is_kept = |id: &u16| lists.iter().any(|(ids, on, _)| *on && ids.contains(id));
         let mut lost: Vec<String> = Vec::new();
         for (ids, _, outcome) in lists.iter().filter(|(_, on, _)| !on) {
             for id in ids.iter().filter(|id| wanted.has(u32::from(**id))) {
-                let name = if is_kept(id) {
+                let name = if self.writes(setting, *id) {
                     format!("{outcome} {id}")
+                } else if let Some(other) = writer(*id) {
+                    format!("{id} ({other} still writes some)")
                 } else {
                     id.to_string()
                 };
@@ -99,9 +112,12 @@ pub struct Wanted {
     /// A query takes the whole log, or one can't be read.
     everything: bool,
     ids: Vec<std::ops::RangeInclusive<u32>>,
-    /// The queries that name a provider and no event id.
-    by_provider: String,
+    /// The providers the queries name.
+    providers: Vec<String>,
 }
+
+/// The provider of nearly every audit event.
+const AUDITING: &str = "Microsoft-Windows-Security-Auditing";
 
 impl Wanted {
     /// What the Event Log sources among `chosen` select.
@@ -113,8 +129,9 @@ impl Wanted {
                 continue;
             };
             let list = log.query_list_text.clone().or_else(|| {
-                let path = log.query_list.as_ref()?;
-                Some(std::fs::read_to_string(path).unwrap_or_default())
+                // One that can't be read names no event, so it counts as all of them.
+                let read = crate::read_query_list(log.query_list.as_ref()?);
+                Some(read.unwrap_or_default())
             });
             let selects = match (list, &log.channel) {
                 (Some(list), _) => crate::query::selects(&list, "Security"),
@@ -132,7 +149,8 @@ impl Wanted {
     }
 
     fn add(&mut self, xpath: &str) {
-        let mut low = 0;
+        let (mut low, mut high) = (None, None);
+        let mut others: Vec<u32> = Vec::new();
         let before = self.ids.len();
         for test in xpath.split("EventID").skip(1) {
             let Some(at) = test.find(|c: char| c.is_ascii_digit()) else {
@@ -140,24 +158,46 @@ impl Wanted {
             };
             let (sign, number) = test.split_at(at);
             let end = number.find(|c: char| !c.is_ascii_digit());
-            let Ok(id) = number[..end.unwrap_or(number.len())].parse() else {
+            let Ok(id) = number[..end.unwrap_or(number.len())].parse::<u32>() else {
                 continue;
             };
             match sign.trim() {
                 "=" => self.ids.push(id..=id),
-                ">=" => low = id,
-                "<=" => self.ids.push(std::mem::take(&mut low)..=id),
+                "!=" => others.push(id),
+                ">=" => low = Some(id),
+                ">" => low = Some(id.saturating_add(1)),
+                "<=" => high = Some(id),
+                "<" => high = Some(id.saturating_sub(1)),
                 _ => self.everything = true,
             }
+            if let (Some(from), Some(to)) = (low, high) {
+                // `EventID <= 10 or EventID >= 20` is two ranges, and any other pair one.
+                if from > to {
+                    self.ids.extend([0..=to, from..=u32::MAX]);
+                } else {
+                    self.ids.push(from..=to);
+                }
+                (low, high) = (None, None);
+            }
         }
-        if self.ids.len() > before {
-            return;
+        self.ids.extend(low.map(|from| from..=u32::MAX));
+        self.ids.extend(high.map(|to| 0..=to));
+        if self.ids.len() == before && !others.is_empty() {
+            others.sort_unstable();
+            let mut from = 0;
+            for id in others {
+                self.ids.push(from..=id.saturating_sub(1));
+                from = id.saturating_add(1);
+            }
+            self.ids.push(from..=u32::MAX);
         }
-        if xpath.contains("@Name") {
-            self.by_provider.push_str(xpath);
-        } else {
-            self.everything = true;
-        }
+        let tests = xpath.split("Provider[").skip(1);
+        let named: Vec<&str> = tests
+            .filter_map(|test| test.split_once("@Name")?.1.split(['\'', '"']).nth(1))
+            .collect();
+        let is_all = named.is_empty() || named.contains(&AUDITING);
+        self.everything |= self.ids.len() == before && is_all;
+        self.providers.extend(named.into_iter().map(str::to_owned));
     }
 
     fn has(&self, id: u32) -> bool {
@@ -165,7 +205,7 @@ impl Wanted {
     }
 
     fn names(&self, provider: &str) -> bool {
-        self.everything || self.by_provider.contains(&format!("'{provider}'"))
+        self.everything || self.providers.iter().any(|name| name == provider)
     }
 }
 
@@ -245,17 +285,23 @@ pub fn explain_lines(
         |e| vec![format!("audit: {e}")],
         |settings| {
             let rows = TABLE.subcategories.iter().zip(settings);
-            rows.map(|(row, s)| {
-                let lost = row.lost(*s, wanted).map(|lost| format!(", so {lost}"));
-                format!(
-                    "audit: {}: success {}, failure {}{}",
-                    row.name,
-                    on_off(s.success),
-                    on_off(s.failure),
-                    lost.unwrap_or_default()
-                )
-            })
-            .collect()
+            let writer = |id| {
+                let mut writing = rows.clone().filter(|(row, s)| row.writes(**s, id));
+                writing.next().map(|(row, _)| row.name.as_str())
+            };
+            rows.clone()
+                .map(|(row, s)| {
+                    let lost = row.lost(*s, wanted, writer);
+                    let lost = lost.map(|lost| format!(", so {lost}"));
+                    format!(
+                        "audit: {}: success {}, failure {}{}",
+                        row.name,
+                        on_off(s.success),
+                        on_off(s.failure),
+                        lost.unwrap_or_default()
+                    )
+                })
+                .collect()
         },
     );
     lines.extend(
@@ -528,6 +574,70 @@ mod tests {
                     "audit: script blocks in 4104: off",
                 ]
             );
+        }
+    }
+
+    #[test]
+    fn a_query_wants_the_events_its_tests_leave_in() {
+        let everything = [4616, 4624, 4688, 4720];
+        // (the query, the ones of those it wants)
+        for (query, want) in [
+            ("*", &everything[..]),
+            ("*[System[(EventID >= 4624)]]", &[4624, 4688, 4720]),
+            ("*[System[(EventID > 4624 and EventID < 4720)]]", &[4688]),
+            ("*[System[(EventID <= 4625 and EventID >= 4624)]]", &[4624]),
+            (
+                "*[System[(EventID <= 4616 or EventID >= 4700)]]",
+                &[4616, 4720],
+            ),
+            (
+                "*[System[(EventID=4616 or EventID >= 4700)]]",
+                &[4616, 4720],
+            ),
+            (
+                "*[System[(EventID != 4688 and EventID != 4616)]]",
+                &[4624, 4720],
+            ),
+            ("*[System[Provider[@Name=\"AD FS Auditing\"]]]", &[]),
+            (
+                "*[System[Provider[@Name='Microsoft-Windows-Security-Auditing']]]",
+                &everything,
+            ),
+            (
+                "*[System[Provider[@Name='Microsoft-Windows-Security-Auditing'] and EventID=4688]]",
+                &[4688],
+            ),
+            (
+                "*[EventData[Data[@Name='TargetUserName']='x']]",
+                &everything,
+            ),
+        ] {
+            let mut wanted = Wanted::default();
+            wanted.add(query);
+            let got: Vec<u32> = everything
+                .into_iter()
+                .filter(|id| wanted.has(*id))
+                .collect();
+            assert_eq!(got, want, "{query}");
+            let has_adfs = query.contains("AD FS") || wanted.everything;
+            assert_eq!(wanted.names("AD FS Auditing"), has_adfs, "{query}");
+        }
+    }
+
+    #[test]
+    fn an_event_two_subcategories_write_is_lost_from_one_alone() {
+        let rows = &TABLE.subcategories;
+        let on = |name: &str| rows.iter().position(|row| row.name == name).unwrap();
+        let mut settings = vec![Setting::from_bits(3); rows.len()];
+        settings[on("Account Lockout")] = Setting::from_bits(1);
+        settings[on("Audit Policy Change")] = Setting::from_bits(4);
+        let all = wanted(Some("Security"), None);
+        let lines = explain_lines(&Ok(settings), &all, registry(&[]));
+        for line in [
+            "audit: Account Lockout: success on, failure off, so no 4625 (Logon still writes some)",
+            "audit: Audit Policy Change: success off, failure off",
+        ] {
+            assert!(lines.iter().any(|one| one == line), "{line}: {lines:#?}");
         }
     }
 

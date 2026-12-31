@@ -80,6 +80,7 @@ AUDIT = "rules/windows-audit.json"
 # The log's own service writes these whatever the audit policy.
 ALWAYS_WRITTEN = {"Microsoft-Windows-Eventlog"}
 SPAN = re.compile(r"EventID\s*>=\s*(\d+)\s+and\s+EventID\s*<=\s*(\d+)")
+ONE_EVENT = re.compile(r"EventID\s*=\s*(\d+)")
 
 # Every file something reads. A rule in any other would be checked and never run.
 READ = {
@@ -471,11 +472,12 @@ def audit_faults(rules: Iterable[Rule], table: Rule) -> Iterator[str]:
         if part["channel"].lower() == "security"
     ]
     text = " ".join(path for _, path in paths)
-    selected = {int(one) for one in re.findall(r"EventID\s*=\s*(\d+)", text)}
+    selected = {int(one) for one in ONE_EVENT.findall(text)}
     for low, high in SPAN.findall(text):
         selected |= set(range(int(low), int(high) + 1))
     rows = table["subcategories"]
-    listed = {event for row in rows for event in row["success"] + row["failure"]}
+    kinds = ("success", "failure", "always")
+    listed = {event for row in rows for kind in kinds for event in row.get(kind, ())}
     for key in ("name", "id"):
         for value in twice(row[key] for row in rows):
             yield f"{AUDIT}: {value} has two rows"
@@ -488,6 +490,8 @@ def audit_faults(rules: Iterable[Rule], table: Rule) -> Iterator[str]:
         if f"@Name='{name}'" not in text:
             yield f"{AUDIT}: no query selects {name}"
     for rule, path in paths:
+        if "EventID" in ONE_EVENT.sub("", SPAN.sub("", path)):
+            yield f"{AUDIT}: {rule} tests an event id by more than `=` and a closed range"
         named = set(re.findall(r"@Name='([^']+)'", path))
         if "EventID" not in path and not (named and named <= names | ALWAYS_WRITTEN):
             yield f"{AUDIT}: no subcategory has what {rule} selects without an event id"
