@@ -13,6 +13,8 @@
 //! `validate --explain` run by an administrator also reads the subcategories, by GUID so the
 //! output does not depend on the display language.
 
+use std::sync::LazyLock;
+
 use serde_json::{Map, Value};
 
 /// A switch under `HKLM\SOFTWARE`: a missing value reads as off.
@@ -38,47 +40,61 @@ const SWITCHES: [Switch; 2] = [
     },
 ];
 
-/// The subcategories the query lists depend on, with the last four hex digits of their
-/// GUID (`auditpol /list /subcategory:* /v`).
-const SUBCATEGORIES: [(&str, u16); 29] = [
-    ("Process Creation", 0x922B),
-    ("Logon", 0x9215),
-    ("Logoff", 0x9216),
-    ("Special Logon", 0x921B),
-    ("Kerberos Authentication Service", 0x9242),
-    ("Kerberos Service Ticket Operations", 0x9240),
-    ("Credential Validation", 0x923F),
-    ("Security Group Management", 0x9237),
-    ("User Account Management", 0x9235),
-    ("Audit Policy Change", 0x922F),
-    ("Other System Events", 0x9214),
-    ("Account Lockout", 0x9217),
-    ("Other Logon/Logoff Events", 0x921C),
-    ("Network Policy Server", 0x9243),
-    ("Computer Account Management", 0x9236),
-    ("Authentication Policy Change", 0x9230),
-    ("Authorization Policy Change", 0x9231),
-    ("Other Policy Change Events", 0x9234),
-    ("Process Termination", 0x922C),
-    ("Directory Service Access", 0x923B),
-    ("Directory Service Changes", 0x923C),
-    ("Other Object Access Events", 0x9227),
-    ("File Share", 0x9224),
-    ("Registry", 0x921E),
-    ("Certification Services", 0x9221),
-    ("Application Generated", 0x9222),
-    ("Security State Change", 0x9210),
-    ("Security System Extension", 0x9211),
-    ("System Integrity", 0x9212),
-];
+/// `rules/windows-audit.json`: the subcategory that writes each Security event the lists select.
+#[derive(Debug, Default, serde::Deserialize)]
+struct Table {
+    subcategories: Vec<Subcategory>,
+}
+
+/// A subcategory and what is needed of it.
+#[derive(Debug, serde::Deserialize)]
+struct Subcategory {
+    name: String,
+    /// The last four hex digits of the first part of its GUID.
+    #[cfg_attr(
+        not(windows),
+        allow(dead_code, reason = "only Windows reads the policy")
+    )]
+    id: String,
+    success: bool,
+    failure: bool,
+    events: Vec<u16>,
+    /// Providers whose events are selected without an id.
+    #[serde(default)]
+    providers: Vec<String>,
+}
+
+impl Subcategory {
+    /// What a policy without the outcomes needed costs, where `setting` has not got them all.
+    fn lack(&self, setting: Setting) -> Option<String> {
+        let is_whole = (setting.success || !self.success) && (setting.failure || !self.failure);
+        if is_whole {
+            return None;
+        }
+        let needed = match (self.success, self.failure) {
+            (true, true) => "both",
+            (true, false) => "success",
+            _ => "failure",
+        };
+        let events = self.events.iter().map(u16::to_string);
+        let events: Vec<String> = events.chain(self.providers.iter().cloned()).collect();
+        Some(format!("needs {needed} for {}", events.join(", ")))
+    }
+}
+
+/// A test holds the file to this form.
+static TABLE: LazyLock<Table> = LazyLock::new(|| {
+    serde_json::from_str(include_str!("../../../rules/windows-audit.json")).unwrap_or_default()
+});
 
 /// The GUID of a subcategory: they all read `{0CCE<id>-69AE-11D9-BED3-505054503030}`.
 #[cfg_attr(
     not(windows),
     allow(dead_code, reason = "only Windows reads the policy")
 )]
-const fn guid(id: u16) -> u128 {
-    (0x0CCE_0000 | id as u128) << 96 | 0x69AE_11D9_BED3_5050_5450_3030
+fn guid(id: &str) -> Option<u128> {
+    let id = u128::from(u16::from_str_radix(id, 16).ok()?);
+    Some((0x0CCE_0000 | id) << 96 | 0x69AE_11D9_BED3_5050_5450_3030)
 }
 
 /// Why the audit subcategories could not be read.
@@ -132,7 +148,7 @@ pub fn report(dword: impl Fn(&str, &str) -> Option<u32>) -> Value {
 }
 
 /// The `validate --explain` lines. `policy` holds one setting per subcategory, in the order of
-/// `SUBCATEGORIES`.
+/// the table.
 pub fn explain_lines(
     policy: &Result<Vec<Setting>, PolicyError>,
     dword: impl Fn(&str, &str) -> Option<u32>,
@@ -140,17 +156,18 @@ pub fn explain_lines(
     let mut lines: Vec<String> = policy.as_ref().map_or_else(
         |e| vec![format!("audit: {e}")],
         |settings| {
-            SUBCATEGORIES
-                .iter()
-                .zip(settings)
-                .map(|((name, _), s)| {
-                    format!(
-                        "audit: {name}: success {}, failure {}",
-                        on_off(s.success),
-                        on_off(s.failure)
-                    )
-                })
-                .collect()
+            let rows = TABLE.subcategories.iter().zip(settings);
+            rows.map(|(row, s)| {
+                let lack = row.lack(*s).map(|lack| format!(", {lack}"));
+                format!(
+                    "audit: {}: success {}, failure {}{}",
+                    row.name,
+                    on_off(s.success),
+                    on_off(s.failure),
+                    lack.unwrap_or_default()
+                )
+            })
+            .collect()
         },
     );
     lines.extend(
@@ -184,7 +201,7 @@ pub fn explain() -> Vec<String> {
     explain_lines(&policy(), registry_dword)
 }
 
-/// The settings of [`SUBCATEGORIES`].
+/// The settings of the table's subcategories.
 #[cfg(windows)]
 fn policy() -> Result<Vec<Setting>, PolicyError> {
     use std::io::{Error, ErrorKind};
@@ -197,10 +214,9 @@ fn policy() -> Result<Vec<Setting>, PolicyError> {
     if !enable_security_privilege() {
         return Err(PolicyError::NotAllowed);
     }
-    let guids: Vec<GUID> = SUBCATEGORIES
-        .iter()
-        .map(|(_, id)| GUID::from_u128(guid(*id)))
-        .collect();
+    let ids = TABLE.subcategories.iter().map(|row| row.id.as_str());
+    let guids: Option<Vec<GUID>> = ids.map(|id| guid(id).map(GUID::from_u128)).collect();
+    let guids = guids.ok_or_else(|| PolicyError::Failed(ErrorKind::InvalidData.into()))?;
     let count = u32::try_from(guids.len()).unwrap_or(u32::MAX);
     let mut found: *mut AUDIT_POLICY_INFORMATION = std::ptr::null_mut();
     #[allow(unsafe_code)]
@@ -350,32 +366,52 @@ mod tests {
     }
 
     #[test]
-    fn explain_prints_each_subcategory_and_both_switches() {
-        // 0 is unchanged and 4 is none: both audit nothing
-        let bits = [0, 1, 2, 3, 4].into_iter().chain(std::iter::repeat(2));
-        let bits = bits.take(SUBCATEGORIES.len());
-        let settings: Vec<Setting> = bits.map(Setting::from_bits).collect();
-        let lines = explain_lines(&Ok(settings), registry(&[(CMD.0, CMD.1, 1)]));
-        assert_eq!(
-            &lines[..5],
-            [
-                "audit: Process Creation: success off, failure off",
-                "audit: Logon: success on, failure off",
-                "audit: Logoff: success off, failure on",
-                "audit: Special Logon: success on, failure on",
-                "audit: Kerberos Authentication Service: success off, failure off",
-            ]
-        );
-        assert_eq!(lines.len(), SUBCATEGORIES.len() + 2);
-        assert_eq!(guid(0x922B), 0x0CCE922B_69AE_11D9_BED3_505054503030);
-        assert_eq!(
-            &lines[SUBCATEGORIES.len() - 1..],
-            [
-                "audit: System Integrity: success off, failure on",
-                "audit: command lines in 4688: on",
-                "audit: script blocks in 4104: off",
-            ]
-        );
+    fn explain_prints_each_subcategory_what_it_lacks_and_both_switches() {
+        let rows = &TABLE.subcategories;
+        assert!(rows.iter().all(|row| guid(&row.id).is_some()) && !rows.is_empty());
+        assert_eq!(guid("922B"), Some(0x0CCE922B_69AE_11D9_BED3_505054503030));
+        // 0 is unchanged and 4 is none: both audit nothing.
+        // (subcategory, bits, its line)
+        let table = [
+            (
+                "Logon",
+                1,
+                "success on, failure off, needs both for 4624, 4625, 4648",
+            ),
+            ("Logon", 3, "success on, failure on"),
+            (
+                "Account Lockout",
+                1,
+                "success on, failure off, needs failure for 4625",
+            ),
+            ("Account Lockout", 2, "success off, failure on"),
+            (
+                "Process Creation",
+                0,
+                "success off, failure off, needs success for 4688",
+            ),
+            ("Process Creation", 1, "success on, failure off"),
+            (
+                "Application Generated",
+                4,
+                "success off, failure off, needs both for 33205, AD FS Auditing",
+            ),
+        ];
+        for (name, bits, want) in table {
+            let settings = vec![Setting::from_bits(bits); rows.len()];
+            let lines = explain_lines(&Ok(settings), registry(&[(CMD.0, CMD.1, 1)]));
+            assert!(
+                lines.contains(&format!("audit: {name}: {want}")),
+                "{lines:#?}"
+            );
+            assert_eq!(
+                lines[rows.len()..],
+                [
+                    "audit: command lines in 4688: on",
+                    "audit: script blocks in 4104: off",
+                ]
+            );
+        }
     }
 
     #[test]

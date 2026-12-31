@@ -23,6 +23,31 @@
     }
   },
   "$defs": {
+    "windowsAudit": {
+      "description": "rules/windows-audit.json: the audit subcategory that writes each Security event.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["format", "subcategories"],
+      "properties": {
+        "format": {"type": "integer", "const": 1},
+        "subcategories": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["name", "id", "success", "failure", "events"],
+            "properties": {
+              "name": {"$ref": "#/$defs/text"},
+              "id": {"description": "The last four hex digits of the first part of its GUID, {0CCE<id>-69AE-11D9-BED3-505054503030}.", "type": "string", "pattern": "^[0-9A-F]{4}$(?!\\n)"},
+              "success": {"description": "Events of what worked are needed.", "type": "boolean"},
+              "failure": {"description": "Events of what failed are needed.", "type": "boolean"},
+              "events": {"type": "array", "minItems": 1, "uniqueItems": true, "items": {"type": "integer"}},
+              "providers": {"description": "Those a query selects by name and not by event id.", "type": "array", "items": {"$ref": "#/$defs/text"}}
+            }
+          }
+        }
+      }
+    },
     "id": {
       "description": "For life. A rule that says something else gets another id.",
       "type": "string",
@@ -124,21 +149,6 @@
         "collect": {"$ref": "#/$defs/collect"},
         "without": {"description": "Picked up only where the host has no log of this.", "const": "sysmon"},
         "urgent": {"description": "Forwarded in the subscription with the shortest delay.", "const": true},
-        "needs": {
-          "description": "The audit policy the events need.",
-          "type": "array",
-          "minItems": 1,
-          "items": {
-            "type": "object",
-            "additionalProperties": false,
-            "required": ["subcategory", "success", "failure"],
-            "properties": {
-              "subcategory": {"$ref": "#/$defs/text"},
-              "success": {"type": "boolean"},
-              "failure": {"type": "boolean"}
-            }
-          }
-        },
         "select": {
           "type": "array",
           "minItems": 1,

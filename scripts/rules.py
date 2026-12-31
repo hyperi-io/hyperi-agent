@@ -75,6 +75,10 @@ SOURCES = {
     "linux": ("syslog", "audit-key"),
 }
 
+# The audit subcategory that writes each event of Windows' Security log.
+AUDIT = "rules/windows-audit.json"
+SPAN = re.compile(r"EventID\s*>=\s*(\d+)\s+and\s+EventID\s*<=\s*(\d+)")
+
 # Every file something reads. A rule in any other would be checked and never run.
 READ = {
     # scripts/profiles.py reads these.
@@ -87,6 +91,7 @@ READ = {
     "rules/settings.schema.json",
     "rules/schema.json",
     "rules/fields.json",
+    AUDIT,
     *(
         f"rules/{folder}/{platform}.json"
         for folder, platforms in (
@@ -403,14 +408,20 @@ def size_faults(rules: Sequence[Rule], fields: Mapping[str, Rule]) -> Iterator[s
             yield f"the drops on {where} make a query of over {MAX_DROPS_TEXT} characters"
 
 
-def form_faults(name: str, file: Any, schema: Rule) -> Iterator[str]:
-    """Yield what a rules file breaks of the schema, or holds that belongs elsewhere."""
-    errors = list(Validator(schema).iter_errors(file))
-    for error in errors:
+def schema_faults(name: str, file: Any, schema: Rule) -> list[str]:
+    """Return what a file breaks of a schema."""
+    found = []
+    for error in Validator(schema).iter_errors(file):
         cause = jsonschema.exceptions.best_match([error]) or error
         at = "/".join(map(str, error.absolute_path))
-        yield f"{name}: {at}: {cause.message[:300]}"
-    if errors:
+        found.append(f"{name}: {at}: {cause.message[:300]}")
+    return found
+
+
+def form_faults(name: str, file: Any, schema: Rule) -> Iterator[str]:
+    """Yield what a rules file breaks of the schema, or holds that belongs elsewhere."""
+    if errors := schema_faults(name, file, schema):
+        yield from errors
         return
     folder, _, platform = (
         name.removeprefix("rules/").removesuffix(".json").partition("/")
@@ -445,6 +456,35 @@ def form_faults(name: str, file: Any, schema: Rule) -> Iterator[str]:
             )
 
 
+def audit_faults(rules: Iterable[Rule], table: Rule) -> Iterator[str]:
+    """Yield each Security event a query selects with no subcategory, or the other way round.
+
+    A provider's name stands for its events where the query has no event id.
+    """
+    paths = [
+        part["xpath"]
+        for rule in rules
+        if isinstance(rule.get("select"), list)
+        for part in rule["select"]
+        if part["channel"] == "Security"
+    ]
+    text = " ".join(paths)
+    selected = {int(one) for one in re.findall(r"EventID\s*=\s*(\d+)", text)}
+    for low, high in SPAN.findall(text):
+        selected |= set(range(int(low), int(high) + 1))
+    rows = table["subcategories"]
+    listed = {event for row in rows for event in row["events"]}
+    for name in twice(row["name"] for row in rows):
+        yield f"{AUDIT}: {name} has two rows"
+    for event in sorted(selected - listed):
+        yield f"{AUDIT}: no subcategory has event {event}, which a query selects"
+    for event in sorted(listed - selected):
+        yield f"{AUDIT}: no query selects event {event}"
+    for name in (name for row in rows for name in row.get("providers", ())):
+        if f"@Name='{name}'" not in text:
+            yield f"{AUDIT}: no query selects {name}"
+
+
 def faults(files: Files, extra: Files | None = None) -> list[str]:
     """Return what is wrong with the rules, and with macOS labels files given by name."""
     schema, fields = files["rules/schema.json"], files["rules/fields.json"]
@@ -457,6 +497,9 @@ def faults(files: Files, extra: Files | None = None) -> list[str]:
     form = [
         f for name, file in checked.items() for f in form_faults(name, file, schema)
     ]
+    if AUDIT in files:
+        shape = {"$ref": "#/$defs/windowsAudit", "$defs": schema["$defs"]}
+        form += schema_faults(AUDIT, files[AUDIT], shape)
     if form:
         return form
     rules = [rule for file in checked.values() for rule in file["rules"]]
@@ -466,6 +509,8 @@ def faults(files: Files, extra: Files | None = None) -> list[str]:
     keys = [f"{rule['source']} {rule['key']}" for rule in rules if "key" in rule]
     found += [f"{one}: two rules have it" for one in twice(keys)]
     found += [*field_faults(fields), *size_faults(rules, fields)]
+    if AUDIT in files:
+        found += audit_faults(rules, files[AUDIT])
     suppressed = max((len(rule.get("suppress", ())) for rule in rules), default=0)
     dropped = Counter(
         r["channel"].lower() for r in rules if "drop" in r and "channel" in r
@@ -532,22 +577,15 @@ def code(text: str) -> str:
 
 
 def collected(rule: Rule | None) -> list[str]:
-    """Return what a collect rule picks up, leaves out, needs and hurries, a line each."""
+    """Return what a collect rule picks up, leaves out and hurries, a line each."""
     if rule is None:
         return []
     if isinstance(rule["select"], str):
         return [rule["select"]]
     parts = [("select", part) for part in rule["select"]]
     parts += [("suppress", part) for part in rule.get("suppress", ())]
-    needs = [
-        f"needs {one['subcategory']}: {on}"
-        for one in rule.get("needs", ())
-        for on in ("success", "failure")
-        if one[on]
-    ]
     return [
         *(f"{verb} {part['channel']}: {part['xpath']}" for verb, part in parts),
-        *needs,
         *(["urgent"] if "urgent" in rule else []),
     ]
 

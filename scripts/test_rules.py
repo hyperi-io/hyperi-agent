@@ -81,7 +81,6 @@ COLLECT = {
     "query_id": 9999,
     "collect": ["medium"],
     "urgent": True,
-    "needs": [{"subcategory": "Logon", "success": True, "failure": True}],
     "select": [{"channel": "Test/Operational", "xpath": "*"}],
     "suppress": [
         {"channel": "Test/Operational", "xpath": "*[a]", "why": "x", "hides": "x"}
@@ -460,6 +459,37 @@ def test_a_query_with_too_many_ands_fails(part: str) -> None:
         assert told == is_told, ands
 
 
+def test_each_security_event_has_one_audit_subcategory() -> None:
+    """A query for an event that no subcategory is known to write could stay empty."""
+
+    def table(edit: Callable[[dict], object]) -> list[str]:
+        files = with_collect()
+        edit(files["rules/windows-audit.json"]["subcategories"][0])
+        return rules.faults(files)
+
+    assert table(lambda row: None) == []
+    # (the change to the first row, what the check says of it)
+    edits: tuple[tuple[Callable[[dict], object], str], ...] = (
+        (lambda row: row.update(events=[1]), "no query selects event 1"),
+        (lambda row: row.update(name="Logon"), "Logon has two rows"),
+        (lambda row: row.update(providers=["Nobody"]), "no query selects Nobody"),
+        (lambda row: row.update(id="0CCE"), ""),
+        (lambda row: row.update(id="x"), "subcategories/0/id"),
+    )
+    for edit, told in edits:
+        found = table(edit)
+        assert any(told in one for one in found) if told else found == [], found
+    files = with_collect()
+    rule = files["rules/collect/windows.json"]["rules"][-1]
+    span = "*[System[(EventID >= 9000 and EventID <= 9001)]]"
+    rule["select"] = [{"channel": "Security", "xpath": span}]
+    assert rules.faults(files) == [
+        "rules/windows-audit.json: no subcategory has event "
+        f"{event}, which a query selects"
+        for event in (9000, 9001)
+    ]
+
+
 def test_the_report_puts_lost_collection_first_and_asks_why() -> None:
     """A removed, narrowed or raised query needs its reason, and a wider one doesn't."""
     extra = {"channel": "System", "xpath": "*[System[(EventID=1)]]"}
@@ -478,7 +508,6 @@ def test_the_report_puts_lost_collection_first_and_asks_why() -> None:
         (lambda rule: rule.update(collect="high"), True),
         (lambda rule: rule.update(collect="dc"), True),
         (lambda rule: rule["suppress"].append(extra), True),
-        (lambda rule: rule["needs"][0].update(failure=False), True),
         (narrower, True),
         (lambda rule: rule.pop("suppress"), False),
         (lambda rule: rule.pop("urgent"), False),
