@@ -3,6 +3,18 @@
 Rendered by CI and committed back at the end of a release -- do not edit by
 hand. Release notes also appear on the GitHub Releases page, one per tag.
 
+## [0.6.5](https://github.com/hyperi-io/hyperi-agent/compare/v0.6.4...v0.6.5) (2026-12-31)
+
+### Bug Fixes
+
+* choose what a host collects by profiles ([d779ddf](https://github.com/hyperi-io/hyperi-agent/commit/d779ddf7c542f3d4c6e38f1a0228392759a31edb))
+* correct the ATT&CK ids of 17 Linux audit keys ([319a50f](https://github.com/hyperi-io/hyperi-agent/commit/319a50f08a541bc300114ecbc3fba382467284d2))
+* count the files that hold tokens once a day ([f07aca8](https://github.com/hyperi-io/hyperi-agent/commit/f07aca86161a959ecfc71800ee489c8858973b00))
+* make container log discovery opt-in ([890cf36](https://github.com/hyperi-io/hyperi-agent/commit/890cf362796ad04c74a81496d7e0139db7a6854e))
+* name the container on each audit record ([6968cbd](https://github.com/hyperi-io/hyperi-agent/commit/6968cbd49efec8db7594b9c7df6004a376e3e1cf))
+* read Docker's events and container logs on Windows Server ([811d654](https://github.com/hyperi-io/hyperi-agent/commit/811d654c022b44013039dde7d84b676c46bf44f5))
+* say which log has tokens in it ([7922e86](https://github.com/hyperi-io/hyperi-agent/commit/7922e869bfd7cbd009fee7fc584eb5512581fc95))
+
 ## [0.6.4](https://github.com/hyperi-io/hyperi-agent/compare/v0.6.3...v0.6.4) (2026-12-30)
 
 ### Bug Fixes
