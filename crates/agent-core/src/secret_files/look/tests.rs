@@ -16,11 +16,15 @@ use super::*;
 
 const PAT: &str = concat!("ghp_", "R2b9Kq7LmX4vT8zW1nY6pC3sD5fG0hJ2kQ9w");
 
+type Row = (String, Place, &'static str, Readers);
+
 struct Fixture {
     dir: tempfile::TempDir,
     accounts: Vec<Account>,
+    listed: BTreeSet<u32>,
     closed: BTreeMap<PathBuf, &'static str>,
     limits: Limits,
+    until: Option<Instant>,
 }
 
 impl Fixture {
@@ -29,16 +33,21 @@ impl Fixture {
         // macOS keeps an account's usual temp folder closed to every other.
         rustix::process::umask(Mode::from_raw_mode(0o022));
         let dir = tempfile::tempdir_in("/tmp").unwrap();
+        std::fs::create_dir_all(dir.path().join("home/ann")).unwrap();
+        let own = dir.path().join("home/ann").metadata().unwrap();
+        let mut ids = (4242..).filter(|id| ![own.uid(), own.gid()].contains(id));
+        let other = ids.next().unwrap();
         let me = Self {
             accounts: vec![Account {
-                uid: 4242,
-                groups: vec![4242],
+                uid: other,
+                groups: vec![other],
             }],
+            listed: [other, own.gid()].into(),
             closed: BTreeMap::new(),
             limits: Limits::default(),
+            until: None,
             dir,
         };
-        std::fs::create_dir_all(me.home()).unwrap();
         me.mode("../", 0o755);
         me.mode("", 0o755);
         me
@@ -60,28 +69,40 @@ impl Fixture {
         self.mode(name, mode);
     }
 
-    /// What `part` gives, each by its path in the home, and what was left out.
-    fn look(
-        &self,
-        part: Part,
-        grants: &dyn Fn(BorrowedFd<'_>, Right) -> bool,
-    ) -> (Vec<(String, Place, &'static str, Readers)>, Left) {
-        let mut looker = Looker {
-            finder: &mut TokenFinder::new().unwrap(),
-            accounts: &self.accounts,
-            grants,
-            closed: &self.closed,
-            limits: self.limits,
-        };
-        let home = self.home();
-        let owner = home.metadata().unwrap().uid();
-        let mut rows = Vec::new();
+    fn way(&self) -> Way {
         let system = System {
             root: self.dir.path().canonicalize().unwrap(),
             mounts: Vec::new(),
         };
-        let way = system.open("/home/ann".as_ref()).unwrap().unwrap();
-        let left = looker.look(way, false, part, &mut |found| {
+        system.open("/home/ann".as_ref()).unwrap().unwrap()
+    }
+
+    /// What `part` gives, each by its path in the home, and what was left out.
+    fn look(&self, part: Part, grants: &dyn Fn(BorrowedFd<'_>, Right) -> bool) -> (Vec<Row>, Left) {
+        self.look_at(self.way(), false, part, grants)
+    }
+
+    fn look_at(
+        &self,
+        way: Way,
+        is_shared: bool,
+        part: Part,
+        grants: &dyn Fn(BorrowedFd<'_>, Right) -> bool,
+    ) -> (Vec<Row>, Left) {
+        let mut looker = Looker {
+            finder: &mut TokenFinder::new().unwrap(),
+            accounts: &self.accounts,
+            listed: &self.listed,
+            grants,
+            closed: &self.closed,
+            limits: self.limits,
+            until: self.until,
+            counted: &mut BTreeSet::new(),
+        };
+        let home = self.home();
+        let owner = home.metadata().unwrap().uid();
+        let mut rows = Vec::new();
+        let left = looker.look(way, is_shared, part, &mut |found| {
             assert_eq!(found.owner, owner);
             let path = found.path.strip_prefix(&home).unwrap();
             let path = path.to_str().unwrap().to_owned();
@@ -92,12 +113,7 @@ impl Fixture {
     }
 }
 
-fn row(
-    path: &str,
-    place: Place,
-    rule: &'static str,
-    readers: Readers,
-) -> (String, Place, &'static str, Readers) {
+fn row(path: &str, place: Place, rule: &'static str, readers: Readers) -> Row {
     (path.to_owned(), place, rule, readers)
 }
 
@@ -124,6 +140,94 @@ fn openssh(cipher: &str, kind: &str) -> String {
 }
 
 #[test]
+fn a_private_key_counts_when_it_is_whole_and_opens_with_no_passphrase() {
+    let pem = |kind: &str, head: &str, body: &[u8]| {
+        let kind = format!("{kind}PRIVATE{}", " KEY");
+        let body = base64::prelude::BASE64_STANDARD.encode(body);
+        format!("-----BEGIN {kind}-----\n{head}{body}\n-----END {kind}-----\n")
+    };
+    let der = b"\x30\x03\x02\x01\x00";
+    let locked = "Proc-Type: 4,ENCRYPTED\nDEK-Info: AES-128-CBC,00\n\n";
+    let whole = pem("RSA ", "", der);
+    let ssh = openssh("none", "ssh-ed25519");
+    for (text, is) in [
+        (pem("", "", der), true),
+        (pem("EC ", "", der), true),
+        (whole.replace('\n', "\r\n"), true),
+        (format!("a note\n{whole}"), true),
+        (pem("RSA ", locked, der), false),
+        (pem("ENCRYPTED ", "", der), false),
+        (pem("RSA ", "", b""), false),
+        (pem("RSA ", "", b"some words"), false),
+        (whole.replace("END RSA", "END EC"), false),
+        (whole.split("-----END").next().unwrap().to_owned(), false),
+        (ssh.split("-----END").next().unwrap().to_owned(), false),
+        (ssh, true),
+        (openssh("aes256-ctr", "ssh-ed25519"), false),
+        (openssh("none", "sk-ssh-ed25519@openssh.com"), false),
+        (whole, true),
+    ] {
+        assert_eq!(names::is_open_key(text.as_bytes()), is, "{text}");
+    }
+}
+
+#[test]
+fn a_login_kept_as_base64_is_decoded() {
+    let auth = base64::prelude::BASE64_STANDARD.encode(PAT);
+    let bare = auth.trim_end_matches('=');
+    for (name, text, is) in [
+        ("config.json", format!(r#"{{"auth": "{auth}"}}"#), true),
+        (
+            "config.json",
+            format!("{{\"auth\":\r\n\t\"{bare}\"}}"),
+            true,
+        ),
+        ("config.json", format!(r#"{{"author": "{auth}"}}"#), false),
+        (".npmrc", format!("//r.example/:_auth = \"{auth}\"\n"), true),
+        (".npmrc", format!("_auth={bare}\r\nx=y\n"), true),
+        (".npmrc", format!("_auth=\n{auth}\n"), false),
+        ("other", format!("_auth={auth}\n"), false),
+    ] {
+        let mut text = text.into_bytes();
+        names::add_decoded(name.as_bytes(), &mut text);
+        let text = String::from_utf8(text).unwrap();
+        assert_eq!(text.contains(PAT), is, "{name}: {text}");
+    }
+}
+
+#[test]
+fn a_file_of_another_account_counts_only_in_a_shared_folder() {
+    let me = Fixture::new();
+    me.write(".npmrc", format!("_authToken={PAT}\n"), 0o600);
+    me.write("app/.env", format!("T={PAT}\n"), 0o600);
+    for part in [Part::Known, Part::Projects] {
+        for (is_shared, want, others) in [(false, 0, 1), (true, 1, 0)] {
+            let mut way = me.way();
+            way.end.stat.st_uid = me.accounts[0].uid;
+            let (rows, left) = me.look_at(way, is_shared, part, &|_, _| false);
+            let passed = left.passed.get("other_owner").copied();
+            assert_eq!((rows.len(), passed.unwrap_or_default()), (want, others));
+        }
+    }
+}
+
+#[test]
+fn a_look_that_runs_out_of_time_says_so() {
+    let mut me = Fixture::new();
+    let is_cut = |me: &Fixture, part| me.look(part, &|_, _| false).1.is_cut;
+    for part in [Part::Known, Part::Projects] {
+        me.limits = Limits::default();
+        me.until = None;
+        assert!(!is_cut(&me, part), "{part:?}");
+        me.until = Some(Instant::now());
+        assert!(is_cut(&me, part), "{part:?} at the scan's end");
+        me.until = None;
+        me.limits.time = Duration::ZERO;
+        assert!(is_cut(&me, part), "{part:?} at its own");
+    }
+}
+
+#[test]
 fn the_files_at_known_paths_are_told_by_what_is_in_them() {
     let me = Fixture::new();
     let auth = base64::prelude::BASE64_STANDARD.encode(format!("ann:{PAT}"));
@@ -133,6 +237,11 @@ fn the_files_at_known_paths_are_told_by_what_is_in_them() {
     me.write(".vault-token", "", 0o600);
     me.write(".docker/config.json", docker, 0o600);
     me.write(".npmrc", "registry=https://registry.example/\n", 0o644);
+    me.write(
+        ".config/gh/hosts.yml",
+        "github.com:\n    user: ann\n",
+        0o600,
+    );
     me.write(".bash_history", format!("ls\nexport T={PAT}\n"), 0o644);
     me.write(".ssh/id_open", openssh("none", "ssh-ed25519"), 0o600);
     me.write(
@@ -162,6 +271,14 @@ fn the_files_at_known_paths_are_told_by_what_is_in_them() {
         ]
     );
     assert_eq!(left.passed, passed(&[("link", 2)]));
+
+    // One that `gh` keeps in the file, not in a keychain.
+    let token = PAT.replace("ghp_", "gho_");
+    let hosts = format!("github.com:\n    oauth_token: {token}\n    user: ann\n");
+    me.write(".config/gh/hosts.yml", hosts, 0o600);
+    let (rows, _) = me.look(Part::Known, &|_, _| false);
+    let gh = row(".config/gh/hosts.yml", login, "github-oauth", owner);
+    assert!(rows.contains(&gh), "{rows:?}");
 }
 
 #[test]
@@ -219,6 +336,14 @@ fn project_files_are_found_below_the_home_and_nowhere_else() {
     };
     let (rows, _) = me.look(Part::Projects, &has_list);
     assert_eq!(rows, expected(Readers::Unknown));
+
+    // Who is in a group that nothing lists isn't known.
+    let listed = std::mem::take(&mut me.listed);
+    let (rows, _) = me.look(Part::Projects, &|_, _| false);
+    let readers: Vec<_> = rows.iter().map(|row| row.3).collect();
+    let (owner, others) = (Readers::Owner, Readers::Others);
+    assert_eq!(readers, [others, others, owner, Readers::Unknown, owner]);
+    me.listed = listed;
 
     // A member of the file's group reads what the group can.
     let group = me.home().join("notes/.env.local").metadata().unwrap().gid();
@@ -300,7 +425,8 @@ proptest::proptest! {
         let _ = names::is_open_key(&bytes);
         let body = base64::prelude::BASE64_STANDARD.encode([b"openssh-key-v1\0", &*rest].concat());
         let kind = concat!("OPENSSH PRIVATE", " KEY");
-        let _ = names::is_open_key(format!("-----BEGIN {kind}-----{body}-----").as_bytes());
+        let text = format!("-----BEGIN {kind}-----{body}-----END {kind}-----");
+        let _ = names::is_open_key(text.as_bytes());
         for name in [&b"config.json"[..], b".npmrc"] {
             names::add_decoded(name, &mut bytes.clone());
         }

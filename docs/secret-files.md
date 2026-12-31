@@ -20,7 +20,7 @@ secrets:
   folders: [/projects]
 ```
 
-`folders` is for a site's own project folders, beside the homes. Each is an absolute path, and never `/` or a system folder.
+`folders` is for a site's own project folders, beside the homes. Each is an absolute path, and never `/` or a system folder. One that is also somebody's home has its login files counted too.
 
 This reads files in people's homes. Tell your staff first, and check the law where you are on monitoring at work.
 
@@ -47,9 +47,9 @@ The first count goes 2 minutes after the agent starts, then one a day, with the 
 - `owner` is the account's name in `/etc/passwd`. An account that isn't there goes by its number, as most people on a Mac and those from a directory do.
 - `place` is `login` for a tool's own login file, where that tool keeps it, and `shell` for history and start-up files. A project file is `repo` with a `.git` above it, and `folder` anywhere else.
 - `rule` is the [scrubbing](filters.md#scrubbing) rule that knew the token, or the login file's own name, such as `aws-login`.
-- `unknown` counts files where an access list may let another account in.
+- `unknown` counts files where an access list may let another account in, or a group that `/etc/group` doesn't list.
 - `homes` counts the homes and folders looked through in whole, in part and not at all, and `homes_left` says why not in whole. `sudo hyperi-agent secrets list` names them.
-- `passed_over` counts the files and folders left out, by reason.
+- `passed_over` counts the files and folders left out, by reason. A reason such as `accounts_too_large` is about `/etc/passwd` or `/etc/group`, so homes may be missing.
 - `status` is `done`, or `partial` when it stopped before the end, mostly as the time ran out. The next count starts with the homes it didn't get to. With `untrusted`, `busy` or `failed` nothing was counted, and the agent's log says why. A Windows host says `unsupported`.
 
 It lists up to 500 rows of counts, and `counts_omitted` is how many more there were.
@@ -62,7 +62,7 @@ On the host itself, as root:
 sudo hyperi-agent secrets list
 ```
 
-It looks again and prints each file's path, its owner, who can read it and the rule, then each home it didn't look through. Nothing is sent. `--root /mnt/image` reads the homes on another machine's disk, which is the way to look at one that has been broken into. Each home gets up to 5 minutes, and one on a disk that doesn't answer holds it.
+It looks again and prints each file's path, its owner, who can read it and the rule, then each home it didn't look through. Nothing is sent. In a path, a quote has a backslash before it and a character that can't be seen is shown as its code. `--root /mnt/image` reads the homes on another machine's disk, which is the way to look at one that has been broken into. Each home gets up to 5 minutes, and one on a disk that doesn't answer holds it.
 
 ## What it looks at
 
@@ -70,11 +70,11 @@ The homes are the folders in `/home` and `/root`, or `/Users` and `/var/root` on
 
 These hold a login and nothing else, so one that is there and not empty counts. It isn't read:
 
-`.aws/credentials`, `.cache/huggingface/token`, `.cargo/credentials.toml`, `.claude/.credentials.json`, `.codex/auth.json`, `.config/gcloud/application_default_credentials.json`, `.config/gcloud/credentials.db`, `.config/gh/hosts.yml`, `.config/git/credentials`, `.databrickscfg`, `.git-credentials`, `.kube/config`, `.netrc`, `.pgpass`, `.pypirc`, `.terraform.d/credentials.tfrc.json` and `.vault-token`.
+`.aws/credentials`, `.cache/huggingface/token`, `.cargo/credentials.toml`, `.claude/.credentials.json`, `.codex/auth.json`, `.config/gcloud/application_default_credentials.json`, `.config/gcloud/credentials.db`, `.config/git/credentials`, `.databrickscfg`, `.git-credentials`, `.kube/config`, `.netrc`, `.pgpass`, `.pypirc`, `.terraform.d/credentials.tfrc.json` and `.vault-token`.
 
 These may hold one, so the first 1 MiB is read, and one counts when a rule knows a token in it:
 
-- Settings: `.aws/config`, `.claude.json`, `.claude/mcp.json`, `.copilot/config.json`, `.cursor/mcp.json`, `.docker/config.json`, `.gemini/.env`, `.gradle/gradle.properties`, `.kiro/settings/mcp.json`, `.m2/settings.xml`, `.npmrc` and `.nuget/NuGet/NuGet.Config`
+- Settings: `.aws/config`, `.claude.json`, `.claude/mcp.json`, `.config/gh/hosts.yml`, `.copilot/config.json`, `.cursor/mcp.json`, `.docker/config.json`, `.gemini/.env`, `.gradle/gradle.properties`, `.kiro/settings/mcp.json`, `.m2/settings.xml`, `.npmrc` and `.nuget/NuGet/NuGet.Config`
 - Shells: `.bash_profile`, `.bashrc`, `.envrc`, `.profile`, `.zshenv` and `.zshrc`, and the last 1 MiB of `.bash_history` and `.zsh_history`
 - Projects, up to 6 folders down: `.env`, `.env.*`, `*.tfvars`, `docker-compose*` and `compose*` as YAML, `appsettings.*json`, `local.settings.json`, `.mcp.json`, and `secrets.*` as YAML, TOML or JSON
 

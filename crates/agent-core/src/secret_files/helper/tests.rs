@@ -13,8 +13,13 @@ use super::*;
 
 const PAT: &str = concat!("ghp_", "R2b9Kq7LmX4vT8zW1nY6pC3sD5fG0hJ2kQ9w");
 
-/// What a scan of `system` in `order` comes across, a line for each.
-fn scanned(system: &System, order: &Order, until: Option<Instant>) -> Vec<String> {
+/// What a scan of `system` and `folders` in `order` comes across, a line for each.
+fn scanned(
+    system: &System,
+    folders: &[PathBuf],
+    order: &Order,
+    until: Option<Instant>,
+) -> Vec<String> {
     let scan = Scan {
         system,
         finder: TokenFinder::new().unwrap(),
@@ -24,7 +29,7 @@ fn scanned(system: &System, order: &Order, until: Option<Instant>) -> Vec<String
     };
     let mut places = Vec::new();
     let mut lines = Vec::new();
-    let homes = Homes::find(system, &["/work".into()]);
+    let homes = Homes::find(system, folders);
     scan.run(homes, order, &mut |seen| {
         lines.push(match seen {
             Seen::Homes(homes) => {
@@ -32,6 +37,7 @@ fn scanned(system: &System, order: &Order, until: Option<Instant>) -> Vec<String
                 return Ok(());
             }
             Seen::Omitted(home, why) => format!("omitted {} {why}", home.display()),
+            Seen::Unlisted(list, why) => format!("unlisted {} {why}", list.display()),
             Seen::Started(at, stage) => format!("{stage:?} {}", places[at]),
             Seen::Found(found, _) => format!("found {}", found.rule),
             Seen::Ended(left) if left.passed.is_empty() => return Ok(()),
@@ -77,8 +83,9 @@ fn every_login_file_is_read_before_any_project_and_a_home_that_hung_goes_last() 
         stuck: vec![format!("{base}/cat").into(), format!("{base}/abe").into()],
     };
     let far = format!("omitted {base}/far not_a_local_disk");
+    let folders = ["/work".into()];
     assert_eq!(
-        scanned(&system, &order, None),
+        scanned(&system, &folders, &order, None),
         [
             &*far,
             &format!("Open {base}/ann"),
@@ -110,6 +117,71 @@ fn every_login_file_is_read_before_any_project_and_a_home_that_hung_goes_last() 
         ]
     );
     // Nothing is touched once the time is up.
-    let late = scanned(&system, &order, Some(Instant::now()));
+    let late = scanned(&system, &folders, &order, Some(Instant::now()));
     assert_eq!(late, [&*far, "finished"]);
+}
+
+#[test]
+fn a_site_folder_in_or_at_a_home_takes_no_login_file_from_it() {
+    rustix::process::umask(rustix::fs::Mode::from_raw_mode(0o022));
+    let dir = tempfile::tempdir_in("/tmp").unwrap();
+    let root = dir.path().canonicalize().unwrap();
+    let base = if cfg!(target_os = "macos") {
+        "/Users"
+    } else {
+        "/home"
+    };
+    let below = root.join(&base[1..]);
+    for file in ["ann/.aws/credentials", "ann/.gemini/.env", "bob/.npmrc"] {
+        let file = below.join(file);
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        std::fs::write(file, format!("T={PAT}\n")).unwrap();
+    }
+    // A home by another name, which only the site gives.
+    symlink(format!("{base}/bob"), root.join("team")).unwrap();
+    std::fs::create_dir(root.join("etc")).unwrap();
+    symlink("group", root.join("etc/passwd")).unwrap();
+    let system = System {
+        root,
+        mounts: Vec::new(),
+    };
+    let folders = [
+        format!("{base}/ann/.aws"),
+        format!("{base}/ann/.gemini"),
+        "/team".to_owned(),
+    ];
+    let lines = scanned(
+        &system,
+        &folders.map(PathBuf::from),
+        &Order::default(),
+        None,
+    );
+    let lines: Vec<_> = (lines.iter())
+        .filter(|line| !line.starts_with("Open") && !line.starts_with("left"))
+        .collect();
+    assert_eq!(
+        lines,
+        [
+            "unlisted /etc/passwd link",
+            "absent",
+            "absent",
+            &format!("Known {base}/ann"),
+            "found aws-login",
+            "found github-pat",
+            &format!("Known {base}/bob"),
+            "found github-pat",
+            &format!("Projects {base}/ann"),
+            &format!("Projects {base}/bob"),
+            &format!("Projects {base}/ann/.aws"),
+            &format!("Projects {base}/ann/.gemini"),
+            "finished",
+        ]
+    );
+}
+
+#[test]
+fn a_path_is_printed_with_no_character_that_hides_part_of_it() {
+    let path = "/home/an\u{1b}[2Jn/\u{202e}vne.\u{2066}/it's \u{e9}";
+    let want = "/home/an\\u{1b}[2Jn/\\u{202e}vne.\\u{2066}/it\\'s \u{e9}";
+    assert_eq!(shown(path), want);
 }

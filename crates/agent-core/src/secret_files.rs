@@ -12,6 +12,7 @@
 //! a token or an alarm. A child process does the reading, as a read of a dead disk can hang.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
@@ -161,12 +162,12 @@ struct Progress {
 impl Progress {
     /// How much of the home was covered, and why not all.
     fn covered(&self) -> (&'static str, Option<&str>) {
-        let why = self.why.as_deref().unwrap_or(OUT_OF_TIME);
+        let why = |other| Some(self.why.as_deref().unwrap_or(other));
         match self.ended {
-            Some(Stage::Projects) if self.is_cut => ("part", Some(TOO_LARGE)),
+            Some(Stage::Projects) if self.is_cut => ("part", why(TOO_LARGE)),
             Some(Stage::Projects) => ("whole", None),
-            Some(Stage::Known) => ("part", Some(why)),
-            Some(Stage::Open) | None => ("none", Some(why)),
+            Some(Stage::Known) => ("part", why(OUT_OF_TIME)),
+            Some(Stage::Open) | None => ("none", why(OUT_OF_TIME)),
         }
     }
 
@@ -335,7 +336,7 @@ impl Status {
 /// Whether `path` is `/` or in a folder of the system's own, where no home or project is.
 #[must_use]
 pub fn is_system(path: &Path) -> bool {
-    const SYSTEM: [&str; 18] = [
+    const SYSTEM: [&str; 20] = [
         "/Applications",
         "/Library",
         "/System",
@@ -348,14 +349,25 @@ pub fn is_system(path: &Path) -> bool {
         "/lib64",
         "/private/etc",
         "/private/tmp",
+        "/private/var/tmp",
         "/proc",
         "/run",
         "/sbin",
         "/sys",
         "/tmp",
         "/usr",
+        "/var/tmp",
     ];
-    path == Path::new("/") || SYSTEM.iter().any(|folder| path.starts_with(folder))
+    // Most Macs' disks take a name in either case.
+    let is_same = |one: &OsStr, other: &OsStr| {
+        one == other || cfg!(target_os = "macos") && one.eq_ignore_ascii_case(other)
+    };
+    let is_in = |folder: &&str| {
+        let mut names = path.iter();
+        let mut wanted = Path::new(folder).iter();
+        wanted.all(|want| names.next().is_some_and(|name| is_same(name, want)))
+    };
+    path == Path::new("/") || SYSTEM.iter().any(is_in)
 }
 
 #[cfg(test)]

@@ -91,12 +91,18 @@ pub struct Looker<'a> {
     pub finder: &'a mut TokenFinder,
     /// The accounts of the host, which decide who `others` are.
     pub accounts: &'a [Account],
+    /// The groups whose members are known.
+    pub listed: &'a BTreeSet<u32>,
     /// Whether an access list has a say in who has that right to a file or folder.
     pub grants: &'a dyn Fn(BorrowedFd<'_>, Right) -> bool,
     /// The folders a look never touches, and why, such as another filesystem's mount point.
     pub closed: &'a BTreeMap<PathBuf, &'static str>,
     /// What each home may cost.
     pub limits: Limits,
+    /// When every look is over, whatever its limits.
+    pub until: Option<Instant>,
+    /// The device and inode of each file told of, as two looks may come to one file.
+    pub counted: &'a mut BTreeSet<(u64, u64)>,
 }
 
 /// Whether an account gets as far as a folder or a file.
@@ -108,7 +114,8 @@ enum Gets {
     Yes,
 }
 
-/// How far each account got, by its place in the list, with one more for an account in no group.
+/// How far each account got, by its place in the list, then one in every group whose members
+/// aren't known and one in no group.
 type Reach = Box<[Gets]>;
 
 struct Folder {
@@ -148,7 +155,7 @@ impl Looker<'_> {
         found: &mut dyn FnMut(Found),
     ) -> Left {
         let Way { above, end, path } = way;
-        let mut reach: Reach = vec![Gets::Yes; self.accounts.len() + 1].into();
+        let mut reach: Reach = vec![Gets::Yes; self.accounts.len() + 2].into();
         for step in above.iter().chain([&end]) {
             let has_list = (self.grants)(step.fd.as_fd(), Right::Search);
             reach = self.step(&reach, &step.stat, Right::Search, has_list);
@@ -162,10 +169,11 @@ impl Looker<'_> {
             fd: end.fd,
             path,
         });
+        let until = Instant::now() + self.limits.time;
         let mut look = Look {
             uid: (!is_shared).then_some(end.stat.st_uid),
             device: device(&end.stat),
-            until: Instant::now() + self.limits.time,
+            until: self.until.map_or(until, |all| all.min(until)),
             entries: self.limits.entries,
             left: Left::default(),
             looker: self,
@@ -184,7 +192,7 @@ impl Looker<'_> {
     /// Who but `owner` and root got as far as `reach`.
     fn readers(&self, reach: &Reach, owner: u32) -> Readers {
         let uids = self.accounts.iter().map(|account| Some(account.uid));
-        let others = (reach.iter().zip(uids.chain(std::iter::once(None))))
+        let others = (reach.iter().zip(uids.chain([None, None])))
             .filter(|(_, uid)| *uid != Some(owner) && *uid != Some(0));
         match others.map(|(gets, _)| *gets).max() {
             Some(Gets::Yes) => Readers::Others,
@@ -207,11 +215,13 @@ impl Looker<'_> {
             Right::Read => 4,
             Right::Search => 1,
         };
-        let nobody = Account {
-            uid: u32::MAX,
-            groups: Vec::new(),
-        };
-        let accounts = self.accounts.iter().chain(std::iter::once(&nobody));
+        let nobody = u32::MAX;
+        let unknown = Some(stat.st_gid).filter(|gid| !self.listed.contains(gid));
+        let extra = [unknown, None].map(|group| Account {
+            uid: nobody,
+            groups: group.into_iter().collect(),
+        });
+        let accounts = self.accounts.iter().chain(&extra);
         let step = |(before, account): (&Gets, &Account)| {
             let is_owner = account.uid == stat.st_uid;
             let is_member = !is_owner && account.groups.contains(&stat.st_gid);
@@ -225,11 +235,15 @@ impl Looker<'_> {
             let is_let = bits & bit != 0;
             // Beside a list on Linux the owner's bits hold, and everybody's do for an account that
             // no entry can be for.
-            let holds = cfg!(target_os = "linux") && (is_owner || account.uid == nobody.uid);
-            let gets = match (has_list && !holds, is_let) {
-                (true, _) => Gets::Maybe,
-                (false, true) => Gets::Yes,
-                (false, false) => Gets::No,
+            let is_nobody = account.uid == nobody;
+            let holds = cfg!(target_os = "linux") && (is_owner || is_nobody && !is_member);
+            // A group whose members aren't known may have none but the owner.
+            let gets = if has_list && !holds || is_let && is_nobody && is_member {
+                Gets::Maybe
+            } else if is_let {
+                Gets::Yes
+            } else {
+                Gets::No
             };
             gets.min(*before)
         };
@@ -242,10 +256,18 @@ impl Look<'_, '_> {
         *self.left.passed.entry(why.to_owned()).or_default() += 1;
     }
 
+    fn has_time(&mut self) -> bool {
+        let has_time = Instant::now() < self.until;
+        self.left.is_cut |= !has_time;
+        has_time
+    }
+
     /// Whether there is time and room for one more name.
     fn may_go_on(&mut self) -> bool {
-        if self.entries == 0 || Instant::now() >= self.until {
+        if self.entries == 0 {
             self.left.is_cut = true;
+        }
+        if self.left.is_cut || !self.has_time() {
             return false;
         }
         self.entries -= 1;
@@ -318,13 +340,13 @@ impl Look<'_, '_> {
             }
         }
         for name in below {
+            if self.left.is_cut || !self.has_time() {
+                return;
+            }
             if depth >= self.looker.limits.depth {
                 self.pass("too_deep");
             } else if let Some(next) = self.folder(folder, &name) {
                 self.walk(&next, depth + 1);
-            }
-            if self.left.is_cut {
-                return;
             }
         }
     }
@@ -332,7 +354,10 @@ impl Look<'_, '_> {
     /// The names in `folder`, one more at most than there is room to look at.
     fn list(&mut self, folder: &Folder) -> Vec<CString> {
         let mut names = Vec::new();
-        for name in names_in(&folder.fd).take(self.entries.saturating_add(1)) {
+        let mut entries = names_in(&folder.fd).take(self.entries.saturating_add(1));
+        while self.has_time()
+            && let Some(name) = entries.next()
+        {
             let Ok(name) = name else {
                 self.pass("unread");
                 break;
@@ -447,6 +472,9 @@ impl Look<'_, '_> {
                 self.looker.finder.rules(&text)
             }
         };
+        if rules.is_empty() || !self.looker.counted.insert((device(&stat), stat.st_ino)) {
+            return;
+        }
         let path = at.path.join(OsStr::from_bytes(name.to_bytes()));
         let has_list = (self.looker.grants)(file.as_fd(), Right::Read);
         let reach = (self.looker).step(&at.reach, &stat, Right::Read, has_list);
