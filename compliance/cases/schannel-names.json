@@ -132,7 +132,7 @@
       "type_uid": 200301,
       "time": "2026-12-28T02:00:00Z",
       "severity_id": 4,
-      "message": "TLS compliance, site-win: 1 checked, 0 passed, 0 warned, 1 failed, 0 could not be checked, 0 not applicable",
+      "message": "TLS check, site-win: 1 checked, 0 passed, 0 warned, 1 failed, 0 could not be checked, 0 not applicable",
       "metadata": {
         "version": "1.10.0",
         "product": {
@@ -151,7 +151,7 @@
       },
       "finding_info": {
         "uid": "files1.example/22222222222222222222222222222222/summary/tls.summary",
-        "title": "TLS compliance summary"
+        "title": "TLS check summary"
       },
       "compliance": {
         "control": "tls.summary",

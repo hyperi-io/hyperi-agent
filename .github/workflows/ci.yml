@@ -396,6 +396,11 @@ jobs:
       - name: Check the bench's published counts
         run: uv run scripts/performance.py --check
 
+      - name: Check that settings have the names all four projects use
+        run: |
+          uv run scripts/test_settings.py
+          uv run scripts/settings.py --check
+
       - name: Test the lab's helper
         run: sh tests/macos-lab/test-helper.sh
 

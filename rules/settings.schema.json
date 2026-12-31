@@ -1,0 +1,124 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Settings",
+  "description": "rules/settings.json, and a repo's own settings-own.json. scripts/settings.py checks what this can't.",
+  "oneOf": [
+    {"$ref": "#/$defs/shared"},
+    {"$ref": "#/$defs/own"}
+  ],
+  "$defs": {
+    "name": {
+      "description": "As a config file spells it. Ansible puts hyperi_ or the role's name in front, PowerShell writes LeaveOut and a shell --leave-out.",
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9]*(_[a-z0-9]+)*$(?!\\n)",
+      "maxLength": 64
+    },
+    "text": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 256,
+      "pattern": "^[ -~]*$(?!\\n)"
+    },
+    "os": {
+      "description": "The OSes that have it. Without this they all do.",
+      "type": "array",
+      "minItems": 1,
+      "uniqueItems": true,
+      "items": {"enum": ["linux", "windows", "macos"]}
+    },
+    "shared": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["format", "settings", "retired", "words"],
+      "properties": {
+        "format": {"type": "integer", "const": 1},
+        "settings": {"type": "array", "minItems": 1, "items": {"$ref": "#/$defs/setting"}},
+        "retired": {
+          "description": "Names nothing may still use, and what took their place.",
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["name", "now"],
+            "properties": {"name": {"$ref": "#/$defs/text"}, "now": {"$ref": "#/$defs/text"}}
+          }
+        },
+        "words": {
+          "description": "What the docs call a thing, and what they don't.",
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["say", "not"],
+            "properties": {
+              "say": {"$ref": "#/$defs/text"},
+              "not": {"type": "array", "minItems": 1, "uniqueItems": true, "items": {"$ref": "#/$defs/text"}}
+            }
+          }
+        }
+      }
+    },
+    "setting": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["name", "type", "default", "what"],
+      "properties": {
+        "name": {"$ref": "#/$defs/name"},
+        "type": {"enum": ["list", "switch", "text", "number", "text or mapping"]},
+        "default": {},
+        "choices": {"type": "array", "minItems": 2, "uniqueItems": true, "items": {"$ref": "#/$defs/text"}},
+        "what": {"description": "A cell of the page's table, so short and with no full stop.", "$ref": "#/$defs/text", "maxLength": 60, "pattern": "^[^|]*[^.|]$"},
+        "os": {"$ref": "#/$defs/os"},
+        "note": {"$ref": "#/$defs/text"},
+        "agent": {"description": "Where hyperi-agent's config has it.", "$ref": "#/$defs/text"},
+        "ansible": {"description": "Set for one role, as `<role>_<name>`, and not for all as `hyperi_<name>`.", "const": "role"}
+      }
+    },
+    "own": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["format", "surfaces", "own", "history"],
+      "properties": {
+        "format": {"type": "integer", "const": 1},
+        "os": {"$ref": "#/$defs/os"},
+        "surfaces": {
+          "description": "The files a person sets the product up with, and how to read each.",
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["kind", "path"],
+            "properties": {
+              "kind": {"enum": ["agent-schema", "argument-specs", "powershell", "shell-flags", "shell-list"]},
+              "path": {"$ref": "#/$defs/text"},
+              "variable": {"description": "The variable of a shell-list, whose value is the names.", "$ref": "#/$defs/text"}
+            },
+            "if": {"properties": {"kind": {"const": "shell-list"}}},
+            "then": {"required": ["variable"]},
+            "else": {"properties": {"variable": false}}
+          }
+        },
+        "own": {
+          "description": "Settings only this repo has, and why.",
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["name", "why"],
+            "properties": {
+              "name": {"description": "A dot stands before a key of the agent's config that is inside another.", "$ref": "#/$defs/text", "pattern": "^[a-z][a-z0-9_]*([.][a-z][a-z0-9_]*)*$(?!\\n)"},
+              "why": {"$ref": "#/$defs/text"}
+            }
+          }
+        },
+        "history": {
+          "description": "Files and folders that keep old names on purpose.",
+          "type": "array",
+          "uniqueItems": true,
+          "items": {"$ref": "#/$defs/text"}
+        }
+      }
+    }
+  }
+}

@@ -1,0 +1,50 @@
+{
+  "format": 1,
+  "settings": [
+    {"name": "profiles", "type": "list", "default": [], "what": "A level, overlays and services, which add up", "agent": "profiles", "ansible": "role"},
+    {"name": "leave_out", "type": "list", "default": [], "what": "Overlays and services to leave off", "agent": "leave_out"},
+    {"name": "receiver_address", "type": "text", "default": "", "what": "Where records go"},
+    {"name": "attack_labels", "type": "switch", "default": false, "what": "Adds ATT&CK labels", "agent": "attack_labels"},
+    {"name": "noise_filter", "type": "switch", "default": true, "what": "Leaves known noise out", "agent": "noise_filter", "os": ["windows", "macos"], "note": "In auditd the first rule that matches wins, so a rule that leaves noise out changes what the ones under it mean."},
+    {"name": "noise_filter_except", "type": "list", "default": [], "what": "Ids of known noise to send all the same", "agent": "noise_filter_except", "os": ["windows", "macos"]},
+    {"name": "tls_check_profile", "type": "text or mapping", "default": "cnsa2", "what": "What `tls-check` compares with", "agent": "checks.tls.profile"},
+    {"name": "containers", "type": "switch", "default": false, "what": "Collects from inside containers too", "agent": "discover.containers", "os": ["linux", "windows"], "note": "On a Mac containers run in a Linux VM."},
+    {"name": "forward", "type": "switch", "default": true, "what": "`false` where hyperi-agent on the host sends in its place"},
+    {"name": "receiver_transport", "type": "text", "default": "tcp", "choices": ["tcp", "tls", "relp", "relp-tls", "https"], "what": "How an integration sends to the receiver", "os": ["linux", "macos"], "note": "A Mac has `tcp` and `https` alone. Windows sends by event forwarding."},
+    {"name": "receiver_url", "type": "text", "default": "", "what": "The receiver's address for `https`", "os": ["linux", "macos"]},
+    {"name": "receiver_auth_file", "type": "text", "default": "", "what": "The file with the `https` auth header", "os": ["linux", "macos"]},
+    {"name": "receiver_body", "type": "text", "default": "", "what": "The format of an `https` body", "os": ["linux", "macos"]},
+    {"name": "receiver_port_audit", "type": "number", "default": 12201, "what": "The port for audit records", "os": ["linux", "macos"]},
+    {"name": "receiver_port_syslog", "type": "number", "default": 12205, "what": "The port for system logs", "os": ["linux", "macos"]},
+    {"name": "receiver_tls_ca_file", "type": "text", "default": "", "what": "The CA the receiver's certificate comes from", "os": ["linux", "macos"]},
+    {"name": "receiver_tls_client_cert_file", "type": "text", "default": "", "what": "The host's certificate, for a receiver that asks for one", "os": ["linux"]},
+    {"name": "receiver_tls_client_key_file", "type": "text", "default": "", "what": "The key of that certificate", "os": ["linux"]},
+    {"name": "receiver_tls_server_name", "type": "text", "default": "", "what": "The name the certificate has to have. Empty, the address", "os": ["linux"]},
+    {"name": "receiver_tls_verify", "type": "switch", "default": true, "what": "`false` encrypts and checks no certificate", "os": ["linux"], "note": "`relp-tls` needs the two client files to check the receiver. Without them librelp checks nobody."},
+    {"name": "state", "type": "text", "default": "present", "choices": ["present", "absent"], "what": "`absent` takes the product off the host", "ansible": "role"},
+    {"name": "uninstall", "type": "switch", "default": false, "what": "What `state: absent` is in a script"},
+    {"name": "purge", "type": "switch", "default": false, "what": "Takes the unsent records off as well", "ansible": "role", "note": "On Linux it takes /var/log/audit too, as auditd's package owns that folder on Debian."},
+    {"name": "arrival_check", "type": "text", "default": "", "what": "A task file run last, to check that events arrived", "ansible": "role"}
+  ],
+  "retired": [
+    {"name": "collection.level", "now": "`profiles`"},
+    {"name": "collection.overlays", "now": "`profiles` and `leave_out`"},
+    {"name": "checks.tls.enabled", "now": "`tls-check` in `profiles`"},
+    {"name": "hyperi_tls_check", "now": "`tls-check` in `profiles`"},
+    {"name": "hyperi_audit_compliance", "now": "`tls-check` in `profiles`"},
+    {"name": "hyperi_audit_tls_compliance", "now": "`tls-check` in `profiles`"},
+    {"name": "hyperi_audit_compliance_profile", "now": "`hyperi_tls_check_profile`"},
+    {"name": "hyperi_audit_tls_profile", "now": "`hyperi_tls_check_profile`"},
+    {"name": "hyperi_audit_level", "now": "`hyperi_profiles_<group>`"},
+    {"name": "hyperi_audit_use_cases", "now": "`hyperi_profiles_<group>`"},
+    {"name": "hyperi_audit_profile_override", "now": "`hyperi_profiles_<group>`"},
+    {"name": "hyperi_audit_forward", "now": "`hyperi_forward`"},
+    {"name": "outputs=hyperi-agent", "now": "`forward=false`"}
+  ],
+  "words": [
+    {"say": "ATT&CK labels", "not": ["MITRE tag", "MITRE label", "ATT&CK tag"]},
+    {"say": "TLS check", "not": ["TLS compliance", "CNSA check"]},
+    {"say": "noise filter", "not": ["junk filter"]},
+    {"say": "profile", "not": ["use case profile", "use-case profile"]}
+  ]
+}

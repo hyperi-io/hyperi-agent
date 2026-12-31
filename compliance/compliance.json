@@ -2552,7 +2552,7 @@
   "checks": {
     "schema": 1,
     "sets": {
-      "tls": "TLS compliance",
+      "tls": "TLS check",
       "site": "Site checks"
     },
     "targets": {

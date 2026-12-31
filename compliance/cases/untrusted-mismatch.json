@@ -33,7 +33,7 @@
       "type_uid": 200302,
       "time": "2026-12-28T02:00:00Z",
       "severity_id": 4,
-      "message": "TLS compliance: nothing was checked, as C:\\Program Files\\HyperI\\compliance.json is not the one this version came with",
+      "message": "TLS check: nothing was checked, as C:\\Program Files\\HyperI\\compliance.json is not the one this version came with",
       "metadata": {
         "version": "1.10.0",
         "product": {
@@ -52,7 +52,7 @@
       },
       "finding_info": {
         "uid": "files1.example/22222222222222222222222222222222/summary/tls.summary",
-        "title": "TLS compliance summary"
+        "title": "TLS check summary"
       },
       "compliance": {
         "control": "tls.summary",

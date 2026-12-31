@@ -36,7 +36,7 @@
       "type_uid": 200302,
       "time": "2026-12-28T02:00:00Z",
       "severity_id": 4,
-      "message": "TLS compliance: nothing was checked, as /Library/HyperI/caf?.json could not be looked at",
+      "message": "TLS check: nothing was checked, as /Library/HyperI/caf?.json could not be looked at",
       "metadata": {
         "version": "1.10.0",
         "product": {
@@ -55,7 +55,7 @@
       },
       "finding_info": {
         "uid": "studio1.example/33333333333333333333333333333333/summary/tls.summary",
-        "title": "TLS compliance summary"
+        "title": "TLS check summary"
       },
       "compliance": {
         "control": "tls.summary",
