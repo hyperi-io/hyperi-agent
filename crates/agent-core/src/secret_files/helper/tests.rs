@@ -6,7 +6,7 @@
 // License:   Apache-2.0
 // Copyright: (c) 2026 HYPERI PTY LIMITED
 
-use std::os::unix::fs::symlink;
+use std::os::unix::fs::{MetadataExt as _, PermissionsExt as _, symlink};
 
 use super::super::way::mount;
 use super::*;
@@ -131,6 +131,121 @@ fn every_login_file_is_read_before_any_project_and_a_home_that_hung_goes_last() 
     assert_eq!(opened, names);
     let is_left = |line: &&String| line.ends_with(TOO_MANY);
     assert_eq!(lines.iter().filter(is_left).count(), 5);
+}
+
+/// Two homes with a token in each, on a system whose `/etc/passwd` knows who runs the test.
+fn two_homes() -> (tempfile::TempDir, System) {
+    rustix::process::umask(rustix::fs::Mode::from_raw_mode(0o022));
+    let dir = tempfile::tempdir_in("/tmp").unwrap();
+    let root = dir.path().canonicalize().unwrap();
+    let is_mac = cfg!(target_os = "macos");
+    let below = root.join(if is_mac { "Users" } else { "home" });
+    for (file, mode) in [("ann/.npmrc", 0o644), ("bob/app/.env", 0o600)] {
+        let file = below.join(file);
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        std::fs::write(&file, format!("T={PAT}\n")).unwrap();
+        std::fs::set_permissions(&file, std::fs::Permissions::from_mode(mode)).unwrap();
+    }
+    let uid = root.metadata().unwrap().uid();
+    let other = if uid == 4242 { 4243 } else { 4242 };
+    let shell = "/usr/sbin/nologin";
+    let passwd = format!("me:x:{uid}:{uid}::/:{shell}\neve:x:{other}:{other}::/:{shell}\n");
+    std::fs::create_dir(root.join("etc")).unwrap();
+    std::fs::write(root.join("etc/passwd"), passwd).unwrap();
+    let mounts = Vec::new();
+    (dir, System { root, mounts })
+}
+
+#[test]
+fn each_answer_has_the_counts_of_its_own_home_and_stage() {
+    let (_dir, system) = two_homes();
+    let is_mac = cfg!(target_os = "macos");
+    let env = if is_mac { "Users" } else { "home" };
+    let env = system.root.join(env).join("bob/app/.env");
+    let listed = env.metadata().unwrap().ino();
+    let has_list = |fd: BorrowedFd<'_>, right| {
+        let is_it = |stat: rustix::fs::Stat| u128::from(stat.st_ino) == u128::from(listed);
+        right == Right::Read && rustix::fs::fstat(fd).is_ok_and(is_it)
+    };
+    let mut scan = scan(&system);
+    scan.grants = &has_list;
+    let mut counts = Counts::new();
+    let mut at = None;
+    let mut answers = Vec::new();
+    let homes = Homes::find(&system, &[]);
+    scan.run(homes, &Order::default(), &mut |seen| {
+        match told(seen, &mut counts) {
+            Some(Told::Started(home, stage)) => at = Some((home, stage)),
+            Some(Told::Ended { counts, .. }) => answers.push((at.unwrap(), counts)),
+            _ => {}
+        }
+        Ok(())
+    })
+    .unwrap();
+    let count = |place, others_can_read, unknown| Count {
+        owner: "me".into(),
+        place,
+        rule: "github-pat".into(),
+        files: 1,
+        others_can_read,
+        unknown,
+    };
+    assert_eq!(
+        answers,
+        [
+            ((0, Stage::Open), vec![]),
+            ((1, Stage::Open), vec![]),
+            ((0, Stage::Known), vec![count(Place::Login, 1, 0)]),
+            ((1, Stage::Known), vec![]),
+            ((0, Stage::Projects), vec![]),
+            ((1, Stage::Projects), vec![count(Place::Folder, 0, 1)]),
+        ]
+    );
+}
+
+#[test]
+fn a_count_that_ends_in_a_home_says_so_and_the_next_starts_with_another() {
+    let (_dir, system) = two_homes();
+    let homes = Homes::find(&system, &[]);
+    let second = homes.all[1].place.display().to_string();
+    let mut scan = scan(&system);
+    let until = Instant::now() + Duration::from_secs(2);
+    scan.until = Some(until);
+    let mut counts = Counts::new();
+    let mut summary = super::super::Summary::default();
+    scan.run(homes, &Order::default(), &mut |seen| {
+        if matches!(seen, Seen::Started(_, Stage::Known)) {
+            std::thread::sleep(until.saturating_duration_since(Instant::now()));
+        }
+        if let Some(told) = told(seen, &mut counts) {
+            summary.add(told);
+        }
+        Ok(())
+    })
+    .unwrap();
+    let mut order = Order::default();
+    summary.close(&mut order);
+    assert!(!summary.is_whole());
+    let covered = summary.homes[0].covered();
+    assert_eq!(covered, ("part", Some(OUT_OF_TIME)));
+    let next = scanned(self::scan(&system), &[], &order);
+    assert_eq!(next[0], format!("Open {second}"));
+}
+
+#[test]
+fn a_list_ends_at_the_first_line_that_is_not_written() {
+    let (_dir, system) = two_homes();
+    let homes = Homes::find(&system, &[]);
+    let mut found = 0;
+    let said = scan(&system).run(homes, &Order::default(), &mut |seen| {
+        if matches!(seen, Seen::Found(..)) {
+            found += 1;
+            return Err(io::ErrorKind::BrokenPipe.into());
+        }
+        Ok(())
+    });
+    assert_eq!(said.unwrap_err().kind(), io::ErrorKind::BrokenPipe);
+    assert_eq!(found, 1);
 }
 
 #[test]
