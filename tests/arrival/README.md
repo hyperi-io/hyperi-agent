@@ -37,6 +37,7 @@ Use a throwaway host, because the cases add an account and a startup entry befor
 - With the receiver up, each numbered line and each audit record arrives once.
 - After an outage nothing is missing and a record may come twice. Stop the receiver, run the commands, start it and check with `--outage`.
 - Plain syslog has no acknowledgement. There a line counts as lost only when it was sent after the listener was back.
+- No level collects a program's own line on a Mac. There, make the numbered lines from an event the forwarder does collect: `check` looks for `<marker> line 00001 end` in any record.
 - A case is checked by its fields and never by its rendered message, which changes with the OS's language and version.
 
 ## The native receiver

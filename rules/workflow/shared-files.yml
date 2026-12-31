@@ -14,9 +14,6 @@ name: Shared files
     branches: [main]
     # An edit of the text can give the reason a narrowed collection needs.
     types: [opened, synchronize, reopened, edited]
-    paths:
-      - "shared/**"
-      - ".github/workflows/shared-files.yml"
   schedule:
     - cron: "17 20 * * 2"
   workflow_dispatch:
@@ -53,6 +50,10 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: uv run shared/scripts/shared_files.py check --upstream shared/pin.json
+
+      - name: Check the names of the settings, and the words
+        if: hashFiles('settings-own.json') != ''
+        run: uv run shared/scripts/settings.py --check settings-own.json
 
       - name: Check the rules, and say what changes on a host
         env:
