@@ -134,7 +134,7 @@ struct Look<'l, 'a> {
     until: Instant,
     entries: usize,
     left: Left,
-    found: &'l mut dyn FnMut(Found),
+    found: &'l mut dyn FnMut(Found) -> io::Result<()>,
 }
 
 #[cfg(not(target_os = "linux"))]
@@ -147,13 +147,17 @@ const PLAIN: OFlags = OFlags::RDONLY
 impl Looker<'_> {
     /// Gives `found` each file in `part` of the home at the end of `way` with a token in it, and
     /// says what was left out. `is_shared` is for a folder that belongs to nobody in particular.
+    ///
+    /// # Errors
+    ///
+    /// What `found` gave, which ends the look.
     pub fn look(
         &mut self,
         way: Way,
         is_shared: bool,
         part: Part,
-        found: &mut dyn FnMut(Found),
-    ) -> Left {
+        found: &mut dyn FnMut(Found) -> io::Result<()>,
+    ) -> io::Result<Left> {
         let Way { above, end, path } = way;
         let mut reach: Reach = vec![Gets::Yes; self.accounts.len() + 2].into();
         for step in above.iter().chain([&end]) {
@@ -181,12 +185,12 @@ impl Looker<'_> {
         };
         match part {
             Part::Known => {
-                look.known(&top);
-                look.keys(&top);
+                look.known(&top)?;
+                look.keys(&top)?;
             }
-            Part::Projects => look.walk(&top, 0),
+            Part::Projects => look.walk(&top, 0)?,
         }
-        look.left
+        Ok(look.left)
     }
 
     /// Who but `owner` and root got as far as `reach`.
@@ -275,12 +279,12 @@ impl Look<'_, '_> {
     }
 
     /// The tools' own files, each reached a folder at a time.
-    fn known(&mut self, home: &Rc<Folder>) {
+    fn known(&mut self, home: &Rc<Folder>) -> io::Result<()> {
         // Each folder is opened once, by its path below the home.
         let mut opened: BTreeMap<&str, Option<Rc<Folder>>> = BTreeMap::new();
         for file in names::KNOWN {
             if !self.may_go_on() {
-                return;
+                break;
             }
             let (folders, name) = file.path.rsplit_once('/').unwrap_or(("", file.path));
             let ends = folders.match_indices('/').map(|(at, _)| at);
@@ -296,26 +300,28 @@ impl Look<'_, '_> {
             });
             if let Some(at) = at {
                 let name = CString::new(name).unwrap_or_default();
-                self.file(&at, &name, file.look, file.place);
+                self.file(&at, &name, file.look, file.place)?;
             }
         }
+        Ok(())
     }
 
     /// The private keys in `.ssh` that open with no passphrase.
-    fn keys(&mut self, home: &Folder) {
+    fn keys(&mut self, home: &Folder) -> io::Result<()> {
         let Some(ssh) = self.folder(home, c".ssh") else {
-            return;
+            return Ok(());
         };
         for name in self.list(&ssh) {
             if !self.may_go_on() {
-                return;
+                break;
             }
-            self.file(&ssh, &name, names::Look::Key, Place::Login);
+            self.file(&ssh, &name, names::Look::Key, Place::Login)?;
         }
+        Ok(())
     }
 
     /// Project files in `folder` and up to the limit below it.
-    fn walk(&mut self, folder: &Folder, depth: usize) {
+    fn walk(&mut self, folder: &Folder, depth: usize) -> io::Result<()> {
         let place = if folder.in_repo {
             Place::Repo
         } else {
@@ -324,11 +330,11 @@ impl Look<'_, '_> {
         let mut below = Vec::new();
         for name in self.list(folder) {
             if !self.may_go_on() {
-                return;
+                return Ok(());
             }
             let text = name.to_string_lossy();
             if names::is_project_file(&text) {
-                self.file(folder, &name, names::Look::Start, place);
+                self.file(folder, &name, names::Look::Start, place)?;
             } else if (self.stat(folder, &name))
                 .is_some_and(|stat| FileType::from_raw_mode(stat.st_mode) == FileType::Directory)
             {
@@ -341,14 +347,15 @@ impl Look<'_, '_> {
         }
         for name in below {
             if self.left.is_cut || !self.has_time() {
-                return;
+                break;
             }
             if depth >= self.looker.limits.depth {
                 self.pass("too_deep");
             } else if let Some(next) = self.folder(folder, &name) {
-                self.walk(&next, depth + 1);
+                self.walk(&next, depth + 1)?;
             }
         }
+        Ok(())
     }
 
     /// The names in `folder`, one more at most than there is room to look at.
@@ -439,41 +446,18 @@ impl Look<'_, '_> {
     }
 
     /// Looks at the file `name` in `at`, and tells of each token in it.
-    fn file(&mut self, at: &Folder, name: &CStr, look: names::Look, place: Place) {
-        let Some(stat) = self.stat(at, name) else {
-            return;
-        };
-        match FileType::from_raw_mode(stat.st_mode) {
-            FileType::RegularFile => {}
-            FileType::Symlink => return self.pass("link"),
-            _ => return,
-        }
-        if !self.is_own(&stat) || stat.st_size == 0 {
-            return;
-        }
-        if stat.st_nlink > 1 {
-            return self.pass("many_links");
-        }
-        let Some(mut file) = open_same(&at.fd, name, &stat) else {
-            return self.pass("unread");
-        };
-        let rules = match look {
-            names::Look::Named(rule) => BTreeSet::from([rule]),
-            names::Look::Key => match read(&mut file, false) {
-                Ok(text) if names::is_open_key(&text) => BTreeSet::from(["ssh-key-no-passphrase"]),
-                Ok(_) => return,
-                Err(_) => return self.pass("unread"),
-            },
-            names::Look::Start | names::Look::End => {
-                let Ok(mut text) = read(&mut file, matches!(look, names::Look::End)) else {
-                    return self.pass("unread");
-                };
-                names::add_decoded(name.to_bytes(), &mut text);
-                self.looker.finder.rules(&text)
-            }
+    fn file(
+        &mut self,
+        at: &Folder,
+        name: &CStr,
+        look: names::Look,
+        place: Place,
+    ) -> io::Result<()> {
+        let Some((file, stat, rules)) = self.search(at, name, look) else {
+            return Ok(());
         };
         if rules.is_empty() || !self.looker.counted.insert((device(&stat), stat.st_ino)) {
-            return;
+            return Ok(());
         }
         let path = at.path.join(OsStr::from_bytes(name.to_bytes()));
         let has_list = (self.looker.grants)(file.as_fd(), Right::Read);
@@ -486,8 +470,52 @@ impl Look<'_, '_> {
                 rule,
                 readers,
                 owner: stat.st_uid,
-            });
+            })?;
         }
+        Ok(())
+    }
+
+    /// The rules that know a token in the file `name` in `at`, or None for one that isn't read.
+    fn search(
+        &mut self,
+        at: &Folder,
+        name: &CStr,
+        look: names::Look,
+    ) -> Option<(File, Stat, BTreeSet<&'static str>)> {
+        let stat = self.stat(at, name)?;
+        let kind = FileType::from_raw_mode(stat.st_mode);
+        if kind == FileType::Symlink {
+            self.pass("link");
+        }
+        if kind != FileType::RegularFile || !self.is_own(&stat) || stat.st_size == 0 {
+            return None;
+        }
+        if stat.st_nlink > 1 {
+            self.pass("many_links");
+            return None;
+        }
+        let opened = open_same(&at.fd, name, &stat).and_then(|mut file| {
+            let text = match look {
+                names::Look::Named(_) => Vec::new(),
+                names::Look::Key | names::Look::Start => read(&mut file, false).ok()?,
+                names::Look::End => read(&mut file, true).ok()?,
+            };
+            Some((file, text))
+        });
+        let Some((file, mut text)) = opened else {
+            self.pass("unread");
+            return None;
+        };
+        let rules = match look {
+            names::Look::Named(rule) => [rule].into(),
+            names::Look::Key if names::is_open_key(&text) => ["ssh-key-no-passphrase"].into(),
+            names::Look::Key => BTreeSet::new(),
+            names::Look::Start | names::Look::End => {
+                names::add_decoded(name.to_bytes(), &mut text);
+                self.looker.finder.rules(&text)
+            }
+        };
+        Some((file, stat, rules))
     }
 }
 

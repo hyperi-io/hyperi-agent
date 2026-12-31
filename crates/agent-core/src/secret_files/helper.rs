@@ -64,6 +64,8 @@ struct Scan<'a> {
     grants: &'a dyn Fn(BorrowedFd<'_>, Right) -> bool,
     limits: Limits,
     until: Option<Instant>,
+    /// The most homes it takes on, where not that many held an earlier one.
+    most: usize,
 }
 
 /// The child process: reads one request from `input`, looks through each home, and writes a line
@@ -79,7 +81,7 @@ pub fn helper(
 ) -> io::Result<()> {
     let until = Instant::now() + LIMIT;
     // The lowest priority. One that is refused changes nothing else.
-    let _ = rustix::process::nice(19);
+    let _ = rustix::process::setpriority_process(None, 19);
     let mut text = Vec::new();
     input.take(MOST_REQUEST).read_to_end(&mut text)?;
     let Request { folders, order } = serde_json::from_slice(&text)?;
@@ -94,6 +96,7 @@ pub fn helper(
         grants: &|fd, right| platform.has_access_list(fd, right),
         limits: Limits::default(),
         until: Some(until),
+        most: MOST_HOMES,
     };
     let mut counts = Counts::new();
     scan.run(homes, &order, &mut |seen| {
@@ -157,7 +160,7 @@ fn turns(list: &[PathBuf]) -> BTreeMap<&Path, usize> {
 
 impl Scan<'_> {
     /// Looks through each of `homes` until the time is up. The ones a scan got through go after
-    /// those none has, and one that held a scan goes after all of them.
+    /// those none has, and one that held a scan goes after all of them and is never left out.
     fn run(mut self, homes: Homes, order: &Order, tell: Tell<'_>) -> io::Result<()> {
         let Homes {
             mut all,
@@ -175,17 +178,17 @@ impl Scan<'_> {
         let turn = |list: &BTreeMap<_, _>, home: &Home| list.get(&*home.place).copied();
         all.sort_by_key(|home| (turn(&stuck, home), turn(&done, home)));
         let is_stuck = |home: &Home| stuck.contains_key(&*home.place);
-        for home in all.iter().skip(MOST_HOMES) {
+        let free = all.partition_point(|home| !is_stuck(home));
+        let split = free.min(self.most.saturating_sub(all.len() - free));
+        for home in all.drain(split..free) {
             tell(Seen::Omitted(&home.place, TOO_MANY))?;
         }
-        all.truncate(MOST_HOMES);
         tell(Seen::Homes(&all))?;
         let mounted = self.system.mounts.iter();
         let mut held: BTreeMap<PathBuf, &'static str> = mounted
             .map(|one| (PathBuf::from(&one.mountpoint), "other_disk"))
             .collect();
         let mut seen = BTreeMap::new();
-        let split = all.partition_point(|home| !is_stuck(home));
         // One inside another home would hold that one's walk.
         let last = all[split..].iter();
         held.extend(last.map(|home| (self.system.on_host(&home.place), "another_home")));
@@ -251,13 +254,9 @@ impl Scan<'_> {
                         until: self.until,
                         counted: &mut counted,
                     };
-                    let mut said = Ok(());
                     let left = looker.look(way, home.is_shared, part, &mut |found| {
-                        if said.is_ok() {
-                            said = tell(Seen::Found(&found, &people));
-                        }
-                    });
-                    said?;
+                        tell(Seen::Found(&found, &people))
+                    })?;
                     let is_late = left.is_cut && self.is_late();
                     tell(Seen::Ended(left))?;
                     if is_late {
@@ -327,6 +326,7 @@ pub fn list(
         grants: &|fd, right| platform.has_access_list(fd, right),
         limits: LISTING,
         until: None,
+        most: usize::MAX,
     };
     let mut places: Vec<PathBuf> = Vec::new();
     let mut left: Vec<(PathBuf, String)> = Vec::new();

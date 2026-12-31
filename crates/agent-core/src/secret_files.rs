@@ -35,8 +35,11 @@ pub const HELPER: &str = "secret-files";
 
 /// The most rows of counts a record lists.
 const LISTED_COUNTS: usize = 500;
-/// The most homes that are kept in the order of the next scan.
+/// The most homes that are kept in the order of the next scan, and the most of those that held one.
 const MOST_KEPT: usize = 20_000;
+const MOST_STUCK: usize = 500;
+/// The most JSON either list of them takes, so that a request has room for both.
+const MOST_JSON: usize = 2 * 1024 * 1024;
 
 /// What every record says of its counts.
 const NOTE: &str = "These counts say where tokens are kept. They don't show that anybody read or \
@@ -144,6 +147,8 @@ const NO_ANSWER: &str = "did_not_answer";
 const OUT_OF_TIME: &str = "out_of_time";
 /// Why a home was looked through in part: it has more than one look takes on.
 const TOO_LARGE: &str = "too_large";
+/// Why a home was looked through in part: it went away before its project files.
+const ABSENT: &str = "absent";
 /// Why a home isn't in the list: there are more than one scan takes on.
 const TOO_MANY: &str = "too_many";
 
@@ -230,7 +235,12 @@ impl Summary {
             Told::Absent(at) => {
                 self.open = None;
                 if let Some(home) = self.homes.get_mut(at) {
-                    home.is_absent = true;
+                    // What it gave is in the record, so the home stays too.
+                    if home.ended >= Some(Stage::Known) {
+                        home.why = Some(ABSENT.to_owned());
+                    } else {
+                        home.is_absent = true;
+                    }
                 }
             }
             Told::Finished => self.is_finished = true,
@@ -248,19 +258,24 @@ impl Summary {
             *order = Order::default();
             return;
         }
-        let settled: BTreeSet<&Path> = (self.homes.iter())
-            .filter(|home| home.is_settled())
-            .map(|home| &*home.place)
-            .collect();
-        let is_open =
-            |place: &PathBuf| !settled.contains(&**place) && stuck.as_ref() != Some(place);
-        order.done.retain(is_open);
-        order.stuck.retain(is_open);
-        let done = self.homes.iter().filter(|home| home.is_settled());
-        order.done.extend(done.map(|home| home.place.clone()));
-        let extra = order.done.len().saturating_sub(MOST_KEPT);
-        order.done.drain(..extra);
-        order.stuck.extend(stuck);
+        let Order { done, stuck: last } = order;
+        let (through, others): (Vec<_>, Vec<_>) =
+            self.homes.iter().partition(|home| home.is_settled());
+        let settled: BTreeSet<&Path> = through.iter().map(|home| &*home.place).collect();
+        last.retain(|place| !settled.contains(&**place) && stuck.as_ref() != Some(place));
+        last.extend(stuck);
+        trim(last, MOST_STUCK);
+        // The next scan starts with the homes whose login files this one didn't read.
+        let held: BTreeSet<&Path> = last.iter().map(PathBuf::as_path).collect();
+        let is_read = |home: &&Progress| {
+            home.ended >= Some(Stage::Known) && !held.contains(home.place.as_path())
+        };
+        let read = others.into_iter().filter(is_read).chain(through);
+        let read: Vec<PathBuf> = read.map(|home| home.place.clone()).collect();
+        let moved: BTreeSet<&Path> = read.iter().map(PathBuf::as_path).chain(held).collect();
+        done.retain(|place| !moved.contains(&**place));
+        done.extend(read);
+        trim(done, MOST_KEPT);
     }
 
     /// Whether the child process got to every home.
@@ -301,6 +316,19 @@ impl Summary {
             "passed_over": self.passed,
         })
     }
+}
+
+/// Drops the first of `places` until `most` of them or fewer are left, in [`MOST_JSON`].
+fn trim(places: &mut Vec<PathBuf>, most: usize) {
+    let mut room = MOST_JSON;
+    let fits = |place: &&PathBuf| {
+        let size = serde_json::to_string(place).map_or(0, |text| text.len() + 1);
+        let left = room.checked_sub(size);
+        room = left.unwrap_or_default();
+        left.is_some()
+    };
+    let kept = places.iter().rev().take(most).take_while(fits).count();
+    places.drain(..places.len() - kept);
 }
 
 /// How a day's count went.

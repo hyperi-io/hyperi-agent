@@ -13,23 +13,23 @@ use super::*;
 
 const PAT: &str = concat!("ghp_", "R2b9Kq7LmX4vT8zW1nY6pC3sD5fG0hJ2kQ9w");
 
-/// What a scan of `system` and `folders` in `order` comes across, a line for each.
-fn scanned(
-    system: &System,
-    folders: &[PathBuf],
-    order: &Order,
-    until: Option<Instant>,
-) -> Vec<String> {
-    let scan = Scan {
+/// A scan of `system` with no end and no access lists.
+fn scan(system: &System) -> Scan<'_> {
+    Scan {
         system,
         finder: TokenFinder::new().unwrap(),
         grants: &|_, _| false,
         limits: Limits::default(),
-        until,
-    };
+        until: None,
+        most: MOST_HOMES,
+    }
+}
+
+/// What `scan` comes across in `folders` and the homes in `order`, a line for each.
+fn scanned(scan: Scan<'_>, folders: &[PathBuf], order: &Order) -> Vec<String> {
     let mut places = Vec::new();
     let mut lines = Vec::new();
-    let homes = Homes::find(system, folders);
+    let homes = Homes::find(scan.system, folders);
     scan.run(homes, order, &mut |seen| {
         lines.push(match seen {
             Seen::Homes(homes) => {
@@ -85,7 +85,7 @@ fn every_login_file_is_read_before_any_project_and_a_home_that_hung_goes_last() 
     let far = format!("omitted {base}/far not_a_local_disk");
     let folders = ["/work".into()];
     assert_eq!(
-        scanned(&system, &folders, &order, None),
+        scanned(scan(&system), &folders, &order),
         [
             &*far,
             &format!("Open {base}/ann"),
@@ -117,8 +117,20 @@ fn every_login_file_is_read_before_any_project_and_a_home_that_hung_goes_last() 
         ]
     );
     // Nothing is touched once the time is up.
-    let late = scanned(&system, &folders, &order, Some(Instant::now()));
-    assert_eq!(late, [&*far, "finished"]);
+    let mut late = scan(&system);
+    late.until = Some(Instant::now());
+    assert_eq!(scanned(late, &folders, &order), [&*far, "finished"]);
+
+    // With too many homes, those that hung are still among the ones it takes on.
+    let mut few = scan(&system);
+    few.most = 3;
+    let lines = scanned(few, &folders, &order);
+    let opened = lines.iter().filter(|line| line.starts_with("Open"));
+    let opened: Vec<_> = opened.map(String::as_str).collect();
+    let names = ["ann", "cat", "abe"].map(|name| format!("Open {base}/{name}"));
+    assert_eq!(opened, names);
+    let is_left = |line: &&String| line.ends_with(TOO_MANY);
+    assert_eq!(lines.iter().filter(is_left).count(), 5);
 }
 
 #[test]
@@ -150,12 +162,8 @@ fn a_site_folder_in_or_at_a_home_takes_no_login_file_from_it() {
         format!("{base}/ann/.gemini"),
         "/team".to_owned(),
     ];
-    let lines = scanned(
-        &system,
-        &folders.map(PathBuf::from),
-        &Order::default(),
-        None,
-    );
+    let folders = folders.map(PathBuf::from);
+    let lines = scanned(scan(&system), &folders, &Order::default());
     let lines: Vec<_> = (lines.iter())
         .filter(|line| !line.starts_with("Open") && !line.starts_with("left"))
         .collect();

@@ -107,7 +107,9 @@ impl Fixture {
             let path = found.path.strip_prefix(&home).unwrap();
             let path = path.to_str().unwrap().to_owned();
             rows.push((path, found.place, found.rule, found.readers));
+            Ok(())
         });
+        let left = left.unwrap();
         rows.sort_by(|one, other| (&one.0, one.2).cmp(&(&other.0, other.2)));
         (rows, left)
     }

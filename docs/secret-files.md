@@ -88,6 +88,7 @@ Names ending `.example`, `.sample`, `.template` or `.dist` are left out. So are 
 - Google API keys and JWTs aren't counted, as public ones look the same.
 - It doesn't say whether a token was committed to git. [gitleaks](https://github.com/gitleaks/gitleaks) before a commit and in CI does that.
 - A home's project files get 20 seconds and 20,000 names, and the whole count 5 minutes.
+- One count takes on 1,000 homes, and the next goes on from there. Past 21,000 on one host, some may never get a turn.
 - In a home it never opens a link, a file with a second hard link or a file somebody else owns. A home that is itself a link is read when root made the link and nobody else can replace it.
 - Another disk inside a home is passed over, a btrfs subvolume included.
 - Browsers' stores, keychains, password managers and AI agents' chat logs are never opened.
