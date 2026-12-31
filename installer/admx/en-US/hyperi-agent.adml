@@ -192,19 +192,19 @@ Not configured or Disabled leaves the config file's value.
 
 Registry: HKLM\Software\Policies\HyperI\Agent\sink\tls, value exception (REG_SZ). Config key: sink.tls.exception.</string>
       <string id="Profiles">Profiles</string>
-      <string id="Profiles_Help">What this host collects, by name and in any order: a level (low, medium or high), overlays such as web and dns, and services such as nginx. docs/profiles.md lists them. They add up, and the highest level counts. With no level named it starts at medium. The Linux, Windows and macOS endpoint integrations take the same names.
+      <string id="Profiles_Help">What this host collects, by name and in any order: a level (low, medium or high), overlays such as web and dns, and services such as nginx. docs/reference/profiles.md lists them. They add up, and the highest level counts. With no level named it starts at medium. The Linux, Windows and macOS endpoint integrations take the same names.
 
-docs/profiles.md in the hyperi-agent repo lists the names.
+docs/reference/profiles.md in the hyperi-agent repo lists the names.
 
 One per line.
 
-Example: [medium, web, tls-check]
+Example: web
 
 Not configured or Disabled leaves the config file's value.
 
 Registry: HKLM\Software\Policies\HyperI\Agent, value profiles (REG_MULTI_SZ). Config key: profiles.</string>
       <string id="LeaveOut">Profiles to leave out</string>
-      <string id="LeaveOut_Help">Overlays and services to leave off, though profiles or the host has them. The same name in both lists is an error.
+      <string id="LeaveOut_Help">Overlays and services to leave off, though profiles or the host has them. A name in both lists is left out.
 
 One per line.
 
@@ -224,7 +224,7 @@ Not configured or Disabled leaves the config file's value.
 
 Registry: HKLM\Software\Policies\HyperI\Agent\discover, value services (REG_SZ). Config key: discover.services.</string>
       <string id="DiscoverExclude">Services to leave out</string>
-      <string id="DiscoverExclude_Help">With all: the ids to leave out. metrics.services leaves them out too.
+      <string id="DiscoverExclude_Help">The ids to leave out, whatever turns them on. metrics.services leaves them out too.
 
 One per line.
 

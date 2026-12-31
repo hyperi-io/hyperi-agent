@@ -1,7 +1,7 @@
 # source: scripts/performance.py
 subject	shipped	value
 Read it from the file	yes	12551
-Mask secrets and personal data	yes	33045
-Encode it for HTTP	yes	4676
-Drop debug lines	no	9657
-Mask each request id	no	16887
+Mask secrets and personal data	yes	35237
+Encode it for HTTP	yes	6867
+Drop debug lines	no	11848
+Mask each request id	no	19079

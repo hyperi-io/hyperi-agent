@@ -92,7 +92,7 @@ pub fn read(pid: u32) -> Result<Reading> {
     let script = format!(
         "$p = Get-Process -Id {pid} -ErrorAction Stop; \
          '{{0}} {{1}} {{2}} {{3}}' -f $p.WorkingSet64, $p.HandleCount, $p.Threads.Count, \
-         $p.TotalProcessorTime.TotalSeconds"
+         $p.TotalProcessorTime.TotalSeconds.ToString([cultureinfo]::InvariantCulture)"
     );
     let out = run(
         "powershell.exe",

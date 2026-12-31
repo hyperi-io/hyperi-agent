@@ -72,7 +72,7 @@ discover:
     }
     # The agent reads a file once it holds 1,024 bytes.
     function StartTicking([string] $name, [string] $tick) {
-        $loop = "for /L %i in (1,1,600) do @echo $tick %i & ping -n 2 127.0.0.1 >nul"
+        $loop = "for /L %i in (1,1,600) do @(echo $tick %i & ping -n 2 127.0.0.1 >nul)"
         $id = @(Docker 'run', '-d', '--name', $name, $image, 'cmd', '/c', $loop)[-1]
         $log = "$moved\containers\$id\$id-json.log"
         WaitFor { (Test-Path -LiteralPath $log) -and (Get-Item -LiteralPath $log).Length -gt 2048 } 90 "$name has a log to read"

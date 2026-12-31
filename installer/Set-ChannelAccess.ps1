@@ -14,7 +14,7 @@ Adds, or removes, read access for the agent's service account on the channels it
 Event Log Readers cannot.
 
 .DESCRIPTION
-CAPI2/Operational, SMBClient/Operational, SMBServer/Audit and IIS-Configuration/Operational grant read to
+SMBClient/Operational, SMBServer/Audit and IIS-Configuration/Operational grant read to
 Administrators alone on a default host.
 A domain controller has no local Event Log Readers group, so Security is added there. -Grant
 appends one read entry for the account to each channel's access string, keeping the original in
@@ -22,8 +22,8 @@ the registry the first time. -Revoke puts the original back when the string is s
 -Grant wrote, and otherwise removes only the agent's entry, keeping a site's later change. A
 channel the host does not have is passed over.
 
--Grant also enables CAPI2, DriverFrameworks-UserMode, LSA and TaskScheduler Operational, which
-Windows ships off. The edge-integration-windows WEF client GPO turns the first three on.
+-Grant also enables DriverFrameworks-UserMode, LSA and TaskScheduler Operational, which
+Windows ships off. The edge-integration-windows WEF client GPO turns the first two on.
 -Revoke disables only the ones -Grant enabled.
 
 .PARAMETER Sid
@@ -40,10 +40,10 @@ $ErrorActionPreference = 'Stop'
 $Saved = 'HKLM:\SOFTWARE\HyperI\Agent\ChannelAccess'
 $Entry = "(A;;0x1;;;$Sid)"
 $Enabled = 'HKLM:\SOFTWARE\HyperI\Agent\ChannelEnabled'
-$ShippedOff = @('Microsoft-Windows-CAPI2/Operational', 'Microsoft-Windows-DriverFrameworks-UserMode/Operational', 'Microsoft-Windows-LSA/Operational', 'Microsoft-Windows-TaskScheduler/Operational')
+$ShippedOff = @('Microsoft-Windows-DriverFrameworks-UserMode/Operational', 'Microsoft-Windows-LSA/Operational', 'Microsoft-Windows-TaskScheduler/Operational')
 
 function Channels {
-    $names = @('Microsoft-Windows-CAPI2/Operational', 'Microsoft-Windows-SMBClient/Operational', 'Microsoft-Windows-SMBServer/Audit', 'Microsoft-IIS-Configuration/Operational')
+    $names = @('Microsoft-Windows-SMBClient/Operational', 'Microsoft-Windows-SMBServer/Audit', 'Microsoft-IIS-Configuration/Operational')
     if (-not (Get-LocalGroup -SID 'S-1-5-32-573' -ErrorAction SilentlyContinue)) {
         $names += 'Security'
     }

@@ -1144,8 +1144,14 @@ mod tests {
             assert!(reader.send(stream.clone(), None, cursor).is_ok());
             assert_eq!(reader.publishers.len(), 2, "{left} places left");
         }
+        let full = Instant::now();
+        let last = Publisher {
+            english: open_publisher(provider, ffi::EN_US),
+            ..no_tables(full)
+        };
+        reader.publishers.insert(provider.to_owned(), last);
         let closed = || ffi::CLOSED.load(std::sync::atomic::Ordering::Relaxed);
-        let (before, full) = (closed(), Instant::now());
+        let before = closed();
         let (waited, now_closed) = std::thread::scope(|scope| {
             let room = scope.spawn(|| {
                 while closed() == before && full.elapsed() < PUBLISHER_OPEN * 30 {

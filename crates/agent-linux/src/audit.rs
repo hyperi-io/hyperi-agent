@@ -18,15 +18,12 @@ use std::time::{Duration, Instant};
 
 use agent_core::file_tail::{LineFacts, docker_fields, pod_fields};
 use agent_core::platform::host_name;
-use rustix::time::{ClockId, clock_gettime};
 use serde_json::{Map, Value};
 use time::OffsetDateTime;
 
-type Fields = Map<String, Value>;
+use crate::host::HOST_PID_NAMESPACE;
 
-/// The process namespace of the host itself. In any other, the numbers auditd writes are of other
-/// processes.
-const HOST_PROCESSES: &str = "pid:[4026531836]";
+type Fields = Map<String, Value>;
 
 /// The events kept for their later records, as those of two events can be mixed.
 const EVENTS: usize = 64;
@@ -92,7 +89,8 @@ impl Containers {
     /// The containers of this host. None where the agent sees other processes than auditd does.
     pub fn new() -> Option<Self> {
         let namespace = std::fs::read_link("/proc/self/ns/pid").ok()?;
-        (namespace == Path::new(HOST_PROCESSES)).then(|| Self {
+        // In any other, the numbers auditd writes are of other processes.
+        (namespace == Path::new(HOST_PID_NAMESPACE)).then(|| Self {
             host: host_name(),
             proc: "/proc".into(),
             docker: vec![
@@ -240,11 +238,15 @@ fn told(line: &str) -> Option<Told<'_>> {
     })
 }
 
+/// A host's name without its domain.
+fn short(name: &str) -> &str {
+    name.split_once('.').map_or(name, |(short, _)| short)
+}
+
 /// Whether two names are of one host. Where only one has its domain, that is left out.
 fn is_same_host(one: &str, other: &str) -> bool {
     let has_both = one.contains('.') && other.contains('.');
-    let short = |name: &str| name.split('.').next().unwrap_or(name).to_owned();
-    one.eq_ignore_ascii_case(other) || !has_both && short(one).eq_ignore_ascii_case(&short(other))
+    one.eq_ignore_ascii_case(other) || !has_both && short(one).eq_ignore_ascii_case(short(other))
 }
 
 /// The word at `index` of a `/proc/<pid>/stat`, from the process's state on. The name before that
@@ -271,8 +273,7 @@ fn ran_at(stat: &str, time: f64) -> bool {
 }
 
 fn since_boot() -> f64 {
-    let now = clock_gettime(ClockId::Boottime);
-    Duration::try_from(now).unwrap_or_default().as_secs_f64()
+    agent_core::cert_health::monotonic_with_sleep().as_secs_f64()
 }
 
 #[allow(clippy::cast_precision_loss, reason = "the kernel's is 100")]

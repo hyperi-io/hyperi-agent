@@ -793,8 +793,13 @@ fn idle_profiles(platform: &dyn Platform, config: &AgentConfig) -> Vec<String> {
         Some(_) => &[],
     };
     let idle = config.collection.idle(os, selected).into_iter();
-    idle.map(|name| format!("`{name}` in profiles adds nothing to the agent on {os}"))
-        .collect()
+    let mut lines: Vec<String> = idle
+        .map(|name| format!("`{name}` in profiles adds nothing to the agent on {os}"))
+        .collect();
+    if config.sources.is_some() && config.collection.named_level().is_some() {
+        lines.push("the level in profiles has no effect: the config lists its sources".into());
+    }
+    lines
 }
 
 /// Sets up scalo's global cascade from policy and the environment. A config load sets it up

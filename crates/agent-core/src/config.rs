@@ -144,10 +144,10 @@ pub struct AgentConfig {
     /// Catalogue services to find and read, beside `sources`. Off unless named.
     #[serde(default)]
     pub discover: DiscoverSection,
-    /// What this host collects, by name and in any order: a level (`low`, `medium` or `high`), overlays such as `web` and `dns`, and services such as `nginx`. `docs/profiles.md` lists them. They add up, and the highest level counts. With no level named it starts at `medium`. The Linux, Windows and macOS endpoint integrations take the same names.
+    /// What this host collects, by name and in any order: a level (`low`, `medium` or `high`), overlays such as `web` and `dns`, and services such as `nginx`. `docs/reference/profiles.md` lists them. They add up, and the highest level counts. With no level named it starts at `medium`. The Linux, Windows and macOS endpoint integrations take the same names.
     #[serde(default)]
     pub profiles: Vec<String>,
-    /// Overlays and services to leave off, though `profiles` or the host has them. The same name in both lists is an error.
+    /// Overlays and services to leave off, though `profiles` or the host has them. A name in both lists is left out.
     #[serde(default)]
     pub leave_out: Vec<String>,
     /// The load budget and the masks of the platform's default selection, when `sources` is left out.
@@ -858,10 +858,10 @@ impl SourceSection {
 pub struct DiscoverSection {
     /// `none`, `all`, or a list of catalogue ids.
     pub services: ServiceSelection,
-    /// With `all`: the ids to leave out. `metrics.services` leaves them out too.
+    /// The ids to leave out, whatever turns them on. `metrics.services` leaves them out too.
     pub exclude: Vec<String>,
-    /// With `all`: read the logs of Docker containers and Kubernetes pods too. A service that
-    /// `services` names is read whole either way. On Linux it also adds the container to each
+    /// With `all` or a service from `profiles`: read the logs of Docker containers and Kubernetes
+    /// pods too. A service that `services` names is read whole either way. On Linux it also adds the container to each
     /// record of auditd's log.
     pub containers: bool,
     /// Seconds between looks for services installed, changed or removed since the last. At least 10.
@@ -902,12 +902,11 @@ impl DiscoverSection {
     pub fn selects(&self, id: &str) -> bool {
         let is_named = match &self.services {
             ServiceSelection::Keyword(SelectionKeyword::None) => false,
-            ServiceSelection::Keyword(SelectionKeyword::All) => {
-                !self.exclude.iter().any(|e| e == id)
-            }
+            ServiceSelection::Keyword(SelectionKeyword::All) => true,
             ServiceSelection::List(ids) => ids.iter().any(|i| i == id),
         };
-        (is_named || self.by_profile.contains(id)) && !self.left_out.contains(id)
+        let is_left_out = self.left_out.contains(id) || self.exclude.iter().any(|e| e == id);
+        (is_named || self.by_profile.contains(id)) && !is_left_out
     }
 
     /// Whether `services` names `id` itself, as opposed to `all`.
@@ -925,10 +924,11 @@ impl DiscoverSection {
     /// Whether any service is selected.
     #[must_use]
     pub fn is_on(&self) -> bool {
-        let is_named = !matches!(
-            self.services,
-            ServiceSelection::Keyword(SelectionKeyword::None)
-        );
+        let is_named = match &self.services {
+            ServiceSelection::Keyword(SelectionKeyword::None) => false,
+            ServiceSelection::Keyword(SelectionKeyword::All) => true,
+            ServiceSelection::List(ids) => ids.iter().any(|id| self.selects(id)),
+        };
         is_named || !self.by_profile.is_empty()
     }
 }
@@ -948,8 +948,9 @@ pub struct CollectionSection {
     /// `true` turns off the Windows credential masks. By default the Windows selection masks
     /// passwords and tokens in process command lines (Security 4688, Sysmon 1), PowerShell script
     /// blocks and pipeline output (4104, 4103), and Windows PowerShell's 400, 403, 600 and 800,
-    /// in the event's fields and its message text alike, whatever `scrub.mode` says. The scrub
-    /// still masks the credentials it finds.
+    /// in the event's fields and its message text alike, whatever `scrub.mode` says. On a Mac it
+    /// turns off the mask on the arguments of a denied `sudo` for a tool that takes a password. The
+    /// scrub still masks the credentials it finds.
     pub keep_credentials: bool,
     /// The level the budget stepped to, which detection uses in place of the one it starts at.
     #[serde(skip)]
@@ -1069,11 +1070,9 @@ impl CollectionSection {
         for (key, names) in [("profiles", &self.profiles), ("leave_out", &self.leave_out)] {
             for (i, name) in names.iter().enumerate() {
                 let why = if !profiles::is_known(name) {
-                    "is no level, overlay or service: docs/profiles.md lists them"
+                    "is no level, overlay or service: docs/reference/profiles.md lists them"
                 } else if key == "leave_out" && profiles::level(name).is_some() {
-                    "is a level, and a level is left out by naming a lower one in `profiles`"
-                } else if key == "leave_out" && self.profiles.contains(name) {
-                    "is in `profiles` too"
+                    "is a level: take the higher one out of `profiles` instead"
                 } else {
                     continue;
                 };
@@ -1838,7 +1837,7 @@ impl HyperiAuditStream {
 pub struct UnifiedLogSection {
     /// Unique among sources.
     pub name: String,
-    /// A `log` predicate picking the records read. Left out, the agent's own: sign-ins by SSH and at the console, refused passwords and privacy requests, sudo, installs, what Gatekeeper and `XProtect` stopped, and at `high` every privacy request and what an MDM does.
+    /// A `log` predicate picking the records read. Left out, the agent's own: sign-ins by SSH and at the console, refused passwords and privacy requests, a sudo that was turned down, what Gatekeeper and `XProtect` stopped, and at `high` every privacy request and what an MDM does.
     #[serde(default)]
     pub predicate: Option<String>,
     /// The level the agent's own predicate is for, [`Level::START`] where none is set.
@@ -5701,13 +5700,6 @@ sink:
                 "leave_out[0]: `high` is a level",
             ),
             (
-                &GOOD.replace(
-                    "state_dir:",
-                    "profiles: [web, dns]\nleave_out: [dns]\nstate_dir:",
-                ),
-                "leave_out[0]: `dns` is in `profiles` too",
-            ),
-            (
                 &GOOD.replace("state_dir:", "collection: { budget: { eps: 0 } }\nstate_dir:"),
                 "collection.budget.eps: 0 is below the minimum, 1",
             ),
@@ -6604,6 +6596,68 @@ sink:
             }
             let loaded = load(&text).map(|config| config.metrics.is_on());
             assert_eq!(loaded.as_ref().ok().copied(), on, "{name}: {loaded:?}");
+        }
+    }
+
+    #[test]
+    fn profiles_turn_services_on_and_leave_out_always_wins() {
+        // What the config adds, whether nginx and PostgreSQL are read, and whether discovery runs.
+        let cases = [
+            ("profiles: [high]", [false, false], false),
+            ("profiles: [nginx]", [true, false], true),
+            ("profiles: [nginx, nginx]", [true, false], true),
+            ("profiles: [web, postgresql]", [true, true], true),
+            ("profiles: [postgresql, web]", [true, true], true),
+            ("profiles: [iis]", [false, false], false),
+            (
+                "profiles: [web, nginx, database]\nleave_out: [nginx]",
+                [false, true],
+                true,
+            ),
+            (
+                "profiles: [nginx]\nleave_out: [nginx]",
+                [false, false],
+                false,
+            ),
+            ("profiles: [nginx]\nleave_out: [web]", [false, false], false),
+            (
+                "discover: { services: all }\nleave_out: [nginx]",
+                [false, true],
+                true,
+            ),
+            (
+                "discover: { services: [nginx] }\nleave_out: [web]",
+                [false, false],
+                false,
+            ),
+            ("discover: { services: [] }", [false, false], false),
+            (
+                "profiles: [web, postgresql]\ndiscover: { exclude: [nginx] }",
+                [false, true],
+                true,
+            ),
+        ];
+        for (more, reads, is_on) in cases {
+            let text = GOOD.replace("state_dir:", &format!("{more}\nstate_dir:"));
+            let mut config = load(&text).unwrap();
+            config.apply_profiles("linux");
+            let discover = &config.discover;
+            let read = ["nginx", "postgresql"].map(|id| discover.selects(id));
+            assert_eq!((read, discover.is_on()), (reads, is_on), "{more}");
+        }
+    }
+
+    #[test]
+    fn docker_on_windows_is_turned_on_and_off_by_its_name() {
+        for (more, reads) in [
+            ("profiles: [docker]", true),
+            ("profiles: [container]", true),
+            ("discover: { services: all }\nleave_out: [docker]", false),
+        ] {
+            let text = GOOD.replace("state_dir:", &format!("{more}\nstate_dir:"));
+            let mut config = load(&text).unwrap();
+            config.apply_profiles("windows");
+            assert_eq!(config.discover.selects("docker"), reads, "{more}");
         }
     }
 

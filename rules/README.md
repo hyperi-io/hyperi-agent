@@ -30,11 +30,11 @@ Each file is `{"format": 1, "rules": [...]}`, a rule to a line. The schema refus
 
 A label needs a match no other event of its source meets, so it starts at the front of a message, or names the provider where any program can write to the channel.
 
-`uv run scripts/rules.py` checks all of it, and lists retired techniques and drops on a labelled event. `uv run scripts/wef_lists.py` writes the agent's Windows query lists, which are committed.
+`uv run scripts/rules.py` checks all of it but the names in `collect` and `goals`, which `scripts/profiles.py` checks here. It lists retired techniques and drops on a labelled event. `uv run scripts/wef_lists.py` writes the agent's Windows query lists, which are committed.
 
 ## Profiles
 
-`profiles/labels.json` has the levels and overlays, `services.json` the services, and `goals.json` what each profile is there to show, with the level or overlay on each OS. `standards.json` has the controls a goal answers to. `uv run scripts/profiles.py` checks them against each other and against MITRE's table, and writes [the reference page](../docs/reference/profiles.md).
+`profiles/labels.json` has the levels and overlays, `services.json` the services, and `goals.json` what each profile is there to show, with the levels, overlays and services that show it on each OS. `standards.json` has the controls a goal answers to. `uv run scripts/profiles.py` checks them against each other and against MITRE's table, and writes [the reference page](../docs/reference/profiles.md).
 
 Profiles add up, and a product built from these files has to prove it:
 
@@ -76,7 +76,7 @@ A copy is a folder, `shared/`, with the same paths inside and a pin beside them:
 ```
 
 1. Copy `scripts/rules.py`, `scripts/shared_files.py` and `scripts/web.py` to `shared/scripts/`.
-2. Write `shared/pin.json` with the version and commit to start from, and under `files` an empty hash for each file to copy: those three, `rules/schema.json`, `rules/fields.json`, `rules/workflow/shared-files.yml`, `attack/attack.json`, `attack/LICENSE-MITRE.txt`, the `rules/` files the repo uses, `rules/collect/LICENSE-MICROSOFT.txt` with `collect/windows.json`, `rules/samples/` with any `noise/` file, and any `compliance/` file. A folder in `folders` is copied whole, so a file added or removed there comes with an update. Its files need no line in `files`.
+2. Write `shared/pin.json` with the version and commit to start from, and under `files` an empty hash for each file to copy: those three, the files in `rules/profiles/`, `rules/schema.json`, `rules/fields.json`, `rules/workflow/shared-files.yml`, `attack/attack.json`, `attack/LICENSE-MITRE.txt`, the `rules/` files the repo uses, `rules/collect/LICENSE-MICROSOFT.txt` with `collect/windows.json`, `rules/samples/` with any `noise/` file, and any `compliance/` file. A folder in `folders` is copied whole, so a file added or removed there comes with an update. Its files need no line in `files`.
 3. Fetch them all with `uv run shared/scripts/shared_files.py update shared/pin.json --commit <sha> --report report.md`.
 4. Copy `shared/rules/workflow/shared-files.yml` to `.github/workflows/`, and again when a pull request changes it. The check fails while the two differ.
 5. Keep Renovate off the copies, or it changes an action in one and the check fails: `{"matchFileNames": [".github/workflows/shared-files.yml", "shared/**"], "enabled": false}` in `packageRules`.

@@ -4,8 +4,4 @@
     <!-- win-process-started: Process Create (4688), which Sysmon's own event 1 says more of. -->
     <Select Path="Security">*[System[EventID=4688]]</Select>
   </Query>
-  <Query Id="103" Path="Microsoft-Windows-Windows Defender/Operational">
-    <!-- win-defender-settings-no-sysmon: Defender setting changed (5007), an exclusion among them, which Sysmon shows by itself in the registry. -->
-    <Select Path="Microsoft-Windows-Windows Defender/Operational">*[System[(EventID=5007)]]</Select>
-  </Query>
 </QueryList>

@@ -39,7 +39,7 @@ const STAT_MODES: [CpuMode; 8] = [
 const SECTOR_BYTES: u64 = 512;
 
 /// The host's process namespace has this number on every Linux, set in the kernel's source.
-const HOST_PID_NAMESPACE: &str = "pid:[4026531836]";
+pub(crate) const HOST_PID_NAMESPACE: &str = "pid:[4026531836]";
 
 /// How many of a processor's ticks `/proc` counts in a second, on every architecture built for.
 const TICKS: u64 = 100;
@@ -153,12 +153,11 @@ pub fn mounts() -> Vec<Mount> {
     if in_a_container() {
         return Vec::new();
     }
-    let own = text("/proc/self/mountinfo");
     let host = text("/proc/1/mountinfo");
     if host.is_empty() {
-        parse_mounts(&own, &own, false)
+        own_mounts()
     } else {
-        parse_mounts(&host, &own, true)
+        parse_mounts(&host, &text("/proc/self/mountinfo"), true)
     }
 }
 

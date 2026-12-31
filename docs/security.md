@@ -43,7 +43,7 @@ macOS doesn't compare the opened path, so a watched folder's fixed part there sh
 
 ## Credentials in events
 
-Every source is [scrubbed](filters.md#scrubbing) for credentials and personal data by default. On Windows the default selection also masks passwords and tokens in process command lines and PowerShell script blocks before a record leaves the source. It masks both the event's fields and its rendered `message`, and [filters](filters.md#masks-on-the-windows-default) lists what it matches. `collection.keep_credentials: true` turns those masks off and leaves the scrub on.
+Every source is [scrubbed](filters.md#scrubbing) for credentials and personal data by default. On Windows the default selection also masks passwords and tokens in process command lines and PowerShell script blocks before a record leaves the source. It masks both the event's fields and its rendered `message`, and [filters](filters.md#masks-on-the-windows-default) lists what it matches. On a Mac it masks the arguments of a denied `sudo` for a tool that takes a password, such as `dscl`. `collection.keep_credentials: true` turns those masks off and leaves the scrub on.
 
 ## Files in people's homes
 

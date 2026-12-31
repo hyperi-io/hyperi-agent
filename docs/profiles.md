@@ -7,7 +7,7 @@ profiles: [high, web, tls-check]
 leave_out: [rras]
 ```
 
-With neither set, the agent starts at `medium` and adds the services it finds on Windows. The names are in [the reference](reference/profiles.md). Name `file-server` where an image build or `dism` put the role in, as Windows notes that only once Server Manager or `Get-WindowsFeature` has run.
+With neither set, the agent starts at `medium` and adds the services it finds on Windows, but for OpenSSH and RD Gateway, which are read only when named. The names are in [the reference](reference/profiles.md). Name `file-server` where an image build or `dism` put the role in, as Windows notes that only once Server Manager or `Get-WindowsFeature` has run.
 
 ## Three kinds
 
@@ -20,7 +20,7 @@ With neither set, the agent starts at `medium` and adds the services it finds on
 - The order doesn't matter, and naming one twice changes nothing.
 - Of two levels the higher counts. So one team can ask for `low` everywhere, and another for `high` on its web servers.
 - No profile takes away what another collects. `leave_out` is the one thing that does: it takes off an overlay or a service, however it was turned on.
-- A name in both lists is an error, and so is a name that isn't a profile. `leave_out` takes no level: name a lower one in `profiles`.
+- A name in both lists is left out. A name that isn't a profile is an error. `leave_out` takes no level: to go lower, take the higher one out of `profiles`.
 - A level you name stays put. With none named, the [load budget](collection.md#the-load-budget) may step it.
 
 ## What a name does

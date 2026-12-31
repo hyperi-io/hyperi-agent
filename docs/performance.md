@@ -4,16 +4,15 @@ What the agent costs a host, then the instruction counts of the paths every reco
 
 ## What it costs a host
 
-At 1,000 log lines a second the agent uses about 1% of one CPU core and 60 MiB of memory.
+At 1,000 log lines a second the agent uses about 1% of one CPU core and 60 MiB of memory. Idle, it uses under 0.1% and about 50 MiB.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="charts/what-a-host-pays-dark.svg">
-  <img alt="The agent uses 0.03% of one CPU core idle, about 1% at 1,000 log lines a second and 13% to 15% at 10,000." src="charts/what-a-host-pays-light.svg">
+  <img alt="The agent uses under 0.1% of one CPU core idle, about 1% at 1,000 log lines a second and 13% to 15% at 10,000." src="charts/what-a-host-pays-light.svg">
 </picture>
 
 | Lines a second | Linux CPU [%] | Linux memory [MiB] | Mac CPU [%] | Mac memory [MiB] |
 | ---: | ---: | ---: | ---: | ---: |
-| 0 | 0.0 | 52 | 0.0 | 50 |
 | 100 | 0.2 | 56 | 0.2 | 52 |
 | 1,000 | 1.4 | 60 | 1.2 | 59 |
 | 10,000 | 15.3 | 67 | 12.7 | 68 |
@@ -24,7 +23,7 @@ TLS to the receiver isn't in it. Nor are filter rules of yours or other sources 
 
 The installed service has a ceiling too. On Linux it's one core, and the agent gives way to other work (`CPUQuota=100%`, `CPUWeight=20`, `Nice=10`). On Windows it's 25% of the host's CPU ([`pipeline.cpu_cap_percent`](configuration.md)).
 
-To measure a host of yours:
+To measure a host of yours (on a Mac the program is `/usr/local/bin/hyperi-agent`):
 
 ```bash
 env SOAK_AGENT_BIN=/usr/bin/hyperi-agent SOAK_RATE=1000 SOAK_SECS=60 \
@@ -63,7 +62,7 @@ A plain run checks each arm's work and records nothing. To run one workload, add
 
 `scripts/gen_instr_fixture.py` writes the fixtures and each arm's expected digest from a fixed seed. `--check` fails when a committed file differs.
 
-`scripts/performance.py` writes the counts below from the newest run in performance.tsv, and CI runs its `--check`. After a change, draw the chart again in `docs/charts` with `merrow chart render what-a-line-costs.yaml --out .`.
+`scripts/performance.py` writes the counts below from the newest run in performance.tsv, and CI runs its `--check`. After a change, draw both charts again in `docs/charts` with `merrow chart render <chart>.yaml --out .`.
 
 ## Workloads
 

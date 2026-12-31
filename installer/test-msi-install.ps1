@@ -58,8 +58,11 @@ Check ((Get-ExeVersion) -eq $FirstVersion) "the exe is $FirstVersion (found $(Ge
 foreach ($name in 'LICENSE.txt', 'THIRD-PARTY-NOTICES.txt') {
     Check ((Get-Item (Join-Path (Split-Path $Bin) $name)).Length -gt 1000) "the install placed $name"
 }
-$selection = @(Get-ChildItem $Data -Filter 'hyperi-wef-*.xml').Count
-Check ($selection -eq 16) "the install placed every query list (found $selection)"
+$lists = foreach ($level in 'low', 'medium', 'high') { $level; "no-sysmon-$level" }
+$lists += 'ad-ds', 'ad-fs', 'dns-server', 'file-server', 'iis', 'mssql', 'nps', 'rd-gateway', 'rras', 'sshd'
+$wanted = ($lists | ForEach-Object { "hyperi-wef-$_.xml" } | Sort-Object) -join ' '
+$found = (Get-ChildItem $Data -Filter 'hyperi-wef-*.xml' | ForEach-Object { $_.Name } | Sort-Object) -join ' '
+Check ($found -eq $wanted) "the install placed every query list (found $found)"
 foreach ($name in $Channels) {
     Check ((ChannelAccess $name).Contains($ChannelEntry)) "the account can read $name"
 }

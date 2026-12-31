@@ -164,14 +164,14 @@
     <Select Path="Microsoft-Windows-Windows Defender/Operational">*[System[(EventID=1121 or EventID=1123 or EventID=1126)]]</Select>
   </Query>
   <Query Id="106" Path="Microsoft-Windows-CodeIntegrity/Operational">
-    <!-- win-app-control-blocked: App Control or the driver blocklist blocked a file (3077), a kernel file has no valid signature (3004). -->
-    <Select Path="Microsoft-Windows-CodeIntegrity/Operational">*[System[(EventID=3004 or EventID=3077)]]</Select>
+    <!-- win-app-control-blocked: App Control or the driver blocklist blocked a file (3033, 3077), a kernel file has no valid signature (3004). -->
+    <Select Path="Microsoft-Windows-CodeIntegrity/Operational">*[System[(EventID=3004 or EventID=3033 or EventID=3077)]]</Select>
   </Query>
   <Query Id="109" Path="Microsoft-Windows-AppLocker/EXE and DLL">
-    <!-- win-applocker-blocked: AppLocker or App Control blocked a program (8004), a script or installer (8007, 8029, 8036, 8040) or a packaged app (8022, 8025). -->
+    <!-- win-applocker-blocked: AppLocker or App Control blocked a program (8004), a script or installer (8007, 8029, 8036, 8040) or a packaged app (8022, 8025, 8027). -->
     <Select Path="Microsoft-Windows-AppLocker/EXE and DLL">*[System[(EventID=8004)]]</Select>
     <Select Path="Microsoft-Windows-AppLocker/MSI and Script">*[System[(EventID=8007 or EventID=8029 or EventID=8036 or EventID=8040)]]</Select>
-    <Select Path="Microsoft-Windows-AppLocker/Packaged app-Execution">*[System[(EventID=8022)]]</Select>
+    <Select Path="Microsoft-Windows-AppLocker/Packaged app-Execution">*[System[(EventID=8022 or EventID=8027)]]</Select>
     <Select Path="Microsoft-Windows-AppLocker/Packaged app-Deployment">*[System[(EventID=8025)]]</Select>
   </Query>
 </QueryList>

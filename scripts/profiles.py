@@ -1,6 +1,6 @@
 # /// script
 # requires-python = ">=3.15"
-# dependencies = ["jsonschema>=4.26.0,<5"]
+# dependencies = ["jsonschema==4.26.0"]
 # [tool.uv]
 # exclude-newer = "7 days"
 # ///
@@ -69,7 +69,10 @@ def names(files: rules.Files, os: str | None = None) -> set[str]:
 
 
 def form_faults(files: rules.Files) -> Iterator[str]:
-    """Yield each file that is missing, and what the others break of the schema."""
+    """Yield each file missing or too many, and what the others break of the schema."""
+    wanted = {SCHEMA, *(f"{FOLDER}{kind}.json" for kind in KINDS)}
+    for name in sorted(n for n in files if n.startswith(FOLDER) and n not in wanted):
+        yield f"{name}: nothing reads this file"
     for kind in KINDS:
         name = f"{FOLDER}{kind}.json"
         if name not in files:
@@ -177,6 +180,8 @@ def rule_faults(files: rules.Files) -> Iterator[str]:
                     yield f"{rule['id']}: {name} is no profile with anything on {os}"
             if len(set(where) & set(rules.LEVELS)) > 1:
                 yield f"{rule['id']}: a level holds those below it, so it names one"
+            if "without" in rule and set(where) - set(rules.LEVELS):
+                yield f"{rule['id']}: `without` goes with a level alone"
             for goal in rule.get("goals", ()):
                 if os not in goals.get(goal, ()):
                     yield f"{rule['id']}: {goal} is no goal on {os}"

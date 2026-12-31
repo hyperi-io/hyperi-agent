@@ -300,15 +300,12 @@ impl PipelineStats {
     }
 
     /// Counts `records` as stored, and notes when. The first is logged, so a new install shows that
-    /// its receiver takes records.
+    /// records get out.
     pub fn record_delivery(&self, records: u64) {
         self.delivered.fetch_add(records, Ordering::Relaxed);
         let now = unix_nanos(OffsetDateTime::now_utc());
         if self.last_delivered_nanos.swap(now, Ordering::Relaxed) == 0 {
-            tracing::info!(
-                records,
-                "the receiver took the first records since the start"
-            );
+            tracing::info!(records, "the first records since the start are delivered");
         }
     }
 

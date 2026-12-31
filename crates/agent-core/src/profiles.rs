@@ -51,6 +51,9 @@ struct Services {
 struct Service {
     id: String,
     overlays: Vec<String>,
+    /// Too common to turn on where it is found.
+    #[serde(default)]
+    by_name_only: bool,
     on: BTreeMap<String, On>,
 }
 
@@ -114,6 +117,12 @@ fn service(name: &str) -> Option<&'static Service> {
     NAMES.services.iter().find(|service| service.id == name)
 }
 
+/// Whether the service `id` is on only where `profiles` names it or its overlay.
+#[must_use]
+pub fn is_by_name_only(id: &str) -> bool {
+    service(id).is_some_and(|service| service.by_name_only)
+}
+
 /// What `name` turns on under `os`: an overlay's services, the service itself, or an overlay that
 /// stands for none. Empty for a level, and where it has nothing there.
 #[must_use]
@@ -143,8 +152,6 @@ pub fn catalogue(id: &str, os: &str) -> &'static [String] {
 
 #[cfg(test)]
 mod tests {
-    use std::path::Path;
-
     use super::*;
     use crate::catalogue::Catalogue;
 
@@ -182,14 +189,18 @@ mod tests {
         assert!(stands_for("compliance", "macos").is_empty());
     }
 
-    /// A definition that was renamed would leave its service unread, with nothing said.
+    /// A definition with no service couldn't be turned on by `profiles` or off by `leave_out`.
     #[test]
-    fn each_definition_a_service_names_is_in_the_catalogue() {
-        let catalogue = Catalogue::load(Path::new("/no/agent.yaml"), &[]).unwrap();
-        for service in &NAMES.services {
-            for id in service.on.values().flat_map(|on| &on.catalogue) {
-                assert!(catalogue.entry(id).is_some(), "{}: {id}", service.id);
-            }
-        }
+    fn the_services_name_every_definition_and_no_other() {
+        let catalogue = Catalogue::built_in().unwrap();
+        let defined = catalogue.entries().iter();
+        let defined = defined.map(|entry| (entry.os.clone(), entry.id.clone()));
+        let named = NAMES.services.iter().flat_map(|service| &service.on);
+        let named =
+            named.flat_map(|(os, on)| on.catalogue.iter().map(|id| (os.clone(), id.clone())));
+        assert_eq!(
+            named.collect::<BTreeSet<_>>(),
+            defined.collect::<BTreeSet<_>>()
+        );
     }
 }

@@ -28,6 +28,7 @@ ROOT = Path(__file__).resolve().parent.parent
 PAGE = ROOT / "docs/performance.md"
 ROWS = ROOT / "docs/performance.tsv"
 CHART = ROOT / "docs/charts/what-a-line-costs.tsv"
+HOST_CHART = ROOT / "docs/charts/what-a-host-pays.tsv"
 WORKLOAD = re.compile(r"(W\d+) is ")
 ARM = re.compile(r"\| `(\w+)` \| ([^|]+) \| [^|]+ \| [^|]+ \|")
 
@@ -99,23 +100,26 @@ def filled(page: str, cells: Mapping[Arm, tuple[float, float]]) -> str:
 
 
 def chart(cells: Mapping[Arm, tuple[float, float]]) -> str:
-    """Return the chart's data: each step's instructions a line, less the copy."""
+    """Return the chart's data: each step's instructions a line."""
     lines = ["# source: scripts/performance.py", "subject\tshipped\tvalue"]
-    for label, shipped, (workload, arm) in STEPS:
-        # W1 reads its lines from a file and copies no batch.
-        copy = 0 if workload == "W1" else cells[workload, "copy_b64"][0]
-        lines.append(f"{label}\t{shipped}\t{cells[workload, arm][0] - copy:.0f}")
+    for label, shipped, arm in STEPS:
+        lines.append(f"{label}\t{shipped}\t{cells[arm][0]:.0f}")
     return "\n".join(lines) + "\n"
 
 
-def undrawn(data: str) -> list[str]:
-    """Return the chart's drawings that lack a value of its data."""
-    values = [f"{int(line.split('\t')[2]):,}" for line in data.splitlines()[2:]]
+def undrawn(chart: Path) -> list[str]:
+    """Return a chart's drawings that lack a label or a value of its data."""
+    rows = chart.read_text(encoding="utf-8").splitlines()[2:]
+    parts = [line.split("\t") for line in rows]
+    wanted = {label for label, _, _ in parts}
+    wanted |= {f"{int(v):,}" if v.isdecimal() else v for _, _, v in parts}
     drawings = [
-        CHART.with_name(f"{CHART.stem}-{look}.svg") for look in ("light", "dark")
+        chart.with_name(f"{chart.stem}-{look}.svg") for look in ("light", "dark")
     ]
     texts = {path.name: path.read_text(encoding="utf-8") for path in drawings}
-    return [name for name, text in texts.items() if any(v not in text for v in values)]
+    return [
+        name for name, text in texts.items() if any(f">{w}<" not in text for w in wanted)
+    ]
 
 
 def main() -> int:
@@ -139,7 +143,7 @@ def main() -> int:
             name = path.relative_to(ROOT)
             print(f"{name} is out of date: run scripts/performance.py", file=sys.stderr)
             return 1
-    if old := undrawn(written[CHART]):
+    if old := [*undrawn(CHART), *undrawn(HOST_CHART)]:
         print(f"{', '.join(old)}: draw the chart again", file=sys.stderr)
         return 1
     return 0

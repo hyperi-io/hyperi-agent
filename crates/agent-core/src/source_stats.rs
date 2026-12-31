@@ -18,6 +18,7 @@ use std::time::Duration;
 
 use serde::Serialize;
 use tokio::sync::mpsc;
+use tokio::sync::mpsc::error::TrySendError;
 
 use crate::pipeline::{Backoff, PipelineConfig};
 use crate::source::Envelope;
@@ -110,8 +111,11 @@ impl SourceStats {
         out: &mpsc::Sender<Envelope>,
         envelope: Envelope,
     ) -> Result<(), PipelineClosed> {
-        self.count_send(envelope, |envelope| {
-            out.blocking_send(envelope).map_err(|_| PipelineClosed)
+        self.count_send(envelope, |envelope| match out.try_send(envelope) {
+            Err(TrySendError::Full(envelope)) => {
+                out.blocking_send(envelope).map_err(|_| PipelineClosed)
+            }
+            sent => sent.map_err(|_| PipelineClosed),
         })
     }
 

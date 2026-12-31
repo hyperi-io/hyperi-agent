@@ -175,7 +175,13 @@
       "required": ["id", "collect", "select", "why"],
       "properties": {
         "id": {"$ref": "#/$defs/id"},
-        "collect": {"$ref": "#/$defs/collect"},
+        "collect": {
+          "description": "The level it is picked up from. No overlay or service picks one up on macOS.",
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 1,
+          "items": {"enum": ["low", "medium", "high"]}
+        },
         "without": {"description": "Picked up only where the macOS endpoint integration's audit stream isn't there to show it.", "const": "audit"},
         "select": {"description": "A predicate `log` takes.", "$ref": "#/$defs/text"},
         "why": {"$ref": "#/$defs/text"},

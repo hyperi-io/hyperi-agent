@@ -269,7 +269,7 @@ const fn mark(service: &'static str, key: &'static str) -> Mark {
     not(windows),
     allow(dead_code, reason = "only Windows reads the registry")
 )]
-const MARKS: [Mark; 9] = [
+const MARKS: [Mark; 7] = [
     mark("ad-fs", r"SYSTEM\CurrentControlSet\Services\adfssrv"),
     mark("dns-server", r"SYSTEM\CurrentControlSet\Services\DNS"),
     Mark {
@@ -283,14 +283,12 @@ const MARKS: [Mark; 9] = [
         r"SOFTWARE\Microsoft\Microsoft SQL Server\Instance Names\SQL",
     ),
     mark("nps", r"SYSTEM\CurrentControlSet\Services\IAS"),
-    mark("rd-gateway", r"SYSTEM\CurrentControlSet\Services\TSGateway"),
     // Every Windows has this service, turned off until it is set up.
     Mark {
         service: "rras",
         key: r"SYSTEM\CurrentControlSet\Services\RemoteAccess",
         value: Some(("Start", &[2, 3])),
     },
-    mark("sshd", r"SYSTEM\CurrentControlSet\Services\sshd"),
 ];
 
 /// The services found by what the registry holds, each with how. A domain controller's product
@@ -500,9 +498,14 @@ fn choose_list(path: &Path, dir: &Path) -> Option<Chosen> {
             .map_err(|e| format!("{}: {e}", path.display()))
     });
     match read {
+        // As shipped, so a query another list has too is seen to be the same one.
+        Ok(text) if query::same(&text, built_in) => Some(Chosen {
+            text: built_in.to_owned(),
+            is_shipped: true,
+        }),
         Ok(text) => Some(Chosen {
-            is_shipped: query::same(&text, built_in),
             text,
+            is_shipped: false,
         }),
         Err(e) => {
             tracing::warn!(
@@ -689,21 +692,30 @@ mod tests {
     fn each_listed_service_is_known_detected_and_shipped() {
         for id in LISTED {
             assert!(profiles::stands_for(id, "windows").contains(id), "{id}");
-            assert!(id == AD_DS || MARKS.iter().any(|m| m.service == id), "{id}");
+            let is_found = id == AD_DS || MARKS.iter().any(|m| m.service == id);
+            assert_ne!(is_found, profiles::is_by_name_only(id), "{id}");
             let name = format!("hyperi-wef-{id}.xml");
             assert!(SHIPPED.iter().any(|(one, _)| *one == name), "{id}");
         }
-        assert_eq!(MARKS.len() + 1, LISTED.len());
         assert_eq!(SHIPPED.len(), LISTED.len() + 6);
+        let assets = std::fs::read_dir(concat!(env!("CARGO_MANIFEST_DIR"), "/assets")).unwrap();
+        let paths = assets.map(|file| file.unwrap().path());
+        let lists = paths.filter(|path| path.extension().is_some_and(|end| end == "xml"));
+        let lists = lists.map(|path| path.file_name().unwrap().to_str().unwrap().to_owned());
+        let lists: BTreeSet<String> = lists.collect();
+        let shipped = SHIPPED.iter().map(|(name, _)| (*name).to_owned());
+        assert_eq!(shipped.collect::<BTreeSet<_>>(), lists);
     }
 
-    /// The queries of `section`, as written.
+    /// What each query of `section` selects.
     fn queries(section: &SourceSection) -> Vec<String> {
         let SourceSection::WindowsEventLog(section) = section else {
             panic!("not an Event Log source")
         };
         let text = section.query_list_text.as_deref().unwrap();
-        let queries = text.split("<Query ").skip(1);
+        let queries = text
+            .split("</Query>")
+            .filter_map(|q| q.find("<Select").map(|at| &q[at..]));
         queries.map(|q| q.trim_end().to_owned()).collect()
     }
 
@@ -1008,12 +1020,12 @@ mod tests {
                 Some((44, "services none", false)),
             ),
             row(
-                "a level file with other line endings",
-                Level::Low,
-                [&[], &[]],
+                "a level file with other line endings, and a service with queries it has too",
+                Level::Medium,
+                [&["file-server"], &[]],
                 false,
-                Some((LOW, Change::LineEndings)),
-                Some((43, "services none", true)),
+                Some(("hyperi-wef-medium.xml", Change::LineEndings)),
+                Some((76, "file-server (`file-server` in profiles)", true)),
             ),
             // The Windows binary alone sets the check there, and acl.rs tests it.
             #[cfg(unix)]
@@ -1099,7 +1111,7 @@ mod tests {
             let count = if has_sysmon {
                 "74 queries"
             } else {
-                "76 queries"
+                "75 queries"
             };
             assert!(
                 reason.contains(wanted) && reason.contains(count),

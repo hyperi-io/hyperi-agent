@@ -1396,6 +1396,27 @@ fn run_windows(body: &str, host: &Mem) -> Result<Vec<String>, String> {
 
 #[cfg(unix)]
 #[test]
+fn a_config_that_does_not_parse_is_no_fault_of_the_container_logs_alone() {
+    let body = "os: linux\ninstalled: [file: /c/a.json]\nconfig: [file: /c/a.json]\nformat: json
+logs:
+  - { part: host, file: /v/host.log, when: [{ setting: host, is: set }] }
+  - { part: containers, fields: docker-json, each: { setting: path } }";
+    for (text, in_containers) in [(r#"{"host": "yes""#, false), (r#"{"path": "logs"}"#, true)] {
+        let host = Mem::default().file("/c/a.json", text);
+        let service = service(body, &host, &Handlers::new()).unwrap();
+        let copies = service.installed().unwrap();
+        let config = service.config_of(&copies[0]).unwrap();
+        let missing = service.logs_from(&copies[0], &config).unwrap_err();
+        assert_eq!(
+            missing.in_containers, in_containers,
+            "{text}: {}",
+            missing.why
+        );
+    }
+}
+
+#[cfg(unix)]
+#[test]
 fn a_container_logs_faults_are_kept_apart_from_the_hosts_journal() {
     let body = "os: linux\ninstalled: [file: /c/n.conf]\nconfig: [file: /c/n.conf]\nformat: nginx
 logs:

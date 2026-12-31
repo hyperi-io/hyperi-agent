@@ -35,7 +35,7 @@ The integration's spool cap still deletes the oldest segments when the spool is 
 
 After the clock steps back the writer can append to the newest segment, which is why the cursor file never names it. The agent reads the new lines from where it stopped.
 
-Set the integration's `outputs` to `hyperi-agent` in its config file, the `io.hyperi.audit` managed preferences, or Ansible's `hyperi_audit_outputs: [hyperi-agent]`. Then restart its forwarder to read the change: `sudo launchctl kickstart -k system/io.hyperi.audit.forwarder`. The forwarder then sends nothing, and the agent sends each record at least once. The spool is root's alone, so run `sudo hyperi-agent validate --explain` to see this selection.
+Set the integration's `forward` to `false` in its config file, the `io.hyperi.audit` managed preferences, or Ansible's `hyperi_forward`. Then restart its forwarder to read the change: `sudo launchctl kickstart -k system/io.hyperi.audit.forwarder`. The forwarder then sends nothing, and the agent sends each record at least once. The spool is root's alone, so run `sudo hyperi-agent validate --explain` to see this selection.
 
 ## macOS without the integration
 
@@ -49,17 +49,17 @@ Both sources drop the agent's own records.
 
 ## Windows levels and services
 
-The MSI installs one query list per level, each holding the level below, and one per service: Active Directory, AD FS, DNS Server, File Server, IIS, NPS, OpenSSH, RD Gateway, Routing and Remote Access and SQL Server. A service's list is read where the host has it or `profiles` names it. A host with no Sysmon log also gets `hyperi-wef-no-sysmon-<level>.xml`, with the events that stand in for Sysmon's. Each channel but Security, System and Application is optional: one the host lacks or loses is looked for every 60 seconds.
+The MSI installs one query list per level, each holding the level below, and one per service: Active Directory, AD FS, DNS Server, File Server, IIS, NPS, OpenSSH, RD Gateway, Routing and Remote Access and SQL Server. A service's list is read where the host has it or `profiles` names it. OpenSSH and RD Gateway need naming. A host with no Sysmon log also gets `hyperi-wef-no-sysmon-<level>.xml`, with the events that stand in for Sysmon's. The agent looks for Sysmon as it starts, so restart it once you add or remove Sysmon. Each channel but Security, System and Application is optional: one the host lacks or loses is looked for every 60 seconds.
 
 Each level reads `ForwardedEvents`, so a Windows Event Collector sends what other hosts forward, with the origin in `host.name` and the collector in `host.via`. To send fewer, select `ForwardedEvents` in each level's list.
 
 Once you change what a list selects, the agent sends the [known noise](filters.md#known-noise) of all of them. A list that is gone, that the Event Log rejects or that others can change is replaced by the built-in one, with a warning.
 
-The lists are written from [rules/collect/windows.json](../rules/README.md), which edge-integration-windows builds its WEF subscriptions from too. Windows ships CAPI2, DriverFrameworks-UserMode, LSA and TaskScheduler Operational off. The MSI enables all four. A full uninstall disables those it enabled.
+The lists are written from [rules/collect/windows.json](../rules/README.md), which edge-integration-windows builds its WEF subscriptions from too. The MSI enables DriverFrameworks-UserMode, LSA and TaskScheduler Operational, which Windows ships off. A full uninstall disables those it enabled.
 
 Where the agent runs, keep edge-integration-windows' audit policy GPO and Sysmon but keep its WEF client GPO off so each record arrives once. Put those hosts in a group with a Deny "Apply group policy" entry on the WEF client GPO, in GPMC under Delegation, Advanced.
 
-CAPI2/Operational, SMBClient/Operational, SMBServer/Audit and IIS-Configuration/Operational grant read to Administrators alone, and a domain controller has no local Event Log Readers group for Security. So the MSI adds a read entry for the agent's own account to each, and puts the original back on uninstall. IIS-Configuration/Operational is off on a fresh IIS host until a site turns it on with `wevtutil sl Microsoft-IIS-Configuration/Operational /e:true`.
+SMBClient/Operational, SMBServer/Audit and IIS-Configuration/Operational grant read to Administrators alone, and a domain controller has no local Event Log Readers group for Security. So the MSI adds a read entry for the agent's own account to each, and puts the original back on uninstall. IIS-Configuration/Operational is off on a fresh IIS host until a site turns it on with `wevtutil sl Microsoft-IIS-Configuration/Operational /e:true`.
 
 ## The load budget
 

@@ -75,7 +75,7 @@ What the agent reads of each: `events` is an Event Log list, `logs` its log file
 | `dhcp-server` | dhcp | - | logs | - |
 | `dns-server` | dns | - | events and logs | - |
 | `dnsmasq` | dns | - | - | - |
-| `docker` | container | logs | - | - |
+| `docker` | container | logs | logs | - |
 | `dovecot` | mail | logs | - | - |
 | `entra-connect` | directory | - | - | - |
 | `envoy` | proxy | - | - | - |

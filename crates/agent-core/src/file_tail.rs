@@ -2753,7 +2753,14 @@ impl Shaper<'_> {
         // Before the filters, as a line they drop may be the one that names an event's process.
         let facts = self.config.facts.as_ref();
         let facts = facts.filter(|_| matches!(format, Format::Plain));
-        let facts = facts.and_then(|facts| facts.fields(&message));
+        let facts = facts.and_then(|facts| {
+            let mut told = None;
+            for line in message.lines() {
+                let now = facts.fields(line);
+                told = told.or(now);
+            }
+            told
+        });
         let excluded = self.config.exclude.iter().any(|re| re.is_match(&message));
         let unmatched = !self.config.include.is_empty()
             && !self.config.include.iter().any(|re| re.is_match(&message));

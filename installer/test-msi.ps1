@@ -99,11 +99,11 @@ function RuleFor([string] $path, [string] $sid) {
     }
 }
 
-$Channels = @('Microsoft-Windows-CAPI2/Operational', 'Microsoft-Windows-SMBClient/Operational', 'Microsoft-Windows-SMBServer/Audit')
+$Channels = @('Microsoft-Windows-SMBClient/Operational', 'Microsoft-Windows-SMBServer/Audit')
 $ChannelEntry = "(A;;0x1;;;$ServiceSid)"
 function ChannelAccess([string] $name) { (Get-WinEvent -ListLog $name).SecurityDescriptor }
 # Windows ships these off, and the install turns them on as the edge-integration-windows WEF GPO does.
-$ShippedOff = @('Microsoft-Windows-CAPI2/Operational', 'Microsoft-Windows-DriverFrameworks-UserMode/Operational', 'Microsoft-Windows-LSA/Operational', 'Microsoft-Windows-TaskScheduler/Operational')
+$ShippedOff = @('Microsoft-Windows-DriverFrameworks-UserMode/Operational', 'Microsoft-Windows-LSA/Operational', 'Microsoft-Windows-TaskScheduler/Operational')
 function ChannelOn([string] $name) { (Get-WinEvent -ListLog $name).IsEnabled }
 # Read once, before the first install, so each stage compares with the host as it was.
 $BaselineFile = Join-Path $env:TEMP 'hyperi-agent-channels.xml'

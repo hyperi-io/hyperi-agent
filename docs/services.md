@@ -9,7 +9,7 @@ The agent reads a site's definitions from:
 
 A definition decides which files the agent reads, with read access to every log on the host. So each file is held to the config's own trust check, and one a non-admin user can change stops the config load, naming the file. A service's own config files are held to the same check, except that the Linux accounts a definition lists under `config_owners` may own them too. Name only the account the service runs as. A definition with the same `id` and `os` as a built-in replaces it, and `validate --explain` names the file that did.
 
-Discovery runs on Linux and Windows. macOS has no catalogue, so `discover.services` finds nothing there. Discovery is off until `discover.services` selects something, and `all` takes in a site's definitions too, but for logs from inside containers (`cri` and `docker-json` fields), which `discover.containers: true` adds. The agent logs each log it finds and can't read, and the heartbeat's `discover` lists them. A MySQL setting changed with `SET PERSIST` isn't read.
+Discovery runs on Linux and Windows. macOS has no catalogue, so `discover.services` finds nothing there. Discovery is off until `profiles` or `discover.services` selects something, and `all` takes in a site's definitions too, but for logs from inside containers (`cri` and `docker-json` fields), which `discover.containers: true` adds. The agent logs each log it finds and can't read, and the heartbeat's `discover` lists them. A MySQL setting changed with `SET PERSIST` isn't read.
 
 ## Writing one
 
@@ -31,7 +31,7 @@ logs:
 
 - `installed`: any one check that holds. `file`, `dir`, `unit` and, on Windows, `service`, `registry_key` and `registry_value`.
 - Each log becomes a source named `<id>-<part>`, here `acme-billing-app` and `acme-billing-service`. The name stays the same across restarts, so the source picks up from its stored position. A copy's log is `<id>-<instance>-<part>`. Where two logs would still get one name, one of them gets a number.
-- `journal: true` reads the service's systemd units from the journal. Where the [`system` source](collection.md) runs, it reads them all, at any priority, and each goes out once under this name. After a step up from the level `low`, those read at `low` go out again with the same `id`. What `system` leaves to the `auth` and `audit` sources stays with them. Where finding the services takes over 30 seconds, `system` starts without their rules, so a `mask` that must always hold goes in the top-level [`filters`](filters.md). An entry whose program has already ended has no unit in the journal, so it stays under `system`.
+- `journal: true` reads the service's systemd units from the journal. Where the [`system` source](collection.md) runs, it reads them all, at any priority, and each goes out once under this name. What `system` leaves to the `auth` and `audit` sources stays with them. Where finding the services takes over 30 seconds, `system` starts without their rules, so a `mask` that must always hold goes in the top-level [`filters`](filters.md). An entry whose program has already ended has no unit in the journal, so it stays under `system`.
 - `include`, `exclude` and `multiline` work as they do on a `file` source, and `fields` takes what a file source's `format` takes.
 
 When the service's own config says where it logs, read it from there, so a moved log is still found:
@@ -134,7 +134,12 @@ The log SQL Server starts at its next restart takes the access from its folder.
 
 ## Docker on Windows
 
-Docker opens the folder it makes, `%ProgramData%\docker`, to SYSTEM and Administrators alone. With `docker` in `discover.services` the agent reads the daemon's events from the Application log, and warns about the rest. To read the container logs as well, give its account read access from an administrator's PowerShell:
+Docker opens the folder it makes, `%ProgramData%\docker`, to SYSTEM and Administrators alone. With `docker` in `discover.services` the agent reads the daemon's events from the Application log, and warns about the rest. To read the container logs as well, give its account read access.
+
+- Beside each log Docker keeps the container's settings, with the passwords in its environment variables. This opens those to the agent's account too.
+- The agent reads the daemon's settings from `daemon.json` alone. Where the Docker service is started with `--data-root`, `--config-file` or `--log-driver`, move them to `%ProgramData%\docker\config\daemon.json` first.
+
+From an administrator's PowerShell:
 
 ```powershell
 $agent = 'NT SERVICE\HyperIAgent'
@@ -149,7 +154,6 @@ if (Test-Path $settings) { icacls $settings /grant "${agent}:(R)" }
 icacls "$root\containers" /grant "${agent}:(OI)(CI)(RX)" /T
 ```
 
-- Beside each log Docker keeps the container's settings, with the passwords in its environment variables. The grant opens those to the agent's account too.
 - It follows `data-root` in `daemon.json`. Run it again when you add or replace that file. A new container needs no new grant.
 - The agent refuses a `daemon.json` that ordinary users can change.
 - Pod logs on a Windows node and containers run by containerd alone aren't read.

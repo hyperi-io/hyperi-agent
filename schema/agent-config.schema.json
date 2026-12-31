@@ -63,7 +63,7 @@
       }
     },
     "leave_out": {
-      "description": "Overlays and services to leave off, though `profiles` or the host has them. The same name in both lists is an error.",
+      "description": "Overlays and services to leave off, though `profiles` or the host has them. A name in both lists is left out.",
       "type": "array",
       "default": [],
       "items": {
@@ -221,7 +221,7 @@
       }
     },
     "profiles": {
-      "description": "What this host collects, by name and in any order: a level (`low`, `medium` or `high`), overlays such as `web` and `dns`, and services such as `nginx`. `docs/profiles.md` lists them. They add up, and the highest level counts. With no level named it starts at `medium`. The Linux, Windows and macOS endpoint integrations take the same names.",
+      "description": "What this host collects, by name and in any order: a level (`low`, `medium` or `high`), overlays such as `web` and `dns`, and services such as `nginx`. `docs/reference/profiles.md` lists them. They add up, and the highest level counts. With no level named it starts at `medium`. The Linux, Windows and macOS endpoint integrations take the same names.",
       "type": "array",
       "default": [],
       "items": {
@@ -591,7 +591,7 @@
           }
         },
         "keep_credentials": {
-          "description": "`true` turns off the Windows credential masks. By default the Windows selection masks\npasswords and tokens in process command lines (Security 4688, Sysmon 1), PowerShell script\nblocks and pipeline output (4104, 4103), and Windows PowerShell's 400, 403, 600 and 800,\nin the event's fields and its message text alike, whatever `scrub.mode` says. The scrub\nstill masks the credentials it finds.",
+          "description": "`true` turns off the Windows credential masks. By default the Windows selection masks\npasswords and tokens in process command lines (Security 4688, Sysmon 1), PowerShell script\nblocks and pipeline output (4104, 4103), and Windows PowerShell's 400, 403, 600 and 800,\nin the event's fields and its message text alike, whatever `scrub.mode` says. On a Mac it\nturns off the mask on the arguments of a denied `sudo` for a tool that takes a password. The\nscrub still masks the credentials it finds.",
           "type": "boolean",
           "default": false
         }
@@ -643,7 +643,7 @@
       "type": "object",
       "properties": {
         "containers": {
-          "description": "With `all`: read the logs of Docker containers and Kubernetes pods too. A service that\n`services` names is read whole either way. On Linux it also adds the container to each\nrecord of auditd's log.",
+          "description": "With `all` or a service from `profiles`: read the logs of Docker containers and Kubernetes\npods too. A service that `services` names is read whole either way. On Linux it also adds the container to each\nrecord of auditd's log.",
           "type": "boolean",
           "default": false
         },
@@ -656,7 +656,7 @@
           }
         },
         "exclude": {
-          "description": "With `all`: the ids to leave out. `metrics.services` leaves them out too.",
+          "description": "The ids to leave out, whatever turns them on. `metrics.services` leaves them out too.",
           "type": "array",
           "default": [],
           "items": {
@@ -3034,7 +3034,7 @@
               "type": "string"
             },
             "predicate": {
-              "description": "A `log` predicate picking the records read. Left out, the agent's own: sign-ins by SSH and at the console, refused passwords and privacy requests, sudo, installs, what Gatekeeper and `XProtect` stopped, and at `high` every privacy request and what an MDM does.",
+              "description": "A `log` predicate picking the records read. Left out, the agent's own: sign-ins by SSH and at the console, refused passwords and privacy requests, a sudo that was turned down, what Gatekeeper and `XProtect` stopped, and at `high` every privacy request and what an MDM does.",
               "type": [
                 "string",
                 "null"

@@ -665,7 +665,7 @@ fn check(def: &Definition) -> Result<(), (String, String)> {
         ) {
             return Err((
                 "format".into(),
-                "follows includes by paths that start at `/`, which a Windows path does not: use `xml` or `none`".into(),
+                "follows includes by paths that start at `/`, which a Windows path does not: use `xml`, `json` or `none`".into(),
             ));
         }
         if matches!(def.copies, Some(Copies::Glob { .. })) {

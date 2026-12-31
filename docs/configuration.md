@@ -6,8 +6,8 @@ The agent reads one YAML file, and a key it doesn't know is an error naming the 
 
 - `profiles`: what to collect, by name, such as `[high, web, tls-check]`. The names add up in any order. With no level named it's `medium`. More in [profiles](profiles.md).
 - `leave_out`: overlays and services to leave off a host that has them.
-- `sources`: leave it out and the agent reads what the profiles pick for this OS ([collection](collection.md)). Set, the list replaces that selection.
-- `collection.budget.eps`: a rate for the default selection, in events per second over 5 minutes. Forwarded events don't count. It changes what is read and never caps what is sent. Over it for 10 minutes the level steps down, and it steps back up after an hour under half of it. A level `profiles` names never steps. Off by default.
+- `sources`: leave it out and the agent reads what the profiles pick for this OS ([collection](collection.md)). Set, the list replaces that selection. Services that `profiles` or `discover.services` turn on are still found and read.
+- `collection.budget.eps`: a rate for the default selection, in events per second over 5 minutes. Forwarded events don't count. It changes what is read and never caps what is sent. Over it for 10 minutes the level steps down, and it steps back up after an hour under half of it. A level `profiles` names never steps. On macOS it only reports, as `low` and `medium` read the same there. Beside the macOS endpoint integration, that integration's own profiles decide what is in its spool. Off by default.
 - A file source's `encoding`: `auto` reads UTF-8, or UTF-16 by its byte order mark or its NUL bytes. A file in a Windows ANSI or CJK code page names it, such as `windows-1252` or `shift_jis`. Bytes that don't decode become U+FFFD, and each record that has one counts in `agent_source_undecodable_total`.
 - A `journald` source run by a user other than root needs `systemd-journal`, `adm` or `wheel` membership to see the whole journal.
 - A source's `start`: `now`, the default, skips what a log already holds when the agent first starts. `oldest` sends that too.
@@ -31,7 +31,7 @@ On Unix the config, CA bundles, client key, `password_file`, `token_file`, `head
 - `metrics.services`: whether the agent also sends the figures nginx, Apache, IIS and SQL Server keep of themselves, and the Prometheus pages of other services on this host to read. Off by default, and not on macOS. [metrics.md](metrics.md) says what each service needs.
 - `tls-check` in `profiles`, and `checks.site`: compare the host's settings with a list. Off by default. Each sends a summary at start and every `checks.interval_secs`. A check's own result goes at start, once a day and when it changes. More in [checks](checks.md) and [your own checks](site-checks.md).
 - `secrets.scan`: counts the files on a Linux or macOS host that hold a token, once a day, by owner and sort of place. Off by default. No path or token is sent. More in [counting tokens in files](secret-files.md).
-- `noise_filter`: leaves [known noise](filters.md#known-noise) out of the default selection on Windows. On by default. `noise_filter_except` takes the ids of the drops to turn off.
+- `noise_filter`: leaves [known noise](filters.md#known-noise) out of the default selection on Windows and macOS. On by default. macOS has no drops yet. `noise_filter_except` takes the ids of the drops to turn off.
 - `filters`: rules that run on every source ([filters.md](filters.md)).
 - `attack_labels`: adds the MITRE ATT&CK techniques an event is relevant to. Off by default ([attack-labels.md](attack-labels.md)).
 - `tap.enabled`: whether `hyperi-agent tap` can watch the running agent. On by default, as only an administrator can open it. A change takes effect at the next restart.

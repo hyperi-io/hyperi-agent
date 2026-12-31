@@ -1,6 +1,6 @@
 # /// script
 # requires-python = ">=3.15"
-# dependencies = ["pytest==9.2.0", "jsonschema>=4.26.0,<5"]
+# dependencies = ["pytest==9.2.0", "jsonschema==4.26.0"]
 # [tool.uv]
 # exclude-newer = "7 days"
 # ///
@@ -126,6 +126,7 @@ def test_a_broken_label_is_refused(row: dict, said: str) -> None:
     [
         ("collect/windows", {"collect": ["haproxy"]}, "haproxy is no profile"),
         ("collect/windows", {"collect": ["low", "high"]}, "so it names one"),
+        ("collect/windows", {"collect": ["iis"], "without": "sysmon"}, "a level alone"),
         ("collect/macos", {"collect": ["compliance"]}, "compliance is no profile"),
         ("labels/windows", {"goals": ["memory-only-program"]}, "no goal on windows"),
         ("labels/linux", {"goals": ["nothing"]}, "nothing is no goal on linux"),
@@ -145,16 +146,22 @@ def test_a_missing_file_is_told() -> None:
     assert profiles.faults(files) == ["rules/profiles/goals.json: it isn't there"]
 
 
+def test_a_file_nothing_reads_is_told() -> None:
+    """A misspelt file name would otherwise pass."""
+    faults = profiles.faults({**FILES, "rules/profiles/lables.json": {}})
+    assert faults == ["rules/profiles/lables.json: nothing reads this file"]
+
+
 def test_a_rule_is_in_the_list_of_each_service_that_has_it() -> None:
-    """A level holds those below it, and an overlay stands for each of its services."""
+    """A level holds those below it, with no query twice, and an overlay its services'."""
 
     def rule(name: str, *collect: str, **more: object) -> dict:
-        return {"id": name, "collect": list(collect), **more}
+        return {"id": name, "collect": list(collect), "select": name, **more}
 
     made = [
         rule("a", "low"),
         rule("b", "medium", "file"),
-        rule("c", "low", without="sysmon"),
+        rule("c", "low", without="sysmon", select="b"),
         rule("d", "medium", without="sysmon"),
         rule("e", "smb"),
     ]
@@ -172,8 +179,8 @@ def test_a_rule_is_in_the_list_of_each_service_that_has_it() -> None:
         "medium": "ab",
         "high": "ab",
         "no-sysmon-low": "c",
-        "no-sysmon-medium": "cd",
-        "no-sysmon-high": "cd",
+        "no-sysmon-medium": "d",
+        "no-sysmon-high": "d",
         "smb": "be",
     }
 

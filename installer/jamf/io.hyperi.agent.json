@@ -351,7 +351,7 @@
     },
     "profiles": {
       "title": "Profiles",
-      "description": "What this host collects, by name and in any order: a level (low, medium or high), overlays such as web and dns, and services such as nginx. docs/profiles.md lists them. They add up, and the highest level counts. With no level named it starts at medium. The Linux, Windows and macOS endpoint integrations take the same names. docs/profiles.md in the hyperi-agent repo lists the names.",
+      "description": "What this host collects, by name and in any order: a level (low, medium or high), overlays such as web and dns, and services such as nginx. docs/reference/profiles.md lists them. They add up, and the highest level counts. With no level named it starts at medium. The Linux, Windows and macOS endpoint integrations take the same names. docs/reference/profiles.md in the hyperi-agent repo lists the names.",
       "property_order": 14,
       "type": "array",
       "items": {
@@ -363,7 +363,7 @@
     },
     "leave_out": {
       "title": "Profiles to leave out",
-      "description": "Overlays and services to leave off, though profiles or the host has them. The same name in both lists is an error.",
+      "description": "Overlays and services to leave off, though profiles or the host has them. A name in both lists is left out.",
       "property_order": 15,
       "type": "array",
       "items": {
@@ -416,7 +416,7 @@
         },
         "exclude": {
           "title": "Services to leave out",
-          "description": "With all: the ids to leave out. metrics.services leaves them out too.",
+          "description": "The ids to leave out, whatever turns them on. metrics.services leaves them out too.",
           "property_order": 17,
           "type": "array",
           "items": {
@@ -1250,7 +1250,7 @@
                 "type": "string"
               },
               "predicate": {
-                "description": "A log predicate picking the records read. Left out, the agent's own: sign-ins by SSH and at the console, refused passwords and privacy requests, sudo, installs, what Gatekeeper and XProtect stopped, and at high every privacy request and what an MDM does.",
+                "description": "A log predicate picking the records read. Left out, the agent's own: sign-ins by SSH and at the console, refused passwords and privacy requests, a sudo that was turned down, what Gatekeeper and XProtect stopped, and at high every privacy request and what an MDM does.",
                 "type": "string"
               },
               "start": {

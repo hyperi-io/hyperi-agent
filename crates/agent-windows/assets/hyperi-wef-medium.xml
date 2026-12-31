@@ -270,8 +270,8 @@
     <Select Path="Microsoft-Windows-Windows Defender/Operational">*[System[(EventID=1122 or EventID=1124 or EventID=1125)]]</Select>
   </Query>
   <Query Id="106" Path="Microsoft-Windows-CodeIntegrity/Operational">
-    <!-- win-app-control-blocked: App Control or the driver blocklist blocked a file (3077), a kernel file has no valid signature (3004). -->
-    <Select Path="Microsoft-Windows-CodeIntegrity/Operational">*[System[(EventID=3004 or EventID=3077)]]</Select>
+    <!-- win-app-control-blocked: App Control or the driver blocklist blocked a file (3033, 3077), a kernel file has no valid signature (3004). -->
+    <Select Path="Microsoft-Windows-CodeIntegrity/Operational">*[System[(EventID=3004 or EventID=3033 or EventID=3077)]]</Select>
   </Query>
   <Query Id="107" Path="Microsoft-Windows-CodeIntegrity/Operational">
     <!-- win-app-control-would-block: The same policies in audit mode (3034, 3076). -->
@@ -282,10 +282,10 @@
     <Select Path="Application">*[System[Provider[@Name='MsiInstaller'] and (EventID=1033 or EventID=1034)]]</Select>
   </Query>
   <Query Id="109" Path="Microsoft-Windows-AppLocker/EXE and DLL">
-    <!-- win-applocker-blocked: AppLocker or App Control blocked a program (8004), a script or installer (8007, 8029, 8036, 8040) or a packaged app (8022, 8025). -->
+    <!-- win-applocker-blocked: AppLocker or App Control blocked a program (8004), a script or installer (8007, 8029, 8036, 8040) or a packaged app (8022, 8025, 8027). -->
     <Select Path="Microsoft-Windows-AppLocker/EXE and DLL">*[System[(EventID=8004)]]</Select>
     <Select Path="Microsoft-Windows-AppLocker/MSI and Script">*[System[(EventID=8007 or EventID=8029 or EventID=8036 or EventID=8040)]]</Select>
-    <Select Path="Microsoft-Windows-AppLocker/Packaged app-Execution">*[System[(EventID=8022)]]</Select>
+    <Select Path="Microsoft-Windows-AppLocker/Packaged app-Execution">*[System[(EventID=8022 or EventID=8027)]]</Select>
     <Select Path="Microsoft-Windows-AppLocker/Packaged app-Deployment">*[System[(EventID=8025)]]</Select>
   </Query>
   <Query Id="110" Path="Microsoft-Windows-AppLocker/EXE and DLL">

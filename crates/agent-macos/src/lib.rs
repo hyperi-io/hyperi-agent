@@ -52,8 +52,9 @@ const OWN_PROCESS: &str = "hyperi-agent";
 const LABELS_FILE: &str = "/Library/Application Support/HyperI/audit/labels.json";
 
 /// A refused sudo's command from the name of an Apple tool that takes a password as an argument,
-/// some of them, such as `dscl`, with no flag before it.
-const PASSWORD_TOOL: &str = r#"(COMMAND=(?:[^\r\n]*[\s/"'])?(?:bputil|diskutil|dscl|dsconfigad|dseditgroup|dsenableroot|dsimport|networksetup|pwpolicy|security|sysadminctl))\s[^\r\n]*"#;
+/// some of them, such as `dscl`, with no flag before it. The first such name counts, in any case as
+/// most Macs' disks take either.
+const PASSWORD_TOOL: &str = r#"(?is)(COMMAND=(?:.*?[\s/"'`;|&(])??(?:bputil|diskutil|dscl|dsconfigad|dseditgroup|dsenableroot|dsimport|networksetup|pwpolicy|security|sysadminctl))[\s"'`\\].*"#;
 
 /// The mask that leaves out what follows a [`PASSWORD_TOOL`]'s name.
 fn password_tools() -> FilterSection {
@@ -178,10 +179,12 @@ impl Platform for MacosPlatform {
         default_sources(&installed, collection.current(), collection.why(), filters)
     }
 
-    /// The integration's own level picks what is in its spool.
+    /// The integration's own level picks what is in its spool. The budget steps between `low` and
+    /// `medium`, and a step that changes nothing would restart `log stream`, which can lose lines.
     fn levels_change_selection(&self) -> bool {
         let installed = std::fs::metadata(Path::new(STATE_DIR).join(INSTALLED));
-        installed.is_err_and(|e| e.kind() != io::ErrorKind::PermissionDenied)
+        unified_log::steps_select_less()
+            && installed.is_err_and(|e| e.kind() != io::ErrorKind::PermissionDenied)
     }
 
     fn build_source(
@@ -316,6 +319,26 @@ mod detect_tests {
                 "sudo",
                 "/bin/sh -c 'sysadminctl -addUser a -password x'",
                 format!("/bin/sh -c 'sysadminctl {cut}"),
+            ),
+            (
+                "sudo",
+                "/bin/sh -c 'dscl . -passwd /Users/a hunter2; dscl . -list /Users'",
+                format!("/bin/sh -c 'dscl {cut}"),
+            ),
+            (
+                "sudo",
+                "/bin/sh -c \"'dscl' . -passwd /Users/a hunter2\"",
+                format!("/bin/sh -c \"'dscl {cut}"),
+            ),
+            (
+                "sudo",
+                "security add-generic-password -w hunter2 -s 'my security service'",
+                format!("security {cut}"),
+            ),
+            (
+                "sudo",
+                "/bin/sh -c 'true;DSCL . -passwd /Users/a \nhunter2'",
+                format!("/bin/sh -c 'true;DSCL {cut}"),
             ),
             (
                 "sudo",

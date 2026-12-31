@@ -393,7 +393,7 @@ fn system_journal(level: Level, audit_log: bool) -> JournaldSection {
         matches.push("_TRANSPORT=kernel".to_owned());
         let wanted = KERNEL_LINES.map(|line| format!(r#"event.MESSAGE.contains("{line}")"#));
         filters.push(FilterSection::drop(format!(
-            r#"event._TRANSPORT == "kernel" && event.PRIORITY in ["6", "7"] && !({})"#,
+            r#"event._TRANSPORT == "kernel" && (event.PRIORITY == "7" || event.PRIORITY == "6" && !({}))"#,
             wanted.join(" || ")
         )));
     }
@@ -845,7 +845,7 @@ mod tests {
             ),
             (
                 &system,
-                serde_json::json!({"_TRANSPORT": "kernel", "PRIORITY": "7", "MESSAGE": "probe"}),
+                serde_json::json!({"_TRANSPORT": "kernel", "PRIORITY": "7", "MESSAGE": "traps: probe"}),
                 false,
             ),
             (

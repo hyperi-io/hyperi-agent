@@ -667,17 +667,17 @@ mod tests {
             (
                 "low",
                 include_str!("../assets/hyperi-wef-low.xml"),
-                "d91bd7c4ce5158792cf707a3bff4fe99",
+                "a61563dcffabaf4b479f348a6c99b376",
             ),
             (
                 "medium",
                 include_str!("../assets/hyperi-wef-medium.xml"),
-                "90edc1e9cfea47257c099146f1e2a037",
+                "9ee93453fa686657171d22c7e010cb35",
             ),
             (
                 "high",
                 include_str!("../assets/hyperi-wef-high.xml"),
-                "51b4829ced5784ecd49f7f70e748b951",
+                "b65529445ba9fadcc4c159d2d073c614",
             ),
             (
                 "no-sysmon-low",
@@ -687,12 +687,12 @@ mod tests {
             (
                 "no-sysmon-medium",
                 include_str!("../assets/hyperi-wef-no-sysmon-medium.xml"),
-                "f1fc9cd9eb0d066128ebc9f519c3067c",
+                "b0995b8a6ecc24cd14b7e7012a241aaf",
             ),
             (
                 "no-sysmon-high",
                 include_str!("../assets/hyperi-wef-no-sysmon-high.xml"),
-                "f1fc9cd9eb0d066128ebc9f519c3067c",
+                "b0995b8a6ecc24cd14b7e7012a241aaf",
             ),
             (
                 "ad-ds",
@@ -712,7 +712,7 @@ mod tests {
             (
                 "file-server",
                 include_str!("../assets/hyperi-wef-file-server.xml"),
-                "8dd8ae92e55b189699df01df533bf91e",
+                "71eed397d58f7a79ad9d7ea918ac8c89",
             ),
             (
                 "iis",

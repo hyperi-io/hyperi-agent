@@ -62,10 +62,13 @@ pub const INSTALLED: &str = "installed.sha";
 /// The longest spool line read. A longer one is dropped with a gap record.
 pub const MAX_LINE_BYTES: usize = 1 << 20;
 
+/// The most of the integration's config file read.
+const MAX_SETTINGS_BYTES: u64 = 4 << 20;
+
 /// How often the spool is listed and the cursor file brought up to date.
 const POLL: Duration = Duration::from_secs(2);
 
-/// The output name the integration's `outputs=hyperi-agent` waits on, in its cursor file names.
+/// The name the integration's forwarder waits on with `forward=false`, in its cursor file names.
 const OUTPUT: &str = "hyperi-agent";
 
 /// Where the integration's `config_get` reads a setting: managed preferences, then its config
@@ -350,15 +353,11 @@ impl Run {
     }
 
     fn follow(&mut self, handle: &Handle) -> Result<(), Halt> {
-        let outputs = integration_outputs(&self.config.settings);
-        if !outputs.iter().any(|output| output == OUTPUT) {
-            let text = format!(
-                "the macOS endpoint integration's outputs are `{}`, which leave out {OUTPUT}, \
-                 so its forwarder deletes segments the agent has not read",
-                outputs.join(",")
-            );
+        if integration_forwards(&self.config.settings) {
+            let text = "the macOS endpoint integration has no `forward=false`, so it sends the \
+                        same records and deletes segments the agent has not read";
             tracing::warn!(source = %self.config.name, "{text}");
-            self.emit.stats.note_error(&text);
+            self.emit.stats.note_error(text);
         }
         self.start()?;
         loop {
@@ -577,7 +576,7 @@ impl Run {
             &format!(
                 "possible gap in the spool: segment {name} was deleted after {read} bytes were \
                  read, as the integration's spool cap does when the agent falls behind, and its \
-                 forwarder does when its outputs leave out hyperi-agent"
+                 forwarder does without `forward=false`"
             ),
             name,
             serde_json::json!({ "segment": name, "lost_after_offset": read }),
@@ -750,13 +749,13 @@ impl Run {
     }
 }
 
-/// The integration's `outputs`, read as its `config_get` reads them from `[managed, config]`,
-/// else its default, `syslog`.
-fn integration_outputs([managed, config]: &[PathBuf; 2]) -> Vec<String> {
+/// Whether the integration sends its own records: its `forward`, read as its `config_get` reads
+/// it from `[managed, config]`, where only `false` turns it off.
+fn integration_forwards([managed, config]: &[PathBuf; 2]) -> bool {
     let from_managed = || {
         let out = std::process::Command::new("/usr/bin/plutil")
             .env_clear()
-            .args(["-extract", "outputs", "raw", "-o", "-"])
+            .args(["-extract", "forward", "raw", "-o", "-"])
             .arg(managed)
             .stdin(std::process::Stdio::null())
             .stderr(std::process::Stdio::null())
@@ -766,13 +765,12 @@ fn integration_outputs([managed, config]: &[PathBuf; 2]) -> Vec<String> {
         Some(String::from_utf8_lossy(&out.stdout).trim().to_owned())
     };
     let from_config = || {
-        BufReader::new(File::open(config).ok()?)
+        BufReader::new(File::open(config).ok()?.take(MAX_SETTINGS_BYTES))
             .split(b'\n')
             .map_while(Result::ok)
             .find_map(|line| {
-                let outputs = line.strip_prefix(b"outputs=")?;
-                let outputs = outputs.strip_suffix(b"\r").unwrap_or(outputs);
-                Some(String::from_utf8_lossy(outputs).into_owned())
+                let forward = line.strip_prefix(b"forward=")?;
+                Some(String::from_utf8_lossy(forward).trim_end().to_owned())
             })
     };
     let value = managed
@@ -780,14 +778,8 @@ fn integration_outputs([managed, config]: &[PathBuf; 2]) -> Vec<String> {
         .then(from_managed)
         .flatten()
         .filter(|v| !v.is_empty())
-        .or_else(from_config)
-        .filter(|v| !v.is_empty())
-        .unwrap_or_else(|| "syslog".to_owned());
-    value
-        .split([',', ' '])
-        .filter(|output| !output.is_empty())
-        .map(str::to_owned)
-        .collect()
+        .or_else(from_config);
+    value.as_deref() != Some("false")
 }
 
 /// The first `limit` bytes of a text file.
@@ -1583,37 +1575,32 @@ mod tests {
     }
 
     #[test]
-    fn the_integration_outputs_are_read_as_its_config_get_reads_them() {
-        /// The managed preferences, the config file and the outputs read.
-        type Case<'a> = (Option<String>, Option<&'a [u8]>, &'a [&'a str]);
-        let plist = |outputs: &str| {
+    fn the_integration_forwards_unless_its_config_get_reads_false() {
+        /// The managed preferences, the config file and whether it forwards.
+        type Case<'a> = (Option<String>, Option<&'a [u8]>, bool);
+        let plist = |forward: &str| {
             format!(
                 "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<plist version=\"1.0\"><dict>\
-                 <key>outputs</key><string>{outputs}</string></dict></plist>\n"
+                 {forward}</dict></plist>\n"
             )
         };
         let mut long = b"# a comment\n# caf\xe9\n".repeat(10_000);
-        long.extend(b"outputs=https\n");
-        let cases: [Case<'_>; 7] = [
-            (None, Some(&long), &["https"]),
-            (None, None, &["syslog"]),
+        long.extend(b"forward=false\n");
+        let off = "<key>forward</key><false/>";
+        let cases: [Case<'_>; 9] = [
+            (None, Some(&long), false),
+            (None, None, true),
+            (None, Some(b"receiver_address=x\nforward=false\n"), false),
+            (None, Some(b"forward=\n"), true),
+            (None, Some(b"# forward=false\nforward=true\n"), true),
+            (None, Some(b"a=b\r\nforward=false\r\n"), false),
+            (Some(plist(off)), Some(b"forward=true\n"), false),
             (
-                None,
-                Some(b"receiver_address=x\noutputs=syslog,hyperi-agent\n"),
-                &["syslog", "hyperi-agent"],
+                Some(plist("<key>forward</key><true/>")),
+                Some(b"forward=false\n"),
+                true,
             ),
-            (None, Some(b"outputs=\n"), &["syslog"]),
-            (None, Some(b"a=b\r\noutputs=https\r\n"), &["https"]),
-            (
-                Some(plist("hyperi-agent")),
-                Some(b"outputs=https\n"),
-                &["hyperi-agent"],
-            ),
-            (
-                Some(plist("")),
-                Some(b"outputs=https hyperi-agent\n"),
-                &["https", "hyperi-agent"],
-            ),
+            (Some(plist("")), Some(b"forward=false\n"), false),
         ];
         for (n, (managed, config, want)) in cases.into_iter().enumerate() {
             // Managed preferences are read through macOS's plutil.
@@ -1628,7 +1615,7 @@ mod tests {
             if let Some(text) = config {
                 fs::write(&settings[1], text).unwrap();
             }
-            assert_eq!(integration_outputs(&settings), want, "case {n}");
+            assert_eq!(integration_forwards(&settings), want, "case {n}");
         }
     }
 

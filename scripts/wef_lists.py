@@ -57,7 +57,10 @@ def picked(rules: Sequence[Rule], services: Sequence[Rule]) -> dict[str, list[Ru
     for at, level in enumerate(LEVELS):
         held = [r for r in rules if set(LEVELS[: at + 1]) & set(r["collect"])]
         found[level] = [r for r in held if "without" not in r]
-        found[f"no-sysmon-{level}"] = [r for r in held if "without" in r]
+        has = [r["select"] for r in found[level]]
+        # A stand-in for Sysmon can be a query the level has with it.
+        spare = [r for r in held if "without" in r and r["select"] not in has]
+        found[f"no-sysmon-{level}"] = spare
     for service in services:
         mine = {service["id"], *service["overlays"]}
         if "windows" in service["on"]:

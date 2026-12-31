@@ -1,7 +1,5 @@
 # source: tests/soak/main.rs
 subject	host	value
-Idle	Linux	0.03
-Idle	Mac	0.03
 100 lines a second	Linux	0.2
 100 lines a second	Mac	0.17
 1,000 lines a second	Linux	1.37

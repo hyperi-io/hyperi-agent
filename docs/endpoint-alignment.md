@@ -31,3 +31,4 @@ No old name still works.
 | `collection.overlays.add: [sql]` | `profiles: [mssql]` |
 | `collection.overlays.remove: [dc]` | `leave_out: [ad-ds]` |
 | `checks.tls.enabled: true` | `profiles: [tls-check]` |
+| `outputs=hyperi-agent`, in the macOS integration | `forward=false` |

@@ -673,6 +673,7 @@ impl DefinedService {
                 found.pass(format!("{part} log not read: {why}"));
             }
         }
+        found.is_broken = scope.broken.is_some();
         let mut logs = found.done(probe, passed)?;
         for source in &mut logs.sources {
             if let Some(filters) = self.resolve_filters(source, None)

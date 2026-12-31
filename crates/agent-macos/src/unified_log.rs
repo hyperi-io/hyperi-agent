@@ -68,6 +68,11 @@ const COLLECT: &str = include_str!("../../../rules/collect/macos.json");
 /// The status `log` exits with where it refuses a predicate.
 const REFUSED: i32 = 64;
 
+/// Whether `low` reads less than `medium`.
+pub fn steps_select_less() -> bool {
+    default_predicate(Level::Low) != default_predicate(Level::Medium)
+}
+
 /// The predicate of a source with none of its own: every record a rule of [`COLLECT`] picks up at
 /// `level`, those that stand in for the integration's audit stream included.
 fn default_predicate(level: Level) -> Result<String, String> {
@@ -1218,14 +1223,13 @@ mod tests {
         ..BOOT
     };
 
-    /// The digest of the agent's own predicate at each level. A change here changes what every Mac
-    /// collects.
     #[test]
     fn the_agents_own_predicate_holds_the_level_below() {
         let [low, medium, high] =
             [Level::Low, Level::Medium, Level::High].map(|level| default_predicate(level).unwrap());
         assert_eq!(low, medium);
-        assert!(high.starts_with(&low) || high.len() > low.len());
+        assert!(!steps_select_less());
+        assert!(low.split(" OR (").all(|part| high.contains(part)) && high.len() > low.len());
         for rule in ["\"sshd\"", "COMMAND=", "sessionDidLogin", "AUTHREQ_RESULT"] {
             assert!(low.contains(rule), "{rule}");
         }
@@ -1751,6 +1755,14 @@ mod tests {
                 &own_predicate(),
             ]
         );
+        let with_info = UnifiedLogConfig {
+            info: true,
+            ..config()
+        };
+        let run = self::run(with_info, Cursors::default()).0;
+        assert_eq!(run.stream_args()[3..5], ["--level", "info"]);
+        let shown = run.show_args(&Position::Oldest, opened);
+        assert!(shown.contains(&"--info".to_owned()), "{shown:?}");
     }
 
     #[test]
@@ -2255,7 +2267,6 @@ mod tests {
                 filtered: Filtered::new(&own_predicate(), &noise),
                 ..config()
             };
-            eprintln!("refused by {refused:?} with {status}");
             let real = dir.path().join("real");
             std::fs::rename(&config.program, &real).unwrap();
             let text = format!(

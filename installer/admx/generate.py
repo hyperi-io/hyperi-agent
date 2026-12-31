@@ -173,8 +173,8 @@ CHOICES = (
         "Profiles",
         "Profiles",
         "Names",
-        example="[medium, web, tls-check]",
-        note="docs/profiles.md in the hyperi-agent repo lists the names.",
+        example="web",
+        note="docs/reference/profiles.md in the hyperi-agent repo lists the names.",
     ),
     Choice("leave_out", "Profiles", "Profiles to leave out", "Names"),
     Choice(
