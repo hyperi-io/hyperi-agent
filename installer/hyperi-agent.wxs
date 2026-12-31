@@ -28,6 +28,7 @@
        less, and its message names the volume, the figure and the space available. -->
   <?define StateHeadroomBytes = "209715200" ?>
   <?define FirstInstall = "NOT Installed AND NOT WIX_UPGRADE_DETECTED AND NOT NEWERAGENTFOUND" ?>
+  <?define DataScriptCopy = "uninstall.ps1" ?>
 
   <Package Name="HyperI Agent" Manufacturer="HYPERI PTY LIMITED" Version="$(Version)"
            UpgradeCode="D3784F5C-C9C3-4CE5-96CE-A0133A0CD0CC" Scope="perMachine"
@@ -337,19 +338,19 @@
                   DllEntry="WixQuietExec" Execute="deferred" Return="ignore" Impersonate="no" />
 
     <!-- The data goes on commit, as an uninstall cancelled or failed before then puts the agent back.
-         INSTALLFOLDER is gone by that point, so the script runs from a copy in the folder it empties,
-         which only administrators write. A backslash at the end of a value would escape its closing
+         The installed files are gone by that point, so the script runs from a copy beside them, in a
+         folder only administrators write, and removes both. A backslash at the end of a value would escape its closing
          quote, so each folder goes with a dot. -->
     <SetProperty Id="CopyDataScript" Sequence="execute" Before="CopyDataScript"
-                 Value="&quot;[System64Folder]cmd.exe&quot; /c copy /y &quot;[INSTALLFOLDER]Remove-AgentData.ps1&quot; &quot;[DATAFOLDER]Remove-AgentData.ps1&quot;" />
+                 Value="&quot;[System64Folder]cmd.exe&quot; /c copy /y &quot;[INSTALLFOLDER]Remove-AgentData.ps1&quot; &quot;[INSTALLFOLDER]$(DataScriptCopy)&quot;" />
     <CustomAction Id="CopyDataScript" BinaryRef="Wix4UtilCA_$(sys.BUILDARCHSHORT)"
                   DllEntry="WixQuietExec" Execute="deferred" Return="ignore" Impersonate="no" />
     <SetProperty Id="UndoCopyDataScript" Sequence="execute" Before="UndoCopyDataScript"
-                 Value="&quot;[System64Folder]cmd.exe&quot; /c del &quot;[DATAFOLDER]Remove-AgentData.ps1&quot;" />
+                 Value="&quot;[System64Folder]cmd.exe&quot; /c del &quot;[INSTALLFOLDER]$(DataScriptCopy)&quot;" />
     <CustomAction Id="UndoCopyDataScript" BinaryRef="Wix4UtilCA_$(sys.BUILDARCHSHORT)"
                   DllEntry="WixQuietExec" Execute="rollback" Return="ignore" Impersonate="no" />
     <SetProperty Id="RemoveAgentData" Sequence="execute" Before="RemoveAgentData"
-                 Value="&quot;[System64Folder]WindowsPowerShell\v1.0\powershell.exe&quot; -NoProfile -NonInteractive -ExecutionPolicy Bypass -File &quot;[DATAFOLDER]Remove-AgentData.ps1&quot; -Data &quot;[DATAFOLDER].&quot; -State &quot;[STATEFOLDER].&quot; -Sid $(ServiceSid) -Purge &quot;[PURGE] &quot;" />
+                 Value="&quot;[System64Folder]WindowsPowerShell\v1.0\powershell.exe&quot; -NoProfile -NonInteractive -ExecutionPolicy Bypass -File &quot;[INSTALLFOLDER]$(DataScriptCopy)&quot; -Copy -Data &quot;[DATAFOLDER].&quot; -State &quot;[STATEFOLDER].&quot; -Sid $(ServiceSid) -Purge &quot;[PURGE] &quot;" />
     <CustomAction Id="RemoveAgentData" BinaryRef="Wix4UtilCA_$(sys.BUILDARCHSHORT)"
                   DllEntry="WixQuietExec" Execute="commit" Return="ignore" Impersonate="no" />
 

@@ -335,9 +335,10 @@ cp /etc/hyperi-agent/agent.yaml /etc/hyperi-agent/collector.pem /root/
 mkdir -p /var/lib/hyperi-agent/spool
 echo "not sent" >/var/lib/hyperi-agent/spool/0.q
 : >/var/lib/hyperi-agent/spool/1.q
-# A site can put its state_dir inside the agent's own folder.
-mkdir -p /var/lib/hyperi-agent/site/spool
+# A site can put its state_dir inside the agent's own folders.
+mkdir -p /var/lib/hyperi-agent/site/spool /etc/hyperi-agent/spool
 echo "not sent" >/var/lib/hyperi-agent/site/spool/0.q
+echo "not sent" >/etc/hyperi-agent/spool/0.q
 removal=$(mktemp)
 
 # A package manager that fails, as one another run has locked does, stops the removal before anything goes.
@@ -360,13 +361,13 @@ rm -r "${stubs}"
 echo "ok: --uninstall stops with everything in place when the package manager fails"
 
 sh "${pkgs}/install.sh" --uninstall >"${removal}" 2>&1 || fail "the clean removal failed: $(cat "${removal}")"
-kept="/var/lib/hyperi-agent/site/spool/0.q /var/lib/hyperi-agent/spool/0.q ${out}"
+kept="/etc/hyperi-agent/spool/0.q /var/lib/hyperi-agent/site/spool/0.q /var/lib/hyperi-agent/spool/0.q ${out}"
 for file in ${kept}; do
 	grep -qxF "${file}" "${removal}" || fail "the removal doesn't name ${file}: $(cat "${removal}")"
 done
-found=$(find /var/lib/hyperi-agent /var/log/hyperi-agent -type f | sort | tr '\n' ' ')
+found=$(find /etc/hyperi-agent /var/lib/hyperi-agent /var/log/hyperi-agent -type f | sort | tr '\n' ' ')
 [ "${found}" = "${kept} " ] || fail "the removal kept other than what may hold records: ${found}"
-for folder in /var/lib/hyperi-agent /var/log/hyperi-agent; do
+for folder in /etc/hyperi-agent /var/lib/hyperi-agent /var/log/hyperi-agent; do
 	[ "$(stat -c '%a %u' "${folder}")" = "700 0" ] || fail "what stays in ${folder} isn't root's alone"
 done
 echo "ok: --uninstall keeps the files that may hold records and names them"
@@ -375,8 +376,8 @@ mkdir -p /etc/hyperi-agent
 cp /root/agent.yaml /root/collector.pem /etc/hyperi-agent/
 HYPERI_AGENT_URL="${pkgs}" sh "${pkgs}/install.sh" || fail "the install over kept records failed"
 wait_for "${running}" "the service runs over the records an uninstall kept"
-owners=$(find /var/lib/hyperi-agent -exec stat -c %U {} + | sort -u)
-[ "${owners}" = hyperi-agent ] || fail "the reinstalled agent can't write all of its state, which is owned by ${owners}"
+owners=$(find /var/lib/hyperi-agent /var/log/hyperi-agent -exec stat -c %U {} + | sort -u)
+[ "${owners}" = hyperi-agent ] || fail "the reinstalled agent can't write all of its state and output, which is owned by ${owners}"
 service stop
 sh "${pkgs}/install.sh" --uninstall --purge || fail "the purge failed"
 rm -f "${removal}" "${log}" /root/agent.yaml.new

@@ -23,10 +23,11 @@ if ! getent passwd "${user}" >/dev/null; then
 	fi
 fi
 # An uninstall leaves unsent records as root's, and systemd before 235 and OpenRC give the folder alone back.
-state=/var/lib/hyperi-agent
-if [ -d "${state}" ] && [ ! -L "${state}" ] && [ "$(stat -c %u "${state}")" = 0 ]; then
-	chown -hR "${user}:${user}" "${state}"
-fi
+for folder in /var/lib/hyperi-agent /var/log/hyperi-agent; do
+	if [ -d "${folder}" ] && [ ! -L "${folder}" ] && [ "$(stat -c %u "${folder}")" = 0 ]; then
+		chown -hR "${user}:${user}" "${folder}"
+	fi
+done
 # Members read the whole journal.
 if getent group systemd-journal >/dev/null; then
 	if command -v usermod >/dev/null; then

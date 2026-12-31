@@ -241,19 +241,19 @@ $outside = Join-Path $env:SystemDrive 'hyperi-agent-outside'
 New-Item -ItemType Directory -Force $outside | Out-Null
 [IO.File]::WriteAllText((Join-Path $outside 'keep.txt'), 'keep')
 New-Item -ItemType Junction -Path (Join-Path $spool 'link') -Value $outside | Out-Null
-$kept = @((Join-Path $Data 'state\site\spool\0.q'), (Join-Path $spool '0.q'))
-New-Item -ItemType Directory -Force (Split-Path $kept[0]) | Out-Null
-[IO.File]::WriteAllText($kept[0], 'not sent')
+$kept = @($Out, (Join-Path $Data 'state\site\spool\0.q'), (Join-Path $spool '0.q'))
+New-Item -ItemType Directory -Force (Split-Path $kept[1]) | Out-Null
+[IO.File]::WriteAllText($kept[1], 'not sent')
 Msiexec 'x' $First 'uninstall.log'
 Check (-not (Get-Service $Service -ErrorAction SilentlyContinue)) 'the uninstall removed the service'
-Check (-not (Test-Path $Bin)) 'the uninstall removed the binary'
+Check (-not (Test-Path (Split-Path $Bin))) 'the uninstall removed the install folder'
 $left = @(Get-ChildItem $Data -Recurse -Force -File | ForEach-Object { $_.FullName })
 Check ((($left | Sort-Object) -join '|') -eq ($kept -join '|')) "the uninstall left the unsent records alone (found $($left -join ', '))"
 Check (-not (RuleFor $kept[0] $ServiceSid)) 'the account has no access to what stayed'
 Check (Test-Path (Join-Path $outside 'keep.txt')) 'the uninstall followed no link'
 Remove-Item -LiteralPath (Join-Path $outside 'keep.txt')
 Remove-Item -LiteralPath $outside
-Check (Select-String -Path 'uninstall.log' -SimpleMatch -Pattern "2 file(s) may hold records that weren't sent" -Quiet) 'and its log names them'
+Check (Select-String -Path 'uninstall.log' -SimpleMatch -Pattern "3 file(s) may hold records that weren't sent" -Quiet) 'and its log names them'
 Check ((ReaderGroupsJoined) -eq 0) 'the uninstall left both groups'
 foreach ($name in $Channels) {
     $now = ChannelAccess $name

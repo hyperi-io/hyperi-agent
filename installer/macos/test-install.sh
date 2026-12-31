@@ -226,6 +226,9 @@ mkdir -p "${support}/state/spool"
 echo "not sent" >"${support}/state/spool/0.q"
 : >"${support}/state/spool/1.q"
 echo "not sent" >"${support}/state/rejects.ndjson.1"
+# A name like the agent's own log's.
+sunk=/Library/Logs/HyperI/agent.log.ndjson
+echo "not sent" >"${sunk}"
 env PATH="${slow}:${PATH}" sh "${installer}" --uninstall >"${work}/removal" 2>&1 || fail "the removal failed: $(cat "${work}/removal")"
 for file in rejects.ndjson.1 spool/0.q; do
 	grep -qxF "${support}/state/${file}" "${work}/removal" || fail "the removal doesn't name ${file}: $(cat "${work}/removal")"
@@ -235,10 +238,13 @@ launchctl print "system/${label}" >/dev/null 2>&1 && fail "the removal left the 
 no_agent || fail "the removal left the binary"
 [ ! -e "${plist}" ] || fail "the removal left the plist"
 [ "$(find "${support}" -type f | sort | tr '\n' '|')" = "${support}/state/rejects.ndjson.1|${support}/state/spool/0.q|" ] || fail "the removal kept other than the unsent records: $(find "${support}")"
-[ -z "$(ls /Library/Logs/HyperI 2>/dev/null)" ] || fail "the removal left the logs"
+grep -qxF "${sunk}" "${work}/removal" || fail "the removal doesn't name ${sunk}: $(cat "${work}/removal")"
+[ "$(ls /Library/Logs/HyperI)" = agent.log.ndjson ] || fail "the removal left more than a sink's output: $(ls /Library/Logs/HyperI)"
+rm "${sunk}"
 pgrep -x hyperi-agent >/dev/null && fail "the removal left the agent running"
 sh "${installer}" --uninstall --purge || fail "the purge failed"
 [ ! -e "${support}" ] || fail "the purge left $(find "${support}")"
+[ ! -e /Library/Logs/HyperI ] || fail "the purge left $(find /Library/Logs/HyperI)"
 sh "${installer}" --uninstall --purge || fail "a second purge failed"
 echo "ok: the removal stopped the agent and left the unsent records alone, and a purge took those"
 

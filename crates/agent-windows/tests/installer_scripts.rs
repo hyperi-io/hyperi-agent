@@ -665,7 +665,7 @@ function Add-Text([string] $path, [string] $text) {
     New-Item -ItemType Directory -Force (Split-Path $path) | Out-Null
     [IO.File]::WriteAllText($path, $text)
 }
-function Get-Files([string] $data) { (Get-ChildItem $data -Recurse -Force -File | ForEach-Object { $_.FullName.Substring($data.Length + 1) } | Sort-Object) -join ' ' }
+function Get-Files([string] $data) { (Get-ChildItem $data -Recurse -Force -File -ErrorAction SilentlyContinue | ForEach-Object { $_.FullName.Substring($data.Length + 1) } | Sort-Object) -join ' ' }
 
 # A site can put its state_dir or a file sink's output inside the agent's own folders.
 $records = @('state\out.ndjson', 'state\rejects.ndjson.1', 'state\site\spool\0.q', 'state\spool\0.q')
@@ -688,7 +688,15 @@ New-Item -ItemType Junction -Path (Join-Path $dir 'link') -Value $real | Out-Nul
 $said = Remove-Data (Join-Path $dir 'link\Agent') '1'
 Check ((Get-Files $real) -eq $before) "through the link it left $(Get-Files $real): $said"
 Check ($said -like '*link is a link*') "said $said"
+Check (Test-Path (Join-Path $dir 'link')) 'the link itself was removed'
 [IO.Directory]::Delete((Join-Path $dir 'link'))
+
+# The MSI runs a copy it leaves in the install folder.
+$copy = Join-Path $dir 'Programs\HyperI\Agent\uninstall.ps1'
+Add-Text $copy ([IO.File]::ReadAllText($script))
+& powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File $copy -Copy -Data "$dir\none\Agent" -State "$dir\none\Agent\state" -Sid $sid
+Check (-not (Test-Path (Join-Path $dir 'Programs\HyperI'))) 'the copy or its folder was left'
+Check (Test-Path (Join-Path $dir 'Programs')) 'a folder that is not ours was removed'
 "#;
     powershell(script);
 }

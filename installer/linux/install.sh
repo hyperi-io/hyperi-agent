@@ -178,11 +178,11 @@ remove_folder() {
 	echo "${kept}"
 }
 
-# Names a folder outside $2 that the config $1 moved the state to, as that is the site's own.
+# Names a folder outside $2, and on Linux the other two, that the config $1 moved the state to, as that is the site's own.
 name_moved_state() {
 	moved=$(sed -n "s/^state_dir: *[\"']\{0,1\}\([^\"'#]*[^\"'# ]\).*/\1/p" "$1" 2>/dev/null || true)
 	case "${moved}" in
-	'' | "$2" | "$2"/*) ;;
+	'' | "$2" | "$2"/* | /etc/hyperi-agent/* | /var/log/hyperi-agent/*) ;;
 	*) echo "The config's state_dir, ${moved}, stays." ;;
 	esac
 }
@@ -220,8 +220,8 @@ remove_program() {
 	refused="the package manager couldn't remove hyperi-agent, so its config and state are as they were"
 	if dpkg -s hyperi-agent >/dev/null 2>&1; then
 		dpkg --remove hyperi-agent || die "${refused}"
-		# A purge takes both folders whole, so with records in them dpkg keeps the package's name.
-		if ${purge} || [ -z "$(records /var/lib/hyperi-agent && records /var/log/hyperi-agent '*')" ]; then
+		# A purge takes the folders whole, so with records in them dpkg keeps the package's name.
+		if ${purge} || [ -z "$(records /etc/hyperi-agent && records /var/lib/hyperi-agent && records /var/log/hyperi-agent '*')" ]; then
 			dpkg --purge hyperi-agent || die "${refused}"
 		fi
 	elif rpm -q hyperi-agent >/dev/null 2>&1; then
@@ -256,7 +256,7 @@ linux_uninstall() {
 	name_moved_state /etc/hyperi-agent/agent.yaml /var/lib/hyperi-agent
 	remove_program
 	remove_repo
-	rm -rf /etc/hyperi-agent
+	remove_folder /etc/hyperi-agent
 	remove_folder /var/lib/hyperi-agent
 	# The agent's own log is in the journal or the syslog, so all that is here is a file sink's.
 	remove_folder /var/log/hyperi-agent '*'
@@ -419,6 +419,15 @@ macos_stop() {
 	done
 }
 
+# Removes the agent's own log. Other HyperI products log here too, so a file sink's output is named and stays.
+remove_macos_logs() {
+	for file in "${logs}"/agent.log* "${logs}/agent-launchd.log"; do
+		case "${file}" in *.ndjson*) ;; *) rm -f "${file}" ;; esac
+	done
+	kept=$(records "${logs}")
+	[ -z "${kept}" ] || printf 'These may hold records, so they stay:\n%s\n' "${kept}"
+}
+
 macos() {
 	if [ "${action}" = uninstall ]; then
 		for folder in "${support}" "${support%/*}"; do
@@ -427,7 +436,7 @@ macos() {
 		macos_stop
 		rm -f "${plist}" "${program}" "${command_link}"
 		# Through a link, it would delete what the link leads to.
-		[ -L "${logs}" ] || rm -f "${logs}"/agent.log* "${logs}/agent-launchd.log"
+		[ -L "${logs}" ] || remove_macos_logs
 		name_moved_state "${support}/agent.yaml" "${support}"
 		remove_folder "${support}"
 		rmdir "${support%/*}" 2>/dev/null || true

@@ -27,13 +27,17 @@ The service account's SID, for the profile Windows made it.
 
 .PARAMETER Purge
 1 removes the records that may not have been sent too.
+
+.PARAMETER Copy
+Says this is the MSI's copy, left in the install folder, so both go last.
 #>
 [CmdletBinding()]
 param(
     [Parameter(Mandatory)] [string] $Data,
     [Parameter(Mandatory)] [string] $State,
     [Parameter(Mandatory)] [string] $Sid,
-    [AllowEmptyString()] [string] $Purge = ''
+    [AllowEmptyString()] [string] $Purge = '',
+    [switch] $Copy
 )
 
 $ErrorActionPreference = 'Stop'
@@ -95,6 +99,7 @@ foreach ($path in $folders) {
     }
 }
 foreach ($path in $State, $Data, (Split-Path $Data)) {
+    if (LinkAbove $path) { continue }
     # Not empty when something is kept, or another HyperI product is here.
     try { [IO.Directory]::Delete($path) } catch { Write-Verbose $_.Exception.Message }
 }
@@ -109,5 +114,11 @@ try {
     Get-CimInstance Win32_UserProfile -Filter "SID='$Sid'" | Remove-CimInstance
 } catch {
     Write-Host "the service account's profile was not removed: $($_.Exception.Message)"
+}
+if ($Copy) {
+    [IO.File]::Delete($PSCommandPath)
+    foreach ($path in $PSScriptRoot, (Split-Path $PSScriptRoot)) {
+        try { [IO.Directory]::Delete($path) } catch { Write-Verbose $_.Exception.Message }
+    }
 }
 exit 0
