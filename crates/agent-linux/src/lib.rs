@@ -151,6 +151,10 @@ impl Platform for LinuxPlatform {
         }
     }
 
+    fn audit_gap(&self, chosen: &[&SourceSection]) -> Option<String> {
+        audit_gap(chosen, &std::fs::read_to_string("/proc/cmdline").ok()?)
+    }
+
     fn detect_sources(&self, _host: &HostFacts, collection: &CollectionSection) -> Vec<Detected> {
         default_sources(&LIVE, collection.current(), collection.why())
     }
@@ -315,6 +319,34 @@ fn has_log(path: &str) -> bool {
             }
         })
         .is_ok()
+}
+
+/// What a host with this kernel command line can lose, where a source reads auditd's log.
+fn audit_gap(chosen: &[&SourceSection], cmdline: &str) -> Option<String> {
+    let folder = AUDIT_LOG.trim_end_matches("audit.log");
+    let is_read = chosen.iter().any(|section| match section {
+        SourceSection::File(file) => {
+            file.takes(AUDIT_LOG) || file.paths.iter().any(|path| path.starts_with(folder))
+        }
+        _ => false,
+    });
+    (is_read && !audits_from_boot(cmdline)).then(|| {
+        "this host wasn't booted with `audit=1`, so audit events can be lost without a count when \
+         auditd stalls"
+            .to_owned()
+    })
+}
+
+/// Whether the command line turns auditing on, as the kernel's `audit_enable` reads it: `0` or
+/// `off` anywhere turns it off until a restart, and any other value on.
+fn audits_from_boot(cmdline: &str) -> bool {
+    let words = cmdline.split_ascii_whitespace();
+    let ours = words.take_while(|word| *word != "--");
+    let values: Vec<&str> = ours
+        .filter_map(|word| word.strip_prefix("audit="))
+        .collect();
+    let is_off = |value: &&str| *value == "0" || value.eq_ignore_ascii_case("off");
+    !values.is_empty() && !values.iter().any(is_off)
 }
 
 /// The default sources at `level`: `auth`, `audit`, the package manager logs and the journal at
@@ -646,6 +678,29 @@ mod tests {
             })
             .unwrap_or_default();
         (names, matches)
+    }
+
+    #[test]
+    fn a_host_not_booted_with_audit_on_is_told_of_where_its_audit_log_is_read() {
+        // (the kernel's command line, whether it says so)
+        for (line, is_told) in [
+            ("BOOT_IMAGE=/vmlinuz root=/dev/sda1 ro audit=1\n", false),
+            ("audit=ON quiet", false),
+            ("audit=2", false),
+            ("audit=1 audit=0", true),
+            ("audit=off audit=1", true),
+            ("ro -- audit=1", true),
+            ("audit=1 -- audit=0", false),
+            ("ro quiet", true),
+            ("ro xaudit=1 audit_backlog_limit=8192", true),
+        ] {
+            let read = |path: &str| {
+                let section = FileSection::new("mine", vec![path.to_owned()]);
+                audit_gap(&[&SourceSection::File(section)], line).is_some()
+            };
+            assert_eq!(read("/var/log/audit/audit.log*"), is_told, "{line}");
+            assert!(!read("/var/log/syslog"), "{line}");
+        }
     }
 
     #[test]

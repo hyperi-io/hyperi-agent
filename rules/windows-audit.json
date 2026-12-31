@@ -1,0 +1,33 @@
+{
+  "format": 1,
+  "subcategories": [
+    {"name": "Account Lockout", "id": "9217", "success": [], "failure": [4625]},
+    {"name": "Application Generated", "id": "9222", "success": [33205], "failure": [33205], "providers": ["AD FS Auditing"]},
+    {"name": "Audit Policy Change", "id": "922F", "success": [], "failure": [], "always": [4715, 4719, 4906, 4908, 4912]},
+    {"name": "Authentication Policy Change", "id": "9230", "success": [4706, 4707, 4713, 4716, 4717, 4718, 4739, 4865, 4866, 4867], "failure": []},
+    {"name": "Authorization Policy Change", "id": "9231", "success": [4704, 4705], "failure": []},
+    {"name": "Certification Services", "id": "9221", "success": [4868, 4869, 4870, 4871, 4872, 4873, 4874, 4875, 4876, 4877, 4878, 4879, 4880, 4881, 4882, 4883, 4884, 4885, 4886, 4887, 4888, 4889, 4890, 4891, 4892, 4893, 4894, 4895, 4896, 4897, 4898, 4899, 4900, 5122, 5123, 5124], "failure": [4868, 4888]},
+    {"name": "Computer Account Management", "id": "9236", "success": [4741, 4742, 4743], "failure": []},
+    {"name": "Credential Validation", "id": "923F", "success": [4776], "failure": [4776]},
+    {"name": "Directory Service Access", "id": "923B", "success": [4662], "failure": [4662]},
+    {"name": "Directory Service Changes", "id": "923C", "success": [5136, 5137, 5138, 5139, 5141], "failure": []},
+    {"name": "File Share", "id": "9224", "success": [5140, 5142, 5143, 5144], "failure": [5140]},
+    {"name": "Kerberos Authentication Service", "id": "9242", "success": [4768], "failure": [4768, 4771]},
+    {"name": "Kerberos Service Ticket Operations", "id": "9240", "success": [4769], "failure": [4769]},
+    {"name": "Logoff", "id": "9216", "success": [4634, 4647], "failure": []},
+    {"name": "Logon", "id": "9215", "success": [4624, 4648], "failure": [4625]},
+    {"name": "Network Policy Server", "id": "9243", "success": [6272, 6274, 6275, 6276, 6277, 6278, 6279, 6280], "failure": [6273, 6274, 6275, 6276, 6277, 6278, 6279, 6280]},
+    {"name": "Other Logon/Logoff Events", "id": "921C", "success": [4649, 4778, 4779, 4825, 5632], "failure": [4825, 5632]},
+    {"name": "Other Object Access Events", "id": "9227", "success": [4698, 4699, 4700, 4701, 4702], "failure": []},
+    {"name": "Other Policy Change Events", "id": "9234", "success": [], "failure": [6145]},
+    {"name": "Other System Events", "id": "9214", "success": [5025], "failure": [5027, 5028, 5029, 5030, 5035, 5037]},
+    {"name": "Process Creation", "id": "922B", "success": [4688], "failure": []},
+    {"name": "Registry", "id": "921E", "success": [4657], "failure": []},
+    {"name": "Security Group Management", "id": "9237", "success": [4727, 4728, 4729, 4730, 4731, 4732, 4733, 4734, 4735, 4737, 4754, 4755, 4756, 4757, 4758, 4764], "failure": []},
+    {"name": "Security State Change", "id": "9210", "success": [4616, 4621], "failure": []},
+    {"name": "Security System Extension", "id": "9211", "success": [4697], "failure": []},
+    {"name": "Special Logon", "id": "921B", "success": [4672, 4964], "failure": []},
+    {"name": "System Integrity", "id": "9212", "success": [4618, 4816], "failure": [5038, 6281]},
+    {"name": "User Account Management", "id": "9235", "success": [4720, 4722, 4723, 4724, 4725, 4726, 4738, 4740, 4765, 4767, 4780, 4781, 4794, 5376, 5377], "failure": [4723, 4724, 4766, 4794]}
+  ]
+}

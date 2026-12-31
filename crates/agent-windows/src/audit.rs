@@ -13,6 +13,9 @@
 //! `validate --explain` run by an administrator also reads the subcategories, by GUID so the
 //! output does not depend on the display language.
 
+use std::sync::LazyLock;
+
+use agent_core::config::SourceSection;
 use serde_json::{Map, Value};
 
 /// A switch under `HKLM\SOFTWARE`: a missing value reads as off.
@@ -38,47 +41,187 @@ const SWITCHES: [Switch; 2] = [
     },
 ];
 
-/// The subcategories the query lists depend on, with the last four hex digits of their
-/// GUID (`auditpol /list /subcategory:* /v`).
-const SUBCATEGORIES: [(&str, u16); 29] = [
-    ("Process Creation", 0x922B),
-    ("Logon", 0x9215),
-    ("Logoff", 0x9216),
-    ("Special Logon", 0x921B),
-    ("Kerberos Authentication Service", 0x9242),
-    ("Kerberos Service Ticket Operations", 0x9240),
-    ("Credential Validation", 0x923F),
-    ("Security Group Management", 0x9237),
-    ("User Account Management", 0x9235),
-    ("Audit Policy Change", 0x922F),
-    ("Other System Events", 0x9214),
-    ("Account Lockout", 0x9217),
-    ("Other Logon/Logoff Events", 0x921C),
-    ("Network Policy Server", 0x9243),
-    ("Computer Account Management", 0x9236),
-    ("Authentication Policy Change", 0x9230),
-    ("Authorization Policy Change", 0x9231),
-    ("Other Policy Change Events", 0x9234),
-    ("Process Termination", 0x922C),
-    ("Directory Service Access", 0x923B),
-    ("Directory Service Changes", 0x923C),
-    ("Other Object Access Events", 0x9227),
-    ("File Share", 0x9224),
-    ("Registry", 0x921E),
-    ("Certification Services", 0x9221),
-    ("Application Generated", 0x9222),
-    ("Security State Change", 0x9210),
-    ("Security System Extension", 0x9211),
-    ("System Integrity", 0x9212),
-];
+/// `rules/windows-audit.json`: the subcategory that writes each Security event the lists select.
+#[derive(Debug, Default, serde::Deserialize)]
+struct Table {
+    subcategories: Vec<Subcategory>,
+}
+
+/// A subcategory and the events it writes.
+#[derive(Debug, serde::Deserialize)]
+struct Subcategory {
+    name: String,
+    /// The last four hex digits of the first part of its GUID.
+    #[cfg_attr(
+        not(windows),
+        allow(dead_code, reason = "only Windows reads the policy")
+    )]
+    id: String,
+    /// Events written with success auditing on.
+    success: Vec<u16>,
+    /// Events written with failure auditing on. One with either outcome is in both.
+    failure: Vec<u16>,
+    /// Providers whose events are selected without an id, with either outcome.
+    #[serde(default)]
+    providers: Vec<String>,
+}
+
+impl Subcategory {
+    /// Whether `setting` has Windows write some of the events `id`.
+    fn writes(&self, setting: Setting, id: u16) -> bool {
+        setting.success && self.success.contains(&id)
+            || setting.failure && self.failure.contains(&id)
+    }
+
+    /// The events in `wanted` that `setting` keeps Windows from writing. `writer` names a
+    /// subcategory that still writes some of one.
+    fn lost<'a>(
+        &self,
+        setting: Setting,
+        wanted: &Wanted,
+        writer: impl Fn(u16) -> Option<&'a str>,
+    ) -> Option<String> {
+        let lists = [
+            (&self.success, setting.success, "successful"),
+            (&self.failure, setting.failure, "failed"),
+        ];
+        let mut lost: Vec<String> = Vec::new();
+        for (ids, _, outcome) in lists.iter().filter(|(_, on, _)| !on) {
+            for id in ids.iter().filter(|id| wanted.has(u32::from(**id))) {
+                let name = if self.writes(setting, *id) {
+                    format!("{outcome} {id}")
+                } else if let Some(other) = writer(*id) {
+                    format!("{id} ({other} still writes some)")
+                } else {
+                    id.to_string()
+                };
+                if !lost.contains(&name) {
+                    lost.push(name);
+                }
+            }
+            let providers = self.providers.iter().filter(|name| wanted.names(name));
+            lost.extend(providers.map(|name| format!("{outcome} {name}")));
+        }
+        (!lost.is_empty()).then(|| format!("no {}", lost.join(", ")))
+    }
+}
+
+/// What the Security queries in force select.
+#[derive(Debug, Default)]
+pub struct Wanted {
+    /// A query takes the whole log, or one can't be read.
+    everything: bool,
+    ids: Vec<std::ops::RangeInclusive<u32>>,
+    /// The providers the queries name.
+    providers: Vec<String>,
+}
+
+/// The provider of nearly every audit event.
+const AUDITING: &str = "Microsoft-Windows-Security-Auditing";
+
+impl Wanted {
+    /// What the Event Log sources among `chosen` select.
+    #[must_use]
+    pub fn of(chosen: &[&SourceSection]) -> Self {
+        let mut wanted = Self::default();
+        for section in chosen {
+            let SourceSection::WindowsEventLog(log) = section else {
+                continue;
+            };
+            let list = log.query_list_text.clone().or_else(|| {
+                // One that can't be read names no event, so it counts as all of them.
+                let read = crate::read_query_list(log.query_list.as_ref()?);
+                Some(read.unwrap_or_default())
+            });
+            let selects = match (list, &log.channel) {
+                (Some(list), _) => crate::query::selects(&list, "Security"),
+                (None, Some(name)) if name.eq_ignore_ascii_case("Security") => {
+                    Some(vec![log.query.clone().unwrap_or_default()])
+                }
+                _ => continue,
+            };
+            match selects {
+                Some(selects) => selects.iter().for_each(|xpath| wanted.add(xpath)),
+                None => wanted.everything = true,
+            }
+        }
+        wanted
+    }
+
+    fn add(&mut self, xpath: &str) {
+        let (mut low, mut high) = (None, None);
+        let mut others: Vec<u32> = Vec::new();
+        let before = self.ids.len();
+        for test in xpath.split("EventID").skip(1) {
+            let Some(at) = test.find(|c: char| c.is_ascii_digit()) else {
+                continue;
+            };
+            let (sign, number) = test.split_at(at);
+            let end = number.find(|c: char| !c.is_ascii_digit());
+            let Ok(id) = number[..end.unwrap_or(number.len())].parse::<u32>() else {
+                continue;
+            };
+            match sign.trim() {
+                "=" => self.ids.push(id..=id),
+                "!=" => others.push(id),
+                ">=" => low = Some(id),
+                ">" => low = Some(id.saturating_add(1)),
+                "<=" => high = Some(id),
+                "<" => high = Some(id.saturating_sub(1)),
+                _ => self.everything = true,
+            }
+            if let (Some(from), Some(to)) = (low, high) {
+                // `EventID <= 10 or EventID >= 20` is two ranges, and any other pair one.
+                if from > to {
+                    self.ids.extend([0..=to, from..=u32::MAX]);
+                } else {
+                    self.ids.push(from..=to);
+                }
+                (low, high) = (None, None);
+            }
+        }
+        self.ids.extend(low.map(|from| from..=u32::MAX));
+        self.ids.extend(high.map(|to| 0..=to));
+        if self.ids.len() == before && !others.is_empty() {
+            others.sort_unstable();
+            let mut from = 0;
+            for id in others {
+                self.ids.push(from..=id.saturating_sub(1));
+                from = id.saturating_add(1);
+            }
+            self.ids.push(from..=u32::MAX);
+        }
+        let tests = xpath.split("Provider[").skip(1);
+        let named: Vec<&str> = tests
+            .filter_map(|test| test.split_once("@Name")?.1.split(['\'', '"']).nth(1))
+            .collect();
+        let is_all = named.is_empty() || named.contains(&AUDITING);
+        self.everything |= self.ids.len() == before && is_all;
+        self.providers.extend(named.into_iter().map(str::to_owned));
+    }
+
+    fn has(&self, id: u32) -> bool {
+        self.everything || self.ids.iter().any(|ids| ids.contains(&id))
+    }
+
+    fn names(&self, provider: &str) -> bool {
+        self.everything || self.providers.iter().any(|name| name == provider)
+    }
+}
+
+/// A test holds the file to this form.
+static TABLE: LazyLock<Table> = LazyLock::new(|| {
+    serde_json::from_str(include_str!("../../../rules/windows-audit.json")).unwrap_or_default()
+});
 
 /// The GUID of a subcategory: they all read `{0CCE<id>-69AE-11D9-BED3-505054503030}`.
 #[cfg_attr(
     not(windows),
     allow(dead_code, reason = "only Windows reads the policy")
 )]
-const fn guid(id: u16) -> u128 {
-    (0x0CCE_0000 | id as u128) << 96 | 0x69AE_11D9_BED3_5050_5450_3030
+fn guid(id: &str) -> Option<u128> {
+    let id = u128::from(u16::from_str_radix(id, 16).ok()?);
+    Some((0x0CCE_0000 | id) << 96 | 0x69AE_11D9_BED3_5050_5450_3030)
 }
 
 /// Why the audit subcategories could not be read.
@@ -132,22 +275,30 @@ pub fn report(dword: impl Fn(&str, &str) -> Option<u32>) -> Value {
 }
 
 /// The `validate --explain` lines. `policy` holds one setting per subcategory, in the order of
-/// `SUBCATEGORIES`.
+/// the table, and each line names the events in `wanted` that a setting costs.
 pub fn explain_lines(
     policy: &Result<Vec<Setting>, PolicyError>,
+    wanted: &Wanted,
     dword: impl Fn(&str, &str) -> Option<u32>,
 ) -> Vec<String> {
     let mut lines: Vec<String> = policy.as_ref().map_or_else(
         |e| vec![format!("audit: {e}")],
         |settings| {
-            SUBCATEGORIES
-                .iter()
-                .zip(settings)
-                .map(|((name, _), s)| {
+            let rows = TABLE.subcategories.iter().zip(settings);
+            let writer = |id| {
+                let mut writing = rows.clone().filter(|(row, s)| row.writes(**s, id));
+                writing.next().map(|(row, _)| row.name.as_str())
+            };
+            rows.clone()
+                .map(|(row, s)| {
+                    let lost = row.lost(*s, wanted, writer);
+                    let lost = lost.map(|lost| format!(", so {lost}"));
                     format!(
-                        "audit: {name}: success {}, failure {}",
+                        "audit: {}: success {}, failure {}{}",
+                        row.name,
                         on_off(s.success),
-                        on_off(s.failure)
+                        on_off(s.failure),
+                        lost.unwrap_or_default()
                     )
                 })
                 .collect()
@@ -177,14 +328,18 @@ pub fn heartbeat() -> Value {
     report(registry_dword)
 }
 
-/// The lines `validate --explain` prints about the audit policy.
+/// The lines `validate --explain` prints about the audit policy, for the sources `chosen`.
 #[cfg(windows)]
 #[must_use]
-pub fn explain() -> Vec<String> {
-    explain_lines(&policy(), registry_dword)
+pub fn explain(chosen: &[&SourceSection]) -> Vec<String> {
+    let is_read = |section: &&SourceSection| matches!(section, SourceSection::WindowsEventLog(_));
+    if !chosen.iter().any(is_read) {
+        return Vec::new();
+    }
+    explain_lines(&policy(), &Wanted::of(chosen), registry_dword)
 }
 
-/// The settings of [`SUBCATEGORIES`].
+/// The settings of the table's subcategories.
 #[cfg(windows)]
 fn policy() -> Result<Vec<Setting>, PolicyError> {
     use std::io::{Error, ErrorKind};
@@ -197,10 +352,9 @@ fn policy() -> Result<Vec<Setting>, PolicyError> {
     if !enable_security_privilege() {
         return Err(PolicyError::NotAllowed);
     }
-    let guids: Vec<GUID> = SUBCATEGORIES
-        .iter()
-        .map(|(_, id)| GUID::from_u128(guid(*id)))
-        .collect();
+    let ids = TABLE.subcategories.iter().map(|row| row.id.as_str());
+    let guids: Option<Vec<GUID>> = ids.map(|id| guid(id).map(GUID::from_u128)).collect();
+    let guids = guids.ok_or_else(|| PolicyError::Failed(ErrorKind::InvalidData.into()))?;
     let count = u32::try_from(guids.len()).unwrap_or(u32::MAX);
     let mut found: *mut AUDIT_POLICY_INFORMATION = std::ptr::null_mut();
     #[allow(unsafe_code)]
@@ -349,33 +503,142 @@ mod tests {
         }
     }
 
+    /// What an Event Log source with this channel or query list selects.
+    fn wanted(channel: Option<&str>, list: Option<&str>) -> Wanted {
+        let log =
+            serde_json::json!({ "type": "windows_event_log", "name": "w", "channel": channel });
+        let mut section: SourceSection = serde_json::from_value(log).unwrap();
+        if let SourceSection::WindowsEventLog(log) = &mut section {
+            log.query_list_text = list.map(str::to_owned);
+        }
+        Wanted::of(&[&section])
+    }
+
     #[test]
-    fn explain_prints_each_subcategory_and_both_switches() {
-        // 0 is unchanged and 4 is none: both audit nothing
-        let bits = [0, 1, 2, 3, 4].into_iter().chain(std::iter::repeat(2));
-        let bits = bits.take(SUBCATEGORIES.len());
-        let settings: Vec<Setting> = bits.map(Setting::from_bits).collect();
-        let lines = explain_lines(&Ok(settings), registry(&[(CMD.0, CMD.1, 1)]));
-        assert_eq!(
-            &lines[..5],
-            [
-                "audit: Process Creation: success off, failure off",
-                "audit: Logon: success on, failure off",
-                "audit: Logoff: success off, failure on",
-                "audit: Special Logon: success on, failure on",
-                "audit: Kerberos Authentication Service: success off, failure off",
-            ]
-        );
-        assert_eq!(lines.len(), SUBCATEGORIES.len() + 2);
-        assert_eq!(guid(0x922B), 0x0CCE922B_69AE_11D9_BED3_505054503030);
-        assert_eq!(
-            &lines[SUBCATEGORIES.len() - 1..],
-            [
-                "audit: System Integrity: success off, failure on",
-                "audit: command lines in 4688: on",
-                "audit: script blocks in 4104: off",
-            ]
-        );
+    fn explain_prints_each_subcategory_the_events_it_costs_and_both_switches() {
+        let rows = &TABLE.subcategories;
+        assert!(rows.iter().all(|row| guid(&row.id).is_some()) && !rows.is_empty());
+        assert_eq!(guid("922B"), Some(0x0CCE922B_69AE_11D9_BED3_505054503030));
+        let list = "<QueryList><Query Id=\"0\">\
+            <Select Path=\"Security\">*[System[(EventID=4688 or EventID=4768 or \
+            (EventID &gt;= 4624 and EventID &lt;= 4625) or EventID=4771)]]</Select>\
+            <Select Path=\"Security\">*[System[Provider[@Name='AD FS Auditing']]]</Select>\
+            <Select Path=\"System\">*</Select></Query></QueryList>";
+        let some = wanted(None, Some(list));
+        let all = wanted(Some("security"), None);
+        let kerberos = "Kerberos Authentication Service";
+        // (what is read, subcategory, bits, its line), where 4 is none and 0 is unchanged
+        let table = [
+            (&some, "Logon", 1, "success on, failure off, so no 4625"),
+            (&some, "Logon", 2, "success off, failure on, so no 4624"),
+            (
+                &all,
+                "Logon",
+                2,
+                "success off, failure on, so no 4624, 4648",
+            ),
+            (&some, "Logon", 3, "success on, failure on"),
+            (
+                &some,
+                kerberos,
+                1,
+                "success on, failure off, so no failed 4768, 4771",
+            ),
+            (
+                &some,
+                kerberos,
+                0,
+                "success off, failure off, so no 4768, 4771",
+            ),
+            (&some, "Account Lockout", 2, "success off, failure on"),
+            (&some, "Process Creation", 1, "success on, failure off"),
+            (&some, "Registry", 4, "success off, failure off"),
+            (
+                &some,
+                "Application Generated",
+                1,
+                "success on, failure off, so no failed AD FS Auditing",
+            ),
+        ];
+        for (read, name, bits, want) in table {
+            let settings = vec![Setting::from_bits(bits); rows.len()];
+            let lines = explain_lines(&Ok(settings), read, registry(&[(CMD.0, CMD.1, 1)]));
+            assert!(
+                lines.contains(&format!("audit: {name}: {want}")),
+                "{want}: {lines:#?}"
+            );
+            assert_eq!(
+                lines[rows.len()..],
+                [
+                    "audit: command lines in 4688: on",
+                    "audit: script blocks in 4104: off",
+                ]
+            );
+        }
+    }
+
+    #[test]
+    fn a_query_wants_the_events_its_tests_leave_in() {
+        let everything = [4616, 4624, 4688, 4720];
+        // (the query, the ones of those it wants)
+        for (query, want) in [
+            ("*", &everything[..]),
+            ("*[System[(EventID >= 4624)]]", &[4624, 4688, 4720]),
+            ("*[System[(EventID > 4624 and EventID < 4720)]]", &[4688]),
+            ("*[System[(EventID <= 4625 and EventID >= 4624)]]", &[4624]),
+            (
+                "*[System[(EventID <= 4616 or EventID >= 4700)]]",
+                &[4616, 4720],
+            ),
+            (
+                "*[System[(EventID=4616 or EventID >= 4700)]]",
+                &[4616, 4720],
+            ),
+            (
+                "*[System[(EventID != 4688 and EventID != 4616)]]",
+                &[4624, 4720],
+            ),
+            ("*[System[Provider[@Name=\"AD FS Auditing\"]]]", &[]),
+            (
+                "*[System[Provider[@Name='Microsoft-Windows-Security-Auditing']]]",
+                &everything,
+            ),
+            (
+                "*[System[Provider[@Name='Microsoft-Windows-Security-Auditing'] and EventID=4688]]",
+                &[4688],
+            ),
+            (
+                "*[EventData[Data[@Name='TargetUserName']='x']]",
+                &everything,
+            ),
+        ] {
+            let mut wanted = Wanted::default();
+            wanted.add(query);
+            let got: Vec<u32> = everything
+                .into_iter()
+                .filter(|id| wanted.has(*id))
+                .collect();
+            assert_eq!(got, want, "{query}");
+            let has_adfs = query.contains("AD FS") || wanted.everything;
+            assert_eq!(wanted.names("AD FS Auditing"), has_adfs, "{query}");
+        }
+    }
+
+    #[test]
+    fn an_event_two_subcategories_write_is_lost_from_one_alone() {
+        let rows = &TABLE.subcategories;
+        let on = |name: &str| rows.iter().position(|row| row.name == name).unwrap();
+        let mut settings = vec![Setting::from_bits(3); rows.len()];
+        settings[on("Account Lockout")] = Setting::from_bits(1);
+        settings[on("Audit Policy Change")] = Setting::from_bits(4);
+        let all = wanted(Some("Security"), None);
+        let lines = explain_lines(&Ok(settings), &all, registry(&[]));
+        for line in [
+            "audit: Account Lockout: success on, failure off, so no 4625 (Logon still writes some)",
+            "audit: Audit Policy Change: success off, failure off",
+        ] {
+            assert!(lines.iter().any(|one| one == line), "{line}: {lines:#?}");
+        }
     }
 
     #[test]
@@ -392,7 +655,7 @@ mod tests {
             ),
         ] {
             assert_eq!(
-                explain_lines(&Err(policy), registry(&[])),
+                explain_lines(&Err(policy), &Wanted::default(), registry(&[])),
                 [
                     wanted,
                     "audit: command lines in 4688: off",

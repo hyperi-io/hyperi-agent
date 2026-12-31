@@ -320,14 +320,13 @@ pub async fn dispatch(args: Args) -> Result<()> {
                         section.kind()
                     ))?;
                 }
-                if setup
-                    .chosen
-                    .iter()
-                    .any(|(section, _)| matches!(section, SourceSection::WindowsEventLog(_)))
-                {
-                    for line in platform.explain_audit() {
-                        say(format_args!("{line}\n"))?;
-                    }
+                let mut chosen = setup.sections();
+                chosen.extend(found.iter().map(|one| &one.section));
+                for line in platform.explain_audit(&chosen) {
+                    say(format_args!("{line}\n"))?;
+                }
+                if let Some(gap) = platform.audit_gap(&chosen) {
+                    say(format_args!("audit: {gap}\n"))?;
                 }
             }
             let measured = &setup.config.metrics;
@@ -743,6 +742,11 @@ impl Setup {
         Some(control)
     }
 
+    /// Every source that runs, in order.
+    fn sections(&self) -> Vec<&SourceSection> {
+        self.chosen.iter().map(|(section, _)| section).collect()
+    }
+
     /// Source names the config already uses: an explicit source wins over a discovered one.
     fn taken(&self) -> HashSet<String> {
         self.chosen
@@ -1044,6 +1048,9 @@ fn build(
     let setup = Setup::load_reading(platform.as_ref(), path.to_owned(), read)?;
     let scrubbers = setup.scrubbers(stats, Some(&setup.state_dir))?;
     let filtering = setup.filtering(platform.as_ref(), stats, scrubbers);
+    if let Some(gap) = platform.audit_gap(&setup.sections()) {
+        tracing::warn!("{gap}");
+    }
     let mut sources = setup.sources(platform, &filtering)?;
     let level = setup.leveled(platform, &mut sources, &filtering);
     sources.extend(setup.services_source(platform, &filtering)?);

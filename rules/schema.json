@@ -23,6 +23,36 @@
     }
   },
   "$defs": {
+    "windowsAudit": {
+      "description": "rules/windows-audit.json: the audit subcategory that writes each Security event.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["format", "subcategories"],
+      "properties": {
+        "format": {"type": "integer", "const": 1},
+        "subcategories": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["name", "id", "success", "failure"],
+            "properties": {
+              "name": {"$ref": "#/$defs/text"},
+              "id": {"description": "The last four hex digits of the first part of its GUID, {0CCE<id>-69AE-11D9-BED3-505054503030}.", "type": "string", "pattern": "^[0-9A-F]{4}$(?!\\n)"},
+              "success": {"description": "The events written with success auditing on. One that has either outcome is in both lists.", "$ref": "#/$defs/auditedEvents"},
+              "failure": {"description": "The events written with failure auditing on.", "$ref": "#/$defs/auditedEvents"},
+              "always": {"description": "The events Windows writes whatever the setting.", "$ref": "#/$defs/auditedEvents"},
+              "providers": {"description": "Those a query selects by name and not by event id, with either outcome.", "type": "array", "items": {"$ref": "#/$defs/text"}}
+            }
+          }
+        }
+      }
+    },
+    "auditedEvents": {
+      "type": "array",
+      "uniqueItems": true,
+      "items": {"type": "integer", "minimum": 1, "maximum": 65535}
+    },
     "id": {
       "description": "For life. A rule that says something else gets another id.",
       "type": "string",
@@ -124,21 +154,6 @@
         "collect": {"$ref": "#/$defs/collect"},
         "without": {"description": "Picked up only where the host has no log of this.", "const": "sysmon"},
         "urgent": {"description": "Forwarded in the subscription with the shortest delay.", "const": true},
-        "needs": {
-          "description": "The audit policy the events need.",
-          "type": "array",
-          "minItems": 1,
-          "items": {
-            "type": "object",
-            "additionalProperties": false,
-            "required": ["subcategory", "success", "failure"],
-            "properties": {
-              "subcategory": {"$ref": "#/$defs/text"},
-              "success": {"type": "boolean"},
-              "failure": {"type": "boolean"}
-            }
-          }
-        },
         "select": {
           "type": "array",
           "minItems": 1,

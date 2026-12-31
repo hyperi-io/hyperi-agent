@@ -230,6 +230,23 @@ pub fn from_query_list(text: &str) -> Result<Vec<ChannelQuery>, QueryError> {
     filtered_query_list(text, &NoiseFilter::default())
 }
 
+/// The `XPath` of each select of `channel` in the `QueryList` `text`, or `None` when it can't be read.
+#[must_use]
+pub fn selects(text: &str, channel: &str) -> Option<Vec<String>> {
+    let queries = from_query_list(text).ok()?.into_iter();
+    let mut found = Vec::new();
+    for query in queries.filter(|query| query.channel.eq_ignore_ascii_case(channel)) {
+        let doc = parse(&query.xml).ok()?;
+        let selects = doc.descendants().filter(|n| n.has_tag_name("Select"));
+        found.extend(
+            selects
+                .filter_map(|select| select.text())
+                .map(str::to_owned),
+        );
+    }
+    Some(found)
+}
+
 /// Whether `a` and `b` select the same, whatever their comments and layout.
 #[must_use]
 pub fn same(a: &str, b: &str) -> bool {
