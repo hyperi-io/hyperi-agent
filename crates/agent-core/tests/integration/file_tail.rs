@@ -2351,6 +2351,38 @@ async fn a_restart_keeps_the_first_piece_of_a_line_that_finished_behind_a_held_r
     }
 }
 
+/// The cursor waits at the error line, between two pieces of the cut one.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn the_rest_of_a_cut_container_line_is_dropped_with_the_cursor_held_inside_it() {
+    let fixture = Fixture::new();
+    let log = fixture.log("a.log");
+    let mut tail = fixture.tail_config("*.log");
+    tail.format = Format::Cri;
+    tail.max_line_bytes = 60;
+    tail.piece_wait = WAIT * 10;
+    let piece = |sec: u32, ch: char| cri(sec, "stdout", "P", &ch.to_string().repeat(19));
+    append(&log, &[piece(1, 'a'), cri(2, "stderr", "P", "held ")]);
+    append(&log, &[piece(3, 'b'), piece(4, 'c'), piece(5, 'd')]);
+    let running = fixture.start(tail.clone());
+    assert!(eventually(WAIT, || fixture.delivered().len() == 1).await);
+    running.stop().await;
+    let first = cri(1, "stdout", "P", &"a".repeat(19)).len() as u64 + 1;
+    assert_eq!(fixture.stored_offsets(), [first]);
+
+    let running = fixture.start(tail);
+    // A last piece past the line limit is cut before its newline arrives.
+    append(&log, &[cri(6, "stdout", "F", &"e".repeat(90))]);
+    append(
+        &log,
+        &[cri(7, "stdout", "F", "next"), cri(8, "stderr", "F", "back")],
+    );
+    let ended = || fixture.delivered().last().is_some_and(|m| m == "held back");
+    assert!(eventually(WAIT, ended).await, "{:?}", fixture.delivered());
+    running.stop().await;
+    let cut = format!("{}{}{}ddd", "a".repeat(19), "b".repeat(19), "c".repeat(19));
+    assert_eq!(fixture.delivered(), [cut.as_str(), "next", "held back"]);
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_container_line_past_the_limit_is_sent_at_once_and_the_rest_of_it_dropped() {
     let fixture = Fixture::new();
@@ -2373,29 +2405,52 @@ async fn a_container_line_past_the_limit_is_sent_at_once_and_the_rest_of_it_drop
         "a full line waited for its last piece: {:?}",
         fixture.delivered()
     );
+    // A restart inside the line, then one after a piece of it was dropped, then one with the cursor
+    // held inside it by a line of the other stream once it has ended.
+    let size = || fs::metadata(&log).unwrap().len();
+    assert!(eventually(WAIT, || fixture.stored_offsets() == [size()]).await);
+    running.stop().await;
+    let running = fixture.start(tail.clone());
+    append(&log, &[cri(5, "stdout", "P", "eeee")]);
+    assert!(eventually(WAIT, || fixture.stored_offsets() == [size()]).await);
+    running.stop().await;
+    let running = fixture.start(tail.clone());
     append(
         &log,
         &[
-            cri(5, "stdout", "P", "eeee"),
+            cri(6, "stderr", "P", "held "),
             cri(6, "stdout", "F", "ffff"),
             cri(7, "stdout", "F", "next"),
         ],
     );
+    assert!(eventually(WAIT, || fixture.delivered().len() == 2).await);
+    running.stop().await;
+    let running = fixture.start(tail.clone());
+    append(&log, &[cri(8, "stderr", "F", "back")]);
     assert!(
-        eventually(WAIT, || fixture.delivered().len() == 2).await,
+        eventually(WAIT, || fixture
+            .delivered()
+            .last()
+            .is_some_and(|last| last == "held back"))
+        .await,
         "{:?}",
         fixture.delivered()
     );
     tokio::time::sleep(Duration::from_millis(200)).await;
     running.stop().await;
     let cut = format!("{}{}{}ddd", "a".repeat(19), "b".repeat(19), "c".repeat(19));
-    assert_eq!(fixture.delivered(), [cut.as_str(), "next"]);
+    let mut delivered = fixture.delivered();
+    // The cursor waited at "held", so "next" can come again.
+    delivered.dedup();
+    assert_eq!(delivered, [cut.as_str(), "next", "held back"]);
     assert_eq!(file_events(&fixture)[0]["truncated"], true);
 
     let running = fixture.start(tail);
     tokio::time::sleep(Duration::from_millis(300)).await;
     running.stop().await;
-    assert_eq!(fixture.delivered().len(), 2, "a sent line was read again");
+    let mut again = fixture.delivered();
+    again.dedup();
+    assert_eq!(again, delivered, "a sent line was read again");
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]

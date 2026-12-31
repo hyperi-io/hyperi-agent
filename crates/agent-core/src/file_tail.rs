@@ -25,7 +25,6 @@
 //! format makes a record of each `PACKET` line of a DNS Server debug log and drops the rest.
 
 use std::borrow::Cow;
-use std::cell::RefCell;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::ffi::{OsStr, OsString};
 use std::fs::{self, File, OpenOptions};
@@ -81,9 +80,9 @@ pub const FINGERPRINT_BYTES: usize = 1024;
 
 /// The most bytes before a stored offset that are hashed to spot a file rewritten under it.
 const TAIL_BYTES: u64 = 64;
-
-/// How much of a file is read at once to serve the tail checks of the cursors that follow.
-const TAIL_WINDOW: u64 = 4096;
+/// How many of the bytes read last stay in memory once their lines are sent. Two more than a check
+/// takes, as half a UTF-16 character can wait at the end.
+const TAIL_KEPT: usize = 66;
 
 /// Marks a cursor that holds a tail check, in the byte where field names would begin. No
 /// names tag has this value, so a cursor written without a tail check never carries it.
@@ -532,7 +531,8 @@ impl Head {
 
 /// A stored position: where reading resumes, the head of the file it was taken in, a hash of
 /// the bytes just before the offset, how often the file was rewritten, whether the offset is
-/// inside a long line whose start was sent, and the field names in force there. A cursor of 8
+/// inside a long line whose start was sent, for each stream of a container log whether the rest of
+/// such a line is still to come, and the field names in force there. A cursor of 8
 /// bytes, written before heads were stored, is an offset alone. One with a head and no `tail` was
 /// written before tail checks were stored.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -542,6 +542,7 @@ struct Position {
     tail: Option<Head>,
     rewrites: u32,
     skipping: bool,
+    dropping: [bool; 2],
     names: Option<Names>,
 }
 
@@ -553,6 +554,7 @@ impl Position {
             tail: Some(Head::of(b"")),
             rewrites: self.rewrites.saturating_add(1),
             skipping: false,
+            dropping: [false, false],
             names: None,
             ..self
         }
@@ -577,15 +579,17 @@ fn encode_position(position: &Position) -> Cursor {
         tail,
         rewrites,
         skipping,
+        dropping,
         ref names,
     } = *position;
+    let inside = u8::from(skipping) | u8::from(dropping[0]) << 1 | u8::from(dropping[1]) << 2;
     let names = names.as_ref().and_then(Names::stored).unwrap_or_default();
     let mut bytes = Vec::with_capacity(50 + names.len());
     bytes.extend_from_slice(&offset.to_le_bytes());
     let Some(head) = head else {
         return Cursor(Bytes::from(bytes));
     };
-    let has_state = rewrites > 0 || skipping;
+    let has_state = rewrites > 0 || inside > 0;
     let state_bit = if has_state { STATE_BIT } else { 0 };
     bytes.extend_from_slice(&(head.len | state_bit).to_le_bytes());
     bytes.extend_from_slice(&head.hash);
@@ -596,7 +600,7 @@ fn encode_position(position: &Position) -> Cursor {
     }
     if has_state {
         bytes.extend_from_slice(&rewrites.to_le_bytes());
-        bytes.push(u8::from(skipping));
+        bytes.push(inside);
     }
     bytes.extend_from_slice(names);
     Cursor(Bytes::from(bytes))
@@ -610,6 +614,7 @@ fn decode_position(cursor: &Cursor) -> Option<Position> {
         tail: None,
         rewrites: 0,
         skipping: false,
+        dropping: [false, false],
         names: None,
     };
     if rest.is_empty() {
@@ -625,9 +630,10 @@ fn decode_position(cursor: &Cursor) -> Option<Position> {
         rest = after;
     }
     if has_state {
-        let ([rewrites @ .., skipping], after) = rest.split_first_chunk::<STATE_BYTES>()?;
+        let ([rewrites @ .., inside], after) = rest.split_first_chunk::<STATE_BYTES>()?;
         position.rewrites = u32::from_le_bytes(*rewrites);
-        position.skipping = *skipping == 1;
+        position.skipping = inside & 1 != 0;
+        position.dropping = [inside & 2 != 0, inside & 4 != 0];
         rest = after;
     }
     if !rest.is_empty() {
@@ -647,19 +653,74 @@ fn split_head(bytes: &[u8]) -> Option<(Head, &[u8])> {
     Some((head, rest))
 }
 
-/// File bytes held to serve the tail checks of the cursors sent in a run.
+/// The bytes read last, for the tail checks of the cursors sent for their lines. Read from the file
+/// again, they could be another filling's, whose lines before the offset would never be read.
 #[derive(Default)]
 struct TailWindow {
     start: u64,
-    bytes: Vec<u8>,
+    /// What is left of the reads before `chunk`.
+    kept: Vec<u8>,
+    chunk: Vec<u8>,
 }
 
 impl TailWindow {
-    /// The file bytes from `start` up to `end`, when the window holds them all.
-    fn slice(&self, start: u64, end: u64) -> Option<&[u8]> {
+    /// Takes the bytes read at `at`, behind those kept from before them.
+    fn take(&mut self, at: u64, chunk: Vec<u8>) {
+        self.trim();
+        if self.start + self.kept.len() as u64 != at {
+            self.start = at;
+            self.kept.clear();
+        }
+        self.chunk = chunk;
+    }
+
+    /// Keeps the last [`TAIL_KEPT`] bytes alone.
+    fn trim(&mut self) {
+        let chunk = std::mem::take(&mut self.chunk);
+        let tail = &chunk[chunk.len().saturating_sub(TAIL_KEPT)..];
+        let past = (self.kept.len() + tail.len()).saturating_sub(TAIL_KEPT);
+        self.kept.drain(..past);
+        self.start += (past + chunk.len() - tail.len()) as u64;
+        self.kept.extend_from_slice(tail);
+    }
+
+    /// The bytes from `start` up to `end`, when the window holds them all.
+    fn bytes(&self, start: u64, end: u64) -> Option<Vec<u8>> {
         let from = usize::try_from(start.checked_sub(self.start)?).ok()?;
         let to = usize::try_from(end.checked_sub(self.start)?).ok()?;
-        self.bytes.get(from..to)
+        let split = self.kept.len();
+        if from >= split {
+            return self.chunk.get(from - split..to - split).map(<[u8]>::to_vec);
+        }
+        let mut bytes = self.kept[from..to.min(split)].to_vec();
+        bytes.extend_from_slice(self.chunk.get(..to.saturating_sub(split))?);
+        Some(bytes)
+    }
+}
+
+/// The bytes just before a place in a file, as the agent read them, which its tail check is of.
+#[derive(Debug, Clone, Default)]
+struct Mark {
+    at: u64,
+    before: Vec<u8>,
+}
+
+/// The most cuts kept for a stream of a container, while a line of the other stream holds the
+/// cursor. Past it a restart can send the rest of the oldest cut line.
+const MAX_CUTS: usize = 1024;
+
+/// A container line sent cut at the line limit. A read from `from` up to `to` starts inside it, so
+/// its pieces from there are dropped, and `to` is unset until the last arrives.
+#[derive(Debug, Clone, Copy)]
+struct Cut {
+    from: u64,
+    to: Option<u64>,
+}
+
+impl Cut {
+    /// Whether reading on from `offset` starts among the dropped pieces.
+    fn holds(self, offset: u64) -> bool {
+        self.from <= offset && self.to.is_none_or(|to| offset < to)
     }
 }
 
@@ -689,9 +750,11 @@ struct Tracked {
     /// NULs past `read_at` at the end of the file when it was last read, which a writer that
     /// pads its log fills in later.
     padding: u64,
-    /// The last line end taken and the check of the bytes before it, which a file refilled past
-    /// it under the same head does not pass.
-    mark: (u64, Head),
+    /// The last line end taken. A file refilled past it under the same head does not pass its check.
+    mark: Mark,
+    /// Where else a cursor can still land: each start and end of what is held in memory, and during
+    /// a read the line end before it.
+    held: Vec<Mark>,
     /// How often the file was rewritten, so a line of one filling and the same line of the next
     /// get ids of their own.
     rewrites: u32,
@@ -705,16 +768,14 @@ struct Tracked {
     /// The container line being joined from its pieces, one per stream. The cursor stays at
     /// the first piece until the last arrives.
     runs: [Option<Run>; 2],
-    /// Per container stream: inside a line whose head was sent at the line limit, so its
-    /// remaining pieces are dropped up to the last.
-    dropping: [bool; 2],
+    /// Per container stream: the lines cut, up to the last, that a cursor can still land in.
+    cuts: [Vec<Cut>; 2],
     /// Where the line about to join the multiline record begins: a record sent ahead of it
     /// must not move the cursor past it.
     holding: Option<u64>,
     /// The field names in force after the last record taken.
     names: Option<Names>,
-    /// Bytes read from the file for the tail check of a cursor.
-    tail_window: RefCell<TailWindow>,
+    tail_window: TailWindow,
 }
 
 impl Tracked {
@@ -751,8 +812,7 @@ impl Tracked {
     /// Where reading got to in a file that has since been rewritten, whose bytes no longer give
     /// the tail check.
     fn last_position(&self) -> Position {
-        let (offset, tail) = self.mark;
-        self.position(offset, tail)
+        self.position(self.mark.at, Head::of(&self.mark.before))
     }
 
     fn position(&self, offset: u64, tail: Head) -> Position {
@@ -763,31 +823,77 @@ impl Tracked {
             rewrites: self.rewrites,
             // An offset before this one is at or before the long line, which is read again.
             skipping: self.skipping && offset == self.consumed,
+            dropping: self
+                .cuts
+                .each_ref()
+                .map(|cuts| cuts.iter().any(|cut| cut.holds(offset))),
             names: self.names.clone(),
         }
     }
 
-    /// The check of the bytes just before `offset`. A read that fails gives the empty check,
-    /// which matches any file.
-    fn tail(&self, offset: u64) -> Head {
+    /// Keeps the check of each place in this read where a cursor can still land, and lets the bytes go.
+    fn hold(&mut self) {
+        let pending = self.pending.iter().flat_map(|p| [p.start, p.end]);
+        let runs = self.runs.iter().flatten().flat_map(|r| [r.start, r.end]);
+        let held = pending.chain(runs);
+        let held = held.filter_map(|at| self.mark_at(at)).collect();
+        self.held = held;
+        self.tail_window.trim();
+    }
+
+    /// Moves the mark to where the lines taken end. The place it leaves is where the first of them
+    /// starts, so it's kept until they are sent.
+    fn move_mark(&mut self) {
+        if let Some(mark) = self.mark_at(self.consumed) {
+            self.held.push(std::mem::replace(&mut self.mark, mark));
+        }
+    }
+
+    /// The bytes read just before `offset`, unless they are gone.
+    fn mark_at(&self, offset: u64) -> Option<Mark> {
         let len = tail_len(offset, self.first);
         if len == 0 {
-            return Head::of(b"");
+            let before = Vec::new();
+            return Some(Mark { at: offset, before });
         }
-        let start = offset - len;
-        let mut window = self.tail_window.borrow_mut();
-        if window.slice(start, offset).is_none() {
-            let span = TAIL_WINDOW.min(self.read_at.saturating_sub(start));
-            let mut file = &self.file;
-            window.bytes = usize::try_from(span)
-                .ok()
-                .and_then(|span| read_span(&mut file, start, span).ok())
-                .unwrap_or_default();
-            window.start = start;
+        let mut known = std::iter::once(&self.mark).chain(&self.held);
+        if let Some(mark) = known.find(|mark| mark.at == offset) {
+            return Some(mark.clone());
         }
-        window
-            .slice(start, offset)
-            .map_or_else(|| Head::of(b""), Head::of)
+        let before = self.tail_window.bytes(offset - len, offset)?;
+        Some(Mark { at: offset, before })
+    }
+
+    /// Keeps the mark at the end of `partial[from..to]`, which follows the last line end. A long
+    /// line can start further back than the window goes.
+    fn keep(&mut self, from: usize, to: usize) {
+        let at = self.consumed + (to - from) as u64;
+        let len = usize::try_from(tail_len(at, self.first)).unwrap_or(0);
+        let passed = &self.partial[from..to];
+        let mut before = if passed.len() >= len {
+            Vec::new()
+        } else if let Some(mark) = self.mark_at(self.consumed) {
+            mark.before
+        } else {
+            return;
+        };
+        before.extend_from_slice(&passed[passed.len().saturating_sub(len)..]);
+        before.drain(..before.len().saturating_sub(len));
+        self.held.push(Mark { at, before });
+    }
+
+    /// The check of the bytes just before `offset`. The file isn't read again for it, as they could
+    /// be another filling's by now, whose lines before the offset would never be read.
+    fn tail(&self, offset: u64) -> Head {
+        if let Some(mark) = self.mark_at(offset) {
+            return Head::of(&mark.before);
+        }
+        debug_assert!(false, "no mark was kept for {offset}");
+        // One no file passes sends its lines again, where an empty one could lose some.
+        Head {
+            len: u16::try_from(tail_len(offset, self.first)).unwrap_or(u16::MAX),
+            hash: [0; 16],
+        }
     }
 }
 
@@ -1880,12 +1986,14 @@ impl Tail {
         let had_cursor = stored.is_some();
         let mut rewrites = stored.as_ref().map_or_default(|p| p.rewrites);
         let mut skipping = false;
+        let mut dropping = [false, false];
+        let mut checked = None;
         let format = &self.config.format;
         let mut names = format.initial_names();
         let replaced = match &stored {
             Some(position) => match describes(position, &head_bytes, &mut file, size) {
                 Ok(same) => !same,
-                Err(_) => return Ok(()),
+                Err(e) => return self.unread(&stream, path, &file, &e),
             },
             None => false,
         };
@@ -1896,6 +2004,7 @@ impl Tail {
                 tail: Some(Head::of(b"")),
                 rewrites,
                 skipping: false,
+                dropping: [false, false],
                 names: None,
             })
         };
@@ -1915,11 +2024,17 @@ impl Tail {
             Some(Position {
                 offset,
                 skipping: inside_long_line,
+                dropping: inside_cut_lines,
                 names: stored_names,
+                tail,
                 ..
             }) if offset <= size => {
                 names = stored_names.filter(|n| format.accepts(n)).or(names);
                 skipping = inside_long_line;
+                checked = tail;
+                if format.is_container() {
+                    dropping = inside_cut_lines;
+                }
                 // A file first seen empty got its byte order mark since.
                 offset.max(bom)
             }
@@ -1955,7 +2070,15 @@ impl Tail {
         if offset > bom && names.is_none() && format.names_in_file() {
             names = scan_names(&mut file, text, format, bom, offset);
         }
-        let tail = tail_at(&mut file, offset, bom);
+        let kept = match tail_bytes(&mut file, offset, bom) {
+            Ok(bytes) => bytes,
+            Err(e) => return self.unread(&stream, path, &file, &e),
+        };
+        let tail = Head::of(&kept);
+        // Rewritten since the position was checked against it. The next listing finds that out.
+        if checked.is_some_and(|was| was.len == tail.len && was != tail) {
+            return Ok(());
+        }
         if !had_cursor {
             let cursor = encode_position(&Position {
                 offset,
@@ -1963,6 +2086,7 @@ impl Tail {
                 tail: Some(tail),
                 rewrites,
                 skipping: false,
+                dropping: [false, false],
                 names: names.clone(),
             });
             self.send_cursor(stream.clone(), None, cursor)?;
@@ -1984,15 +2108,29 @@ impl Tail {
             skipping,
             grew_at: Instant::now(),
             padding: 0,
-            mark: (offset, tail),
+            mark: Mark {
+                at: offset,
+                before: kept.clone(),
+            },
+            held: Vec::new(),
             rewrites,
             first: bom,
             pending: None,
             runs: [None, None],
-            dropping: [false, false],
+            cuts: dropping.map(|inside| {
+                let cut = Cut {
+                    from: offset,
+                    to: None,
+                };
+                inside.then_some(cut).into_iter().collect()
+            }),
             holding: None,
             names,
-            tail_window: RefCell::default(),
+            tail_window: TailWindow {
+                start: offset - kept.len() as u64,
+                kept,
+                chunk: Vec::new(),
+            },
         };
         tracked.set_path(path, &self.config.format);
         self.dormant.remove(&stream);
@@ -2293,15 +2431,19 @@ impl Tail {
                 tracing::debug!(path = %tracked.path.display(), error = %e, "head check failed; reading on");
             }
         }
+        // What NULs cut short is most often padded, with nothing after it to go straight on to.
+        let more = chunk.len() as u64 >= READ_CHUNK;
         let before = tracked.safe();
-        tracked.read_at += chunk.len() as u64;
         tracked.partial.extend_from_slice(&chunk);
+        let read_to = tracked.read_at + chunk.len() as u64;
+        tracked.tail_window.take(tracked.read_at, chunk);
+        tracked.read_at = read_to;
 
         let lines = take_lines(tracked, self.config.max_line_bytes);
         if tracked.partial.capacity() > PARTIAL_KEEP {
             tracked.partial.shrink_to(PARTIAL_KEEP);
         }
-        tracked.mark = (tracked.consumed, tracked.tail(tracked.consumed));
+        tracked.move_mark();
         shaper(
             &self.config,
             self.stamp,
@@ -2311,9 +2453,24 @@ impl Tail {
             stream,
         )
         .lines(tracked, lines, before)?;
-        // What NULs cut short is most often padded, with nothing after it to go straight on to.
-        let more = chunk.len() as u64 >= READ_CHUNK;
+        tracked.hold();
         Ok(if more { Growth::Full } else { Growth::Grew })
+    }
+
+    /// Reports a file that couldn't be read as it was opened, bar one lent to another program or cut
+    /// shorter meanwhile. The next listing opens it again.
+    fn unread(
+        &mut self,
+        stream: &StreamId,
+        path: &Path,
+        file: &Held,
+        e: &io::Error,
+    ) -> Result<(), Closed> {
+        if file.is_lent() || e.kind() == io::ErrorKind::UnexpectedEof {
+            return Ok(());
+        }
+        let path = path.display().to_string();
+        self.read_failed(stream, &path, e).map(drop)
     }
 
     /// Reports a read that failed, once a cause. After several in a row the file is closed, so
@@ -2502,8 +2659,11 @@ impl Shaper<'_> {
         piece: Piece,
     ) -> Result<Option<u64>, Closed> {
         let slot = piece.stream.slot();
-        if tracked.dropping[slot] {
-            tracked.dropping[slot] = !piece.last;
+        if let Some(cut) = tracked.cuts[slot].last_mut()
+            && cut.to.is_none()
+        {
+            // A piece past the line limit ends where it starts, and that's inside the cut line too.
+            cut.to = piece.last.then_some(line.end.max(line.start + 1));
             return Ok(None);
         }
         let limit = line_limit(self.config.max_line_bytes, 1);
@@ -2554,7 +2714,17 @@ impl Shaper<'_> {
             tracked.runs[stream.slot()] = Some(run);
             return Ok(None);
         }
-        tracked.dropping[stream.slot()] = true;
+        let first = tracked.safe().min(run.start);
+        let cuts = &mut tracked.cuts[stream.slot()];
+        cuts.retain(|cut| cut.to.is_none_or(|to| to > first));
+        if cuts.len() >= MAX_CUTS {
+            cuts.remove(0);
+        }
+        // The other stream can hold the cursor between two pieces of this line.
+        cuts.push(Cut {
+            from: run.start + 1,
+            to: None,
+        });
         self.feed_line(tracked, run.into_line(stream))
     }
 
@@ -2902,14 +3072,14 @@ fn take_lines(tracked: &mut Tracked, max_line_bytes: usize) -> Vec<Line> {
     while let Some(newline) = text.find_newline(&tracked.partial[at..]) {
         let mut start = tracked.consumed;
         let end = start + (newline + unit) as u64;
-        let mut line = &tracked.partial[at..at + newline];
+        let mut from = at;
         // The hole a writer leaves when its file is truncated under it is no part of the line.
-        if line.len() > limit {
-            let hole = leading_nuls(line, unit);
-            line = &line[hole..];
-            start += hole as u64;
+        if newline > limit {
+            from += leading_nuls(&tracked.partial[at..at + newline], unit);
+            start += (from - at) as u64;
+            tracked.keep(at, from);
         }
-        let mut bytes = line.to_vec();
+        let mut bytes = tracked.partial[from..at + newline].to_vec();
         at += newline + unit;
         text.strip_carriage_return(&mut bytes);
         tracked.consumed = end;
@@ -2930,6 +3100,7 @@ fn take_lines(tracked: &mut Tracked, max_line_bytes: usize) -> Vec<Line> {
     tracked.partial.drain(..at);
     if tracked.partial.len() > limit && !tracked.skipping {
         let hole = leading_nuls(&tracked.partial, unit);
+        tracked.keep(0, hole);
         tracked.partial.drain(..hole);
         tracked.consumed += hole as u64;
     }
@@ -2952,6 +3123,7 @@ fn take_lines(tracked: &mut Tracked, max_line_bytes: usize) -> Vec<Line> {
             && let Some(newline) = text.find_newline(tracked.partial.get(1..).unwrap_or_default())
         {
             let past = 1 + newline + unit;
+            tracked.keep(0, past);
             tracked.consumed += past as u64;
             tracked.partial.drain(..past);
             tracked.skipping = false;
@@ -3523,15 +3695,13 @@ fn read_span<F: Read + Seek>(file: &mut F, start: u64, len: usize) -> io::Result
     read
 }
 
-/// The check of the bytes of `file` just before `offset`, the empty check when they can't be
-/// read.
-fn tail_at<F: Read + Seek>(file: &mut F, offset: u64, first: u64) -> Head {
+/// The bytes of `file` just before `offset` that its check covers.
+fn tail_bytes<F: Read + Seek>(file: &mut F, offset: u64, first: u64) -> io::Result<Vec<u8>> {
     let len = tail_len(offset, first);
-    usize::try_from(len)
-        .ok()
-        .filter(|len| *len > 0)
-        .and_then(|len| read_span(file, offset - len as u64, len).ok())
-        .map_or_else(|| Head::of(b""), |bytes| Head::of(&bytes))
+    match usize::try_from(len) {
+        Ok(taken @ 1..) => read_span(file, offset - len, taken),
+        _ => Ok(Vec::new()),
+    }
 }
 
 /// Whether the bytes of `file` just before `offset` are the ones `check` was taken from.
@@ -3629,8 +3799,8 @@ fn head_check(tracked: &mut Tracked) -> io::Result<HeadCheck> {
     if !tracked.head.matches(&head) {
         return Ok(HeadCheck::Rewritten);
     }
-    let (offset, tail) = tracked.mark;
-    if offset <= size && !tail_matches(&mut tracked.file, offset, tail)? {
+    let Mark { at, before } = &tracked.mark;
+    if *at <= size && !tail_matches(&mut tracked.file, *at, Head::of(before))? {
         return Ok(HeadCheck::Rewritten);
     }
     tracked.head = Head::of(unpadded(&head));
@@ -3651,13 +3821,17 @@ fn restart(tracked: &mut Tracked, config: &FileTailConfig) -> io::Result<()> {
     tracked.partial.clear();
     tracked.skipping = false;
     tracked.padding = 0;
-    tracked.mark = (bom, Head::of(b""));
+    tracked.mark = Mark {
+        at: bom,
+        before: Vec::new(),
+    };
     tracked.first = bom;
     tracked.pending = None;
     tracked.runs = [None, None];
-    tracked.dropping = [false, false];
+    tracked.cuts = [Vec::new(), Vec::new()];
     tracked.names = config.format.initial_names();
-    tracked.tail_window.get_mut().bytes.clear();
+    tracked.held.clear();
+    tracked.tail_window = TailWindow::default();
     Ok(())
 }
 
@@ -4768,21 +4942,24 @@ mod tests {
         let stored_len = names.as_ref().unwrap().stored().unwrap().len();
         let none = None::<Names>;
         let shapes = [
-            (None, (0, false), &none, 26),
-            (None, (0, false), &names, 26 + stored_len),
-            (Some(tail), (0, false), &none, 45),
-            (Some(tail), (0, false), &names, 45 + stored_len),
-            (Some(tail), (7, false), &none, 50),
-            (Some(tail), (0, true), &none, 50),
-            (Some(tail), (u32::MAX, true), &names, 50 + stored_len),
+            (None, (0, 0), &none, 26),
+            (None, (0, 0), &names, 26 + stored_len),
+            (Some(tail), (0, 0), &none, 45),
+            (Some(tail), (0, 0), &names, 45 + stored_len),
+            (Some(tail), (7, 0), &none, 50),
+            (Some(tail), (0, 1), &none, 50),
+            (Some(tail), (0, 2), &none, 50),
+            (Some(tail), (0, 4), &none, 50),
+            (Some(tail), (u32::MAX, 7), &names, 50 + stored_len),
         ];
-        for (tail, (rewrites, skipping), names, len) in shapes {
+        for (tail, (rewrites, inside), names, len) in shapes {
             let position = Position {
                 offset: 42,
                 head: Some(head),
                 tail,
                 rewrites,
-                skipping,
+                skipping: inside & 1 != 0,
+                dropping: [inside & 2 != 0, inside & 4 != 0],
                 names: names.clone(),
             };
             let cursor = encode_position(&position);
@@ -4795,6 +4972,7 @@ mod tests {
             tail: None,
             rewrites: 0,
             skipping: false,
+            dropping: [false, false],
             names: None,
         };
         let offset = Cursor(Bytes::copy_from_slice(&7_u64.to_le_bytes()));
@@ -4813,7 +4991,7 @@ mod tests {
         let mut state_unset = marked.clone();
         state_unset[45..].fill(0);
         let mut odd_skipping = marked.clone();
-        odd_skipping[49] = 2;
+        odd_skipping[49] = 8;
         marked.truncate(40);
         for bad in [
             &b""[..],
@@ -4861,13 +5039,13 @@ mod tests {
             (0, 0, b""),
         ];
         for (offset, first, covered) in cases {
-            let check = tail_at(&mut file, offset, first);
+            let check = Head::of(&tail_bytes(&mut file, offset, first).unwrap());
             assert_eq!(check, Head::of(covered), "offset {offset} first {first}");
             assert!(tail_matches(&mut file, offset, check).unwrap());
             assert_eq!(file.position(), 11, "the position moved");
         }
 
-        let check = tail_at(&mut file, 200, 0);
+        let check = Head::of(&tail_bytes(&mut file, 200, 0).unwrap());
         let mut other = bytes.clone();
         other[150] ^= 1;
         assert!(!tail_matches(&mut io::Cursor::new(other), 200, check).unwrap());
@@ -4885,18 +5063,107 @@ mod tests {
     }
 
     #[test]
-    fn a_cursor_tail_is_served_from_a_window_that_refills_when_the_offset_leaves_it() {
+    fn a_cursor_tail_is_of_the_bytes_read_and_never_of_the_file_again() {
         use std::io::Write as _;
         let bytes = pattern(10_000);
         let (mut temp, mut tracked) = tracked_with(b"", Text::Utf8);
         temp.write_all(&bytes).unwrap();
-        tracked.read_at = bytes.len() as u64;
-        tracked.file.seek(SeekFrom::Start(77)).unwrap();
-        for offset in [5000_u64, 5001, 9000, 4999, 100, 63, 0, 9936, 10_000] {
-            let start = usize::try_from(offset.saturating_sub(TAIL_BYTES)).unwrap();
-            let covered = &bytes[start..usize::try_from(offset).unwrap()];
-            assert_eq!(tracked.tail(offset), Head::of(covered), "offset {offset}");
-            assert_eq!(tracked.file.stream_position().unwrap(), 77);
+        for (from, to) in [(4_000, 6_000), (6_000, 9_000)] {
+            tracked
+                .tail_window
+                .take(from as u64, bytes[from..to].to_vec());
+            tracked.read_at = to as u64;
+        }
+        let covered = |offset: usize| Head::of(&bytes[offset.saturating_sub(64)..offset]);
+        // Another filling of the same file, written before the cursors are made.
+        temp.as_file().set_len(0).unwrap();
+        temp.rewind().unwrap();
+        temp.write_all(&[b'x'; 10_000]).unwrap();
+        assert_eq!(tracked.tail(0), Head::of(b""));
+        for offset in [5_998, 5_999, 6_000, 6_001, 6_063, 6_064, 7_500, 9_000] {
+            assert_eq!(tracked.tail(offset as u64), covered(offset), "{offset}");
+        }
+        tracked.runs = [(6_500, 6_600), (6_700, 6_800)].map(|(start, end)| {
+            let line = Line {
+                start,
+                end,
+                bytes: Vec::new(),
+                truncated: false,
+                origin: None,
+            };
+            Some(Run::begin(&line, String::new(), OffsetDateTime::UNIX_EPOCH))
+        });
+        tracked.hold();
+        assert_eq!(tracked.tail_window.kept.len(), TAIL_KEPT);
+        for offset in [6_500, 6_600, 6_700, 6_800, 8_999, 9_000] {
+            assert_eq!(tracked.tail(offset as u64), covered(offset), "{offset}");
+        }
+        // A read shorter than what is kept.
+        tracked
+            .tail_window
+            .take(9_000, bytes[9_000..9_010].to_vec());
+        for offset in [9_000, 9_005, 9_010] {
+            assert_eq!(tracked.tail(offset as u64), covered(offset), "{offset}");
+        }
+        tracked.tail_window.trim();
+        assert_eq!(tracked.tail(9_010), covered(9_010));
+
+        let cut = |from, to| Cut { from, to };
+        tracked.cuts[1] = vec![cut(40, Some(60)), cut(100, None)];
+        for (offset, inside) in [
+            (39, false),
+            (40, true),
+            (59, true),
+            (60, false),
+            (100, true),
+        ] {
+            let position = tracked.position(offset, Head::of(b""));
+            assert_eq!(position.dropping, [false, inside], "{offset}");
+        }
+    }
+
+    /// What `read_stream` does with a chunk, up to sending its lines.
+    fn read(tracked: &mut Tracked, chunk: &[u8]) -> Vec<Line> {
+        tracked.partial.extend_from_slice(chunk);
+        tracked.tail_window.take(tracked.read_at, chunk.to_vec());
+        tracked.read_at += chunk.len() as u64;
+        let lines = take_lines(tracked, 100);
+        tracked.move_mark();
+        lines
+    }
+
+    #[test]
+    fn a_line_over_several_reads_keeps_the_check_of_where_it_starts() {
+        let long = |nuls: usize| [&vec![0; nuls][..], &[b'y'; 150]].concat();
+        // UTF-16 text with a stray byte before it puts its newline on the other byte.
+        let stray = [&b"z"[..], &b"y\0".repeat(60), b"\n\0"].concat();
+        for (text, body) in [
+            (Text::Utf8, long(0)),
+            (Text::Utf8, long(10)),
+            (Text::Utf8, long(90)),
+            (Text::Utf8, [&long(10)[..], b"\nmore\n"].concat()),
+            (Text::Utf16Le, stray),
+        ] {
+            let bytes = [&pattern(80).repeat(2)[..], text.newline(), &body].concat();
+            let covered = |at: u64| {
+                let at = usize::try_from(at).unwrap();
+                Head::of(&bytes[at.saturating_sub(64)..at])
+            };
+            for step in [1, 7, 90, bytes.len()] {
+                let (_temp, mut tracked) = tracked_with(b"", text);
+                for chunk in bytes.chunks(step) {
+                    let from = tracked.mark.at;
+                    for line in read(&mut tracked, chunk) {
+                        for at in [line.start, line.end] {
+                            assert_eq!(tracked.tail(at), covered(at), "{step} {at}");
+                        }
+                    }
+                    for at in [from, tracked.consumed] {
+                        assert_eq!(tracked.tail(at), covered(at), "{step} {at}");
+                    }
+                    tracked.hold();
+                }
+            }
         }
     }
 
@@ -5046,16 +5313,17 @@ mod tests {
             skipping: false,
             grew_at: Instant::now(),
             padding: 0,
-            mark: (0, Head::of(b"")),
+            mark: Mark::default(),
+            held: Vec::new(),
             rewrites: 0,
             index: None,
             first: 0,
             pending: None,
             runs: [None, None],
-            dropping: [false, false],
+            cuts: [Vec::new(), Vec::new()],
             holding: None,
             names: None,
-            tail_window: RefCell::default(),
+            tail_window: TailWindow::default(),
         };
         (temp, tracked)
     }
@@ -5750,23 +6018,35 @@ mod proofs {
     }
 
     /// Stands in for [`Names::decode`], which a cursor with no names never reaches.
+    #[allow(
+        dead_code,
+        reason = "a compile-only build of the proofs swaps no stub in"
+    )]
     fn never_names(_: &[u8]) -> Option<Names> {
         unreachable!("no byte of this cursor is a name's")
     }
 
     /// Stands in for [`Names::decode`], which `fuzz_targets/position.rs` covers.
+    #[allow(
+        dead_code,
+        reason = "a compile-only build of the proofs swaps no stub in"
+    )]
     fn no_names(_: &[u8]) -> Option<Names> {
         None
     }
 
     /// Stands in for [`encode_position`], which the proofs of each layout run.
+    #[allow(
+        dead_code,
+        reason = "a compile-only build of the proofs swaps no stub in"
+    )]
     fn no_bytes(_: &Position) -> Cursor {
         Cursor(Bytes::new())
     }
 
     /// Whether every position of one layout, with no field names, decodes to what was encoded.
     /// One layout has one length, which keeps the proof small.
-    fn round_trip(tail: Option<Head>, rewrites: u32, skipping: bool) {
+    fn round_trip(tail: Option<Head>, rewrites: u32, skipping: bool, dropping: [bool; 2]) {
         let head: Head = kani::any();
         // A head is `FINGERPRINT_BYTES` at most, so its length never has the bit.
         kani::assume(head.len & STATE_BIT == 0);
@@ -5776,6 +6056,7 @@ mod proofs {
             tail,
             rewrites,
             skipping,
+            dropping,
             names: None,
         };
         kani::cover!(true);
@@ -5793,6 +6074,7 @@ mod proofs {
             tail: None,
             rewrites: 0,
             skipping: false,
+            dropping: [false, false],
             names: None,
         };
         assert!(decode_position(&encode_position(&position)) == Some(position));
@@ -5803,21 +6085,21 @@ mod proofs {
     #[kani::unwind(52)]
     #[kani::stub(Names::decode, never_names)]
     fn a_position_with_its_head_alone_decodes_to_what_was_encoded_with_names_stubbed() {
-        round_trip(None, 0, false);
+        round_trip(None, 0, false, [false, false]);
     }
 
     #[kani::proof]
     #[kani::unwind(52)]
     #[kani::stub(Names::decode, never_names)]
     fn a_position_with_a_tail_decodes_to_what_was_encoded_with_names_stubbed() {
-        round_trip(Some(kani::any()), 0, false);
+        round_trip(Some(kani::any()), 0, false, [false, false]);
     }
 
     #[kani::proof]
     #[kani::unwind(52)]
     #[kani::stub(Names::decode, never_names)]
     fn a_position_inside_a_long_line_decodes_to_what_was_encoded_with_names_stubbed() {
-        round_trip(Some(kani::any()), kani::any(), true);
+        round_trip(Some(kani::any()), kani::any(), true, kani::any());
     }
 
     #[kani::proof]
