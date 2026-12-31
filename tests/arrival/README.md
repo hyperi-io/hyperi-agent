@@ -8,7 +8,7 @@ hyperi-agent and the Linux, Windows and macOS endpoint integrations share the ca
 
 Use a throwaway host, because the cases add an account and a startup entry before they take them off. The checker is one Python file with no packages to install.
 
-1. Start [dfe-receiver](https://github.com/hyperi-io/dfe-receiver) and its broker. Syslog over TCP is on 12201 and 12205, over UDP on 1514, and HTTPS senders use 8080 without TLS.
+1. Start [dfe-receiver](https://github.com/hyperi-io/dfe-receiver) and its broker. Syslog over TCP is on 12201 and 12205, over UDP on 1514, and HTTP senders use 8080. A sender that takes only an `https://` address needs `server.tls` set in `receiver.yaml`, with a P-384 certificate where its profile is `cnsa2`.
 
    ```bash
    docker compose -f tests/arrival/compose.yaml up -d
