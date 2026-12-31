@@ -8,17 +8,21 @@
 
 - <a id="properties/agent"></a>**`agent`**: How the agent names itself in records. Refer to *[#/$defs/AgentSection](#-defs/AgentSection)*. Default: `{"fields": {}, "host_detail": false, "id": null, "routing_tags": true, "tags": []}`.
 - <a id="properties/attack_labels"></a>**`attack_labels`** *(boolean)*: Labels each record with the MITRE ATT&CK techniques it is relevant to, under `threat`. A label is not a detection. Off by default. Default: `false`.
-- <a id="properties/checks"></a>**`checks`**: Checks of this host's settings, sent as records. Off until `tls.enabled` or `site` turns one on. Refer to *[#/$defs/ChecksSection](#-defs/ChecksSection)*. Default: `{"interval_secs": 3600, "site": [], "tls": {"enabled": false, "live": false, "profile": "cnsa2"}}`.
-- <a id="properties/collection"></a>**`collection`**: How much the platform's default selection collects, when `sources` is left out. Refer to *[#/$defs/CollectionSection](#-defs/CollectionSection)*. Default: `{"budget": {"eps": null}, "keep_credentials": false, "level": "auto", "overlays": {"add": [], "remove": []}}`.
+- <a id="properties/checks"></a>**`checks`**: Checks of this host's settings, sent as records. Off until `tls-check` in `profiles` or `site` turns one on. Refer to *[#/$defs/ChecksSection](#-defs/ChecksSection)*. Default: `{"interval_secs": 3600, "site": [], "tls": {"live": false, "profile": "cnsa2"}}`.
+- <a id="properties/collection"></a>**`collection`**: The load budget and the masks of the platform's default selection, when `sources` is left out. Refer to *[#/$defs/CollectionSection](#-defs/CollectionSection)*. Default: `{"budget": {"eps": null}, "keep_credentials": false}`.
 - <a id="properties/discover"></a>**`discover`**: Catalogue services to find and read, beside `sources`. Off unless named. Refer to *[#/$defs/DiscoverSection](#-defs/DiscoverSection)*. Default: `{"containers": false, "definitions": [], "exclude": [], "overrides": {}, "rescan_secs": 300, "services": "none"}`.
 - <a id="properties/filters"></a>**`filters`** *(array)*: Rules that run on every source, joined after the source's own `filters`. Each kind of rule runs across both lists, so a `mask` here comes before a source's own `drop`. A `drop` removes a record before it is sent, `mask` rewrites part of a field, `keep` cuts a record to the fields it names, `scrub` sets how secrets are replaced, and `label` adds ATT&CK techniques when `attack_labels` is on. Default: `[]`.
   - <a id="properties/filters/items"></a>**Items**: Refer to *[#/$defs/FilterSection](#-defs/FilterSection)*.
+- <a id="properties/leave_out"></a>**`leave_out`** *(array)*: Overlays and services to leave off, though `profiles` or the host has them. The same name in both lists is an error. Default: `[]`.
+  - <a id="properties/leave_out/items"></a>**Items** *(string)*
 - <a id="properties/log"></a>**`log`**: The agent's own log. Refer to *[#/$defs/LogSection](#-defs/LogSection)*. Default: `{"level": "info"}`.
 - <a id="properties/metrics"></a>**`metrics`**: What the agent measures about the host, its services and itself, and sends over OTLP, to `metrics.otlp` or over an OTLP sink's connection. Off until `enabled` is true or `otlp` is set. Refer to *[#/$defs/MetricsSection](#-defs/MetricsSection)*. Default: `{"enabled": null, "host": {"disks": {"exclude": [], "include": []}, "enabled": true, "filesystems": {"exclude_mountpoints": ["/var/lib/kubelet/*", "/var/lib/containerd/*", "/var/lib/containers/*", "/var/lib/docker/*", "/run/containers/*", "/snap/*", "/media/*", "/run/media/*", "/Volumes/*", "/System/Volumes/[!D]*", "/Library/Developer/CoreSimulator/*"], "exclude_types": ["9p", "afpfs", "afs", "autofs", "beegfs", "binfmt_misc", "bpf", "cgroup", "ceph", "cgroup2", "cifs", "configfs", "debugfs", "devfs", "devpts", "devtmpfs", "efivarfs", "erofs", "fuse", "fuse.*", "fusectl", "glusterfs", "gpfs", "hugetlbfs", "iso9660", "lustre", "macfuse", "mqueue", "nfs", "nfs4", "nfsd", "nsfs", "nullfs", "overlay", "proc", "pstore", "ramfs", "rpc_pipefs", "securityfs", "selinuxfs", "smb3", "smbfs", "squashfs", "sysfs", "tmpfs", "tracefs", "udf", "virtiofs", "webdav"], "include_mountpoints": [], "include_types": []}, "interfaces": {"exclude": ["lo", "lo0", "Loopback*", "veth[0-9]*", "veth[0-9a-f][0-9a-f][0-9a-f]*", "docker*", "podman*", "vnet*", "virbr*", "br-*", "eni*", "cni*", "flannel*", "cali*", "cilium*", "lxc*", "anpi*", "awdl*", "llw*"], "include": []}, "per_cpu": false, "pressure": false}, "interval_secs": 60, "otlp": null, "services": {"enabled": false, "scrape": []}}`.
 - <a id="properties/noise_filter"></a>**`noise_filter`** *(boolean)*: Leaves out the events the agent's own Windows and macOS selections pick up that are known noise. The Event Log or macOS drops them, so they are never read. A source with a query, channel or predicate of the site's own isn't filtered. Default: `true`.
 - <a id="properties/noise_filter_except"></a>**`noise_filter_except`** *(array)*: The ids of noise drops to leave out of `noise_filter`, so their events are collected. Default: `[]`.
   - <a id="properties/noise_filter_except/items"></a>**Items** *(string)*
 - <a id="properties/pipeline"></a>**`pipeline`**: Batching and retry tuning. Refer to *[#/$defs/PipelineSection](#-defs/PipelineSection)*. Default: `{"allow_complex_filters": false, "attempt_timeout_ms": 30000, "backoff_max_secs": 300, "cpu_cap_percent": 25, "heartbeat_secs": 300, "max_bytes": 1048576, "max_events": 500, "max_wait_ms": 5000, "memory_limit_mb": 0, "sink_failing_secs": 300}`.
+- <a id="properties/profiles"></a>**`profiles`** *(array)*: What this host collects, by name and in any order: a level (`low`, `medium` or `high`), overlays such as `web` and `dns`, and services such as `nginx`. `docs/profiles.md` lists them. They add up, and the highest level counts. With no level named it starts at `medium`. The Linux, Windows and macOS endpoint integrations take the same names. Default: `[]`.
+  - <a id="properties/profiles/items"></a>**Items** *(string)*
 - <a id="properties/scrub"></a>**`scrub`**: Secrets and personal data replaced in each record a source reads, before it is sent. Refer to *[#/$defs/ScrubSection](#-defs/ScrubSection)*. Default: `{"allow_values": [], "except_fields": ["event.system.user_id", "event.system.provider_guid", "event.system.activity_id", "event.system.related_activity_id", "event.event_data.SubjectUserSid", "event.event_data.TargetUserSid", "event.event_data.SubjectLogonId", "event.event_data.TargetLogonId", "event.event_data.TargetLinkedLogonId", "event.event_data.LogonId", "event.event_data.LogonGuid", "event.event_data.TargetLogonGuid", "event.event_data.ProcessGuid", "event.event_data.ParentProcessGuid", "event.event_data.SourceProcessGuid", "event.event_data.TargetProcessGuid", "event.event_data.SourceProcessGUID", "event.event_data.TargetProcessGUID", "event.event_data.Hashes", "event.event_data.Hash", "event.event_data.ElevatedToken", "event.event_data.PasswordProperties", "event.event_data.TerminalSessionId", "event.user_data.EventXML.SessionID"], "exclude_rules": [], "hash_key_file": null, "mode": "enforce", "pii": true, "redaction": "mask", "secrets": true}`.
 - <a id="properties/secrets"></a>**`secrets`**: A daily count of the files on this host that hold tokens. Off by default. Refer to *[#/$defs/SecretsSection](#-defs/SecretsSection)*. Default: `{"folders": [], "scan": false}`.
 - <a id="properties/sink"></a>**`sink`** *(required)*: Where to send it. Refer to *[#/$defs/SinkSection](#-defs/SinkSection)*.
@@ -62,7 +66,7 @@
     - <a id="-defs/BodySection/oneOf/1"></a>*string*: `[...]`. Must be: `"array"`.
     - <a id="-defs/BodySection/oneOf/2"></a>*string*: One record per line. Must be: `"ndjson"`.
 - <a id="-defs/BudgetSection"></a>**`BudgetSection`** *(object)*: The load budget of the default selection. Cannot contain additional properties.
-  - <a id="-defs/BudgetSection/properties/eps"></a>**`eps`** *(integer or null, format: uint64)*: Events per second the default selection may send, over 5 minutes. Over it for 10 minutes, an `auto` level steps down one level, never below `low`. It steps back up after an hour under half of it, never above `medium`. A pinned level never steps, and the heartbeat reports the volume. At least 1. Left out, nothing steps. Minimum: `1`. Default: `null`.
+  - <a id="-defs/BudgetSection/properties/eps"></a>**`eps`** *(integer or null, format: uint64)*: Events per second the default selection may send, over 5 minutes. Over it for 10 minutes, the level steps down one, never below `low`. It steps back up after an hour under half of it, never above `medium`. A level `profiles` names never steps, and the heartbeat reports the volume. At least 1. Left out, nothing steps. Minimum: `1`. Default: `null`.
 - <a id="-defs/BuiltInException"></a>**`BuiltInException`**: The built-in TLS exceptions, by name.
   - **One of**
     - <a id="-defs/BuiltInException/oneOf/0"></a>*string*: X25519 key exchange and the certificates public CAs issue. Must be: `"public-rest"`.
@@ -75,16 +79,14 @@
   - <a id="-defs/ChecksSection/properties/interval_secs"></a>**`interval_secs`** *(integer, format: uint64)*: Seconds between scans. Each sends a summary. A check's own record goes at start, once a day and when its result changes. From 300 to 86400. Minimum: `300`. Maximum: `86400`. Default: `3600`.
   - <a id="-defs/ChecksSection/properties/site"></a>**`site`** *(array)*: The site's own checks, each with an `id` that starts with `site.`, a `title`, what to `read` and what to `want`, as in `compliance/schema/checks.schema.json`. A mistake in one stops them all and is reported. The config still loads. Default: `[]`.
     - <a id="-defs/ChecksSection/properties/site/items"></a>**Items** *(object)*: Can contain additional properties.
-  - <a id="-defs/ChecksSection/properties/tls"></a>**`tls`**: The TLS settings of the OS and its services, compared with a reporting profile. Refer to *[#/$defs/TlsChecksSection](#-defs/TlsChecksSection)*. Default: `{"enabled": false, "live": false, "profile": "cnsa2"}`.
+  - <a id="-defs/ChecksSection/properties/tls"></a>**`tls`**: What `tls-check` in `profiles` compares the TLS settings of the OS and its services with. Refer to *[#/$defs/TlsChecksSection](#-defs/TlsChecksSection)*. Default: `{"live": false, "profile": "cnsa2"}`.
 - <a id="-defs/CollectionSection"></a>**`CollectionSection`** *(object)*: How much the platform's default selection collects. Cannot contain additional properties.
-  - <a id="-defs/CollectionSection/properties/budget"></a>**`budget`**: A load budget that steps an `auto` level down and back up. Off unless set. Refer to *[#/$defs/BudgetSection](#-defs/BudgetSection)*. Default: `{"eps": null}`.
+  - <a id="-defs/CollectionSection/properties/budget"></a>**`budget`**: A load budget that steps the level down and back up while `profiles` names none. Off unless set. Refer to *[#/$defs/BudgetSection](#-defs/BudgetSection)*. Default: `{"eps": null}`.
   - <a id="-defs/CollectionSection/properties/keep_credentials"></a>**`keep_credentials`** *(boolean)*: `true` turns off the Windows credential masks. By default the Windows selection masks
 passwords and tokens in process command lines (Security 4688, Sysmon 1), PowerShell script
 blocks and pipeline output (4104, 4103), and Windows PowerShell's 400, 403, 600 and 800,
 in the event's fields and its message text alike, whatever `scrub.mode` says. The scrub
 still masks the credentials it finds. Default: `false`.
-  - <a id="-defs/CollectionSection/properties/level"></a>**`level`**: `auto` starts at `medium`. `low`, `medium` or `high` pins that level. Refer to *[#/$defs/LevelSetting](#-defs/LevelSetting)*. Default: `"auto"`.
-  - <a id="-defs/CollectionSection/properties/overlays"></a>**`overlays`**: Overlays to add to, or remove from, the ones this host's roles pick. Refer to *[#/$defs/OverlaysSection](#-defs/OverlaysSection)*. Default: `{"add": [], "remove": []}`.
 - <a id="-defs/CsvSection"></a>**`CsvSection`** *(object)*: CSV settings. Cannot contain additional properties.
   - <a id="-defs/CsvSection/properties/columns"></a>**`columns`** *(array)*: The field names, in place of a header line. Needed when `header` is `false`, and not
 allowed when it is `true`. Default: `[]`.
@@ -236,12 +238,6 @@ administrators may read or change. White space around its content is left out.
     - <a id="-defs/InterfaceMetricsSection/properties/exclude/items"></a>**Items** *(string)*
   - <a id="-defs/InterfaceMetricsSection/properties/include"></a>**`include`** *(array)*: Interface name patterns to report, `*` standing for any run of characters and case ignored. Empty reports every interface the exclude list leaves. Default: `[]`.
     - <a id="-defs/InterfaceMetricsSection/properties/include/items"></a>**Items** *(string)*
-- <a id="-defs/LevelSetting"></a>**`LevelSetting`**: `auto`, or a pinned level.
-  - **One of**
-    - <a id="-defs/LevelSetting/oneOf/0"></a>*string*: Starts at `medium`. Must be: `"auto"`.
-    - <a id="-defs/LevelSetting/oneOf/1"></a>*string*: Always `low`. Must be: `"low"`.
-    - <a id="-defs/LevelSetting/oneOf/2"></a>*string*: Always `medium`. Must be: `"medium"`.
-    - <a id="-defs/LevelSetting/oneOf/3"></a>*string*: Always `high`. Must be: `"high"`.
 - <a id="-defs/LogLevel"></a>**`LogLevel`**: How severe a message must be to be logged.
   - **One of**
     - <a id="-defs/LogLevel/oneOf/0"></a>*string*: Failures only. Must be: `"error"`.
@@ -308,16 +304,6 @@ delivery stops at the first batch. Default: `null`.
       - <a id="-defs/OtlpSection/properties/stored_count/anyOf/1"></a>*null*
   - <a id="-defs/OtlpSection/properties/timeout_ms"></a>**`timeout_ms`** *(integer, format: uint64)*: How long one export may take, connect and TLS handshake included. At least 100. Minimum: `100`. Default: `10000`.
   - <a id="-defs/OtlpSection/properties/tls"></a>**`tls`**: Trust and identity, for an `https://` endpoint. Refer to *[#/$defs/TlsSection](#-defs/TlsSection)*. Default: `{"client_identity": null, "exception": null, "exclusive": false, "extra_ca": [], "profile": "cnsa2"}`.
-- <a id="-defs/Overlay"></a>**`Overlay`**: Extra rules for a host role, on top of the level.
-  - **One of**
-    - <a id="-defs/Overlay/oneOf/0"></a>*string*: Domain controllers. Must be: `"dc"`.
-    - <a id="-defs/Overlay/oneOf/1"></a>*string*: Web servers. Must be: `"webserver"`.
-    - <a id="-defs/Overlay/oneOf/2"></a>*string*: SQL Server hosts. Must be: `"sql"`.
-- <a id="-defs/OverlaysSection"></a>**`OverlaysSection`** *(object)*: Overlays named in the config. Cannot contain additional properties.
-  - <a id="-defs/OverlaysSection/properties/add"></a>**`add`** *(array)*: Overlays to turn on whatever the host's roles. Default: `[]`.
-    - <a id="-defs/OverlaysSection/properties/add/items"></a>**Items**: Refer to *[#/$defs/Overlay](#-defs/Overlay)*.
-  - <a id="-defs/OverlaysSection/properties/remove"></a>**`remove`** *(array)*: Overlays to leave off, even where a role picks them. Default: `[]`.
-    - <a id="-defs/OverlaysSection/properties/remove/items"></a>**Items**: Refer to *[#/$defs/Overlay](#-defs/Overlay)*.
 - <a id="-defs/PipelineSection"></a>**`PipelineSection`** *(object)*: Batching and retry tuning. Cannot contain additional properties.
   - <a id="-defs/PipelineSection/properties/allow_complex_filters"></a>**`allow_complex_filters`** *(boolean)*: Lets filter rules use regular expressions, iteration and time functions, which cost
 up to 50 microseconds a record against about 1 for a plain comparison. Default: `false`.
@@ -582,7 +568,7 @@ service: `sshd` is `sshd.service`. Default: `[]`.
       - <a id="-defs/SourceSection/oneOf/4/properties/filters"></a>**`filters`** *(array)*: Filter rules, each dropping, masking, scrubbing or keeping a matching record. Default: `[]`.
         - <a id="-defs/SourceSection/oneOf/4/properties/filters/items"></a>**Items**: Refer to *[#/$defs/FilterSection](#-defs/FilterSection)*.
       - <a id="-defs/SourceSection/oneOf/4/properties/name"></a>**`name`** *(string, required)*: Unique among sources.
-      - <a id="-defs/SourceSection/oneOf/4/properties/predicate"></a>**`predicate`** *(string or null)*: A `log` predicate picking the records read. Left out, the predicate the macOS endpoint integration uses: sshd, sudo, su, login and loginwindow, the authorization and directory services, screen sharing, syspolicyd and `XProtect`, system extensions, installers and software update, the MDM client, TCC, the kernel, managed client and securityd. Default: `null`.
+      - <a id="-defs/SourceSection/oneOf/4/properties/predicate"></a>**`predicate`** *(string or null)*: A `log` predicate picking the records read. Left out, the agent's own: sign-ins by SSH and at the console, refused passwords and privacy requests, sudo, installs, what Gatekeeper and `XProtect` stopped, and at `high` every privacy request and what an MDM does. Default: `null`.
       - <a id="-defs/SourceSection/oneOf/4/properties/start"></a>**`start`**: Where the log is read from when no position is stored. Refer to *[#/$defs/StartSection](#-defs/StartSection)*. Default: `"now"`.
       - <a id="-defs/SourceSection/oneOf/4/properties/type"></a>**`type`** *(string, required)*: Must be: `"unified_log"`.
 - <a id="-defs/SpoolSection"></a>**`SpoolSection`** *(object)*: A queue on disk that holds batches while the sink fails, so the sources keep reading. Off, a failing sink stops the sources, and a log rotated away meanwhile loses the lines not yet read. Cannot contain additional properties.
@@ -604,7 +590,6 @@ service: `sshd` is `sshd.service`. Default: `[]`.
 - <a id="-defs/TapSection"></a>**`TapSection`** *(object)*: The live local view, `hyperi-agent tap`. Cannot contain additional properties.
   - <a id="-defs/TapSection/properties/enabled"></a>**`enabled`** *(boolean)*: Lets an administrator watch records live with `hyperi-agent tap`: root and the agent's own account through a socket in the state folder on Linux and macOS, SYSTEM, Administrators and the agent's account through a local named pipe on Windows. Off, the agent opens neither. A change takes effect at the next restart, not on a config reload. Default: `true`.
 - <a id="-defs/TlsChecksSection"></a>**`TlsChecksSection`** *(object)*: The TLS settings of the OS and its services, compared with a reporting profile. Cannot contain additional properties.
-  - <a id="-defs/TlsChecksSection/properties/enabled"></a>**`enabled`** *(boolean)*: Checks TLS versions, cipher suites, key exchange groups, signature algorithms and certificate keys. Default: `false`.
   - <a id="-defs/TlsChecksSection/properties/live"></a>**`live`** *(boolean)*: Also asks each running nginx, Apache and PostgreSQL on Linux what it accepts. A test that can't run changes no result. PostgreSQL logs a line for each connection that gets as far as TLS and one for each TLS version it rejects. Default: `false`.
   - <a id="-defs/TlsChecksSection/properties/profile"></a>**`profile`**: What the settings are compared with: `cnsa2`, `cnsa2-strict` or a whole profile, as in `compliance/schema/profile.schema.json`. It never changes what the agent's own connections accept. A mistake in it stops the TLS checks and is reported. The config still loads. Refer to *[#/$defs/ReportingProfileSchema](#-defs/ReportingProfileSchema)*. Default: `"cnsa2"`.
 - <a id="-defs/TlsExceptionForms"></a>**`TlsExceptionForms`**: The name of a built-in exception, `public-rest`, or an exception of the site's.

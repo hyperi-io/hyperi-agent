@@ -1250,7 +1250,7 @@
                 "type": "string"
               },
               "predicate": {
-                "description": "A log predicate picking the records read. Left out, the predicate the macOS endpoint integration uses: sshd, sudo, su, login and loginwindow, the authorization and directory services, screen sharing, syspolicyd and XProtect, system extensions, installers and software update, the MDM client, TCC, the kernel, managed client and securityd.",
+                "description": "A log predicate picking the records read. Left out, the agent's own: sign-ins by SSH and at the console, refused passwords and privacy requests, sudo, installs, what Gatekeeper and XProtect stopped, and at high every privacy request and what an MDM does.",
                 "type": "string"
               },
               "start": {

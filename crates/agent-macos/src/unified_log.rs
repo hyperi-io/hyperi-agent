@@ -2260,10 +2260,11 @@ mod tests {
                 filtered: Filtered::new(&own_predicate(), &noise),
                 ..config()
             };
+            eprintln!("refused by {refused:?} with {status}");
             let real = dir.path().join("real");
             std::fs::rename(&config.program, &real).unwrap();
             let text = format!(
-                "#!/bin/sh\ncase \"{refused}:$*\" in *\"$1\"*:*'OR NOT'*) exit {status} ;; esac\nexec '{}' \"$@\"\n",
+                "#!/bin/sh\ncase \"{refused}@@$*\" in *\"$1\"*@@*'OR NOT'*) exit {status} ;; esac\nexec '{}' \"$@\"\n",
                 real.display()
             );
             std::fs::write(&config.program, text).unwrap();
