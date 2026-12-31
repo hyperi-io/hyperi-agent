@@ -145,6 +145,16 @@ fn has_acl(path: &Path) -> bool {
     rustix::fs::getxattr_query(path, ACL).is_ok_and(|size| size > 0)
 }
 
+/// Whether the file or folder that `fd` holds has an ACL that names more accounts. One that can't
+/// be read counts.
+#[cfg(target_os = "linux")]
+pub fn holds_acl(fd: std::os::fd::BorrowedFd<'_>) -> bool {
+    use rustix::io::Errno;
+
+    let size = rustix::fs::fgetxattr_query(fd, ACL);
+    !matches!(size, Ok(0) | Err(Errno::NODATA | Errno::NOTSUP))
+}
+
 #[cfg(target_os = "linux")]
 const ACL: &str = "system.posix_acl_access";
 
@@ -473,6 +483,8 @@ mod tests {
         // One account given the right to read shows as the group's.
         #[cfg(target_os = "linux")]
         {
+            use std::os::fd::AsFd as _;
+
             const NOBODY: u32 = 65534;
             let entries: [(u16, u16, u32); 5] = [
                 (0x01, 6, u32::MAX),
@@ -486,11 +498,13 @@ mod tests {
                 acl.extend([tag.to_le_bytes(), right.to_le_bytes()].concat());
                 acl.extend(who.to_le_bytes());
             }
-            assert!(!has_acl(&file));
+            let file_held = File::open(&file).unwrap();
+            let held = file_held.as_fd();
+            assert!(!has_acl(&file) && !holds_acl(held));
             rustix::fs::setxattr(&file, ACL, &acl, rustix::fs::XattrFlags::empty()).unwrap();
             let mode = file.metadata().unwrap().permissions().mode();
             assert_eq!(mode & 0o777, 0o640);
-            assert!(has_acl(&file));
+            assert!(has_acl(&file) && holds_acl(held));
         }
     }
 }

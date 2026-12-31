@@ -158,6 +158,44 @@ static TOKEN_RULES: LazyLock<BTreeSet<&'static str>> = LazyLock::new(|| {
         .collect()
 });
 
+/// Token rules whose form a public value has too, such as a key a web page gives its visitors.
+const PUBLIC_TOO: [&str; 2] = ["gcp-api-key", "jwt"];
+
+/// Finds the tokens in a file's text by the rules that know one by its own form.
+pub struct TokenFinder {
+    scrubber: Scrubber,
+    scratch: ScrubScratch,
+}
+
+impl TokenFinder {
+    /// A finder for one thread.
+    ///
+    /// # Errors
+    ///
+    /// Why the shipped rules did not build.
+    pub fn new() -> Result<Self, String> {
+        let rules = TOKEN_RULES.iter().filter(|rule| !PUBLIC_TOO.contains(rule));
+        let rules = ScrubRules::builder()
+            .layers(Layers::SECRET)
+            .only_rules(rules.copied())
+            .build(shipped()?)
+            .map_err(|e| e.to_string())?;
+        let scrubber = rules.policy().build().map_err(|e| e.to_string())?;
+        Ok(Self {
+            scratch: scrubber.scratch(),
+            scrubber,
+        })
+    }
+
+    /// The rules that know a token in `text`.
+    pub fn rules(&mut self, text: &[u8]) -> BTreeSet<&'static str> {
+        let found = self.scrubber.find_with(text, &mut self.scratch);
+        (found.iter())
+            .filter_map(|find| TOKEN_RULES.get(find.rule).copied())
+            .collect()
+    }
+}
+
 /// Most sources and rules [`Tally`] keeps tokens by, and the most of them a heartbeat lists.
 const KEPT_TOKENS: usize = 1024;
 const LISTED_TOKENS: usize = 50;

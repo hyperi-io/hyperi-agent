@@ -33,6 +33,8 @@ use serde::Deserialize;
 pub use definition::Definition;
 pub use engine::{DefinedService, expand_percent};
 pub use probe::{Probe, Unread, unseen};
+#[cfg(target_os = "linux")]
+pub(crate) use read::holds_acl;
 pub use read::{open_for_check, read_config, read_for_check, read_public, read_where};
 
 use crate::config::{AgentConfig, Checker, ConfigError, FormatSection};

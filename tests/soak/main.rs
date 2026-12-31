@@ -22,9 +22,10 @@
 //! | variable | default | meaning |
 //! | --- | --- | --- |
 //! | `SOAK_SECS` | 300 | how long the load runs |
-//! | `SOAK_RATE` | 500 | lines a second across all files |
+//! | `SOAK_RATE` | 500 | lines a second across all files, 0 for an idle agent |
 //! | `SOAK_FILES` | 4 | tailed files, rotated alternately by rename (even) and copytruncate (odd) |
 //! | `SOAK_LINE_BYTES` | 100 | bytes a line, at least 24 |
+//! | `SOAK_LINES` | none | a file of log lines to write in turn, in place of `SOAK_LINE_BYTES` of filler |
 //! | `SOAK_ROTATE_SECS` | 120 | seconds between rotations of one file |
 //! | `SOAK_FLAP_EVERY_SECS` | 60 | seconds between the intake going down, 0 for never |
 //! | `SOAK_FLAP_DOWN_SECS` | 20 | seconds it stays down, refusing, then 503, then hanging in turn |
@@ -110,7 +111,6 @@ impl Settings {
             catchup_secs: env_or("SOAK_CATCHUP_SECS", 120)?,
         };
         anyhow::ensure!(s.files >= 1, "SOAK_FILES must be at least 1");
-        anyhow::ensure!(s.rate >= 1, "SOAK_RATE must be at least 1");
         anyhow::ensure!(s.line_bytes >= 24, "SOAK_LINE_BYTES must be at least 24");
         anyhow::ensure!(s.sample_secs >= 1, "SOAK_SAMPLE_SECS must be at least 1");
         Ok(s)
@@ -164,6 +164,8 @@ const RETIRED_MAX_AGE: Duration = Duration::from_mins(30);
 
 struct Writer {
     settings: Settings,
+    /// The text after each line's number. Filler where there is none.
+    lines: Vec<String>,
     dir: PathBuf,
     ledger: Arc<Mutex<Ledger>>,
     /// Lines written so far, per file. The report and a copytruncate read it.
@@ -217,7 +219,13 @@ impl Writer {
             let file = *next_file;
             *next_file = (file + 1) % files;
             let seq = self.written[file].load(Ordering::Relaxed) + counts[file];
-            chunks[file].push_str(&line_text(file, seq, self.settings.line_bytes - 1));
+            if self.lines.is_empty() {
+                chunks[file].push_str(&line_text(file, seq, self.settings.line_bytes - 1));
+            } else {
+                let at = usize::try_from(seq).unwrap_or(0) % self.lines.len();
+                chunks[file].push_str(&line_text(file, seq, 0));
+                chunks[file].push_str(&self.lines[at]);
+            }
             chunks[file].push('\n');
             counts[file] += 1;
         }
@@ -350,7 +358,7 @@ fn agent_config(dir: &Path, url: &str) -> String {
         "state_dir: '{state}'\n\
          pipeline:\n  attempt_timeout_ms: 5000\n  backoff_max_secs: 10\n\
          sources:\n  - type: file\n    name: soak\n    start: oldest\n    clean_removed_secs: 120\n    paths: ['{logs}']\n\
-         sink:\n  type: http\n  gzip: false\n  body: ndjson\n  endpoints:\n    - url: '{url}'\n",
+         sink:\n  type: http\n  body: ndjson\n  endpoints:\n    - url: '{url}'\n",
         state = dir.join("state").display(),
         logs = logs.display(),
     )
@@ -390,6 +398,14 @@ fn stop_agent(child: &mut Child) -> Result<String> {
     child.kill()?;
     child.wait()?;
     Ok("did not stop within 30 s of SIGTERM, killed".to_owned())
+}
+
+/// The share of one core the agent used over the second half of the run, in percent.
+fn cpu_percent(samples: &[Sample]) -> f64 {
+    let settled = &samples[samples.len() / 2..];
+    let (cpu0, cpu1) = ends(settled, |x| x.cpu_secs);
+    let (at0, at1) = ends(settled, |x| x.secs);
+    100.0 * (cpu1 - cpu0) / (at1 - at0).max(1.0)
 }
 
 /// The first and last reading of a metric.
@@ -455,6 +471,12 @@ impl Finished {
             "agent    rss {rss0:.1} -> {rss1:.1} MiB, fds {fd0} -> {fd1}, threads {th0} -> {th1}, stopped: {}",
             self.agent_exit
         );
+        let _ = writeln!(
+            t,
+            "cost     {:.2} percent of one core, {:.0} MiB at most",
+            cpu_percent(&self.samples),
+            (self.samples.iter().map(|x| x.rss_kib / 1024.0)).fold(0.0, f64::max)
+        );
         for c in &self.checks {
             let slope = c
                 .per_hour
@@ -516,6 +538,7 @@ impl Finished {
             })).collect::<Vec<_>>(),
             "samples": self.samples.iter().map(|x| serde_json::json!({
                 "secs": x.secs, "rss_kib": x.rss_kib, "fds": x.fds, "threads": x.threads,
+                "cpu_secs": x.cpu_secs,
             })).collect::<Vec<_>>(),
         })
     }
@@ -674,8 +697,11 @@ async fn soak_run() -> Result<()> {
     let pid = agent.id();
 
     let stop = Arc::new(AtomicBool::new(false));
+    let lines =
+        std::env::var_os("SOAK_LINES").map_or_else(|| Ok(String::new()), fs::read_to_string)?;
     let writer = Writer {
         settings: settings.clone(),
+        lines: lines.lines().map(str::to_owned).collect(),
         dir: work.join("logs"),
         ledger: Arc::clone(&receiver.ledger),
         written: Arc::new((0..settings.files).map(|_| AtomicU64::new(0)).collect()),
@@ -712,6 +738,7 @@ async fn soak_run() -> Result<()> {
                 rss_kib: r.rss_kib,
                 fds: r.fds,
                 threads: r.threads,
+                cpu_secs: r.cpu_secs,
             }),
             Err(e) => failures.push(format!("could not read the agent: {e:#}")),
         }
@@ -821,6 +848,7 @@ mod tests {
         settings.files = 1;
         Writer {
             settings,
+            lines: Vec::new(),
             dir: PathBuf::new(),
             ledger: Arc::new(Mutex::new(Ledger::new(1))),
             written: Arc::new(vec![AtomicU64::new(2)]),

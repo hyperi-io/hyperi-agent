@@ -11,20 +11,46 @@
 
 use std::ffi::{CString, c_char, c_int, c_void};
 use std::io;
+use std::os::fd::{AsRawFd as _, BorrowedFd};
 use std::os::unix::ffi::OsStrExt;
 use std::path::Path;
 use std::ptr;
 
+use agent_core::platform::Right;
 use agent_core::secret::{Distrust, Untrusted, check_admin_only as check_modes, follow};
+
+/// Opens an `unsafe` block, with the reason it is sound and a test of that where one is cheap.
+macro_rules! trust_me {
+    ($why:literal, $code:expr $(,)?) => {
+        trust_me!($why, true, $code)
+    };
+    ($why:literal, $check:expr, $code:expr $(,)?) => {{
+        const { assert!(!$why.is_empty(), "trust_me! needs a reason") };
+        debug_assert!($check, "you said to trust you: {}", $why);
+        #[allow(
+            unsafe_code,
+            reason = "the one place this module opens an `unsafe` block"
+        )]
+        // SAFETY: the caller's reason.
+        let trusted = unsafe { $code };
+        trusted
+    }};
+    ($($code:tt)*) => {
+        compile_error!("says who? trust_me!(\"the reason\", a test of it, the code)")
+    };
+}
 
 type Object = *mut c_void;
 
 #[allow(unsafe_code, reason = "declares macOS library functions")]
 unsafe extern "C" {
     fn acl_get_file(path: *const c_char, kind: c_int) -> Object;
+    fn acl_get_fd_np(fd: c_int, kind: c_int) -> Object;
     fn acl_get_entry(acl: Object, id: c_int, entry: *mut Object) -> c_int;
     fn acl_get_tag_type(entry: Object, tag: *mut c_int) -> c_int;
     fn acl_get_permset_mask_np(entry: Object, mask: *mut u64) -> c_int;
+    fn acl_get_flagset_np(entry: Object, flags: *mut Object) -> c_int;
+    fn acl_get_flag_np(flags: Object, flag: c_int) -> c_int;
     fn acl_free(acl: Object) -> c_int;
 }
 
@@ -36,12 +62,22 @@ const NEXT: c_int = -1;
 /// `ACL_EXTENDED_ALLOW` and `ACL_EXTENDED_DENY`.
 const ALLOW: c_int = 1;
 const DENY: c_int = 2;
+/// `ACL_ENTRY_ONLY_INHERIT`.
+const ONLY_INHERIT: c_int = 1 << 8;
 /// The rights to read data, and to search a folder.
 const READS: u64 = 1 << 1;
 const SEARCHES: u64 = 1 << 3;
 /// The rights to write or append data, delete, delete a child, and change the ACL or the owner.
 /// On a folder the first two add a file and a folder.
 const CHANGES: u64 = 1 << 2 | 1 << 5 | 1 << 4 | 1 << 6 | 1 << 12 | 1 << 13;
+
+/// An entry of an ACL.
+struct Entry {
+    tag: c_int,
+    mask: u64,
+    /// It is for what is made below the folder, and has no say on the folder itself.
+    is_for_below: bool,
+}
 
 /// Whether root alone can change `path`, a folder above it or a link on the way to it, by the
 /// modes and by the ACLs.
@@ -63,7 +99,7 @@ pub fn check_admin_only(path: &Path) -> Result<(), Untrusted> {
 pub fn check_entries(path: &Path) -> Result<(), Untrusted> {
     let check = |at: &Path| {
         for at in at.ancestors() {
-            let lets_change = |tag, mask| tag == ALLOW && mask & CHANGES != 0;
+            let lets_change = |one: &Entry| one.tag == ALLOW && one.mask & CHANGES != 0;
             let found = has_entry(at, lets_change);
             if found.map_err(|e| format!("{}: its ACL: {e}", at.display()))? {
                 return Err(Untrusted {
@@ -86,45 +122,75 @@ pub fn is_hidden(path: &Path) -> io::Result<bool> {
     let real = path.canonicalize()?;
     let rights = std::iter::once(READS).chain(std::iter::repeat(SEARCHES));
     for (at, right) in real.ancestors().zip(rights) {
-        if has_entry(at, |tag, mask| tag == DENY && mask & right != 0)? {
+        if has_entry(at, |one| one.tag == DENY && one.mask & right != 0)? {
             return Ok(true);
         }
     }
     Ok(false)
 }
 
-/// Whether `is_one` takes the tag and rights of an entry in the ACL of `path`, whoever it names.
+/// Whether an entry in the ACL of what `fd` holds has a say in who has `right` to it. One that
+/// can't be read counts.
+pub fn has_say(fd: BorrowedFd<'_>, right: Right) -> bool {
+    let right = match right {
+        Right::Read => READS,
+        Right::Search => SEARCHES,
+    };
+    let acl = trust_me!(
+        "fd is open for as long as it is borrowed",
+        acl_get_fd_np(fd.as_raw_fd(), EXTENDED)
+    );
+    any_entry(acl, |one| !one.is_for_below && one.mask & right != 0).unwrap_or(true)
+}
+
+/// Whether `is_one` takes an entry in the ACL of `path` that has a say on it, whoever it names.
 /// One that can't be read counts.
-fn has_entry(path: &Path, is_one: impl Fn(c_int, u64) -> bool) -> io::Result<bool> {
+fn has_entry(path: &Path, is_one: impl Fn(&Entry) -> bool) -> io::Result<bool> {
     let text = CString::new(path.as_os_str().as_bytes())?;
-    #[allow(unsafe_code, reason = "calls the macOS ACL library")]
-    // SAFETY: text is NUL-terminated.
-    let acl = unsafe { acl_get_file(text.as_ptr(), EXTENDED) };
+    let acl = trust_me!(
+        "text ends in NUL and outlives the call",
+        acl_get_file(text.as_ptr(), EXTENDED)
+    );
+    any_entry(acl, |one| !one.is_for_below && is_one(one))
+}
+
+/// Whether `is_one` takes an entry in `acl`, which the call before this one gave, and frees it.
+/// One that can't be read counts.
+fn any_entry(acl: Object, is_one: impl Fn(&Entry) -> bool) -> io::Result<bool> {
     if acl.is_null() {
         let e = io::Error::last_os_error();
         // The first is a file with no ACL, the second a filesystem with none.
         let has_none = matches!(e.raw_os_error(), Some(libc::ENOENT | libc::ENOTSUP));
         return if has_none { Ok(false) } else { Err(e) };
     }
-    let (mut entry, mut next, mut found) = (ptr::null_mut(), FIRST, false);
-    #[allow(unsafe_code, reason = "calls the macOS ACL library")]
-    // SAFETY: acl is live until it is freed once, below the loop, each entry belongs to it, and
-    // every out pointer is a local a call fills.
-    unsafe {
-        while acl_get_entry(acl, next, &raw mut entry) == 0 {
-            let (mut tag, mut mask) = (0, 0);
-            let is_read = acl_get_tag_type(entry, &raw mut tag) == 0
-                && acl_get_permset_mask_np(entry, &raw mut mask) == 0;
-            found |= !is_read || is_one(tag, mask);
-            next = NEXT;
+    let (mut entry, mut next) = (ptr::null_mut(), FIRST);
+    let mut entries = Vec::new();
+    trust_me!(
+        "acl is live until it is freed once, each entry is its own and each out pointer a local",
+        !acl.is_null(),
+        {
+            while acl_get_entry(acl, next, &raw mut entry) == 0 {
+                let (mut tag, mut mask, mut flags) = (0, 0, ptr::null_mut());
+                let is_read = acl_get_tag_type(entry, &raw mut tag) == 0
+                    && acl_get_permset_mask_np(entry, &raw mut mask) == 0
+                    && acl_get_flagset_np(entry, &raw mut flags) == 0;
+                entries.push(is_read.then(|| Entry {
+                    tag,
+                    mask,
+                    is_for_below: acl_get_flag_np(flags, ONLY_INHERIT) == 1,
+                }));
+                next = NEXT;
+            }
+            acl_free(acl);
         }
-        acl_free(acl);
-    }
-    Ok(found)
+    );
+    let mut entries = entries.iter();
+    Ok(entries.any(|entry| entry.as_ref().is_none_or(&is_one)))
 }
 
 #[cfg(test)]
 mod tests {
+    use std::os::fd::AsFd as _;
     use std::process::Command;
 
     use super::*;
@@ -144,6 +210,11 @@ mod tests {
             (dir.path(), "everyone deny delete", false),
             (dir.path(), "nobody allow add_file", true),
             (dir.path(), "nobody allow delete_child", true),
+            (
+                dir.path(),
+                "nobody allow add_file,file_inherit,directory_inherit,only_inherit",
+                false,
+            ),
         ] {
             let chmod = |args: &[&str]| {
                 let status = Command::new("/bin/chmod").args(args).arg(at).status();
@@ -154,6 +225,35 @@ mod tests {
                 let told = check_entries(path);
                 assert_eq!(told.is_err(), is_refused, "{entry} {told:?}");
             }
+            chmod(&["-N"]);
+        }
+        // Whoever an entry names, it leaves open who reads a file or passes a folder.
+        for (at, entry, is_heard) in [
+            (&*file, "nobody allow read", true),
+            (&file, "nobody deny read", true),
+            (&file, "nobody allow write", false),
+            (dir.path(), "nobody deny search", true),
+            (dir.path(), "nobody allow list", false),
+            (
+                dir.path(),
+                "nobody allow search,file_inherit,directory_inherit,only_inherit",
+                false,
+            ),
+        ] {
+            let chmod = |args: &[&str]| {
+                let status = Command::new("/bin/chmod").args(args).arg(at).status();
+                assert!(status.unwrap().success(), "{args:?}");
+            };
+            let held = std::fs::File::open(at).unwrap();
+            let right = if at.is_dir() {
+                Right::Search
+            } else {
+                Right::Read
+            };
+            chmod(&["-N"]);
+            assert!(!has_say(held.as_fd(), right));
+            chmod(&["+a", entry]);
+            assert_eq!(has_say(held.as_fd(), right), is_heard, "{entry}");
             chmod(&["-N"]);
         }
         check_entries(&file).unwrap();

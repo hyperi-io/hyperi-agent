@@ -174,6 +174,9 @@ pub struct AgentConfig {
     /// Checks of this host's settings, sent as records. Off until `tls.enabled` or `site` turns one on.
     #[serde(default)]
     pub checks: ChecksSection,
+    /// A daily count of the files on this host that hold tokens. Off by default.
+    #[serde(default)]
+    pub secrets: SecretsSection,
     /// Retired, and refused at load: TLS 1.2 is a sink's `tls.exception`.
     #[serde(default, skip_serializing)]
     #[schemars(skip)]
@@ -567,6 +570,16 @@ impl ChecksSection {
             })
             .collect()
     }
+}
+
+/// A daily count of the files on this host that hold tokens.
+#[derive(Debug, Clone, Default, Deserialize, Serialize, JsonSchema)]
+#[serde(default, deny_unknown_fields)]
+pub struct SecretsSection {
+    /// Once a day counts the login files, shell files and project files, such as `.env`, that hold a token, in each home on Linux and macOS. The record has counts by owner, sort of place and rule. No token, file name or path is sent. `hyperi-agent secrets list` prints the paths on the host itself.
+    pub scan: bool,
+    /// Folders of the site's own to look through beside the homes, such as `/projects`. Each is an absolute path, and never `/` or a system folder.
+    pub folders: Vec<PathBuf>,
 }
 
 /// The TLS settings of the OS and its services, compared with a reporting profile.
@@ -3059,6 +3072,7 @@ impl AgentConfig {
             tap: section(&cascade, "tap", &file)?.unwrap_or_default(),
             metrics: section(&cascade, "metrics", &file)?.unwrap_or_default(),
             checks: section(&cascade, "checks", &file)?.unwrap_or_default(),
+            secrets: section(&cascade, "secrets", &file)?.unwrap_or_default(),
             tls: None,
             sink: cascade.unmarshal_key("sink").map_err(invalid)?,
             catalogue: Catalogue::default(),
@@ -3164,6 +3178,19 @@ impl AgentConfig {
         if secs > MAX_CHECKS_INTERVAL_SECS {
             let why = format!("{secs} is above the maximum, {MAX_CHECKS_INTERVAL_SECS}");
             return Err(check.invalid("checks.interval_secs", why));
+        }
+        for (i, folder) in self.secrets.folders.iter().enumerate() {
+            let key = format!("secrets.folders[{i}]");
+            check.absolute(&key, folder)?;
+            let mut parts = folder.components();
+            if parts.any(|part| part == std::path::Component::ParentDir) {
+                let why = format!("`{}` has a `..` in it", folder.display());
+                return Err(check.invalid(&key, why));
+            }
+            if crate::secret_files::is_system(folder) {
+                let why = format!("`{}` is `/` or a system folder", folder.display());
+                return Err(check.invalid(&key, why));
+            }
         }
         if self.tls.is_some() {
             return Err(check.invalid("tls", RETIRED_TLS));
@@ -5668,6 +5695,18 @@ sink:
             (
                 &GOOD.replace("state_dir:", "checks: { interval_secs: 86401 }\nstate_dir:"),
                 "checks.interval_secs: 86401 is above the maximum, 86400",
+            ),
+            (
+                &GOOD.replace("state_dir:", "secrets: { folders: [projects] }\nstate_dir:"),
+                "secrets.folders[0]: `projects` is relative",
+            ),
+            (
+                &GOOD.replace("state_dir:", "secrets: { folders: [/srv, /etc/x] }\nstate_dir:"),
+                "secrets.folders[1]: `/etc/x` is `/` or a system folder",
+            ),
+            (
+                &GOOD.replace("state_dir:", "secrets: { folders: [/srv/../etc] }\nstate_dir:"),
+                "secrets.folders[0]: `/srv/../etc` has a `..` in it",
             ),
             (
                 &GOOD.replace("state_dir:", "checks: { tls: { profiles: [] } }\nstate_dir:"),

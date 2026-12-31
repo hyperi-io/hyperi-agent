@@ -50,6 +50,9 @@ use agent_core::reload::ReloadRequest;
 use agent_core::route::{Net, Proven, RoutedSink, Timing};
 use agent_core::rules::NoiseFilter;
 use agent_core::scrub::Scrubbers;
+#[cfg(unix)]
+use agent_core::secret_files::helper;
+use agent_core::secret_files::source::{SecretsSource, Settings as SecretsSettings};
 use agent_core::service_metrics::{self, Measured};
 use agent_core::sink::Sink;
 use agent_core::source::Source;
@@ -65,6 +68,13 @@ use tracing::Level;
 
 /// How long the service metrics helper runs with nothing to stop it. The agent stops it sooner.
 const HELPER_LIMIT: Duration = Duration::from_secs(25);
+
+/// The time between two counts of the files that hold tokens, and how long after a start the
+/// first one waits, so a host that is starting has its own work done.
+const SECRETS_EVERY: Duration = Duration::from_hours(24);
+const SECRETS_FIRST: Duration = Duration::from_mins(2);
+/// How long the process that counts them has, a minute over its own limit.
+const SECRETS_LIMIT: Duration = Duration::from_mins(6);
 
 pub mod logging;
 
@@ -143,6 +153,15 @@ pub enum Command {
     /// Read the figures of the services on this host once. The agent runs this itself each interval.
     #[command(hide = true)]
     ServiceMetrics,
+    /// Count the files that hold tokens once. The agent runs this itself each day.
+    #[command(hide = true)]
+    SecretFiles,
+    /// Find the files on this host that hold tokens.
+    Secrets {
+        /// What to do.
+        #[command(subcommand)]
+        action: SecretsAction,
+    },
     /// List the service catalogue, or print one service's definition.
     Services {
         /// What to print.
@@ -161,6 +180,8 @@ impl Command {
             Self::Validate { .. }
             | Self::Tap { .. }
             | Self::ServiceMetrics
+            | Self::SecretFiles
+            | Self::Secrets { .. }
             | Self::Services { .. } => Level::WARN,
         }
     }
@@ -171,6 +192,20 @@ impl Command {
     pub const fn reloads_on_sighup(&self) -> bool {
         matches!(self, Self::Run { .. })
     }
+}
+
+/// `secrets` subcommands.
+#[derive(Debug, Subcommand)]
+pub enum SecretsAction {
+    /// Print the path of each file that holds a token, who can read it and the rule that knew it. Nothing is sent. Needs root to read every home.
+    List {
+        /// The folder a disk of another machine is mounted at, to read that system's homes.
+        #[arg(long)]
+        root: Option<PathBuf>,
+        /// The config file, for `secrets.folders`. Defaults to this OS's config path.
+        #[arg(short, long, conflicts_with = "root")]
+        config: Option<PathBuf>,
+    },
 }
 
 /// `services` subcommands.
@@ -312,6 +347,10 @@ pub async fn dispatch(args: Args) -> Result<()> {
             Ok(())
         }
         Command::Services { action } => services(platform.as_ref(), action),
+        Command::Secrets {
+            action: SecretsAction::List { root, config },
+        } => list_secrets(platform.as_ref(), root, config.as_deref()),
+        Command::SecretFiles => count_secrets(platform.as_ref()),
         Command::ServiceMetrics => {
             let read = service_metrics::helper(platform, io::stdin(), io::stdout());
             // Past the agent's own limit, it was killed and can't end this.
@@ -793,6 +832,66 @@ fn services(platform: &dyn Platform, action: ServicesAction) -> Result<()> {
     Ok(())
 }
 
+/// Prints the files that hold tokens on this host, or on the disk mounted at `root`.
+#[cfg(unix)]
+fn list_secrets(
+    platform: &dyn Platform,
+    root: Option<PathBuf>,
+    config: Option<&Path>,
+) -> Result<()> {
+    use agent_core::config::ConfigError;
+
+    let root = root.unwrap_or_else(|| "/".into());
+    let root = root
+        .canonicalize()
+        .with_context(|| root.display().to_string())?;
+    let default = platform.paths().config;
+    // The site's folders are this host's, and never the other machine's.
+    let folders = if root == Path::new("/") {
+        match (AgentConfig::load(config.unwrap_or(&default)), config) {
+            (Ok(config), _) => config.secrets.folders,
+            (Err(e), Some(_)) => return Err(e.into()),
+            (Err(ConfigError::Untrusted(_)), None) if is_missing(&default) => Vec::new(),
+            // Such as a credential file that belongs to the agent's own account.
+            (Err(e), None) => {
+                let told = "without the folders in `secrets.folders`";
+                let _ = writeln!(io::stderr(), "{told}: {e}");
+                Vec::new()
+            }
+        }
+    } else {
+        Vec::new()
+    };
+    let mut print = |line: &str| writeln!(io::stdout().lock(), "{line}");
+    match helper::list(platform, &root, &folders, &mut print) {
+        // The reader has seen enough, as `head` does.
+        Err(e) if e.kind() == io::ErrorKind::BrokenPipe => Ok(()),
+        listed => Ok(listed?),
+    }
+}
+
+#[cfg(unix)]
+fn is_missing(path: &Path) -> bool {
+    let about = path.symlink_metadata();
+    about.is_err_and(|e| e.kind() == io::ErrorKind::NotFound)
+}
+
+/// The agent's child process that counts them.
+#[cfg(unix)]
+fn count_secrets(platform: &dyn Platform) -> Result<()> {
+    Ok(helper::helper(platform, io::stdin(), &mut io::stdout())?)
+}
+
+#[cfg(not(unix))]
+fn list_secrets(_: &dyn Platform, _: Option<PathBuf>, _: Option<&Path>) -> Result<()> {
+    bail!("this command is for Linux and macOS")
+}
+
+#[cfg(not(unix))]
+fn count_secrets(_: &dyn Platform) -> Result<()> {
+    bail!("this command is for Linux and macOS")
+}
+
 /// The catalogue a config sees: the built-ins and its site definitions, read without the rest of
 /// the config, or the built-ins alone when no config is given and none is at this OS's path.
 fn catalogue_for(platform: &dyn Platform, config: Option<PathBuf>) -> Result<Catalogue> {
@@ -1218,6 +1317,21 @@ fn assemble(
     );
     let is_untrusted = checks.is_untrusted();
     sources.push(Arc::new(checks));
+    if setup.config.secrets.scan {
+        sources.push(Arc::new(SecretsSource::new(
+            SecretsSettings {
+                section: setup.config.secrets.clone(),
+                config: setup.read_from.clone(),
+                program: shared.program.clone(),
+                every: SECRETS_EVERY,
+                first: SECRETS_FIRST,
+                limit: SECRETS_LIMIT,
+            },
+            Arc::clone(shared.platform),
+            setup.host.clone(),
+            setup.agent.clone(),
+        )));
+    }
     let mut first = start_record(
         &setup.host,
         &setup.agent,

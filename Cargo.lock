@@ -13,6 +13,7 @@ name = "agent-core"
 version = "0.1.0"
 dependencies = [
  "axum",
+ "base64 0.23.1",
  "bytes",
  "file-id",
  "flate2",
@@ -1732,6 +1733,7 @@ dependencies = [
  "anyhow",
  "bench-harness",
  "clap",
+ "flate2",
  "mimalloc",
  "scalo",
  "serde_json",
