@@ -129,7 +129,7 @@ fn the_next_count_starts_with_what_this_one_did_not_get_to() {
     let mut late = summed(lines);
     late.close(&mut order);
     assert!(!late.is_whole());
-    assert_eq!(order.done, paths(&["/c", "/a", "/gone", "/b"]));
+    assert_eq!(order.done, paths(&["/gone", "/c", "/a", "/b"]));
     assert_eq!(order.stuck, paths(&["/d"]));
     let event = late.event(Status::Partial);
     assert_eq!(event["homes"], json!({ "whole": 1, "part": 2, "none": 1 }));
@@ -139,7 +139,7 @@ fn the_next_count_starts_with_what_this_one_did_not_get_to() {
     let mut hung = summed(vec![homes(&["/c", "/a"]), Told::Started(0, Stage::Open)]);
     hung.close(&mut order);
     assert!(!hung.is_whole());
-    assert_eq!(order.done, paths(&["/a", "/gone", "/b"]));
+    assert_eq!(order.done, paths(&["/gone", "/a", "/b"]));
     assert_eq!(order.stuck, paths(&["/d", "/c"]));
     let event = hung.event(Status::Partial);
     assert_eq!(event["homes_left"], json!({ NO_ANSWER: 1, OUT_OF_TIME: 1 }));
@@ -155,7 +155,65 @@ fn the_next_count_starts_with_what_this_one_did_not_get_to() {
     ]);
     many.close(&mut order);
     assert!(!many.is_whole());
-    assert_eq!(order.done, paths(&["/a", "/gone", "/b", "/none"]));
+    assert_eq!(order.done, paths(&["/gone", "/a", "/b", "/none"]));
+
+    // One that held a scan stays last, though this one read its login files.
+    let mut slow = vec![homes(&["/a", "/d"])];
+    slow.extend(known(1));
+    summed(slow).close(&mut order);
+    assert_eq!(order.done, paths(&["/gone", "/a", "/b", "/none"]));
+    assert_eq!(order.stuck, paths(&["/d", "/c"]));
+}
+
+#[test]
+fn a_home_says_why_it_was_not_looked_through_whole() {
+    let known = || vec![Told::Started(0, Stage::Known), ended(1, false)];
+    let projects = |is_cut| vec![Told::Started(0, Stage::Projects), ended(1, is_cut)];
+    let late = || vec![Told::Passed(0, OUT_OF_TIME.into())];
+    let gone = || vec![Told::Absent(0)];
+    for (told, covered, is_settled) in [
+        (vec![projects(false)], ("whole", None), true),
+        (vec![projects(true)], ("part", Some(TOO_LARGE)), true),
+        (
+            vec![projects(true), late()],
+            ("part", Some(OUT_OF_TIME)),
+            false,
+        ),
+        (vec![known()], ("part", Some(OUT_OF_TIME)), false),
+        (vec![known(), gone()], ("part", Some(ABSENT)), true),
+    ] {
+        let mut lines = vec![homes(&["/a"])];
+        lines.extend(told.into_iter().flatten());
+        let summary = summed(lines);
+        let home = &summary.homes[0];
+        assert_eq!((home.covered(), home.is_settled()), (covered, is_settled));
+        let event = summary.event(Status::Done);
+        assert_eq!(event["homes"][covered.0], 1, "{event}");
+    }
+}
+
+#[test]
+fn the_order_of_the_next_count_has_a_limit() {
+    let path = |at: usize| PathBuf::from(format!("/home/{at}"));
+    let mut order = Order {
+        done: (0..MOST_KEPT).map(path).collect(),
+        stuck: (0..MOST_STUCK).map(path).collect(),
+    };
+    let start = Told::Started(0, Stage::Open);
+    summed(vec![homes(&["/new"]), start]).close(&mut order);
+    assert_eq!(order.stuck.len(), MOST_STUCK);
+    assert_eq!(order.stuck[0], path(1));
+    assert_eq!(order.stuck.last(), Some(&"/new".into()));
+
+    // Long names take more room than many do.
+    let mut long: Vec<PathBuf> = (0..1000)
+        .map(|at| format!("/{}{at}", "\u{1}".repeat(4000)).into())
+        .collect();
+    let last = long.last().cloned();
+    trim(&mut long, MOST_KEPT);
+    let size = serde_json::to_vec(&long).unwrap().len();
+    assert!((MOST_JSON / 2..=MOST_JSON + 1).contains(&size), "{size}");
+    assert_eq!(long.last().cloned(), last);
 }
 
 #[test]
@@ -166,6 +224,9 @@ fn a_system_folder_is_no_place_for_a_home() {
         ("/etc", true),
         ("/run/user/1000", true),
         ("/private/tmp/x", true),
+        ("/private/var/tmp", true),
+        ("/var/tmp/x", true),
+        ("/LIBRARY/x", cfg!(target_os = "macos")),
         ("/usrlocal", false),
         ("/home/ann", false),
         ("/var/lib/postgresql", false),
