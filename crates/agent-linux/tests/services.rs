@@ -260,7 +260,7 @@ const NO_FILE: &str = "an include matches no file";
 const NO_HOST_NAME: &str = "slow log not read: base: host is not set";
 
 /// Every Linux built-in, in catalogue order.
-const LINUX_IDS: [&str; 29] = [
+const LINUX_IDS: [&str; 32] = [
     "nginx",
     "httpd",
     "postgresql",
@@ -290,6 +290,9 @@ const LINUX_IDS: [&str; 29] = [
     "flannel",
     "ingress-nginx",
     "traefik",
+    "falco",
+    "falco-pods",
+    "tetragon",
 ];
 
 #[test]

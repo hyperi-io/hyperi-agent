@@ -1,0 +1,20 @@
+# Project:   hyperi-agent
+# File:      catalogue/linux/tetragon.yaml
+# Purpose:   Tetragon: its events, one JSON object a line, and its own journal
+#
+# License:   Apache-2.0 - HYPERI PTY LIMITED
+# Copyright: (c) 2026 HYPERI PTY LIMITED
+#
+# The package and the Helm chart both write the events to this path, unless a setting moves it.
+
+id: tetragon
+name: Tetragon
+os: linux
+installed:
+  - unit: tetragon.service
+  - file: /var/log/tetragon/tetragon.log
+logs:
+  - part: events
+    file: /var/log/tetragon/tetragon.log
+  - part: journal
+    journal: true

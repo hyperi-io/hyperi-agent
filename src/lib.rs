@@ -371,6 +371,8 @@ pub async fn dispatch(args: Args) -> Result<()> {
 struct Filtering {
     stats: Arc<PipelineStats>,
     allow_complex: bool,
+    /// Whether the site turned container logs on.
+    containers: bool,
     scrubbers: Arc<Scrubbers>,
     everywhere: Arc<[FilterSection]>,
     noise: NoiseFilter,
@@ -434,7 +436,11 @@ fn build_source(
 ) -> Result<Arc<dyn Source>, String> {
     let source: Arc<dyn Source> = match section {
         SourceSection::File(file) => {
-            Arc::new(FileTailSource::new(file.to_tail_config(host, agent)))
+            let mut tail = file.to_tail_config(host, agent);
+            if filtering.containers {
+                tail.facts = platform.container_facts(&file.paths);
+            }
+            Arc::new(FileTailSource::new(tail))
         }
         other @ (SourceSection::WindowsEventLog(_)
         | SourceSection::Journald(_)
@@ -588,6 +594,7 @@ impl Setup {
         Filtering {
             stats: Arc::clone(stats),
             allow_complex: config.pipeline.allow_complex_filters,
+            containers: config.discover.containers,
             scrubbers,
             everywhere: config.filters.as_slice().into(),
             noise: NoiseFilter::new(config.noise_filter, &config.noise_filter_except),

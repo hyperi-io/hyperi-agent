@@ -71,6 +71,7 @@ pub(crate) mod fuzz;
 mod held;
 
 use container::{Origin, Piece, Stream};
+pub use container::{docker_fields, pod_fields};
 pub use dns::DateOrder;
 use format::Names;
 pub use format::{Format, MAX_NAMES_BYTES};
@@ -204,6 +205,12 @@ pub struct Multiline {
     pub max_wait: Duration,
 }
 
+/// What the host knows of a line beside its text, such as the container an audit record is from.
+pub trait LineFacts: std::fmt::Debug + Send + Sync {
+    /// The fields for `line`, sent as `event.fields`. It is asked once a line, in order.
+    fn fields(&self, line: &str) -> Option<Map<String, Value>>;
+}
+
 /// One file tail source's settings.
 #[derive(Debug, Clone)]
 pub struct FileTailConfig {
@@ -230,6 +237,8 @@ pub struct FileTailConfig {
     pub piece_wait: Duration,
     /// How a record's text is split into fields.
     pub format: Format,
+    /// Adds fields to the lines of a plain log.
+    pub facts: Option<Arc<dyn LineFacts>>,
     /// Polls with no growth after which a file that left the glob is let go.
     pub release_after_idle_polls: u32,
     /// Polls with no growth after which a file still in the glob is closed, so a quiet file
@@ -2761,6 +2770,12 @@ impl Shaper<'_> {
                 Ok(fields) => event["fields"] = Value::Object(fields),
                 Err(reason) => event["parse_error"] = Value::String(reason),
             }
+        }
+        if matches!(format, Format::Plain)
+            && let Some(facts) = &self.config.facts
+            && let Some(fields) = facts.fields(&message)
+        {
+            event["fields"] = Value::Object(fields);
         }
         let mut time = None;
         match packet {

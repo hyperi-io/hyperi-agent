@@ -52,6 +52,7 @@ impl OneFile {
             max_line_bytes: MAX_LINE_BYTES,
             multiline: None,
             piece_wait: Duration::from_millis(DEFAULT_MAX_WAIT_MS),
+            facts: None,
             format: Format::Plain,
             release_after_idle_polls: u32::MAX,
             close_after_idle_polls: u32::MAX,

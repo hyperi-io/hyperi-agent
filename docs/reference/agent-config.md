@@ -96,7 +96,8 @@ allowed when it is `true`. Default: `[]`.
     - <a id="-defs/DateOrderSection/oneOf/2"></a>*string*: Year, month, day: `2026-04-11` is 11 April. Must be: `"ymd"`.
 - <a id="-defs/DiscoverSection"></a>**`DiscoverSection`** *(object)*: Catalogue services to find and read. Cannot contain additional properties.
   - <a id="-defs/DiscoverSection/properties/containers"></a>**`containers`** *(boolean)*: With `all`: read the logs of Docker containers and Kubernetes pods too. A service that
-`services` names is read whole either way. Default: `false`.
+`services` names is read whole either way. On Linux it also adds the container to each
+record of auditd's log. Default: `false`.
   - <a id="-defs/DiscoverSection/properties/definitions"></a>**`definitions`** *(array)*: Service definition files, absolute paths or globs, read beside `services.d/*.yaml` in
 the config's folder. Each is held to the config's trust check. Default: `[]`.
     - <a id="-defs/DiscoverSection/properties/definitions/items"></a>**Items** *(string)*

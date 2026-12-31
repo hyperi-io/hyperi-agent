@@ -841,7 +841,8 @@ pub struct DiscoverSection {
     /// With `all`: the ids to leave out. `metrics.services` leaves them out too.
     pub exclude: Vec<String>,
     /// With `all`: read the logs of Docker containers and Kubernetes pods too. A service that
-    /// `services` names is read whole either way.
+    /// `services` names is read whole either way. On Linux it also adds the container to each
+    /// record of auditd's log.
     pub containers: bool,
     /// Seconds between looks for services installed, changed or removed since the last. At least 10.
     #[schemars(range(min = 10))]
@@ -4338,6 +4339,7 @@ impl FileSection {
                 max_wait: Duration::from_millis(m.max_wait_ms.max(MIN_MULTILINE_WAIT_MS)),
             }),
             piece_wait: Duration::from_millis(crate::file_tail::DEFAULT_MAX_WAIT_MS),
+            facts: None,
             format: match &self.format {
                 FormatSection::Plain => Format::Plain,
                 FormatSection::W3c => Format::W3c,
