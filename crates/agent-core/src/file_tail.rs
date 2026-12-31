@@ -1795,7 +1795,7 @@ impl Tail {
                     .entry(fixed.to_path_buf())
                     .or_insert_with(|| now.clone());
                 if now.links.iter().all(|link| known.links.contains(link)) {
-                    *known = now;
+                    known.real = now.real;
                 }
                 Some(known.real.clone())
             }
@@ -3249,8 +3249,7 @@ enum Unresolved {
     Untrusted(PathBuf),
 }
 
-/// The most links followed on one path, as the kernel has it.
-#[cfg(unix)]
+/// The most links followed on one path, as the Linux kernel has it.
 const MAX_LINKS: usize = 40;
 
 /// `fixed` resolved one step at a time, through links that root or `own`, the agent's account,
@@ -3311,20 +3310,268 @@ fn resolve_prefix(fixed: &Path, own: Option<u32>) -> Result<Prefix, Unresolved> 
     Ok(Prefix { real, links })
 }
 
-/// `fixed` resolved through links and junctions whose owner the installed [`LinkCheck`] trusts.
-#[cfg(not(unix))]
+/// `fixed` resolved one step at a time, through links and junctions whose owner the installed
+/// [`LinkCheck`] trusts. Each step is judged by what was opened there and where Windows says that
+/// is, so a folder swapped for a junction in between never leads out.
+#[cfg(windows)]
 fn resolve_prefix(fixed: &Path, _own: Option<u32>) -> Result<Prefix, Unresolved> {
-    let links = trusted_links(fixed).map_err(Unresolved::Untrusted)?;
-    fs::canonicalize(readable(fixed))
-        .map(|real| Prefix { real, links })
-        .map_err(|_| Unresolved::Missing)
+    let missing = |_: io::Error| Unresolved::Missing;
+    let Some(&check) = LINK_CHECK.get() else {
+        // Nobody's links can be trusted then.
+        if let Some(link) = first_link(fixed) {
+            return Err(Unresolved::Untrusted(link));
+        }
+        let real = fs::canonicalize(readable(fixed)).map_err(missing)?;
+        return Ok(Prefix {
+            real,
+            links: Vec::new(),
+        });
+    };
+    // Windows takes `..`, and the dots and spaces a name ends in, out of a path before it opens it.
+    let written = std::path::absolute(readable(fixed)).map_err(missing)?;
+    // The steps still to take, the next one last, and how many of them the pattern writes.
+    let (mut at, mut ahead) = split_root(&written);
+    let mut as_written = ahead.len();
+    let (mut real, above) = split_root(&root_place(check, &at)?);
+    ahead.extend(above);
+    // Windows takes a link such as `..\v2` from the path it was reached by, which has the junctions
+    // on it as written: each one here, with how many steps are left once its target is walked.
+    let mut reached = real.clone();
+    let mut junctions: Vec<(usize, PathBuf)> = Vec::new();
+    let mut links = Vec::new();
+    let mut followed = 0;
+    while let Some(step) = ahead.pop() {
+        while let Some((_, junction)) = junctions.pop_if(|(left, _)| ahead.len() < *left) {
+            reached = junction;
+        }
+        let from_pattern = ahead.len() < as_written;
+        if from_pattern {
+            as_written = ahead.len();
+            at.push(&step);
+        }
+        let next = real.join(&step);
+        let untrusted = || {
+            let link = if from_pattern { &at } else { &next };
+            Unresolved::Untrusted(link.clone())
+        };
+        match look_at(check, &next, &real, 0) {
+            Ok(seen) if seen.is_link => {}
+            Ok(seen) => {
+                real = seen.place;
+                reached.push(&step);
+                continue;
+            }
+            Err(e) if is_closed(&e) => {
+                // The folder's own listing says what a closed one is.
+                if fs::symlink_metadata(&next).is_ok_and(|meta| meta.is_symlink()) {
+                    return Err(untrusted());
+                }
+                // Folders below it can be open.
+                real = (check.long_path)(&next).unwrap_or(next);
+                reached.push(&step);
+                continue;
+            }
+            Err(_) => return Err(Unresolved::Missing),
+        }
+        // The owner and the target are read from the one open link, whatever is at its path by then.
+        let link = match look_at(check, &next, &real, READ_CONTROL) {
+            Ok(link) if link.is_link => link,
+            Err(e) if is_closed(&e) => return Err(untrusted()),
+            _ => return Err(Unresolved::Missing),
+        };
+        if !(check.trusted_owner)(&link.opened).unwrap_or(false) {
+            return Err(untrusted());
+        }
+        let target = (check.target)(&link.opened).map_err(missing)?;
+        followed += 1;
+        if followed > MAX_LINKS {
+            return Err(Unresolved::Missing);
+        }
+        if from_pattern {
+            links.push(at.clone());
+        }
+        // A file server follows its own junctions, and they hold its paths and not this host's.
+        if target.is_junction && share_of(&real).is_some() {
+            real = through(check, &next, &link).map_err(missing)?;
+            reached.push(&step);
+            continue;
+        }
+        let leads_to = std::path::absolute(reached.join(target.path)).map_err(missing)?;
+        let (root, below) = split_root(&leads_to);
+        let place = root_place(check, &root)?;
+        // A volume with no drive letter is where it's mounted, and so is one whose root is closed.
+        if below.is_empty() && (same_path(&place, &next) || is_volume(&place)) {
+            real = link.place;
+            reached.push(&step);
+            continue;
+        }
+        if target.is_junction {
+            junctions.push((ahead.len(), reached.join(&step)));
+        }
+        ahead.extend(below);
+        let (root, above) = split_root(&place);
+        ahead.extend(above);
+        reached.clone_from(&root);
+        real = root;
+    }
+    Ok(Prefix { real, links })
 }
 
-/// The links and junctions on `fixed`, or the first whose owner the installed [`LinkCheck`]
-/// does not trust. Without a check no link is trusted.
-#[cfg(not(unix))]
-fn trusted_links(fixed: &Path) -> Result<Vec<PathBuf>, PathBuf> {
-    let mut links = Vec::new();
+/// The drive or share a path is on, and the steps below it, the first one last.
+#[cfg(windows)]
+fn split_root(path: &Path) -> (PathBuf, Vec<OsString>) {
+    let is_root = |step: &Component<'_>| matches!(step, Component::Prefix(_) | Component::RootDir);
+    let root = path.components().take_while(is_root).collect();
+    let steps = path.components().skip_while(is_root);
+    let mut below: Vec<_> = steps.map(|c| c.as_os_str().to_os_string()).collect();
+    below.reverse();
+    (root, below)
+}
+
+/// Where a drive or share is, as a drive letter can stand for a folder or a share. One closed to
+/// the account stays as it's written.
+#[cfg(windows)]
+fn root_place(check: LinkCheck, root: &Path) -> Result<PathBuf, Unresolved> {
+    match open_itself(check, root, 0, FILE_SHARE_READ_WRITE | FILE_SHARE_DELETE) {
+        Ok(step) => Ok(step.place),
+        Err(e) if is_closed(&e) => Ok(root.to_path_buf()),
+        Err(_) => Err(Unresolved::Missing),
+    }
+}
+
+#[cfg(windows)]
+fn is_closed(e: &io::Error) -> bool {
+    e.kind() == io::ErrorKind::PermissionDenied
+}
+
+/// Whether a path is on a volume named by its id, which Windows does for one it can't look into.
+#[cfg(windows)]
+fn is_volume(path: &Path) -> bool {
+    use std::path::Prefix::Verbatim;
+
+    matches!(path.components().next(), Some(Component::Prefix(p))
+        if matches!(p.kind(), Verbatim(name) if name.to_string_lossy().starts_with("Volume{")))
+}
+
+/// The server and share a path is on, in lower case.
+#[cfg(windows)]
+fn share_of(path: &Path) -> Option<OsString> {
+    use std::path::Prefix::{UNC, VerbatimUNC};
+
+    match path.components().next()? {
+        Component::Prefix(p) if matches!(p.kind(), UNC(..) | VerbatimUNC(..)) => {
+            Some(p.as_os_str().to_ascii_lowercase())
+        }
+        _ => None,
+    }
+}
+
+/// What one step of a path is, open.
+#[cfg(windows)]
+struct Step {
+    place: PathBuf,
+    is_link: bool,
+    opened: File,
+}
+
+/// The access that reads a file's owner.
+#[cfg(windows)]
+const READ_CONTROL: u32 = 0x0002_0000;
+#[cfg(windows)]
+const FILE_SHARE_READ_WRITE: u32 = 0x3;
+#[cfg(windows)]
+const FILE_SHARE_DELETE: u32 = 0x4;
+
+/// Opens what is at `at`, itself and not what it points to. Unless `share` has
+/// `FILE_SHARE_DELETE`, it can't be renamed or deleted until it's dropped.
+#[cfg(windows)]
+fn open_itself(check: LinkCheck, at: &Path, access: u32, share: u32) -> io::Result<Step> {
+    use std::os::windows::fs::OpenOptionsExt;
+
+    // FILE_FLAG_BACKUP_SEMANTICS opens a folder and FILE_FLAG_OPEN_REPARSE_POINT a link itself.
+    const ITSELF: u32 = 0x0200_0000 | 0x0020_0000;
+    let opened = OpenOptions::new()
+        .access_mode(access)
+        .share_mode(share)
+        .custom_flags(ITSELF)
+        .open(at)?;
+    Ok(Step {
+        place: (check.final_path)(&opened)?,
+        is_link: opened.metadata()?.is_symlink(),
+        opened,
+    })
+}
+
+/// [`open_itself`], and an error when what is at `at` is no longer in `folder` under that name.
+#[cfg(windows)]
+fn look_at(check: LinkCheck, at: &Path, folder: &Path, access: u32) -> io::Result<Step> {
+    let look = || open_itself(check, at, access, FILE_SHARE_READ_WRITE | FILE_SHARE_DELETE);
+    let step = look()?;
+    let is_in = |its: &Path| same_path(its, folder);
+    if step.place.parent().is_some_and(is_in) {
+        // A folder renamed once it's open gives its later name.
+        if is_named(check, at, &step.place) {
+            return Ok(step);
+        }
+    } else if is_referral(folder, &step.place) {
+        // A link to another share swapped in for the folder looks the same, so the folder is held
+        // for a second look.
+        let above = held(check, folder, 0)?;
+        let step = look()?;
+        // An empty folder can become a link while it's held.
+        let is_folder = !above.is_link && !above.opened.metadata()?.is_symlink();
+        if is_folder && same_path(&above.place, folder) && is_referral(folder, &step.place) {
+            return Ok(step);
+        }
+    }
+    Err(io::ErrorKind::NotFound.into())
+}
+
+/// Whether `place` has the name `at` ends in, or the long one for it.
+#[cfg(windows)]
+fn is_named(check: LinkCheck, at: &Path, place: &Path) -> bool {
+    let is_its = |path: &Path| {
+        path.file_name()
+            .zip(place.file_name())
+            .is_some_and(|(asked, name)| same_name_ignoring_case(asked, name))
+    };
+    is_its(at) || (check.long_path)(at).is_ok_and(|long| is_its(&long))
+}
+
+/// The folder, open so that nobody can rename or delete it. Windows holds one only for an open
+/// with a right to its data, and an account that may read a folder need not have both.
+#[cfg(windows)]
+fn held(check: LinkCheck, folder: &Path, access: u32) -> io::Result<Step> {
+    const FILE_LIST_DIRECTORY: u32 = 0x1;
+    const FILE_TRAVERSE: u32 = 0x20;
+    let open = |right| open_itself(check, folder, access | right, FILE_SHARE_READ_WRITE);
+    open(FILE_LIST_DIRECTORY).or_else(|_| open(FILE_TRAVERSE))
+}
+
+/// Where the trusted `link` at `at` leads, as Windows says once it's followed. It's held for that,
+/// so nobody can swap it.
+#[cfg(windows)]
+fn through(check: LinkCheck, at: &Path, link: &Step) -> io::Result<PathBuf> {
+    let kept = held(check, at, READ_CONTROL)?;
+    if !kept.is_link
+        || !same_path(&kept.place, &link.place)
+        || !(check.trusted_owner)(&kept.opened)?
+    {
+        return Err(io::ErrorKind::NotFound.into());
+    }
+    fs::canonicalize(at)
+}
+
+/// Whether `place`, a step below `folder`, is on another share, as DFS has folders on other servers
+/// than its root.
+#[cfg(windows)]
+fn is_referral(folder: &Path, place: &Path) -> bool {
+    matches!((share_of(folder), share_of(place)), (Some(from), Some(to)) if from != to)
+}
+
+/// The first link or junction on `fixed`.
+#[cfg(windows)]
+fn first_link(fixed: &Path) -> Option<PathBuf> {
     let mut at = PathBuf::new();
     for component in fixed.components() {
         at.push(component);
@@ -3332,30 +3579,34 @@ fn trusted_links(fixed: &Path) -> Result<Vec<PathBuf>, PathBuf> {
         if matches!(component, Component::Prefix(_)) {
             continue;
         }
-        let Ok(meta) = fs::symlink_metadata(&at) else {
-            break;
-        };
-        if meta.file_type().is_symlink() {
-            let trusted = LINK_CHECK
-                .get()
-                .is_some_and(|check| (check.trusted_owner)(&at).unwrap_or(false));
-            if !trusted {
-                return Err(at);
-            }
-            links.push(at.clone());
+        if fs::symlink_metadata(&at).ok()?.file_type().is_symlink() {
+            return Some(at);
         }
     }
-    Ok(links)
+    None
+}
+
+/// Where a link points.
+#[derive(Debug, PartialEq, Eq)]
+pub struct LinkTarget {
+    /// The path as the link holds it. A symbolic link's can be relative to the link's folder.
+    pub path: PathBuf,
+    /// Whether the link is a junction or a volume mounted in a folder.
+    pub is_junction: bool,
 }
 
 /// What the file tail needs to know about links on Windows, which this crate can't ask
 /// without unsafe code.
 #[derive(Debug, Clone, Copy)]
 pub struct LinkCheck {
-    /// Whether an account the agent trusts owns the link or junction at the path itself.
-    pub trusted_owner: fn(&Path) -> io::Result<bool>,
+    /// Whether an account the agent trusts owns the open link or junction.
+    pub trusted_owner: fn(&File) -> io::Result<bool>,
+    /// Where an open link points.
+    pub target: fn(&File) -> io::Result<LinkTarget>,
     /// The path Windows gives an open file, with every link and junction on it resolved.
     pub final_path: fn(&File) -> io::Result<PathBuf>,
+    /// The path with each short name on it, such as `PROGRA~1`, spelt out.
+    pub long_path: fn(&Path) -> io::Result<PathBuf>,
     /// How many hard links an open file has.
     pub hard_links: fn(&File) -> io::Result<u32>,
 }
@@ -3583,7 +3834,7 @@ fn opened_as(file: &File, expected: &Path) -> io::Result<bool> {
 
 #[cfg(not(unix))]
 fn opened_as(file: &File, expected: &Path) -> io::Result<bool> {
-    let Some(check) = LINK_CHECK.get() else {
+    let Some(&check) = LINK_CHECK.get() else {
         return Ok(true);
     };
     Ok(same_path(&(check.final_path)(file)?, expected))
@@ -3629,8 +3880,9 @@ fn same_path(a: &Path, b: &Path) -> bool {
         }
     }
 
-    a.components().count() == b.components().count()
-        && a.components().zip(b.components()).all(|(a, b)| same(a, b))
+    // Windows ends a drive's own path with a backslash, and a share's without one.
+    let [a, b] = [a, b].map(|path| path.components().filter(|c| *c != Component::RootDir));
+    a.clone().count() == b.clone().count() && a.zip(b).all(|(a, b)| same(a, b))
 }
 
 /// The identity of an open file, as `device-inode`.
@@ -4690,6 +4942,22 @@ mod tests {
 
     #[cfg(windows)]
     #[test]
+    fn only_a_step_onto_another_share_is_a_referral() {
+        let cases = [
+            (r"\\?\UNC\corp\dfs", r"\\?\UNC\fs1\logs\web", true),
+            (r"\\?\UNC\fs1\logs", r"\\?\UNC\FS1\Logs\other\web", false),
+            (r"\\?\UNC\fs1\logs", r"\\?\C:\logs\web", false),
+            (r"\\?\C:\logs", r"\\?\UNC\fs1\logs\web", false),
+            (r"\\?\C:\logs", r"\\?\D:\other\web", false),
+        ];
+        for (folder, place, referral) in cases {
+            let is = is_referral(Path::new(folder), Path::new(place));
+            assert_eq!(is, referral, "{folder} to {place}");
+        }
+    }
+
+    #[cfg(windows)]
+    #[test]
     fn windows_paths_match_across_the_verbatim_prefix_and_letter_case() {
         // (the path Windows gives the open file, the listed path, the same file).
         let cases = [
@@ -4701,6 +4969,7 @@ mod tests {
             (r"\\?\D:\Logs\app.log", r"C:\Logs\app.log", false),
             (r"\\?\C:\Logs\sub\app.log", r"C:\Logs\app.log", false),
             (r"\\?\UNC\other\share\a.log", r"\\host\share\a.log", false),
+            (r"\\?\UNC\host\share", r"\\?\UNC\host\share\", true),
             (
                 "\\\\?\\C:\\Logs\\CAF\u{c9}.log",
                 "C:\\Logs\\caf\u{e9}.log",
