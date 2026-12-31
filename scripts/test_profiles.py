@@ -106,6 +106,7 @@ def test_a_broken_goal_is_refused(more: dict, said: str) -> None:
         ({"on": {"linux": {"not_in_a_package": ["/x"]}}}, "/x is under"),
         ({"on": {"linux": {"readers": {"/x": ["/y"]}}}}, "/x has readers"),
         ({"on": {"linux": {"config": ["etc"]}}}, "does not match"),
+        ({"on": {"linux": {"catalogue": ["nginxx"]}}}, "has no nginxx"),
     ],
 )
 def test_a_broken_service_is_refused(more: dict, said: str) -> None:
@@ -147,6 +148,33 @@ def test_an_event_rule_names_what_is_there(path: str, more: dict, said: str) -> 
     files[f"rules/{path}.json"]["rules"][0].update(more)
     found = profiles.faults(files)
     assert any(said in one for one in found), found
+
+
+def test_a_logged_command_shows_each_goal_of_its_key() -> None:
+    """`developer`, `high` and `jump` each log every command a person runs."""
+    keys = FILES["rules/labels/linux.json"]["rules"]
+    held = next(row["goals"] for row in keys if row.get("key") == "session_exec")
+    short = []
+    for row in profiles.rows(FILES, "goals"):
+        by = set(row["on"].get("linux", {}).get("by", ()))
+        at_high = by & set(rules.LEVELS)
+        if row["id"] in held and not (at_high and {"developer", "jump"} <= by):
+            short.append(row["id"])
+    assert short == []
+
+
+@pytest.mark.parametrize(
+    ("os", "id", "kinds"),
+    [
+        ("linux", "etcd", {"logs"}),
+        ("linux", "etcd-pods", {"container logs"}),
+        ("linux", "kube-control-plane", {"logs", "container logs"}),
+        ("windows", "docker", {"logs", "container logs"}),
+    ],
+)
+def test_a_definition_says_what_it_reads(os: str, id: str, kinds: set[str]) -> None:
+    """Container logs wait for a setting, so the page has them apart."""
+    assert profiles.reads(os, id) == kinds
 
 
 @pytest.mark.parametrize("kind", ["goals", "schema"])

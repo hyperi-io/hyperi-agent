@@ -360,7 +360,7 @@ matches the record and says otherwise. Cannot contain additional properties.
 - <a id="-defs/SecretsSection"></a>**`SecretsSection`** *(object)*: A daily count of the files on this host that hold tokens. Cannot contain additional properties.
   - <a id="-defs/SecretsSection/properties/folders"></a>**`folders`** *(array)*: Folders of the site's own to look through beside the homes, such as `/projects`. Each is an absolute path with no `..` in it. `/` and system folders are rejected. Default: `[]`.
     - <a id="-defs/SecretsSection/properties/folders/items"></a>**Items** *(string)*
-  - <a id="-defs/SecretsSection/properties/scan"></a>**`scan`** *(boolean)*: Once a day counts the files that hold a token in the homes on this host's disks: a tool's login file, a shell file or a project file such as `.env`. The record has counts by owner, sort of place and rule, and of the homes it skipped by reason. No token, file name or path is sent. `hyperi-agent secrets list` looks again and prints the paths on the host itself. Default: `false`.
+  - <a id="-defs/SecretsSection/properties/scan"></a>**`scan`** *(boolean)*: Once a day counts the files that hold a token in the homes on this host's disks: a tool's login file, a shell file or a project file such as `.env`. The record has counts by owner, sort of place and rule, and of the homes it skipped or didn't finish, by reason. No token, file name or path is sent. `hyperi-agent secrets list` looks again and prints the paths on the host itself. Default: `false`.
 - <a id="-defs/SelectionKeyword"></a>**`SelectionKeyword`**: `none` or `all`.
   - **One of**
     - <a id="-defs/SelectionKeyword/oneOf/0"></a>*string*: No services. Must be: `"none"`.

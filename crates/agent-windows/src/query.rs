@@ -659,6 +659,72 @@ mod tests {
         }
     }
 
+    /// Windows gives a query with too many `and`s no error and returns the whole channel.
+    #[cfg(windows)]
+    #[test]
+    fn windows_returns_only_the_events_each_shipped_query_names() {
+        let lists = [
+            include_str!("../assets/hyperi-wef-high.xml"),
+            include_str!("../assets/hyperi-wef-no-sysmon-high.xml"),
+            include_str!("../assets/hyperi-wef-ad-ds.xml"),
+            include_str!("../assets/hyperi-wef-file-server.xml"),
+        ];
+        let (mut read, mut wrong) = (0, Vec::new());
+        for text in lists {
+            let (count, strays) = strays(text);
+            read += count;
+            wrong.extend(strays);
+        }
+        assert!(read > 50, "only {read} queries ran");
+        assert_eq!(wrong, Vec::<String>::new());
+    }
+
+    /// How many of a list's queries ran on this host, and the ones that failed or returned another
+    /// event.
+    #[cfg(windows)]
+    fn strays(list: &str) -> (usize, Vec<String>) {
+        let doc = roxmltree::Document::parse(list).unwrap();
+        let (mut read, mut wrong) = (0, Vec::new());
+        for query in doc.descendants().filter(|n| n.has_tag_name("Query")) {
+            let selects = query.children().filter(|n| n.has_tag_name("Select"));
+            let named: Vec<_> = selects.map(|n| named_ids(n.text().unwrap())).collect();
+            if named.iter().any(Vec::is_empty) {
+                continue;
+            }
+            let text = &list[query.range()];
+            let events = match crate::ffi::oldest(&format!("<QueryList>{text}</QueryList>"), 64) {
+                Ok(events) => events,
+                Err(code) if code.is_missing_channel() || code.is_denied() => continue,
+                Err(code) => {
+                    wrong.push(format!("{code}: {text}"));
+                    continue;
+                }
+            };
+            read += 1;
+            let strange = events.iter().find_map(|event| {
+                let event = roxmltree::Document::parse(event).unwrap();
+                let id = event.descendants().find(|n| n.has_tag_name("EventID"));
+                let id = id.and_then(|n| n.text()).unwrap().to_owned();
+                (!named.iter().flatten().any(|name| *name == id)).then_some(id)
+            });
+            wrong.extend(strange.map(|id| format!("event {id} from {text}")));
+        }
+        (read, wrong)
+    }
+
+    /// The event ids a query is held to, and none for one that takes a range or a whole provider.
+    #[cfg(windows)]
+    fn named_ids(xpath: &str) -> Vec<String> {
+        let xpath = xpath.replace("EventID = ", "EventID=");
+        if xpath.contains("EventID >") {
+            return Vec::new();
+        }
+        let parts = xpath.split("EventID=").skip(1);
+        parts
+            .map(|part| part.chars().take_while(char::is_ascii_digit).collect())
+            .collect()
+    }
+
     /// The digest of each list's channels and their queries, so a change to what the agent collects
     /// changes a line here too.
     #[test]
@@ -677,7 +743,7 @@ mod tests {
             (
                 "high",
                 include_str!("../assets/hyperi-wef-high.xml"),
-                "b65529445ba9fadcc4c159d2d073c614",
+                "74182c156c81ecf2ecbc6fb18e7316ad",
             ),
             (
                 "no-sysmon-low",
@@ -712,7 +778,7 @@ mod tests {
             (
                 "file-server",
                 include_str!("../assets/hyperi-wef-file-server.xml"),
-                "71eed397d58f7a79ad9d7ea918ac8c89",
+                "dc2cfe84e523e5eb62ea6e0c2cd0ba5a",
             ),
             (
                 "iis",

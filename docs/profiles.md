@@ -28,7 +28,7 @@ With neither set, the agent starts at `medium`. On Windows it also reads the Eve
 ## What a name does
 
 - A level sizes the [default collection](collection.md). The agent reads what the host logs, so what a person ran shows only where auditd's rules, Sysmon, Windows' audit policy or the macOS endpoint integration records it.
-- A service adds its Event Log list on Windows where there is one, and its log files where the agent has a [definition](services.md) of it. The logs it has inside containers wait for `discover.containers: true`, unless `discover.services` names it.
+- A service adds its Event Log list on Windows where there is one, and its log files where the agent has a [definition](services.md) of it. The logs it has inside containers wait for `discover.containers: true`, unless `discover.services` names their definition: `etcd-pods`, `falco-pods`, `docker-snap`, or else the service.
 - `tls-check` turns on the [TLS check](checks.md).
 - A name with nothing for this OS is fine, and `validate --explain` lists it. One inventory group can then hold hosts of several OSes.
 

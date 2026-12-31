@@ -240,5 +240,5 @@ jobs:
             sleep 5
           done
           # The loop ends after 10 minutes whether or not the host is ready, and a host still booting fails the install on a package manager lock.
-          docker exec host sh -c "$READY" >/dev/null 2>&1 || { echo "the host was not ready after 10 minutes"; docker logs host | tail -n 30; docker top host; docker exec host sh -c "test ! -f /var/log/zypper.log || tail -n 20 /var/log/zypper.log"; exit 1; }
+          docker exec host sh -c "$READY" >/dev/null 2>&1 || { echo "the host was not ready after 10 minutes"; docker logs host | tail -n 30; docker top host || true; docker cp host:/var/log/zypper.log - 2>/dev/null | tar -xO 2>/dev/null | tail -n 20 || true; exit 1; }
           docker exec host sh /src/installer/linux/test-package.sh /pkgs /next

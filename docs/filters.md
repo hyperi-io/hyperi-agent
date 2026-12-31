@@ -75,7 +75,7 @@ The same masks cover each of these events' rendered `message`, which repeats the
 
 ## Masks on the macOS default
 
-A `sudo` that was turned down is logged with its whole command. Where that runs an Apple tool that takes a password as an argument, everything after the tool's name becomes `[CREDENTIAL_FIELD_REDACTED]`. The tools are `bputil`, `diskutil`, `dscl`, `dsconfigad`, `dseditgroup`, `dsenableroot`, `dsimport`, `networksetup`, `pwpolicy`, `security` and `sysadminctl`. `collection.keep_credentials: true` turns this off too.
+macOS logs a `sudo` that was turned down with its whole command. The masks are for that log, and the macOS endpoint integration's spool, read in its place, gets the scrub alone. Where that runs an Apple tool that takes a password as an argument, everything after the tool's name becomes `[CREDENTIAL_FIELD_REDACTED]`. The tools are `bputil`, `diskutil`, `dscl`, `dsconfigad`, `dseditgroup`, `dsenableroot`, `dsimport`, `networksetup`, `pwpolicy`, `security` and `sysadminctl`. `collection.keep_credentials: true` turns this off too.
 
 ## Known noise
 

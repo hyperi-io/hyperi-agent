@@ -54,6 +54,8 @@ HOLE = re.compile(
 WORDS = re.compile(r"[A-Za-z]{3,}")
 # The Event Log takes 21 comparisons on event data, or 23 event ids, in one XPath.
 MAX_COMPARISONS = 20
+# From the 8th `and` between tests it can return the whole channel, with no error.
+MAX_ANDS = 7
 # The most Suppress elements one Query takes, and the most Query elements one list does.
 MAX_QUERY_PARTS = 400
 # The Event Log takes 1,048,576 characters in a query, and macOS as many bytes on a command line.
@@ -430,6 +432,14 @@ def form_faults(name: str, file: Any, schema: Rule) -> Iterator[str]:
             for key in ("why", "hides"):
                 if "--" in part.get(key, ""):
                     yield f"{name}: {rule['id']}: `--` in `{key}` ends an XML comment"
+        queries = [*rule.get("select", ()), *rule.get("suppress", ())]
+        if "query_id" in rule and any(
+            one["xpath"].count(" and ") > MAX_ANDS for one in queries
+        ):
+            yield (
+                f"{name}: {rule['id']}: more than {MAX_ANDS} `and`s in one query, "
+                "which can make Windows return the whole channel"
+            )
 
 
 def faults(files: Files, extra: Files | None = None) -> list[str]:

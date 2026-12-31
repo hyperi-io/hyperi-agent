@@ -24,6 +24,7 @@ import argparse
 import re
 import sys
 from collections.abc import Iterable, Iterator, Mapping
+from pathlib import Path
 from typing import Any
 
 import jsonschema
@@ -41,7 +42,8 @@ HEADER = "<!-- Written from rules/profiles/ by scripts/profiles.py. Don't edit i
 READS = (
     "What the agent reads of each. `events` is an Event Log list in the default collection. "
     "`logs` is what its service definition reads: log files, the journal or an Event Log channel. "
-    "`container logs` need `discover.containers: true`, or the service named in `discover.services`. "
+    "`container logs` need `discover.containers: true`, or their definition named in `discover.services`. "
+    "That is the service's own name, except for `etcd-pods`, `falco-pods` and `docker-snap`. "
     "A service with none is a name the endpoint integrations use. "
     "The agent has no service definitions for macOS."
 )
@@ -50,7 +52,7 @@ FOR_INTEGRATIONS = (
     "`developer`, `connections`, `dns-lookups` and `compliance` add nothing to the agent."
 )
 PART = re.compile(r"^ +(?:- )?part:", re.MULTILINE)
-IN_CONTAINER = re.compile(r"^    fields: (?:cri|docker-json)$", re.MULTILINE)
+IN_CONTAINER = re.compile(r"^    fields: (?:cri|docker-json)(?: +#.*)?$", re.MULTILINE)
 OSES = {"linux": "Linux", "windows": "Windows", "macos": "macOS"}
 
 type Row = dict[str, Any]
@@ -125,6 +127,9 @@ def service_faults(files: rules.Files) -> Iterator[str]:
                 yield f"{row['id']}: {name} is not an overlay of services"
         for os, on in row["on"].items():
             yield from path_faults(f"{row['id']} on {os}", on)
+            for id in on.get("catalogue", ()):
+                if not definition(os, id).is_file():
+                    yield f"{row['id']} on {os}: catalogue/ has no {id}"
 
 
 def path_faults(where: str, on: Mapping[str, Any]) -> Iterator[str]:
@@ -219,9 +224,14 @@ def faults(files: rules.Files) -> list[str]:
     ]
 
 
+def definition(os: str, id: str) -> Path:
+    """Return where a service definition is."""
+    return rules.ROOT / f"catalogue/{os}/{id}.yaml"
+
+
 def reads(os: str, id: str) -> set[str]:
     """Return which of `logs` and `container logs` a service definition reads."""
-    text = (rules.ROOT / f"catalogue/{os}/{id}.yaml").read_text(encoding="utf-8")
+    text = definition(os, id).read_text(encoding="utf-8")
     inside = len(IN_CONTAINER.findall(text))
     kinds = {"container logs"} if inside else set()
     return kinds if inside and inside == len(PART.findall(text)) else {"logs", *kinds}

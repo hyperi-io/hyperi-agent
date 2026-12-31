@@ -582,7 +582,7 @@ impl ChecksSection {
 #[derive(Debug, Clone, Default, Deserialize, Serialize, JsonSchema)]
 #[serde(default, deny_unknown_fields)]
 pub struct SecretsSection {
-    /// Once a day counts the files that hold a token in the homes on this host's disks: a tool's login file, a shell file or a project file such as `.env`. The record has counts by owner, sort of place and rule, and of the homes it skipped by reason. No token, file name or path is sent. `hyperi-agent secrets list` looks again and prints the paths on the host itself.
+    /// Once a day counts the files that hold a token in the homes on this host's disks: a tool's login file, a shell file or a project file such as `.env`. The record has counts by owner, sort of place and rule, and of the homes it skipped or didn't finish, by reason. No token, file name or path is sent. `hyperi-agent secrets list` looks again and prints the paths on the host itself.
     pub scan: bool,
     /// Folders of the site's own to look through beside the homes, such as `/projects`. Each is an absolute path with no `..` in it. `/` and system folders are rejected.
     pub folders: Vec<PathBuf>,

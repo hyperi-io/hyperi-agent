@@ -14,7 +14,7 @@
     <Select Path="Microsoft-Windows-PowerShell/Operational">*[System[(EventID=4104) and (Level=3)]] and *[EventData[Data[@Name="MessageNumber"]!="1"]]</Select>
   </Query>
   <Query Id="119" Path="OpenSSH/Operational">
-    <!-- win-openssh-server: Windows' own OpenSSH server: sign-ins and refusals. -->
+    <!-- win-openssh-server: Windows' own OpenSSH server: sign-ins and rejections. -->
     <Select Path="OpenSSH/Operational">*</Select>
   </Query>
 </QueryList>

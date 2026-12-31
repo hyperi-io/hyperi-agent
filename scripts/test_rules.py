@@ -449,6 +449,17 @@ def test_a_reason_that_would_end_an_xml_comment_fails() -> None:
         assert f"`--` in `{key}` ends an XML comment" in found
 
 
+@pytest.mark.parametrize("part", ["select", "suppress"])
+def test_a_query_with_too_many_ands_fails(part: str) -> None:
+    """Windows gives one no error and returns every event of its channel."""
+    for ands, is_told in ((7, False), (8, True)):
+        files = with_collect()
+        rule = files["rules/collect/windows.json"]["rules"][-1]
+        rule[part][0]["xpath"] = " and ".join(["*[a]"] * (ands + 1))
+        told = any("`and`s in one query" in one for one in rules.faults(files))
+        assert told == is_told, ands
+
+
 def test_the_report_puts_lost_collection_first_and_asks_why() -> None:
     """A removed, narrowed or raised query needs its reason, and a wider one doesn't."""
     extra = {"channel": "System", "xpath": "*[System[(EventID=1)]]"}

@@ -92,7 +92,7 @@
     <Select Path="Security">*[System[(EventID=4868 or EventID=4870 or EventID=4882 or EventID=4885 or EventID=4890 or EventID=4892 or EventID=4897 or EventID=4899 or EventID=4900)]]</Select>
   </Query>
   <Query Id="75" Path="Security">
-    <!-- win-account-credentials-changed: Accounts: password reset (4724), SID history added (4765) or refused (4766), permissions of an administrator account set (4780), account renamed (4781). -->
+    <!-- win-account-credentials-changed: Accounts: password reset (4724), SID history added (4765) or rejected (4766), permissions of an administrator account set (4780), account renamed (4781). -->
     <Select Path="Security">*[System[(EventID=4724 or EventID=4765 or EventID=4766 or EventID=4780 or EventID=4781)]]</Select>
   </Query>
   <Query Id="76" Path="Security">
@@ -136,7 +136,7 @@
     <Select Path="Security">*[System[(EventID=5025 or EventID=5027 or EventID=5028 or EventID=5029 or EventID=5030 or EventID=5035 or EventID=5037)]]</Select>
   </Query>
   <Query Id="97" Path="Security">
-    <!-- win-rdp-refused: Remote Desktop refused to an account with no right to it (4825). -->
+    <!-- win-rdp-refused: Remote Desktop denied to an account with no right to it (4825). -->
     <Select Path="Security">*[System[(EventID=4825)]]</Select>
   </Query>
   <Query Id="98" Path="System">

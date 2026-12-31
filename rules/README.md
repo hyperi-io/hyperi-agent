@@ -24,6 +24,7 @@ Each file is `{"format": 1, "rules": [...]}`, a rule to a line. The schema rejec
 - `without` goes with a level alone. It picks the rule up only where a better source is missing: `sysmon` on Windows and `audit` (the endpoint integration's audit stream) on macOS.
 - `goals` on a label lists what the event helps to show, by the ids in `profiles/goals.json`.
 - `suppress` inside a `collect` is part of what it picks up, and no setting turns it off.
+- A Windows query has at most 7 `and`s between its tests. Past a limit of its own Windows gives no error and returns the whole channel, so leave values out with a `suppress` whose tests are joined by `or`.
 - `drop: noise` is what `noise_filter` leaves out. Its `rev` goes up when what it matches changes.
 - `label` lists techniques, or none for a key that is known and has none. `literal` marks a key another tool matches whole, so no integration puts an id in front of it.
 - A `match` line compares one field by `equals`, `prefix`, `suffix` or `contains`, with one value or a list. Every line has to hold. With `not`, the field has something in it and none of the values.
