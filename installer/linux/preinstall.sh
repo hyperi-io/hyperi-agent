@@ -17,6 +17,9 @@ upgrade | 2) exit 0 ;;
 *) ;;
 esac
 
+# deb gives an install over the config of a removed package its old version, as it does an upgrade.
+if [ "${1:-}" = install ] && [ -n "${2:-}" ]; then : >/run/hyperi-agent.reinstall || true; fi
+
 min_mb=200
 dir=/var/lib/hyperi-agent
 [ "$(uname -s)" = Darwin ] && dir="/Library/Application Support/HyperI/Agent"
@@ -36,6 +39,7 @@ case "${free_kb}" in
 esac
 free_mb=$((free_kb / 1024))
 if [ "${free_mb}" -lt "${min_mb}" ]; then
+	rm -f /run/hyperi-agent.reinstall
 	echo "hyperi-agent: ${dir} has ${free_mb} MB free, and the agent needs ${min_mb} MB for its state. Free some space and install again." >&2
 	exit 1
 fi

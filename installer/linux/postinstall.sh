@@ -22,6 +22,12 @@ if ! getent passwd "${user}" >/dev/null; then
 		adduser -S -D -H -h /var/lib/hyperi-agent -s /sbin/nologin -G "${user}" -g "HyperI Agent" "${user}"
 	fi
 fi
+# An uninstall leaves unsent records as root's, and systemd before 235 and OpenRC give the folder alone back.
+for folder in /var/lib/hyperi-agent /var/log/hyperi-agent; do
+	if [ -d "${folder}" ] && [ ! -L "${folder}" ] && [ "$(stat -c %u "${folder}")" = 0 ]; then
+		chown -hR "${user}:${user}" "${folder}"
+	fi
+done
 # Members read the whole journal.
 if getent group systemd-journal >/dev/null; then
 	if command -v usermod >/dev/null; then
@@ -40,6 +46,11 @@ case "${1:-}" in
 upgrade | [2-9]) upgrade=true ;;
 *) if [ -n "${2:-}" ]; then upgrade=true; fi ;;
 esac
+# preinstall.sh leaves this where deb installs a package that was removed.
+if [ -e /run/hyperi-agent.reinstall ]; then
+	upgrade=false
+	rm -f /run/hyperi-agent.reinstall
+fi
 
 # A failure here would leave the package half installed, which stops the package manager's later runs.
 warn() {

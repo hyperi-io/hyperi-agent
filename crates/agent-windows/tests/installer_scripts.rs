@@ -647,6 +647,61 @@ Check ($done.Count -eq 2 -and $done['three']) "changed $($done.Keys -join ' ')"
 }
 
 #[test]
+fn an_uninstall_leaves_what_may_be_the_only_copy_of_a_record_and_follows_no_link() {
+    let script = r#"
+function Check([bool] $ok, [string] $what) { if (-not $ok) { throw $what } }
+$sid = 'S-1-5-32-546'
+$script = Join-Path $installer 'Remove-AgentData.ps1'
+function Remove-Data([string] $data, [string] $purge) {
+    (& powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File $script -Data "$data\." -State "$data\state\." -Sid $sid -Purge "$purge ") -join "`n"
+}
+function Add-Data([string] $data) {
+    foreach ($name in 'agent.yaml', 'state\agent.log', 'state\cursors\cursors.json') { Add-Text "$data\$name" 'x' }
+    Add-Text "$data\state\spool\1.q" ''
+    foreach ($name in $records) { Add-Text "$data\$name" 'x' }
+    & icacls.exe "$data\state" /grant "*${sid}:(OI)(CI)(M)" | Out-Null
+}
+function Add-Text([string] $path, [string] $text) {
+    New-Item -ItemType Directory -Force (Split-Path $path) | Out-Null
+    [IO.File]::WriteAllText($path, $text)
+}
+function Get-Files([string] $data) { (Get-ChildItem $data -Recurse -Force -File -ErrorAction SilentlyContinue | ForEach-Object { $_.FullName.Substring($data.Length + 1) } | Sort-Object) -join ' ' }
+
+# A site can put its state_dir or a file sink's output inside the agent's own folders.
+$records = @('state\out.ndjson', 'state\rejects.ndjson.1', 'state\site\spool\0.q', 'state\spool\0.q')
+$data = Join-Path $dir 'HyperI\Agent'
+Add-Data $data
+$said = Remove-Data $data ''
+Check ((Get-Files $data) -eq ($records -join ' ')) "left $(Get-Files $data): $said"
+Check ($said -like '*4 file(s) may hold records*spool\0.q*') "said $said"
+foreach ($name in $records) {
+    $rules = [IO.File]::GetAccessControl("$data\$name").GetAccessRules($true, $true, [Security.Principal.SecurityIdentifier])
+    Check (-not ($rules | Where-Object { $_.IdentityReference.Value -eq $sid })) "the account still has access to $name"
+}
+$said = Remove-Data $data '1'
+Check (-not (Test-Path (Split-Path $data))) "a purge left $(Get-Files $data): $said"
+
+$real = Join-Path $dir 'real'
+Add-Data "$real\Agent"
+$before = Get-Files $real
+New-Item -ItemType Junction -Path (Join-Path $dir 'link') -Value $real | Out-Null
+$said = Remove-Data (Join-Path $dir 'link\Agent') '1'
+Check ((Get-Files $real) -eq $before) "through the link it left $(Get-Files $real): $said"
+Check ($said -like '*link is a link*') "said $said"
+Check (Test-Path (Join-Path $dir 'link')) 'the link itself was removed'
+[IO.Directory]::Delete((Join-Path $dir 'link'))
+
+# The MSI runs a copy it leaves in the install folder.
+$copy = Join-Path $dir 'Programs\HyperI\Agent\uninstall.ps1'
+Add-Text $copy ([IO.File]::ReadAllText($script))
+& powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File $copy -Copy -Data "$dir\none\Agent" -State "$dir\none\Agent\state" -Sid $sid
+Check (-not (Test-Path (Join-Path $dir 'Programs\HyperI'))) 'the copy or its folder was left'
+Check (Test-Path (Join-Path $dir 'Programs')) 'a folder that is not ours was removed'
+"#;
+    powershell(script);
+}
+
+#[test]
 fn iis_log_folders_come_from_its_config_and_a_drive_or_share_gets_no_access() {
     let script = r#"
 $logs = Join-Path $dir 'logs'

@@ -89,6 +89,7 @@ function Get-AgentEventText([datetime] $since) {
 }
 
 $modulus = [Convert]::ToBase64String($updateKey.ExportParameters($false).Modulus)
+Write-SiteConfig
 Msiexec 'i' $First 'install-agent.log'
 WaitFor { (Get-Service $Service).Status -eq 'Running' } 60 'the service runs with no update task'
 $running = (Get-CimInstance Win32_Service -Filter "Name='$Service'").ProcessId
@@ -300,7 +301,8 @@ Check (Test-Path (Join-Path $Data 'state\cursors\cursors.json')) 'the update kep
 Check ([bool](Get-ScheduledTask -TaskPath '\HyperI\' -TaskName 'Agent update' -ErrorAction SilentlyContinue)) 'the update kept its task'
 Check ((@((Get-Content -Raw $SettingsFile | ConvertFrom-Json).keys) -contains $modulus)) 'the update kept the site''s key'
 
-Msiexec 'x' $release 'uninstall-task.log'
+Msiexec 'x' $release 'uninstall-task.log' @('PURGE=1')
 Check (-not (Get-ScheduledTask -TaskPath '\HyperI\' -TaskName 'Agent update' -ErrorAction SilentlyContinue)) 'the uninstall removed the update task'
 Check (-not (Test-Path $SettingsFile)) 'the uninstall removed the update settings'
 Check (-not (Test-Path $StatusFile)) 'the uninstall removed the update status'
+Check-NoTrace 'a purge with the update task'

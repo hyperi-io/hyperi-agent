@@ -55,6 +55,36 @@ agent_pid() {
 	fi
 }
 
+# What a host has that an install could change. The folders left out hold what the distro's own tools write.
+snapshot() {
+	{
+		find /etc /opt /usr /var/lib /var/log \( ! -type d -o -name '*hyperi*' \) ! -path '/var/lib/dpkg/*' ! -path '/var/lib/rpm/*' \
+			! -path '/usr/lib/sysimage/*' ! -path '/usr/lib/apk/*' ! -path '/var/lib/systemd/*' ! -path '/var/lib/apt/*' ! -path '/var/log/journal/*' \
+			! -name '*-' ! -name '*.log' ! -name 'ld.so.cache' ! -name '*.cache' ! -path '/etc/apk/world' ! -path '/etc/apk/scripts*'
+		cut -d: -f1,5 /etc/passwd
+		cut -d: -f1,4 /etc/group
+		if command -v dpkg >/dev/null; then dpkg -l | sed -n '6,$p' | cut -c1-60; fi
+		if command -v rpm >/dev/null; then rpm -qa; fi
+		if command -v apk >/dev/null; then apk info; fi
+	} 2>/dev/null | sort
+}
+before=$(mktemp)
+snapshot >"${before}"
+
+# Fails, naming them, where the host differs from how it was before the first install.
+as_before() {
+	after=$(mktemp)
+	snapshot >"${after}"
+	cmp -s "${before}" "${after}" || {
+		left=$(diff "${before}" "${after}" | grep '^[<>]' | grep -v -e "${before}" -e "${after}" || true)
+		[ -z "${left}" ] || fail "$1 left the host changed: ${left}"
+	}
+	id hyperi-agent >/dev/null 2>&1 && fail "$1 left the user"
+	pidof hyperi-agent >/dev/null && fail "$1 left the agent running"
+	rm -f "${after}"
+	echo "ok: $1 leaves the host as it was"
+}
+
 # The site's config, placed before the install as a deployment tool would.
 mkdir -p /etc/hyperi-agent
 # A log only root can read, which the agent reads through CAP_DAC_READ_SEARCH.
@@ -297,6 +327,69 @@ pidof hyperi-agent >/dev/null && fail "the removal left the agent running"
 [ -f /etc/hyperi-agent/agent.yaml ] || fail "the removal took the site config"
 echo "ok: the removal stopped the agent and kept the config"
 
+# install.sh takes off what the package manager keeps, and names what may not have been sent.
+HYPERI_AGENT_URL="${pkgs}" sh "${pkgs}/install.sh" || fail "the install over the kept config failed"
+wait_for "${running}" "the service runs after a reinstall"
+service stop
+cp /etc/hyperi-agent/agent.yaml /etc/hyperi-agent/collector.pem /root/
+mkdir -p /var/lib/hyperi-agent/spool
+echo "not sent" >/var/lib/hyperi-agent/spool/0.q
+: >/var/lib/hyperi-agent/spool/1.q
+# A site can put its state_dir inside the agent's own folders.
+mkdir -p /var/lib/hyperi-agent/site/spool /etc/hyperi-agent/spool
+echo "not sent" >/var/lib/hyperi-agent/site/spool/0.q
+echo "not sent" >/etc/hyperi-agent/spool/0.q
+removal=$(mktemp)
+
+# A package manager that fails, as one another run has locked does, stops the removal before anything goes.
+stubs=$(mktemp -d)
+for tool in dpkg rpm apk; do
+	real=$(command -v "${tool}") || continue
+	# shellcheck disable=SC2016 # the stub expands it.
+	printf '#!/bin/sh\ncase "$1" in -e | del | --remove | --purge) exit 2 ;; esac\nexec %s "$@"\n' "${real}" >"${stubs}/${tool}"
+	chmod +x "${stubs}/${tool}"
+done
+if PATH="${stubs}:${PATH}" sh "${pkgs}/install.sh" --uninstall >"${removal}" 2>&1; then
+	fail "the removal went on without the package manager: $(cat "${removal}")"
+fi
+grep -q "couldn't remove hyperi-agent" "${removal}" || fail "the removal doesn't say the package manager failed: $(cat "${removal}")"
+for file in /usr/bin/hyperi-agent /etc/hyperi-agent/agent.yaml; do
+	[ -f "${file}" ] || fail "a failed package removal took ${file}"
+done
+id hyperi-agent >/dev/null || fail "a failed package removal took the user"
+rm -r "${stubs}"
+echo "ok: --uninstall stops with everything in place when the package manager fails"
+
+sh "${pkgs}/install.sh" --uninstall >"${removal}" 2>&1 || fail "the clean removal failed: $(cat "${removal}")"
+kept="/etc/hyperi-agent/spool/0.q /var/lib/hyperi-agent/site/spool/0.q /var/lib/hyperi-agent/spool/0.q ${out}"
+for file in ${kept}; do
+	grep -qxF "${file}" "${removal}" || fail "the removal doesn't name ${file}: $(cat "${removal}")"
+done
+found=$(find /etc/hyperi-agent /var/lib/hyperi-agent /var/log/hyperi-agent -type f | sort | tr '\n' ' ')
+[ "${found}" = "${kept} " ] || fail "the removal kept other than what may hold records: ${found}"
+for folder in /etc/hyperi-agent /var/lib/hyperi-agent /var/log/hyperi-agent; do
+	[ "$(stat -c '%a %u' "${folder}")" = "700 0" ] || fail "what stays in ${folder} isn't root's alone"
+done
+echo "ok: --uninstall keeps the files that may hold records and names them"
+
+mkdir -p /etc/hyperi-agent
+cp /root/agent.yaml /root/collector.pem /etc/hyperi-agent/
+HYPERI_AGENT_URL="${pkgs}" sh "${pkgs}/install.sh" || fail "the install over kept records failed"
+wait_for "${running}" "the service runs over the records an uninstall kept"
+owners=$(find /var/lib/hyperi-agent /var/log/hyperi-agent -exec stat -c %U {} + | sort -u)
+[ "${owners}" = hyperi-agent ] || fail "the reinstalled agent can't write all of its state and output, which is owned by ${owners}"
+service stop
+sh "${pkgs}/install.sh" --uninstall --purge || fail "the purge failed"
+rm -f "${removal}" "${log}" /root/agent.yaml.new
+as_before "a purge after a package install"
+sh "${pkgs}/install.sh" --uninstall --purge || fail "a second purge failed"
+as_before "a second purge"
+mkdir -p /etc/hyperi-agent
+mv /root/agent.yaml /etc/hyperi-agent/agent.yaml
+mv /root/collector.pem /etc/hyperi-agent/collector.pem
+echo "only root reads this" >"${log}"
+chmod 0600 "${log}"
+
 # The tarball, which a distro without a package takes. install.sh carries a throwaway key here, and
 # fetches a file:// URL as it does a download, so its checks run.
 rm -f /etc/os-release
@@ -359,8 +452,19 @@ chown -R 1001:1001 "${work}/tree"
 tar -czf "${work}/other/${name}" -C "${work}/tree" .
 refuses "unpacked as uid 0 0" "${work}/other"
 
-HYPERI_AGENT_URL="file://${signed}" sh "${work}/install.sh" || fail "the signed tarball did not install"
+# The caller's curl settings, which would fail each download.
+mkdir "${work}/caller"
+echo 'max-filesize = 1' >"${work}/caller/.curlrc"
+HOME="${work}/caller" HYPERI_AGENT_URL="file://${signed}" sh "${work}/install.sh" >"${work}/install.out" 2>&1 || fail "the signed tarball did not install: $(cat "${work}/install.out")"
 wait_for "${running}" "the service runs after a signed tarball install"
+if [ -d /run/systemd/system ]; then
+	grep -q 'its first records are delivered' "${work}/install.out" || fail "install.sh does not say the agent delivered: $(cat "${work}/install.out")"
+	echo "ok: install.sh waits for the first records to be delivered"
+fi
+service stop
+HYPERI_AGENT_URL="file://${signed}" sh "${work}/install.sh" || fail "an install over a service the site had stopped failed"
+service start
+wait_for "${running}" "an install over a stopped service leaves it for the site to start"
 for file in LICENSE THIRD-PARTY-NOTICES; do
 	[ -s "/usr/share/doc/hyperi-agent/${file}" ] || fail "the tarball install left out ${file}"
 done
@@ -373,20 +477,27 @@ wait_for "${running}" "the service runs after a tarball upgrade"
 [ "$(stat -c %a /etc/hyperi-agent)" = 750 ] || fail "the tarball's upgrade opened the site's config folder to everyone"
 [ ! -e /usr/bin/hyperi-agent.new ] || fail "the tarball's upgrade left its copy"
 echo "ok: a tarball upgrade restarts the service and leaves the config folder's mode"
-sh "${work}/install.sh" --uninstall || fail "the tarball's removal failed"
+sh "${work}/install.sh" --uninstall --purge || fail "the tarball's removal failed"
 for file in /usr/bin/hyperi-agent /usr/lib/systemd/system/hyperi-agent.service /usr/lib/systemd/system/hyperi-agent.service.d /etc/init.d/hyperi-agent /usr/share/doc/hyperi-agent; do
 	[ ! -e "${file}" ] || fail "the tarball's removal left ${file}"
 done
 pidof hyperi-agent >/dev/null && fail "the tarball's removal left the agent running"
-[ -f /etc/hyperi-agent/agent.yaml ] || fail "the tarball's removal took the site config"
-echo "ok: --uninstall removes a tarball install and keeps the config"
+for folder in /etc/hyperi-agent /var/lib/hyperi-agent /var/log/hyperi-agent; do
+	[ ! -e "${folder}" ] || fail "the tarball's removal left ${folder}"
+done
+id hyperi-agent >/dev/null 2>&1 && fail "the tarball's removal left the user"
+echo "ok: a purge removes a tarball install, its config, state, logs and user"
 
 # An agent that stops as it starts isn't running, though the service manager shows it so for a moment.
-mv /etc/hyperi-agent/agent.yaml "${work}/agent.yaml"
+mkdir -p /etc/hyperi-agent
 echo 'no_such_key: 1' >/etc/hyperi-agent/agent.yaml
-if [ -d /var/lib/hyperi-agent ]; then mv /var/lib/hyperi-agent "${work}/state"; fi
-HYPERI_AGENT_URL="file://${signed}" sh "${work}/install.sh" >"${work}/install.out" 2>&1 || fail "the install failed on a config the agent rejects"
+if HYPERI_AGENT_URL="file://${signed}" sh "${work}/install.sh" >"${work}/install.out" 2>&1; then
+	fail "the install succeeded with a config the agent rejects"
+fi
 grep -q "but the service isn't running" "${work}/install.out" || fail "install.sh does not say the agent stopped: $(cat "${work}/install.out")"
+if HYPERI_AGENT_URL="file://${signed}" sh "${work}/install.sh" >"${work}/install.out" 2>&1; then
+	fail "a second run succeeded with the agent still down"
+fi
 # A licence file that can't be removed, here a folder, doesn't end the removal early.
 rm /usr/share/doc/hyperi-agent/LICENSE
 mkdir /usr/share/doc/hyperi-agent/LICENSE
@@ -394,5 +505,4 @@ sh "${work}/install.sh" --uninstall >"${work}/remove.out" 2>&1 || fail "the seco
 grep -q "couldn't remove the licence files" "${work}/remove.out" || fail "the removal doesn't name the licence files it left"
 grep -q "hyperi-agent is removed" "${work}/remove.out" || fail "a licence file that stays ended the removal early"
 rm -r /usr/share/doc/hyperi-agent
-mv "${work}/agent.yaml" /etc/hyperi-agent/agent.yaml
-echo "ok: install.sh says when the agent doesn't stay running"
+echo "ok: install.sh fails when the agent doesn't stay running"

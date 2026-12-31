@@ -8,20 +8,7 @@
 #
 # test-msi.ps1 runs it, with its own helpers and settings in scope.
 
-# The site's config, placed before the install as a deployment tool would.
-New-Item -ItemType Directory -Force $Data | Out-Null
-@"
-sink:
-  type: file
-  path: '$Out'
-metrics:
-  interval_secs: 10
-  otlp:
-    endpoint: http://127.0.0.1:4318
-    protocol: http
-"@ | Set-Content -Encoding utf8 (Join-Path $Data 'agent.yaml')
-# A deployment tool runs as SYSTEM or an administrator, so its file is not a user's.
-& icacls.exe (Join-Path $Data 'agent.yaml') /setowner '*S-1-5-32-544' | Out-Null
+Write-SiteConfig
 
 # A stand-in for a collector, which keeps the metrics it is sent.
 $Sent = Join-Path $env:TEMP 'hyperi-agent-metrics.bin'
@@ -89,6 +76,7 @@ WaitFor {
 } 30 'Event Viewer shows the start event (id 1) with its text'
 $ServiceLog = Join-Path $Data 'state\agent.log'
 WaitFor { (Test-Path $ServiceLog) -and (Select-String -Path $ServiceLog -Pattern 'agent starting' -Quiet) } 30 'the service writes its log to state\agent.log'
+WaitFor { Select-String -Path $ServiceLog -Pattern 'the first records since the start are delivered' -Quiet } 60 'the service delivers its first records'
 # Windows Installer keeps ARPPRODUCTICON as ProductIcon in its own product key.
 $product = Get-ItemProperty 'HKLM:\SOFTWARE\Classes\Installer\Products\*' |
     Where-Object { $_.PSObject.Properties['ProductName'] -and $_.ProductName -eq 'HyperI Agent' }
@@ -165,7 +153,19 @@ $gapUser = 'hyperigap' + (Get-Random -Maximum 99999)
 # Out of one, as an account that an earlier release made is.
 Remove-LocalGroupMember -SID 'S-1-5-32-558' -Member $Account
 Check ((ReaderGroupsJoined) -eq 1) 'the account is in one group before the upgrade'
+# What an earlier version left: a channel it read and turned on, which this one leaves alone.
+$gone = 'Microsoft-Windows-CAPI2/Operational'
+$goneAccess = ChannelAccess $gone
+function Add-GoneChannel {
+    & wevtutil.exe sl $gone /e:true "/ca:$goneAccess$ChannelEntry"
+    New-ItemProperty -Path 'HKLM:\SOFTWARE\HyperI\Agent\ChannelAccess' -Name $gone -Value $goneAccess -PropertyType String | Out-Null
+    New-ItemProperty -Path 'HKLM:\SOFTWARE\HyperI\Agent\ChannelEnabled' -Name $gone -Value 1 -PropertyType DWord | Out-Null
+    Check ((ChannelOn $gone) -and (ChannelAccess $gone).Contains($ChannelEntry)) "$gone is as an earlier version left it"
+}
+Add-GoneChannel
 Msiexec 'i' $Second 'upgrade.log'
+Check (-not (ChannelOn $gone)) "the upgrade turned $gone off"
+Check ((ChannelAccess $gone) -eq $goneAccess) "the upgrade restored the access on $gone (was $goneAccess, now $(ChannelAccess $gone))"
 Check ((Get-ExeVersion) -eq $SecondVersion) "the upgrade put in the $SecondVersion exe (found $(Get-ExeVersion))"
 Check ((ReaderGroupsJoined) -eq 2) 'the upgrade put the account in both groups'
 WaitFor { (Get-Service $Service).Status -eq 'Running' } 60 'the service runs after the upgrade'
@@ -200,6 +200,7 @@ Check (Test-Path (Join-Path $Data 'agent.yaml')) 'the downgrade kept the config'
 # fails that write.
 $ConfigKeep = Join-Path $env:SystemDrive 'hyperi-agent-config.keep'
 Copy-Item -LiteralPath (Join-Path $Data 'agent.yaml') $ConfigKeep
+Add-GoneChannel
 Remove-Item -LiteralPath (Join-Path $Data 'agent.yaml')
 $p = Invoke-Bounded msiexec.exe @('/i', "`"$Second`"", '/qn', '/l*v', 'upgrade-fails.log', 'ENDPOINT=http://intake.example/ingest') 600 'msiexec /i (upgrade-fails.log)'
 Check ($p.ExitCode -eq 1603) "an upgrade that fails part way exits 1603 (exit $($p.ExitCode))"
@@ -209,6 +210,7 @@ Check ((Get-CimInstance Win32_Service -Filter "Name='$Service'").StartName -eq $
 Check ((ReaderGroupsJoined) -eq 2) 'the failed upgrade left the account in both groups'
 Check (Test-Path $Cursors) 'the failed upgrade left the state'
 Check (-not (Test-Path (Join-Path $Data 'agent.yaml'))) 'the failed upgrade wrote no config'
+Check ((ChannelOn $gone) -and (ChannelAccess $gone).Contains($ChannelEntry)) "the failed upgrade left $gone, which the installed version reads"
 Copy-Item -LiteralPath $ConfigKeep (Join-Path $Data 'agent.yaml')
 Remove-Item -LiteralPath $ConfigKeep
 Start-Service $Service -ErrorAction SilentlyContinue
@@ -228,11 +230,30 @@ Check ((Get-FileHash (Join-Path $Data 'agent.yaml')).Hash -eq $configHash) 'the 
 $taskAfter = [bool](Get-ScheduledTask -TaskPath '\HyperI\' -TaskName 'Agent update' -ErrorAction SilentlyContinue)
 Check ($taskAfter -eq $taskBefore) "the rolled-back upgrade left the update task as it was (before: $taskBefore, after: $taskAfter)"
 
+# A full uninstall leaves the records that may not have been sent, and nothing else.
+Stop-Service $Service
+$spool = Join-Path $Data 'state\spool'
+New-Item -ItemType Directory -Force $spool | Out-Null
+[IO.File]::WriteAllText((Join-Path $spool '0.q'), 'not sent')
+[IO.File]::WriteAllText((Join-Path $spool '1.q'), '')
+# The agent's account can write to the state folder, so a link there isn't followed.
+$outside = Join-Path $env:SystemDrive 'hyperi-agent-outside'
+New-Item -ItemType Directory -Force $outside | Out-Null
+[IO.File]::WriteAllText((Join-Path $outside 'keep.txt'), 'keep')
+New-Item -ItemType Junction -Path (Join-Path $spool 'link') -Value $outside | Out-Null
+$kept = @($Out, (Join-Path $Data 'state\site\spool\0.q'), (Join-Path $spool '0.q'))
+New-Item -ItemType Directory -Force (Split-Path $kept[1]) | Out-Null
+[IO.File]::WriteAllText($kept[1], 'not sent')
 Msiexec 'x' $First 'uninstall.log'
 Check (-not (Get-Service $Service -ErrorAction SilentlyContinue)) 'the uninstall removed the service'
-Check (-not (Test-Path $Bin)) 'the uninstall removed the binary'
-Check (-not (Test-Path (Join-Path $Data 'hyperi-wef-*.xml'))) 'the uninstall removed what it installed'
-Check (Test-Path (Join-Path $Data 'agent.yaml')) 'the uninstall left the site config'
+Check (-not (Test-Path (Split-Path $Bin))) 'the uninstall removed the install folder'
+$left = @(Get-ChildItem $Data -Recurse -Force -File | ForEach-Object { $_.FullName })
+Check ((($left | Sort-Object) -join '|') -eq ($kept -join '|')) "the uninstall left the unsent records alone (found $($left -join ', '))"
+Check (-not (RuleFor $kept[0] $ServiceSid)) 'the account has no access to what stayed'
+Check (Test-Path (Join-Path $outside 'keep.txt')) 'the uninstall followed no link'
+Remove-Item -LiteralPath (Join-Path $outside 'keep.txt')
+Remove-Item -LiteralPath $outside
+Check (Select-String -Path 'uninstall.log' -SimpleMatch -Pattern "3 file(s) may hold records that weren't sent" -Quiet) 'and its log names them'
 Check ((ReaderGroupsJoined) -eq 0) 'the uninstall left both groups'
 foreach ($name in $Channels) {
     $now = ChannelAccess $name
@@ -242,7 +263,12 @@ foreach ($name in $ShippedOff) {
     $on = ChannelOn $name
     Check ($on -eq $OriginalOn[$name]) "the uninstall left $name as it was (was $($OriginalOn[$name]), now $on)"
 }
+Check (-not (ChannelOn $gone) -and (ChannelAccess $gone) -eq $goneAccess) "the uninstall put $gone back"
 Check (-not (Test-Path 'HKLM:\SOFTWARE\HyperI')) 'the uninstall removed its record of the channels it changed'
+Msiexec 'i' $First 'install-to-purge.log'
+Msiexec 'x' $First 'purge.log' @('PURGE=1')
+Check-NoTrace 'a purge'
+Check (Select-String -Path 'purge.log' -SimpleMatch -Pattern "Windows uses the service account's profile until it restarts" -Quiet) 'its log says the profile stays until a restart'
 
 # A drive with less than the 200 MB of headroom the state folder needs refuses the install and
 # says how much it wants. STATEFOLDER puts the state folder on a 100 MB drive made for the test.

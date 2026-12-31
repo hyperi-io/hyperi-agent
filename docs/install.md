@@ -55,8 +55,6 @@ The task reads its feed and keys from `update-settings.json` beside it at every 
 
 It stages each release across hosts (`UPDATERING=0` goes first) and puts the previous one back if the new one fails within 15 minutes. To go back it fetches the installed release from a `v<version>` folder beside the feed's own, with that release's `feed.json`, signature and MSI. A site feed without that folder has no rollback, and event 41 says so. Trouble the agent had before the update isn't held against the new release, but three crashes still roll it back. A stopped agent isn't watched. A rollback restores positions from the default state folder alone, not from a `state_dir` the config sets.
 
-`msiexec /x hyperi-agent-<version>.msi /qn /norestart`, or Add or Remove Programs, uninstalls it. The config stays in `C:\ProgramData\HyperI\Agent`, and so does the state.
-
 ## Linux
 
 Put the config at `/etc/hyperi-agent/agent.yaml`, writable by root alone, then run `install.sh`. It adds HyperI's signed apt, dnf, zypper or apk repo for the distro and installs from it:
@@ -66,11 +64,10 @@ curl -fsSLO https://downloads.hyperi.io/hyperi-agent/linux/latest/install.sh
 sudo sh install.sh
 ```
 
-The package starts the service when the config is there at install, else start it once you place one. Each build is a static binary needing no system libraries. [Supported distros](supported-distros.md) lists where CI tests it.
+The package starts the service when the config is there at install, else start it once you place one. `install.sh` then waits up to a minute for the first records to be delivered and says whether they were, though not on Alpine, where syslog has its log. It exits 1 when the service should be up and isn't. Each build is a static binary needing no system libraries. [Supported distros](supported-distros.md) lists where CI tests it.
 
 - Where no package fits, or rpm is older than 4.16 (RHEL 7 and 8, Amazon Linux 2, SLES 15), `install.sh` installs the tarball after checking it against the release's signed `SHA384SUMS`.
 - Upgrade with the distro's package manager, or run `install.sh` again. Both keep the config and state. An upgrade restarts a running service and leaves one you stopped, disabled or masked as it is.
-- Removing the package keeps the config, the state and the user, and so does `sudo sh install.sh --uninstall` for a tarball install.
 - A first install, from a deb, an rpm or the tarball, stops when the filesystem holding `/var/lib/hyperi-agent` has under 200 MB free. apk runs its scripts after it unpacks, so Alpine isn't checked.
 
 Every Linux install runs it as the `hyperi-agent` user, which reads every log through `CAP_DAC_READ_SEARCH`. Under systemd it can write nothing but `/var/lib/hyperi-agent`, `/var/log/hyperi-agent` and a private `/tmp` that goes when the service stops. Its limits are fewer on [older systemd](supported-distros.md#older-systemd). OpenRC sets the user and capability and confines no writes. systemd restarts it if it fails or stops answering its watchdog, and OpenRC's `supervise-daemon` if it dies. It logs to the journal, or to syslog under OpenRC.
@@ -84,13 +81,31 @@ curl -fsSLO https://downloads.hyperi.io/hyperi-agent/macos/latest/install.sh
 sudo sh install.sh
 ```
 
-It checks the tarball against the signed `SHA384SUMS` with the system's LibreSSL. The program is in `/Library/Application Support/HyperI/Agent/bin`, which root alone can write, with a link at `/usr/local/bin/hyperi-agent`. The daemon starts once a config or managed profile is there. Running a newer `install.sh` upgrades it. `sudo sh install.sh --uninstall` removes the agent and keeps the config and state.
+It checks the tarball against the signed `SHA384SUMS` with the system's LibreSSL. The program is in `/Library/Application Support/HyperI/Agent/bin`, which root alone can write, with a link at `/usr/local/bin/hyperi-agent`. The daemon starts once a config or managed profile is there, and `install.sh` waits for its first delivery as on Linux. Running a newer `install.sh` upgrades it.
 
 Releases ship no macOS pkg. An MDM deploys the agent by running `install.sh` as a root script ([fleet installs](#fleet-installs)).
 
 A LaunchDaemon runs it as root, as macOS has no capability that reads every log without it. launchd restarts it whenever it stops, and it logs to `/Library/Logs/HyperI/agent.log`, 10 MB plus 2 rotated files.
 
 On a Mac with the macOS endpoint integration, the agent reads the integration's spool. Set the integration's `forward` to `false` and restart its forwarder. Where its `io.hyperi.audit` managed preferences set `forward`, change it there, as they win over its config file. It then sends nothing and deletes no segment the agent hasn't stored, bar what its spool cap drops ([default collection](collection.md#macos)).
+
+## Uninstall
+
+An uninstall leaves the host as it was before the install. The program, service, account, config, state, log files and repo entry go, and each setting the install changed goes back to its old value. What the agent logged to the journal, syslog or Event Log stays there.
+
+| Installed with | Uninstall | Unsent records too |
+|---|---|---|
+| The MSI | `msiexec /x <the MSI> /qn /norestart /l*v remove.log` | Add `PURGE=1` |
+| `install.sh`, a package or the tarball | `sudo sh install.sh --uninstall` | Add `--purge` |
+
+Files in the agent's folders that may hold the only copy of a record stay, for an administrator alone. Those are the disk queue, `rejects.ndjson` and a `file` sink's `.ndjson` output, or on Linux anything in `/var/log/hyperi-agent`. The uninstall names them, on Windows in the `/l*v` log. A reinstall sends the queue.
+
+- On Windows, Add or Remove Programs does the same. `msiexec` needs the MSI of the version installed. To remove records after an uninstall, delete `C:\ProgramData\HyperI\Agent`.
+- Windows keeps the service account's profile, `C:\Windows\ServiceProfiles\HyperIAgent`, in use until it restarts, so the uninstall leaves it. After a restart, remove it as an administrator with `Get-CimInstance Win32_UserProfile | Where-Object LocalPath -like '*\ServiceProfiles\HyperIAgent' | Remove-CimInstance`.
+- For a package, download [install.sh](https://downloads.hyperi.io/hyperi-agent/linux/latest/install.sh) first. When the package manager fails, it stops with everything else in place.
+- `apt remove`, `dnf remove` and `apk del` keep the config, state and account, so a reinstall resumes where it stopped. `apt purge` removes those, unsent records too, and leaves the repo entry.
+- A `state_dir` outside the agent's own folders stays, and so does a profile an MDM or Group Policy put there.
+- An upgrade or a downgrade keeps the config and state.
 
 ## Fleet installs
 
@@ -128,11 +143,3 @@ wget -qO /etc/apk/keys/hyperi-agent.rsa.pub https://downloads.hyperi.io/keys/hyp
 echo https://downloads.hyperi.io/hyperi-agent/apk/release >>/etc/apk/repositories
 apk add --update-cache hyperi-agent
 ```
-
-## Moving from beta
-
-A beta install keeps following the beta channel, which gets no more releases. Moving it keeps the config, state and cursors:
-
-- Windows: install the release MSI over it. The upgrade moves the update task to the release channel and feed. A site that set its own `UPDATEFEED` points it at a release feed too.
-- Linux from a repo: change `beta` to `stable` in the apt line, or to `release` in the rpm or apk one, then upgrade the package.
-- Linux from the tarball, and macOS: run the release `install.sh` above.

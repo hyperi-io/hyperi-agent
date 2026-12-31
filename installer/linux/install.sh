@@ -7,7 +7,8 @@
 # Copyright: (c) 2026 HYPERI PTY LIMITED
 
 # POSIX sh, as Alpine has no bash. Usage: curl -fsSLO <base>/install.sh && sudo sh install.sh
-# `sudo sh install.sh --uninstall` removes the agent on macOS, or a tarball install on Linux, and keeps its config and state.
+# `sudo sh install.sh --uninstall` removes the agent, its config and its state, however it was installed.
+# Files that may hold the only copy of a record stay and are named. `--uninstall --purge` removes them too.
 # HYPERI_AGENT_URL replaces the tarball base. A local folder there installs the packages in it
 # without a signature check, as the package tests do. HYPERI_AGENT_REPO replaces the package repo base.
 set -eu
@@ -152,16 +153,98 @@ tarball() {
 	sh "${work}/postinstall.sh" "${kind}"
 }
 
-# True when a package manager put the agent here. A Fedora host can have dpkg as a tool too, so each is asked.
-packaged() {
-	dpkg -S /usr/bin/hyperi-agent >/dev/null 2>&1 ||
-		rpm -qf /usr/bin/hyperi-agent >/dev/null 2>&1 ||
-		apk info -e hyperi-agent >/dev/null 2>&1
+# The files in folder $1 that may hold the only copy of a record: the disk queue, what a receiver
+# turned down and a file sink's output. Those are *.q and names like $2, *.ndjson* by default.
+records() {
+	[ ! -d "$1" ] || find "$1" -type f -size +0c \( -name '*.q' -o -name "${2:-*.ndjson*}" \)
 }
 
-# Removes a tarball install, as preremove.sh and the package manager do a package.
-tarball_uninstall() {
-	if packaged; then die "remove the hyperi-agent package with the package manager"; fi
+# Removes folder $1. Files that may hold the only copy of a record stay, for root alone, unless
+# `--purge` was given. $2 is as for `records`.
+remove_folder() {
+	kept=""
+	${purge} || kept=$(records "$@")
+	if [ -z "${kept}" ]; then
+		# A link goes and what it leads to stays.
+		if [ -L "$1" ]; then echo "$1 was a link, so what it led to stays: $(readlink "$1")"; fi
+		rm -rf "$1" 2>/dev/null || echo "install.sh: couldn't remove $1, which may be a mount" >&2
+		return
+	fi
+	find "$1" ! -type d \( ! -type f -o -size 0 -o ! \( -name '*.q' -o -name "${2:-*.ndjson*}" \) \) -exec rm -f {} +
+	find "$1" -depth -type d -exec rmdir {} + 2>/dev/null || true
+	chown -hR 0:0 "$1"
+	chmod 0700 "$1"
+	echo "These may hold records that weren't sent, so they stay. --uninstall --purge removes them:"
+	echo "${kept}"
+}
+
+# Names a folder outside $2, and on Linux the other two, that the config $1 moved the state to, as that is the site's own.
+name_moved_state() {
+	moved=$(sed -n "s/^state_dir: *[\"']\{0,1\}\([^\"'#]*[^\"'# ]\).*/\1/p" "$1" 2>/dev/null || true)
+	case "${moved}" in
+	'' | "$2" | "$2"/* | /etc/hyperi-agent/* | /var/log/hyperi-agent/*) ;;
+	*) echo "The config's state_dir, ${moved}, stays." ;;
+	esac
+}
+
+# Removes the user and group postinstall.sh made. The comment is the one it gives, so a user the site made stays.
+remove_user() {
+	[ "$(getent passwd hyperi-agent | cut -d: -f5)" = "HyperI Agent" ] || return 0
+	if command -v userdel >/dev/null; then userdel hyperi-agent; else deluser hyperi-agent; fi ||
+		echo "install.sh: couldn't remove the user hyperi-agent" >&2
+	getent group hyperi-agent >/dev/null || return 0
+	if command -v groupdel >/dev/null; then groupdel hyperi-agent; else delgroup hyperi-agent; fi ||
+		echo "install.sh: couldn't remove the group hyperi-agent" >&2
+}
+
+# Removes the repo entry, its key and what was downloaded from it. A key another entry uses stays.
+remove_repo() {
+	rm -f /etc/apt/sources.list.d/hyperi-agent.list /etc/yum.repos.d/hyperi-agent.repo /etc/zypp/repos.d/hyperi-agent.repo
+	# apt names a repo's lists by its URL.
+	lists=$(printf %s "${repo#*://}" | tr / _)
+	rm -rf "/var/lib/apt/lists/${lists}_"* /var/cache/dnf/hyperi-agent* /var/lib/dnf/repos/hyperi-agent* \
+		/var/cache/libdnf5/hyperi-agent* /var/cache/zypp/*/hyperi-agent
+	rm -f /var/cache/apt/archives/hyperi-agent_*.deb /etc/pki/rpm-gpg/RPM-GPG-KEY-hyperi-agent
+	# SUSE has no such folder until an install makes it.
+	rmdir /etc/pki/rpm-gpg 2>/dev/null || true
+	if [ -f /etc/apk/repositories ]; then
+		sed -i "\\|^${repo}/apk/|d" /etc/apk/repositories
+		# apk names a repo's index by the hash of its URL.
+		index=$(printf %s "${repo}/apk/${channel}/$(uname -m)/APKINDEX.tar.gz" | sha1sum | cut -c1-8)
+		rm -f "/var/cache/apk/APKINDEX.${index}.tar.gz"
+	fi
+	# apk can't read the repo of a mirror's entry without the key.
+	grep -qs "/apk/${channel}\$" /etc/apk/repositories || rm -f /etc/apk/keys/hyperi-agent.rsa.pub
+	! grep -rqs -e hyperi-packages.asc -e downloads.hyperi.io /etc/apt/sources.list /etc/apt/sources.list.d \
+		/etc/yum.repos.d /etc/zypp/repos.d || return 0
+	rm -f /etc/apt/keyrings/hyperi-packages.asc
+	if command -v rpm >/dev/null; then
+		rpm -qa 'gpg-pubkey-*39c05336-*' | while read -r one; do rpm -e "${one}" || true; done
+	fi
+}
+
+# Removes the package, where a package manager put the agent here, and otherwise the tarball's files.
+# A Fedora host can have dpkg as a tool too, so each is asked. Nothing else goes until this has.
+remove_program() {
+	refused="the package manager couldn't remove hyperi-agent, so its config and state are as they were"
+	if dpkg -s hyperi-agent >/dev/null 2>&1; then
+		dpkg --remove hyperi-agent || die "${refused}"
+		# A purge takes the folders whole, so with records in them dpkg keeps the package's name.
+		if ${purge} || [ -z "$(records /etc/hyperi-agent && records /var/lib/hyperi-agent && records /var/log/hyperi-agent '*')" ]; then
+			dpkg --purge hyperi-agent || die "${refused}"
+		fi
+	elif rpm -q hyperi-agent >/dev/null 2>&1; then
+		rpm -e hyperi-agent || die "${refused}"
+	elif apk info -e hyperi-agent >/dev/null 2>&1; then
+		apk del -q hyperi-agent || die "${refused}"
+	elif [ -e /usr/bin/hyperi-agent ]; then
+		remove_tarball
+	fi
+	rmdir /usr/share/licenses/hyperi-agent 2>/dev/null || true
+}
+
+# Removes the files of a tarball install, as preremove.sh and the package manager do a package's.
+remove_tarball() {
 	if [ -d /run/systemd/system ]; then
 		systemctl disable --now hyperi-agent.service || true
 	elif command -v rc-update >/dev/null; then
@@ -175,7 +258,19 @@ tarball_uninstall() {
 	rm -f /usr/bin/hyperi-agent /usr/lib/systemd/system/hyperi-agent.service /etc/init.d/hyperi-agent
 	remove_licences "${licences}"
 	if [ -d /run/systemd/system ]; then systemctl daemon-reload; fi
-	echo "hyperi-agent is removed. /etc/hyperi-agent keeps its config and /var/lib/hyperi-agent its state."
+}
+
+linux_uninstall() {
+	command -v find >/dev/null || die "needs find to uninstall"
+	name_moved_state /etc/hyperi-agent/agent.yaml /var/lib/hyperi-agent
+	remove_program
+	remove_repo
+	remove_folder /etc/hyperi-agent
+	remove_folder /var/lib/hyperi-agent
+	# The agent's own log is in the journal or the syslog, so all that is here is a file sink's.
+	remove_folder /var/log/hyperi-agent '*'
+	remove_user
+	echo "hyperi-agent is removed."
 }
 
 # The apk repo's signing key, carried for the same reason.
@@ -246,9 +341,46 @@ service_stays() {
 	service_running && sleep 3 && service_running
 }
 
+# The agent's log lines since the install began. None under OpenRC, as each syslog daemon has its own file.
+agent_log() {
+	if [ "${os}" = macos ]; then
+		# A log rotated since is smaller than it was.
+		[ "$(wc -c 2>/dev/null <"${logs}/agent.log" || echo 0)" -ge "${logged}" ] || logged=0
+		tail -c "+$((logged + 1))" "${logs}/agent.log" 2>/dev/null || true
+	elif [ -d /run/systemd/system ]; then
+		journalctl -u hyperi-agent --since "${began}" --output=cat --no-pager --quiet 2>/dev/null || true
+	fi
+}
+
+# Whether the agent has delivered since it last started: yes, no, or quiet for a log with no start in
+# it. launchd counts it as running before it logs one.
+delivered() {
+	case "$(agent_log | grep -e 'agent starting' -e 'the first records since the start are delivered' | tail -n 1)" in
+	*'are delivered'*) echo yes ;;
+	'') if [ "${os}" = macos ]; then echo no; else echo quiet; fi ;;
+	*) echo no ;;
+	esac
+}
+
+# Whether the service should be up once the install ends: not in an image build, which has no init,
+# and not where the site has stopped or masked it. One that fails to start isn't stopped.
+should_run() {
+	if [ "${os}" = macos ]; then
+		return 0
+	elif [ -d /run/systemd/system ]; then
+		[ "$(systemctl is-enabled hyperi-agent 2>/dev/null)" != masked ] || return 1
+		[ ! -e /usr/bin/hyperi-agent ] || [ "$(systemctl is-active hyperi-agent)" != inactive ]
+	elif [ -d /run/openrc ]; then
+		[ ! -e /usr/bin/hyperi-agent ] || rc-service hyperi-agent status >/dev/null 2>&1
+	else
+		return 1
+	fi
+}
+
 # Ends the install with what's left to do: the config, when there is none. With one, or a macOS
-# profile, the package or launchd has started the service, so it says whether that worked. $1 is
-# the version line, $2 the config path and $3 where to look when the service isn't running.
+# profile, the package or launchd has started the service, so it says whether that worked, and
+# fails when a service that should be up is down. $1 is the version line, $2 the config path and
+# $3 where to look.
 finish() {
 	if [ ! -f "$2" ] && { [ "${os}" = linux ] || [ ! -f "${managed}" ]; }; then
 		if [ "${os}" = macos ]; then
@@ -263,11 +395,25 @@ finish() {
 		n=$((n + 1))
 		sleep 1
 	done
-	if service_stays; then
-		echo "$1 is installed and running."
-	else
+	n=0 up=true
+	while ${up} && [ "${n}" -lt 20 ]; do
+		n=$((n + 1))
+		service_stays || up=false
+		[ "$(delivered)" = no ] || break
+	done
+	if ! ${up}; then
 		echo "$1 is installed, but the service isn't running. Look in $3."
+		! ${expected} || exit 1
+		return
 	fi
+	case "$(delivered)" in
+	yes) echo "$1 is installed and running, and its first records are delivered." ;;
+	no)
+		echo "$1 is installed and running, but it delivered nothing in a minute. Look in $3."
+		agent_log | grep -e WARN -e ERROR | tail -n 1
+		;;
+	*) echo "$1 is installed and running." ;;
+	esac
 }
 
 # Unloads the daemon and waits until launchd lets it go, as a bootstrap before then fails. bootout
@@ -282,15 +428,29 @@ macos_stop() {
 	done
 }
 
+# Removes the agent's own log. Other HyperI products log here too, so a file sink's output is named and stays.
+remove_macos_logs() {
+	for file in "${logs}"/agent.log* "${logs}/agent-launchd.log"; do
+		case "${file}" in *.ndjson*) ;; *) rm -f "${file}" ;; esac
+	done
+	kept=$(records "${logs}")
+	[ -z "${kept}" ] || printf 'These may hold records, so they stay:\n%s\n' "${kept}"
+}
+
 macos() {
 	if [ "${action}" = uninstall ]; then
+		for folder in "${support}" "${support%/*}"; do
+			[ ! -L "${folder}" ] || die "${folder} is a link, and an uninstall would delete what it leads to"
+		done
 		macos_stop
 		rm -f "${plist}" "${program}" "${command_link}"
 		# Through a link, it would delete what the link leads to.
-		[ -L "${logs}" ] || rm -f "${logs}"/agent.log* "${logs}/agent-launchd.log"
-		remove_licences "${support}/doc"
-		rmdir "${program%/*}" "${logs}" 2>/dev/null || true
-		echo "hyperi-agent is removed. ${support} keeps its config and state."
+		[ -L "${logs}" ] || remove_macos_logs
+		name_moved_state "${support}/agent.yaml" "${support}"
+		remove_folder "${support}"
+		rmdir "${support%/*}" 2>/dev/null || true
+		rmdir "${logs}" 2>/dev/null || true
+		echo "hyperi-agent is removed."
 		return
 	fi
 	# Asks the hardware, as Rosetta reports an Intel shell on Apple silicon.
@@ -310,6 +470,7 @@ macos() {
 	macos_stop
 	ln -sfn "${program}" "${command_link}" || echo "install.sh: no link at ${command_link}, so run ${program}" >&2
 	install -o root -g wheel -m 0644 "${work}/${label}.plist" "${plist}"
+	logged=$(wc -c 2>/dev/null <"${logs}/agent.log" || echo 0)
 	launchctl bootstrap system "${plist}"
 	finish "$("${program}" --version)" "${support}/agent.yaml" "${logs}/agent.log"
 }
@@ -327,24 +488,32 @@ main() {
 # The files installed are for every user to read, whatever the caller's umask.
 umask 022
 action=install
-case "${1:-}" in
+purge=false
+case "$*" in
 '') ;;
 --uninstall) action=uninstall ;;
-*) die "usage: install.sh [--uninstall]" ;;
+'--uninstall --purge') action=uninstall purge=true ;;
+*) die "usage: install.sh [--uninstall [--purge]]" ;;
 esac
 
 [ "$(id -u)" -eq 0 ] || die "run it as root"
+# sudo can leave the caller's home here, and curl would read the caller's .curlrc as root.
+HOME=~root
+export HOME
 local_pkgs=false
 case "${base}" in /*) local_pkgs=true ;; esac
 work=$(mktemp -d)
 trap 'rm -rf "${work}"' EXIT
+began=$(date '+%Y-%m-%d %H:%M:%S')
+expected=false
+if should_run; then expected=true; fi
 
 if [ "${os}" = macos ]; then
 	macos
 	exit 0
 fi
 if [ "${action}" = uninstall ]; then
-	tarball_uninstall
+	linux_uninstall
 	exit 0
 fi
 

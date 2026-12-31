@@ -28,6 +28,7 @@
        less, and its message names the volume, the figure and the space available. -->
   <?define StateHeadroomBytes = "209715200" ?>
   <?define FirstInstall = "NOT Installed AND NOT WIX_UPGRADE_DETECTED AND NOT NEWERAGENTFOUND" ?>
+  <?define DataScriptCopy = "uninstall.ps1" ?>
 
   <Package Name="HyperI Agent" Manufacturer="HYPERI PTY LIMITED" Version="$(Version)"
            UpgradeCode="D3784F5C-C9C3-4CE5-96CE-A0133A0CD0CC" Scope="perMachine"
@@ -68,8 +69,8 @@
     <ui:WixUI Id="WixUI_Minimal" />
 
     <!-- The config is the site's, placed by its deployment tool, or written once from ENDPOINT
-         and TOKENFILE when there is none. The MSI never replaces or removes it, and starts the
-         service when it is there or when Group Policy sets the sink. -->
+         and TOKENFILE when there is none. The MSI never replaces it, removes it on a full uninstall
+         alone, and starts the service when it is there or when Group Policy sets the sink. -->
     <Property Id="ENDPOINT" Secure="yes" />
     <Property Id="TOKENFILE" Secure="yes" />
     <Property Id="CONFIGPRESENT">
@@ -149,6 +150,10 @@
 
       <Component Id="IisAccessScript" Directory="INSTALLFOLDER">
         <File Id="IisAccessScript" Source="installer\Set-IisAccess.ps1" KeyPath="yes" />
+      </Component>
+
+      <Component Id="RemoveDataScript" Directory="INSTALLFOLDER">
+        <File Id="RemoveDataScript" Source="installer\Remove-AgentData.ps1" KeyPath="yes" />
       </Component>
 
       <Component Id="WriteConfigScript" Directory="INSTALLFOLDER">
@@ -246,6 +251,9 @@
          administrators alone. The entries stay through upgrades, and a full uninstall removes them. -->
     <Property Id="IISACCESS" Secure="yes" />
 
+    <!-- 1 on a full uninstall removes the records that may not have been sent too. -->
+    <Property Id="PURGE" Secure="yes" />
+
     <!-- A standard user can start a repair of an installed product, which runs elevated and takes
          the Secure properties from them. So a repair takes no site value, and any other change to
          an installed product takes one only from an administrator or SYSTEM. AdminUser and
@@ -309,6 +317,11 @@
                  Value="&quot;[System64Folder]WindowsPowerShell\v1.0\powershell.exe&quot; -NoProfile -NonInteractive -ExecutionPolicy Bypass -File &quot;[INSTALLFOLDER]Set-ChannelAccess.ps1&quot; -Grant -Sid $(ServiceSid)" />
     <CustomAction Id="GrantChannelAccess" BinaryRef="Wix4UtilCA_$(sys.BUILDARCHSHORT)"
                   DllEntry="WixQuietExec" Execute="deferred" Return="ignore" Impersonate="no" />
+    <!-- On commit, as the version a failed upgrade puts back reads the channels this one leaves alone. -->
+    <SetProperty Id="TidyChannelAccess" Sequence="execute" Before="TidyChannelAccess"
+                 Value="&quot;[System64Folder]WindowsPowerShell\v1.0\powershell.exe&quot; -NoProfile -NonInteractive -ExecutionPolicy Bypass -File &quot;[INSTALLFOLDER]Set-ChannelAccess.ps1&quot; -Tidy -Sid $(ServiceSid)" />
+    <CustomAction Id="TidyChannelAccess" BinaryRef="Wix4UtilCA_$(sys.BUILDARCHSHORT)"
+                  DllEntry="WixQuietExec" Execute="commit" Return="ignore" Impersonate="no" />
     <SetProperty Id="RevokeChannelAccess" Sequence="execute" Before="RevokeChannelAccess"
                  Value="&quot;[System64Folder]WindowsPowerShell\v1.0\powershell.exe&quot; -NoProfile -NonInteractive -ExecutionPolicy Bypass -File &quot;[INSTALLFOLDER]Set-ChannelAccess.ps1&quot; -Revoke -Sid $(ServiceSid)" />
     <CustomAction Id="RevokeChannelAccess" BinaryRef="Wix4UtilCA_$(sys.BUILDARCHSHORT)"
@@ -323,6 +336,23 @@
                  Value="&quot;[System64Folder]WindowsPowerShell\v1.0\powershell.exe&quot; -NoProfile -NonInteractive -ExecutionPolicy Bypass -File &quot;[INSTALLFOLDER]Set-IisAccess.ps1&quot; -Revoke -Sid $(ServiceSid)" />
     <CustomAction Id="RevokeIisAccess" BinaryRef="Wix4UtilCA_$(sys.BUILDARCHSHORT)"
                   DllEntry="WixQuietExec" Execute="deferred" Return="ignore" Impersonate="no" />
+
+    <!-- The data goes on commit, as an uninstall cancelled or failed before then puts the agent back.
+         The installed files are gone by that point, so the script runs from a copy beside them, in a
+         folder only administrators write, and removes both. A backslash at the end of a value would escape its closing
+         quote, so each folder goes with a dot. -->
+    <SetProperty Id="CopyDataScript" Sequence="execute" Before="CopyDataScript"
+                 Value="&quot;[System64Folder]cmd.exe&quot; /c copy /y &quot;[INSTALLFOLDER]Remove-AgentData.ps1&quot; &quot;[INSTALLFOLDER]$(DataScriptCopy)&quot;" />
+    <CustomAction Id="CopyDataScript" BinaryRef="Wix4UtilCA_$(sys.BUILDARCHSHORT)"
+                  DllEntry="WixQuietExec" Execute="deferred" Return="ignore" Impersonate="no" />
+    <SetProperty Id="UndoCopyDataScript" Sequence="execute" Before="UndoCopyDataScript"
+                 Value="&quot;[System64Folder]cmd.exe&quot; /c del &quot;[INSTALLFOLDER]$(DataScriptCopy)&quot;" />
+    <CustomAction Id="UndoCopyDataScript" BinaryRef="Wix4UtilCA_$(sys.BUILDARCHSHORT)"
+                  DllEntry="WixQuietExec" Execute="rollback" Return="ignore" Impersonate="no" />
+    <SetProperty Id="RemoveAgentData" Sequence="execute" Before="RemoveAgentData"
+                 Value="&quot;[System64Folder]WindowsPowerShell\v1.0\powershell.exe&quot; -NoProfile -NonInteractive -ExecutionPolicy Bypass -File &quot;[INSTALLFOLDER]$(DataScriptCopy)&quot; -Copy -Data &quot;[DATAFOLDER].&quot; -State &quot;[STATEFOLDER].&quot; -Sid $(ServiceSid) -Purge &quot;[PURGE] &quot;" />
+    <CustomAction Id="RemoveAgentData" BinaryRef="Wix4UtilCA_$(sys.BUILDARCHSHORT)"
+                  DllEntry="WixQuietExec" Execute="commit" Return="ignore" Impersonate="no" />
 
     <!-- A failed write fails the install, rather than leave a service with no config. -->
     <SetProperty Id="WriteAgentConfig" Sequence="execute" Before="WriteAgentConfig"
@@ -380,12 +410,19 @@
       <Custom Action="LeaveReaderGroups" Before="DeleteServices"
               Condition="REMOVE~=&quot;ALL&quot; AND NOT UPGRADINGPRODUCTCODE" />
       <Custom Action="GrantChannelAccess" After="InstallServices" Condition="NOT REMOVE" />
+      <Custom Action="TidyChannelAccess" After="GrantChannelAccess" Condition="NOT REMOVE" />
       <Custom Action="UndoGrantIisAccess" Before="GrantIisAccess" Condition="IISACCESS = &quot;1&quot; AND $(FirstInstall)" />
       <Custom Action="GrantIisAccess" After="GrantChannelAccess" Condition="IISACCESS = &quot;1&quot; AND NOT REMOVE" />
       <!-- First, as RevokeChannelAccess removes the registry key above both once it is empty. -->
       <Custom Action="RevokeIisAccess" Before="RevokeChannelAccess"
               Condition="REMOVE~=&quot;ALL&quot; AND NOT UPGRADINGPRODUCTCODE" />
       <Custom Action="RevokeChannelAccess" Before="RemoveFiles"
+              Condition="REMOVE~=&quot;ALL&quot; AND NOT UPGRADINGPRODUCTCODE" />
+      <Custom Action="UndoCopyDataScript" Before="CopyDataScript"
+              Condition="REMOVE~=&quot;ALL&quot; AND NOT UPGRADINGPRODUCTCODE" />
+      <Custom Action="CopyDataScript" Before="RemoveFiles"
+              Condition="REMOVE~=&quot;ALL&quot; AND NOT UPGRADINGPRODUCTCODE" />
+      <Custom Action="RemoveAgentData" After="CopyDataScript"
               Condition="REMOVE~=&quot;ALL&quot; AND NOT UPGRADINGPRODUCTCODE" />
       <Custom Action="WriteAgentConfig" Before="StartServices"
               Condition="ENDPOINT AND NOT REMOVE AND (NOT CONFIGPRESENT OR ($(FirstInstall)))" />

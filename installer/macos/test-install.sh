@@ -125,14 +125,17 @@ mkdir -p "$(dirname "${out}")"
 mkdir -p "$(dirname "${config}")"
 printf 'sources:\n  - type: file\n    name: test\n    paths: [%s]\n    start: oldest\nsink:\n  type: file\n  path: %s\npipeline:\n  heartbeat_secs: 1\n' "${log}" "${out}" >"${config}"
 
-if ! env HYPERI_AGENT_URL="file://${signed}" sh "${work}/install.sh" >"${work}/install.out" 2>&1; then
+# The caller's curl settings, which would fail each download.
+mkdir "${work}/caller"
+echo 'max-filesize = 1' >"${work}/caller/.curlrc"
+if ! env HOME="${work}/caller" HYPERI_AGENT_URL="file://${signed}" sh "${work}/install.sh" >"${work}/install.out" 2>&1; then
 	cat "${work}/install.out" >&2
 	fail "the signed install failed"
 fi
 cat "${work}/install.out"
-grep -q 'is installed and running\.$' "${work}/install.out" || fail "install.sh does not say the agent is running"
+grep -q 'is installed and running, and its first records are delivered\.$' "${work}/install.out" || fail "install.sh does not say the agent delivered"
 [ -s "${support}/doc/LICENSE" ] && [ -s "${support}/doc/THIRD-PARTY-NOTICES" ] || fail "the install left out the licence files"
-echo "ok: install.sh says the agent is running when the config was already there"
+echo "ok: install.sh says the agent runs and delivers when the config was already there"
 # shellcheck disable=SC2016 # wait_for evaluates it.
 wait_for '[ -n "$(agent_pid)" ]' "the daemon runs after a signed install"
 first=$(agent_pid)
@@ -148,7 +151,10 @@ echo "ok: launchd runs the program from a folder only root can write"
 
 # A reinstall from a local folder skips the check, and replaces the running agent.
 starts=$(grep -c 'agent starting' /Library/Logs/HyperI/agent.log)
-env HYPERI_AGENT_URL="${pkgs}" sh "${installer}"
+env HYPERI_AGENT_URL="${pkgs}" sh "${installer}" >"${work}/install.out" 2>&1 || fail "the reinstall failed: $(cat "${work}/install.out")"
+delivered=$(grep -e 'agent starting' -e 'the first records since the start are delivered' /Library/Logs/HyperI/agent.log | tail -n 1)
+grep -q 'its first records are delivered' "${work}/install.out" || fail "the reinstall does not say the agent delivered: $(cat "${work}/install.out")"
+case "${delivered}" in *'are delivered'*) ;; *) fail "the reinstall took the last run's delivery as its own" ;; esac
 wait_for "p=\$(agent_pid); [ -n \"\$p\" ] && [ \"\$p\" != ${first} ]" "a reinstall restarts the daemon"
 # The reload below needs the new agent's start line, which it logs once its SIGHUP watch runs.
 wait_for "[ \$(grep -c 'agent starting' /Library/Logs/HyperI/agent.log) -gt ${starts} ]" "the reinstalled agent has started"
@@ -216,14 +222,30 @@ printf '%s\n' '#!/bin/sh' \
 	'fi' \
 	'exec /bin/launchctl "$@"' >"${slow}/launchctl"
 chmod +x "${slow}/launchctl"
-env PATH="${slow}:${PATH}" sh "${installer}" --uninstall
+mkdir -p "${support}/state/spool"
+echo "not sent" >"${support}/state/spool/0.q"
+: >"${support}/state/spool/1.q"
+echo "not sent" >"${support}/state/rejects.ndjson.1"
+# A name like the agent's own log's.
+sunk=/Library/Logs/HyperI/agent.log.ndjson
+echo "not sent" >"${sunk}"
+env PATH="${slow}:${PATH}" sh "${installer}" --uninstall >"${work}/removal" 2>&1 || fail "the removal failed: $(cat "${work}/removal")"
+for file in rejects.ndjson.1 spool/0.q; do
+	grep -qxF "${support}/state/${file}" "${work}/removal" || fail "the removal doesn't name ${file}: $(cat "${work}/removal")"
+done
+[ "$(stat -f '%u %Lp' "${support}")" = "0 700" ] || fail "what the removal kept isn't root's alone"
 launchctl print "system/${label}" >/dev/null 2>&1 && fail "the removal left the daemon loaded"
 no_agent || fail "the removal left the binary"
 [ ! -e "${plist}" ] || fail "the removal left the plist"
-[ ! -e "${support}/doc" ] || fail "the removal left the licence files"
-[ -z "$(ls /Library/Logs/HyperI 2>/dev/null)" ] || fail "the removal left the logs"
+[ "$(find "${support}" -type f | sort | tr '\n' '|')" = "${support}/state/rejects.ndjson.1|${support}/state/spool/0.q|" ] || fail "the removal kept other than the unsent records: $(find "${support}")"
+grep -qxF "${sunk}" "${work}/removal" || fail "the removal doesn't name ${sunk}: $(cat "${work}/removal")"
+[ "$(ls /Library/Logs/HyperI)" = agent.log.ndjson ] || fail "the removal left more than a sink's output: $(ls /Library/Logs/HyperI)"
+rm "${sunk}"
 pgrep -x hyperi-agent >/dev/null && fail "the removal left the agent running"
-[ -f "${config}" ] || fail "the removal took the site config"
-echo "ok: the removal stopped the agent and kept the config"
+sh "${installer}" --uninstall --purge || fail "the purge failed"
+[ ! -e "${support}" ] || fail "the purge left $(find "${support}")"
+[ ! -e /Library/Logs/HyperI ] || fail "the purge left $(find /Library/Logs/HyperI)"
+sh "${installer}" --uninstall --purge || fail "a second purge failed"
+echo "ok: the removal stopped the agent and left the unsent records alone, and a purge took those"
 
 rm -rf "${work}" "${log}" "$(dirname "${out}")"

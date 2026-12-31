@@ -36,6 +36,7 @@ try {
 
     $Config = Join-Path $Data 'agent.yaml'
     Remove-Item -LiteralPath $Out -ErrorAction SilentlyContinue
+    New-Item -ItemType Directory -Force $Data | Out-Null
     @"
 sink:
   type: file

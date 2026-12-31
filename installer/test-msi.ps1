@@ -125,6 +125,40 @@ if ($Stage[0] -eq 'install') {
     $OriginalOn = $baseline.On
 }
 
+# The site's config, placed before the install as a deployment tool would.
+function Write-SiteConfig {
+    New-Item -ItemType Directory -Force $Data | Out-Null
+    @"
+sink:
+  type: file
+  path: '$Out'
+metrics:
+  interval_secs: 10
+  otlp:
+    endpoint: http://127.0.0.1:4318
+    protocol: http
+"@ | Set-Content -Encoding utf8 (Join-Path $Data 'agent.yaml')
+    # A deployment tool runs as SYSTEM or an administrator, so its file is not a user's.
+    & icacls.exe (Join-Path $Data 'agent.yaml') /setowner '*S-1-5-32-544' | Out-Null
+}
+
+# Everything on the host with the product's name or its account on it.
+function HostTraces {
+    $services = 'HKLM:\SYSTEM\CurrentControlSet\Services'
+    $folders = $env:ProgramFiles, $env:ProgramData, (Join-Path $env:SystemDrive 'Users'), (Join-Path $env:SystemRoot 'System32\Tasks')
+    @(
+        Get-ChildItem $folders -Force -ErrorAction SilentlyContinue | ForEach-Object { $_.FullName }
+        Get-ChildItem $services, "$services\EventLog\Application", 'HKLM:\SOFTWARE' -ErrorAction SilentlyContinue | ForEach-Object { $_.Name }
+        # Windows keeps one loaded until a restart, which the uninstall says.
+        Get-CimInstance Win32_UserProfile -Filter "SID='$ServiceSid'" | Where-Object { -not $_.Loaded } | ForEach-Object { "HyperI profile $($_.LocalPath)" }
+    ) | Where-Object { $_ -like '*HyperI*' -and $_ -notlike '*hyperitest*' }
+}
+$TracesBefore = @(HostTraces)
+function Check-NoTrace([string] $what) {
+    $left = @(HostTraces | Where-Object { $TracesBefore -notcontains $_ })
+    Check ($left.Count -eq 0) "$what leaves the host as it was (found $($left -join ', '))"
+}
+
 $EventSourceKey = "HKLM:\SYSTEM\CurrentControlSet\Services\EventLog\Application\$Service"
 $user = 'hyperitest' + (Get-Random -Maximum 99999)
 # 14 characters at most: net.exe asks before setting a longer one, and waits when it has a console.
