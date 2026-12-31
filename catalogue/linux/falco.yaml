@@ -13,6 +13,7 @@ os: linux
 installed:
   - unit: falco-modern-bpf.service
   - unit: falco-kmod.service
+  - unit: falco-bpf.service
   - unit: falco-custom.service
 logs:
   - part: journal

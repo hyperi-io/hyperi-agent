@@ -1,6 +1,6 @@
 # Project:   hyperi-agent
 # File:      catalogue/linux/tetragon.yaml
-# Purpose:   Tetragon: its events, one JSON object a line, and its own journal
+# Purpose:   Tetragon: its events, one JSON object a line
 #
 # License:   Apache-2.0 - HYPERI PTY LIMITED
 # Copyright: (c) 2026 HYPERI PTY LIMITED
@@ -16,5 +16,3 @@ installed:
 logs:
   - part: events
     file: /var/log/tetragon/tetragon.log
-  - part: journal
-    journal: true

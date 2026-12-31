@@ -149,9 +149,9 @@ fn parse_time(time: &[u8]) -> Result<(&str, OffsetDateTime), String> {
 /// The pod, container and restart a kubelet log path names.
 ///
 /// The path is `.../pods/<namespace>_<pod>_<uid>/<container>/<n>.log`, with a rotation suffix
-/// after `.log` allowed. Neither a pod name nor a uid holds `_`, so the folder splits from the right into
-/// uid and pod, and what is left is the namespace. A static pod's folder holds a config hash
-/// where the uid would be.
+/// after `.log` allowed. Neither a pod name nor a uid holds `_`, so the folder splits from the
+/// right into uid and pod, and what is left is the namespace. A static pod's folder holds a
+/// config hash where the uid would be.
 #[must_use]
 pub fn pod_fields(path: &Path) -> Option<Map<String, Value>> {
     let name = path.file_name()?.to_str()?;
@@ -191,8 +191,8 @@ const MAX_DOCKER_CONFIG: u64 = 1 << 20;
 /// The container a Docker json-file log path names, with its name and image.
 ///
 /// The path is `.../containers/<id>/<id>-json.log`, with a rotation suffix allowed, and the name
-/// and image are from the `config.v2.json` beside it. That file goes through the file trust check, and one that fails it or doesn't parse leaves
-/// the id alone.
+/// and image are from the `config.v2.json` beside it. That file goes through the file trust
+/// check, and one that fails it or doesn't parse leaves the id alone.
 #[must_use]
 pub fn docker_fields(path: &Path) -> Option<Map<String, Value>> {
     let dir = path.parent()?;

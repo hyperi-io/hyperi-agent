@@ -2750,6 +2750,10 @@ impl Shaper<'_> {
                 Err(reason) => packet = Some(Err(reason)),
             }
         }
+        // Before the filters, as a line they drop may be the one that names an event's process.
+        let facts = self.config.facts.as_ref();
+        let facts = facts.filter(|_| matches!(format, Format::Plain));
+        let facts = facts.and_then(|facts| facts.fields(&message));
         let excluded = self.config.exclude.iter().any(|re| re.is_match(&message));
         let unmatched = !self.config.include.is_empty()
             && !self.config.include.iter().any(|re| re.is_match(&message));
@@ -2771,11 +2775,8 @@ impl Shaper<'_> {
                 Err(reason) => event["parse_error"] = Value::String(reason),
             }
         }
-        if matches!(format, Format::Plain)
-            && let Some(facts) = &self.config.facts
-            && let Some(fields) = facts.fields(&message)
-        {
-            event["fields"] = Value::Object(fields);
+        if let Some(facts) = facts {
+            event["fields"] = Value::Object(facts);
         }
         let mut time = None;
         match packet {

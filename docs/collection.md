@@ -80,13 +80,13 @@ On a local disk the agent lets go of a file when another program opens it, as Wi
 
 ## Container hosts
 
-`discover.services: all` reads the logs Docker and Kubernetes write on the host. `discover.containers: true` adds those inside containers and system pods. A service you name in `discover.services` needs no switch. Output a runtime sends to the journal (Podman, Docker's `journald` driver) is read with the journal either way. Application pod logs, events and container metrics stay with the cluster's tooling.
+`discover.services: all` reads the logs Docker and Kubernetes write on the host. `discover.containers: true` adds those inside containers and system pods. A service you name in `discover.services` needs no switch. Output a runtime sends to the journal (Podman, Docker's `journald` driver) comes with the journal. Application pod logs, events and container metrics stay with the cluster's tooling.
 
 - Docker: the daemon's journal, and each container's json-file log under the `data-root` that dockerd's `--data-root` or `/etc/docker/daemon.json` names, or the snap's own daemon.json for `docker-snap`. On Windows Server, its events and the same logs, once the agent [may read them](services.md#docker-on-windows). Each container record has `container_id`, plus `container` and `image` from the container's `config.v2.json`.
-- Kubernetes node: the kubelet, containerd, CRI-O, etcd, k3s and RKE2 logs, and the kube-proxy, CNI, CoreDNS, ingress and control-plane pod logs. Each record has `namespace`, `pod` and `container` from its path.
+- Kubernetes node: kubelet, containerd, CRI-O, etcd, k3s and RKE2 logs, and the kube-proxy, CNI, CoreDNS, ingress and control-plane pod logs. Each record has `namespace`, `pod` and `container` from its path.
 - Falco's alerts and Tetragon's events.
 - Control plane: the API server audit log, from `--audit-log-path` in the kube-apiserver manifest, or `audit-log-path` in the `kube-apiserver-arg` of k3s and RKE2. RKE2's default, `server/logs/audit.log`, is read.
 
-The switch also names the container on auditd's records. A short `docker exec` and a rootless container stay unnamed.
+The switch also names the container on auditd's records, but not of a short `docker exec`, a rootless container or one in LXC.
 
-Rootless Docker isn't read, because its files belong to the user and fail the trust check. Docker Desktop on macOS and Windows keeps its containers inside its VM. Docker events aren't read on Linux: the socket they need is as good as root. Metrics leave out pod volumes and per-container interfaces.
+Rootless Docker isn't read, because its files belong to the user and fail the trust check. Docker Desktop on macOS and Windows keeps its containers inside its VM. Docker events aren't read on Linux: the socket they need is as good as root. Metrics leave out pod volumes and container interfaces.

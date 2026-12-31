@@ -205,8 +205,7 @@
       "journal": "squid.journal"
     },
     "tetragon": {
-      "events": "tetragon.events",
-      "journal": "tetragon.journal"
+      "events": "tetragon.events"
     },
     "traefik": {
       "pods": "traefik.pods"

@@ -916,7 +916,7 @@ fn docker_reads_its_containers_under_the_data_root_daemon_json_names() {
 #[test]
 fn a_service_is_not_installed_without_its_unit_or_config_and_the_reason_names_both() {
     let kubernetes: &[&str] = &["kubelet.service", "k3s.service", "rke2-agent.service"];
-    let rows: [(&str, &[&str]); 29] = [
+    let rows: [(&str, &[&str]); 32] = [
         ("nginx", &["nginx.service", "/etc/nginx/nginx.conf"]),
         ("httpd", &["apache2.service", "/etc/httpd/conf/httpd.conf"]),
         ("postgresql", &["/etc/postgresql", "postgresql*.service"]),
@@ -946,6 +946,9 @@ fn a_service_is_not_installed_without_its_unit_or_config_and_the_reason_names_bo
         ("flannel", kubernetes),
         ("ingress-nginx", kubernetes),
         ("traefik", kubernetes),
+        ("falco", &["falco-modern-bpf.service", "falco-kmod.service"]),
+        ("falco-pods", kubernetes),
+        ("tetragon", &["tetragon.service", "tetragon.log"]),
     ];
     let empty = Fs::default().host();
     let listed: Vec<&str> = rows.iter().map(|(id, _)| *id).collect();

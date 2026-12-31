@@ -17,6 +17,7 @@ use std::sync::{Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 use agent_core::file_tail::{LineFacts, docker_fields, pod_fields};
+use agent_core::platform::host_name;
 use rustix::time::{ClockId, clock_gettime};
 use serde_json::{Map, Value};
 use time::OffsetDateTime;
@@ -40,6 +41,8 @@ const SLACK: f64 = 1.0;
 /// Finds the container of an audit record.
 #[derive(Debug)]
 pub struct Containers {
+    /// This host's name, as a collector's log has the records of others too.
+    host: String,
     proc: PathBuf,
     /// Docker's folders of containers.
     docker: Vec<PathBuf>,
@@ -52,13 +55,23 @@ pub struct Containers {
 struct State {
     /// The last events by their stamp, oldest first.
     events: VecDeque<(String, Option<Fields>)>,
-    /// What each container is called, and when that was read.
-    names: HashMap<String, (Instant, Fields)>,
+    names: HashMap<String, Named>,
+}
+
+/// What a container is called.
+#[derive(Debug, Clone)]
+struct Named {
+    fields: Fields,
+    /// Whether its runtime knew it.
+    is_known: bool,
+    read: Instant,
 }
 
 /// What an audit record says of itself.
 #[derive(Debug, PartialEq)]
 struct Told<'a> {
+    /// The host it is from, where auditd is set to say.
+    node: Option<&'a str>,
     /// The time and number every record of one event has.
     stamp: &'a str,
     /// Seconds since 1970.
@@ -80,6 +93,7 @@ impl Containers {
     pub fn new() -> Option<Self> {
         let namespace = std::fs::read_link("/proc/self/ns/pid").ok()?;
         (namespace == Path::new(HOST_PROCESSES)).then(|| Self {
+            host: host_name(),
             proc: "/proc".into(),
             docker: vec![
                 docker_root(Path::new("/etc/docker/daemon.json")).join("containers"),
@@ -110,31 +124,44 @@ impl Containers {
         let (Some(cgroup), Some(stat)) = (read("cgroup"), read("stat")) else {
             return Runs::Gone;
         };
-        if !ran_at(&String::from_utf8_lossy(&stat), time) {
+        let stat = String::from_utf8_lossy(&stat);
+        if !ran_at(&stat, time) {
             return Runs::Gone;
         }
-        container_in(&String::from_utf8_lossy(&cgroup)).map_or(Runs::OnHost, Runs::In)
+        match container_in(&String::from_utf8_lossy(&cgroup)) {
+            Some(container) => Runs::In(container),
+            // With cgroup v1 it has left its container by then.
+            None if has_ended(&stat) => Runs::Gone,
+            None => Runs::OnHost,
+        }
     }
 
     /// The container `id` as its own logs name it.
     fn named(&self, state: &mut State, id: &str) -> Fields {
-        if let Some((at, fields)) = state.names.get(id)
-            && (fields.len() > 1 || at.elapsed() < LOOK_AGAIN)
+        if let Some(named) = state.names.get(id)
+            && (named.is_known || named.read.elapsed() < LOOK_AGAIN)
         {
-            return fields.clone();
+            return named.fields.clone();
         }
-        let docker = self.docker.iter().map(|folder| folder.join(id));
-        let mut fields = docker
-            .filter(|folder| folder.is_dir())
-            .find_map(|folder| docker_fields(&folder.join(format!("{id}-json.log"))))
-            .or_else(|| self.pod(id))
-            .unwrap_or_default();
+        // Docker has a pod's containers by names of its own.
+        let docker = || {
+            let mut folders = self.docker.iter().map(|folder| folder.join(id));
+            let folder = folders.find(|folder| folder.is_dir())?;
+            docker_fields(&folder.join(format!("{id}-json.log")))
+        };
+        let found = self.pod(id).or_else(docker);
+        let is_known = found.is_some();
+        let mut fields = found.unwrap_or_default();
         fields.insert("container_id".to_owned(), id.into());
         if state.names.len() >= NAMES {
             state.names.clear();
         }
-        let read = (Instant::now(), fields.clone());
-        state.names.insert(id.to_owned(), read);
+        let named = Named {
+            fields: fields.clone(),
+            is_known,
+            read: Instant::now(),
+        };
+        state.names.insert(id.to_owned(), named);
         fields
     }
 
@@ -150,6 +177,12 @@ impl Containers {
 impl LineFacts for Containers {
     fn fields(&self, line: &str) -> Option<Fields> {
         let told = told(line)?;
+        if told
+            .node
+            .is_some_and(|node| !is_same_host(node, &self.host))
+        {
+            return None;
+        }
         let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
         let mut known = state.events.iter();
         if let Some((_, fields)) = known.find(|(stamp, _)| stamp == told.stamp) {
@@ -158,6 +191,10 @@ impl LineFacts for Containers {
         // The records of an event that name no process come after the one that does.
         told.process?;
         let fields = self.look(&told).map(|id| self.named(&mut state, &id));
+        // An SELinux record comes first and has no parent, so the next one is asked as well.
+        if fields.is_none() && told.parent.is_none() {
+            return None;
+        }
         if state.events.len() >= EVENTS {
             state.events.pop_front();
         }
@@ -168,17 +205,26 @@ impl LineFacts for Containers {
     }
 }
 
-/// Reads `line`, up to the first text that a process chose.
+/// Reads `line` but for the text in it that a process chose, which is all in quotes. The kernel
+/// writes one that has a `"` as hex.
 fn told(line: &str) -> Option<Told<'_>> {
-    let (_, rest) = line.split_once("msg=audit(")?;
+    let (head, rest) = line.split_once("msg=audit(")?;
+    let node = head.strip_prefix("node=");
+    let node = node.and_then(|rest| rest.split_ascii_whitespace().next());
     let (stamp, rest) = rest.split_once(')')?;
     let time = stamp.split_once(':')?.0.parse().ok()?;
-    let own = rest.split(['"', '\'']).next()?;
+    // What a program sends itself is between single ones.
+    let own = rest.split('\'').next()?;
     let number = |name| {
-        let mut words = own.split_ascii_whitespace();
-        words.find_map(|word| word.strip_prefix(name)?.parse().ok())
+        let words = own
+            .split('"')
+            .step_by(2)
+            .flat_map(str::split_ascii_whitespace);
+        let mut numbers = words.filter_map(|word| word.strip_prefix(name)?.parse().ok());
+        numbers.next()
     };
     Some(Told {
+        node,
         stamp,
         time,
         process: number("pid="),
@@ -186,15 +232,31 @@ fn told(line: &str) -> Option<Told<'_>> {
     })
 }
 
-/// Whether the process whose `/proc/<pid>/stat` is `text` had started by `time`.
-fn ran_at(text: &str, time: f64) -> bool {
-    // The name before the last `)` can hold anything. The start is the 20th word after it.
-    let words = text.rsplit_once(')').map(|(_, words)| words);
-    let start = words.and_then(|words| words.split_ascii_whitespace().nth(19));
-    let Some(start) = start.and_then(|start| start.parse::<f64>().ok()) else {
+/// Whether two names are of one host, either of them with its domain.
+fn is_same_host(one: &str, other: &str) -> bool {
+    let [one, other] = [one, other].map(|name| name.split('.').next().unwrap_or(name));
+    one.eq_ignore_ascii_case(other)
+}
+
+/// The word at `index` of a `/proc/<pid>/stat`, from the process's state on. The name before that
+/// can hold anything, a `)` too.
+fn word(stat: &str, index: usize) -> Option<&str> {
+    let (_, words) = stat.rsplit_once(')')?;
+    words.split_ascii_whitespace().nth(index)
+}
+
+/// Whether the process with this `stat` has ended, and waits for its parent to see it.
+fn has_ended(stat: &str) -> bool {
+    matches!(word(stat, 0), Some("Z" | "X" | "x"))
+}
+
+/// Whether the process with this `stat` had started by `time`.
+fn ran_at(stat: &str, time: f64) -> bool {
+    let begun = word(stat, 19).and_then(|ticks| ticks.parse::<f64>().ok());
+    let Some(begun) = begun else {
         return false;
     };
-    let age = since_boot() - start / ticks_a_second();
+    let age = since_boot() - begun / ticks_a_second();
     let since = OffsetDateTime::now_utc() - OffsetDateTime::UNIX_EPOCH;
     age + SLACK >= since.as_seconds_f64() - time
 }
@@ -210,12 +272,13 @@ fn ticks_a_second() -> f64 {
 }
 
 /// The container that a process with this `/proc/<pid>/cgroup` is in: the outermost, as whoever
-/// is root in one can name what is inside it. A person's own cgroups are left out, as they can
-/// give those any name.
+/// is root in one can name what is inside it. Those of a person, an LXC container or a machine of
+/// systemd's are left out, as their owner can give them any name.
 fn container_in(cgroup: &str) -> Option<String> {
+    let others = ["user.slice", "lxc", "machine-", "systemd-nspawn@"];
+    let is_ours = move |part: &&str| !others.iter().any(|other| part.starts_with(other));
     let paths = cgroup.lines().filter_map(|line| line.splitn(3, ':').nth(2));
-    let paths = paths.filter(|path| !path.starts_with("/user.slice"));
-    let mut parts = paths.flat_map(|path| path.split('/'));
+    let mut parts = paths.flat_map(|path| path.split('/').take_while(is_ours));
     parts.find_map(|part| {
         let name = part.strip_suffix(".scope").unwrap_or(part);
         let id = name.rsplit(['-', ':']).next()?;
@@ -230,6 +293,7 @@ fn docker_root(path: &Path) -> PathBuf {
     let settings = std::fs::read(path).ok();
     let settings: Option<Value> = settings.and_then(|text| serde_json::from_slice(&text).ok());
     let root = settings.as_ref().and_then(|all| all["data-root"].as_str());
+    let root = root.filter(|root| !root.is_empty());
     root.unwrap_or("/var/lib/docker").into()
 }
 
@@ -254,13 +318,13 @@ mod tests {
         fn new() -> Self {
             let dir = tempfile::tempdir().unwrap();
             let at = |name: &str| dir.path().join(name);
-            let web = at("docker").join(WEB);
+            let web = at("containers").join(WEB);
             std::fs::create_dir_all(&web).unwrap();
             let config = r#"{"Name": "/web", "Config": {"Image": "nginx:1.29"}}"#;
             std::fs::write(web.join("config.v2.json"), config).unwrap();
             // One that a group may change isn't trusted.
             for (path, mode) in [
-                (at("docker"), 0o755),
+                (at("containers"), 0o755),
                 (web.clone(), 0o755),
                 (web.join("config.v2.json"), 0o644),
             ] {
@@ -272,8 +336,9 @@ mod tests {
             let link = format!("coredns-abc_kube-system_coredns-{DNS}.log");
             std::os::unix::fs::symlink(log, at("links").join(link)).unwrap();
             let containers = Containers {
+                host: "web-1".to_owned(),
                 proc: at("proc"),
-                docker: vec![at("docker")],
+                docker: vec![at("containers")],
                 links: at("links"),
                 state: Mutex::default(),
             };
@@ -285,13 +350,13 @@ mod tests {
             }
         }
 
-        /// Starts the process `id`, 100 seconds old, in `cgroup`.
-        fn start(&self, id: u32, cgroup: &str) {
+        /// Starts the process `id`, 100 seconds old, in `cgroup`, and leaves it in `state`.
+        fn start(&self, id: u32, state: char, cgroup: &str) {
             let process = self.dir.path().join(format!("proc/{id}"));
             std::fs::create_dir_all(&process).unwrap();
             let ticks = (since_boot() - 100.0) * ticks_a_second();
             let words = "0 ".repeat(18);
-            let stat = format!("{id} (a) b) S {words}{ticks:.0} 0 0\n");
+            let stat = format!("{id} (a) b) {state} {words}{ticks:.0} 0 0\n");
             std::fs::write(process.join("stat"), stat).unwrap();
             std::fs::write(process.join("cgroup"), cgroup).unwrap();
         }
@@ -300,10 +365,11 @@ mod tests {
     #[test]
     fn each_record_of_an_event_has_the_container_of_its_process_or_that_ones_parent() {
         let me = Fixture::new();
-        me.start(10, &format!("0::/system.slice/docker-{WEB}.scope\n"));
-        me.start(11, "0::/system.slice/sshd.service\n");
+        me.start(10, 'S', &format!("0::/system.slice/docker-{WEB}.scope\n"));
+        me.start(11, 'S', "0::/system.slice/sshd.service\n");
+        me.start(13, 'Z', "4:memory:/\n0::/\n");
         let pod = "0::/kubepods.slice/kubepods-pod0a1b.slice";
-        me.start(12, &format!("{pod}/cri-containerd-{DNS}.scope\n"));
+        me.start(12, 'S', &format!("{pod}/cri-containerd-{DNS}.scope\n"));
         let web = json!({ "container_id": WEB, "container": "web", "image": "nginx:1.29" });
         let dns = json!({
             "container_id": DNS, "namespace": "kube-system", "pod": "coredns-abc",
@@ -330,6 +396,22 @@ mod tests {
             // A process picks its own name and arguments.
             (0.0, 9, "ppid=1 comm=\"x pid=10 \"", None),
             (0.0, 10, "msg='op=login pid=10 '", None),
+            // An SELinux record whose process is gone, then the one that has its parent.
+            (
+                0.0,
+                11,
+                "avc:  denied  { read } for  pid=99 comm=\"id\"",
+                None,
+            ),
+            (0.0, 11, "ppid=10 pid=99 comm=\"id\"", Some(&web)),
+            (
+                0.0,
+                12,
+                "apparmor=\"DENIED\" name=\"/x\" pid=10 comm=\"cat\"",
+                Some(&web),
+            ),
+            // One that has ended, by the process that started it.
+            (0.0, 13, "ppid=10 pid=13 comm=\"id\"", Some(&web)),
         ] {
             let time = me.now - age;
             let line = format!("type=X msg=audit({time:.3}:{number}): {rest}");
@@ -337,6 +419,31 @@ mod tests {
             assert_eq!(got.as_ref(), want, "{number} {rest}");
         }
         assert_eq!(me.containers.fields("not an audit record"), None);
+        // A collector's log has the records of other hosts, whose numbers are of their own.
+        for (node, is_named) in [("WEB-1.example.com", true), ("web-2", false)] {
+            let time = me.now;
+            let line = format!("node={node} type=X msg=audit({time:.3}:{node}): ppid=1 pid=10");
+            assert_eq!(me.containers.fields(&line).is_some(), is_named, "{node}");
+        }
+    }
+
+    #[test]
+    fn a_container_docker_cannot_name_is_asked_about_once() {
+        let me = Fixture::new();
+        let mut state = State::default();
+        let config = me
+            .dir
+            .path()
+            .join("containers")
+            .join(WEB)
+            .join("config.v2.json");
+        std::fs::write(&config, "{").unwrap();
+        for id in [WEB, DNS, "0"] {
+            me.containers.named(&mut state, id);
+        }
+        let known = [WEB, DNS, "0"].map(|id| state.names[id].is_known);
+        assert_eq!(known, [true, true, false]);
+        assert_eq!(state.names[WEB].fields.len(), 1);
     }
 
     #[test]
@@ -351,6 +458,8 @@ mod tests {
             ("12:pids:/\n1:name=systemd:/kubepods/pod1/ID\n0::/", true),
             ("0::/machine.slice/libpod-conmon-ID.scope", false),
             ("0::/user.slice/user-1000.slice/docker-ID.scope", false),
+            ("0::/lxc.payload.a/system.slice/docker-ID.scope", false),
+            ("0::/machine.slice/machine-a.scope/docker-ID.scope", false),
             ("0::/system.slice/docker.service", false),
             ("0::/system.slice/docker-1D.scope", false),
             ("", false),
@@ -364,6 +473,8 @@ mod tests {
     fn dockers_folder_is_the_one_its_settings_name() {
         let dir = tempfile::tempdir().unwrap();
         let file = dir.path().join("daemon.json");
+        assert_eq!(docker_root(&file), Path::new("/var/lib/docker"));
+        std::fs::write(&file, r#"{"data-root": ""}"#).unwrap();
         assert_eq!(docker_root(&file), Path::new("/var/lib/docker"));
         std::fs::write(&file, r#"{"data-root": "/data/docker"}"#).unwrap();
         assert_eq!(docker_root(&file), Path::new("/data/docker"));

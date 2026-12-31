@@ -26,13 +26,13 @@ use agent_core::catalogue::Catalogue;
 use agent_core::cert_health::{CertWatch, ExplainTls};
 use agent_core::checks::source::{ChecksSource, Settings as ChecksSettings};
 use agent_core::config::{
-    AgentConfig, DiscoverSection, FilterSection, LogLevel, MetricsSection, Origin, SinkSection,
-    SourceSection,
+    AgentConfig, DiscoverSection, FileSection, FilterSection, LogLevel, MetricsSection, Origin,
+    SinkSection, SourceSection,
 };
 use agent_core::cursor::{CursorStore, replace_private_file};
 use agent_core::discover::{self, BuildFilter, BuildSource, Service, ServicesSource};
 use agent_core::file_sink::{FileSink, NdjsonFile, Rotation};
-use agent_core::file_tail::FileTailSource;
+use agent_core::file_tail::{FileTailConfig, FileTailSource};
 use agent_core::filter::{FilteredSink, FilteredSource, RecordFilter, Scrubbing};
 use agent_core::grpc_sink::GrpcSink;
 use agent_core::hashes::{self, Hashes};
@@ -436,10 +436,7 @@ fn build_source(
 ) -> Result<Arc<dyn Source>, String> {
     let source: Arc<dyn Source> = match section {
         SourceSection::File(file) => {
-            let mut tail = file.to_tail_config(host, agent);
-            if filtering.containers {
-                tail.facts = platform.container_facts(&file.paths);
-            }
+            let tail = tail_config(platform, file, host, agent, filtering.containers);
             Arc::new(FileTailSource::new(tail))
         }
         other @ (SourceSection::WindowsEventLog(_)
@@ -459,6 +456,21 @@ fn build_source(
     } else {
         filtered
     }))
+}
+
+/// What a file source reads. `containers` is whether the site turned container logs on.
+fn tail_config(
+    platform: &dyn Platform,
+    file: &FileSection,
+    host: &Host,
+    agent: &AgentInfo,
+    containers: bool,
+) -> FileTailConfig {
+    let mut tail = file.to_tail_config(host, agent);
+    if containers {
+        tail.facts = platform.container_facts(&file.paths);
+    }
+    tail
 }
 
 /// The filter for `section`'s rules and those of every source, with the default scrub. Its drops
@@ -2837,6 +2849,35 @@ mod tests {
                 "{extra}: the reloaded pipeline keeps the boot tap"
             );
             running = next;
+        }
+    }
+
+    #[test]
+    fn audit_records_name_their_container_only_with_the_switch_on() {
+        let host = Host {
+            id: None,
+            name: "h".into(),
+            os: "linux".into(),
+            via: None,
+        };
+        let agent = AgentInfo {
+            version: "1".into(),
+            id: "a".into(),
+        };
+        let platform = platform();
+        for path in ["/var/log/audit/audit.log", "/var/log/audit/*.log", "/a.log"] {
+            let file = serde_json::json!({ "name": "a", "paths": [path] });
+            let file: FileSection = serde_json::from_value(file).unwrap();
+            let has_facts = |on| {
+                tail_config(&*platform, &file, &host, &agent, on)
+                    .facts
+                    .is_some()
+            };
+            // An agent that is in a container itself can't tell.
+            let is_host = std::fs::read_link("/proc/self/ns/pid")
+                .is_ok_and(|link| link == Path::new("pid:[4026531836]"));
+            assert!(!has_facts(false), "{path}");
+            assert_eq!(has_facts(true), is_host && path != "/a.log", "{path}");
         }
     }
 

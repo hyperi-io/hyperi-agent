@@ -47,6 +47,7 @@ use agent_core::config::{
     SourceSection, StartSection,
 };
 use agent_core::discover::Service;
+#[cfg(target_os = "linux")]
 use agent_core::file_tail::LineFacts;
 use agent_core::platform::{
     BuildError, DefaultPaths, Detected, HostFacts, Platform, UnsupportedSource, host_name,
@@ -187,7 +188,8 @@ impl Platform for LinuxPlatform {
 
     #[cfg(target_os = "linux")]
     fn container_facts(&self, paths: &[String]) -> Option<Arc<dyn LineFacts>> {
-        if paths != [AUDIT_LOG] {
+        // One that reads the older files too, or by a pattern, reads the same records.
+        if !paths.iter().any(|path| path.starts_with("/var/log/audit/")) {
             return None;
         }
         let containers = audit::Containers::new();
