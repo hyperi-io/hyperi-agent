@@ -412,8 +412,16 @@ chown -R 1001:1001 "${work}/tree"
 tar -czf "${work}/other/${name}" -C "${work}/tree" .
 refuses "unpacked as uid 0 0" "${work}/other"
 
-HYPERI_AGENT_URL="file://${signed}" sh "${work}/install.sh" || fail "the signed tarball did not install"
+HYPERI_AGENT_URL="file://${signed}" sh "${work}/install.sh" >"${work}/install.out" 2>&1 || fail "the signed tarball did not install: $(cat "${work}/install.out")"
 wait_for "${running}" "the service runs after a signed tarball install"
+if [ -d /run/systemd/system ]; then
+	grep -q 'its first records are delivered' "${work}/install.out" || fail "install.sh does not say the agent delivered: $(cat "${work}/install.out")"
+	echo "ok: install.sh waits for the first records to be delivered"
+fi
+service stop
+HYPERI_AGENT_URL="file://${signed}" sh "${work}/install.sh" || fail "an install over a service the site had stopped failed"
+service start
+wait_for "${running}" "an install over a stopped service leaves it for the site to start"
 for file in LICENSE THIRD-PARTY-NOTICES; do
 	[ -s "/usr/share/doc/hyperi-agent/${file}" ] || fail "the tarball install left out ${file}"
 done
@@ -440,7 +448,9 @@ echo "ok: --uninstall removes a tarball install, its config, state, logs and use
 # An agent that stops as it starts isn't running, though the service manager shows it so for a moment.
 mkdir -p /etc/hyperi-agent
 echo 'no_such_key: 1' >/etc/hyperi-agent/agent.yaml
-HYPERI_AGENT_URL="file://${signed}" sh "${work}/install.sh" >"${work}/install.out" 2>&1 || fail "the install failed on a config the agent rejects"
+if HYPERI_AGENT_URL="file://${signed}" sh "${work}/install.sh" >"${work}/install.out" 2>&1; then
+	fail "the install succeeded with a config the agent rejects"
+fi
 grep -q "but the service isn't running" "${work}/install.out" || fail "install.sh does not say the agent stopped: $(cat "${work}/install.out")"
 # A licence file that can't be removed, here a folder, doesn't end the removal early.
 rm /usr/share/doc/hyperi-agent/LICENSE
@@ -449,4 +459,4 @@ sh "${work}/install.sh" --uninstall >"${work}/remove.out" 2>&1 || fail "the seco
 grep -q "couldn't remove the licence files" "${work}/remove.out" || fail "the removal doesn't name the licence files it left"
 grep -q "hyperi-agent is removed" "${work}/remove.out" || fail "a licence file that stays ended the removal early"
 rm -r /usr/share/doc/hyperi-agent
-echo "ok: install.sh says when the agent doesn't stay running"
+echo "ok: install.sh fails when the agent doesn't stay running"

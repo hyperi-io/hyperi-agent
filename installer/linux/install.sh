@@ -320,9 +320,29 @@ service_stays() {
 	service_running && sleep 3 && service_running
 }
 
+# The agent's log lines since the install began, or all of them on macOS. None under OpenRC, as each
+# syslog daemon has its own file.
+agent_log() {
+	if [ "${os}" = macos ]; then
+		cat "${logs}/agent.log" 2>/dev/null || true
+	elif [ -d /run/systemd/system ]; then
+		journalctl -u hyperi-agent --since "${began}" --output=cat --no-pager --quiet 2>/dev/null || true
+	fi
+}
+
+# Whether the agent has delivered since it last started: yes, no, or quiet for a log with no start in it.
+delivered() {
+	agent_log | awk '
+		BEGIN { said = "quiet" }
+		/agent starting/ { said = "no" }
+		/the first records since the start are delivered/ { said = "yes" }
+		END { print said }'
+}
+
 # Ends the install with what's left to do: the config, when there is none. With one, or a macOS
-# profile, the package or launchd has started the service, so it says whether that worked. $1 is
-# the version line, $2 the config path and $3 where to look when the service isn't running.
+# profile, the package or launchd has started the service, so it says whether that worked, and
+# fails when a service that should be up is down. $1 is the version line, $2 the config path and
+# $3 where to look.
 finish() {
 	if [ ! -f "$2" ] && { [ "${os}" = linux ] || [ ! -f "${managed}" ]; }; then
 		if [ "${os}" = macos ]; then
@@ -337,11 +357,24 @@ finish() {
 		n=$((n + 1))
 		sleep 1
 	done
-	if service_stays; then
-		echo "$1 is installed and running."
-	else
+	if ! service_stays; then
 		echo "$1 is installed, but the service isn't running. Look in $3."
+		! ${should_run} || exit 1
+		return
 	fi
+	n=0
+	while [ "$(delivered)" = no ] && [ "${n}" -lt 30 ]; do
+		n=$((n + 1))
+		sleep 2
+	done
+	case "$(delivered)" in
+	yes) echo "$1 is installed and running, and its first records are delivered." ;;
+	no)
+		echo "$1 is installed and running, but it delivered nothing in a minute. Look in $3."
+		agent_log | grep -E 'WARN|ERROR' | tail -n 1
+		;;
+	*) echo "$1 is installed and running." ;;
+	esac
 }
 
 # Unloads the daemon and waits until launchd lets it go, as a bootstrap before then fails. bootout
@@ -416,6 +449,8 @@ local_pkgs=false
 case "${base}" in /*) local_pkgs=true ;; esac
 work=$(mktemp -d)
 trap 'rm -rf "${work}"' EXIT
+began=$(date '+%Y-%m-%d %H:%M:%S')
+should_run=true
 
 if [ "${os}" = macos ]; then
 	macos
@@ -431,6 +466,10 @@ x86_64 | amd64) deb_arch=amd64 arch=x86_64 ;;
 aarch64 | arm64) deb_arch=arm64 arch=aarch64 ;;
 *) die "no build for $(uname -m)" ;;
 esac
+
+# An upgrade leaves a stopped service stopped, and an image build has no init to start one.
+if [ -e /usr/bin/hyperi-agent ] && ! service_running; then should_run=false; fi
+if [ ! -d /run/systemd/system ] && [ ! -d /run/openrc ]; then should_run=false; fi
 
 distro=""
 if [ -r /etc/os-release ]; then

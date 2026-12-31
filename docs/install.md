@@ -64,7 +64,7 @@ curl -fsSLO https://downloads.hyperi.io/hyperi-agent/linux/latest/install.sh
 sudo sh install.sh
 ```
 
-The package starts the service when the config is there at install, else start it once you place one. Each build is a static binary needing no system libraries. [Supported distros](supported-distros.md) lists where CI tests it.
+The package starts the service when the config is there at install, else start it once you place one. `install.sh` then waits up to a minute for the first records to be delivered and says whether they were. It exits 1 when the service should be up and isn't. Each build is a static binary needing no system libraries. [Supported distros](supported-distros.md) lists where CI tests it.
 
 - Where no package fits, or rpm is older than 4.16 (RHEL 7 and 8, Amazon Linux 2, SLES 15), `install.sh` installs the tarball after checking it against the release's signed `SHA384SUMS`.
 - Upgrade with the distro's package manager, or run `install.sh` again. Both keep the config and state. An upgrade restarts a running service and leaves one you stopped, disabled or masked as it is.
@@ -81,7 +81,7 @@ curl -fsSLO https://downloads.hyperi.io/hyperi-agent/macos/latest/install.sh
 sudo sh install.sh
 ```
 
-It checks the tarball against the signed `SHA384SUMS` with the system's LibreSSL. The program is in `/Library/Application Support/HyperI/Agent/bin`, which root alone can write, with a link at `/usr/local/bin/hyperi-agent`. The daemon starts once a config or managed profile is there. Running a newer `install.sh` upgrades it.
+It checks the tarball against the signed `SHA384SUMS` with the system's LibreSSL. The program is in `/Library/Application Support/HyperI/Agent/bin`, which root alone can write, with a link at `/usr/local/bin/hyperi-agent`. The daemon starts once a config or managed profile is there, and `install.sh` waits for its first delivery as on Linux. Running a newer `install.sh` upgrades it.
 
 Releases ship no macOS pkg. An MDM deploys the agent by running `install.sh` as a root script ([fleet installs](#fleet-installs)).
 

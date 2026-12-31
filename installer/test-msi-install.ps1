@@ -76,6 +76,7 @@ WaitFor {
 } 30 'Event Viewer shows the start event (id 1) with its text'
 $ServiceLog = Join-Path $Data 'state\agent.log'
 WaitFor { (Test-Path $ServiceLog) -and (Select-String -Path $ServiceLog -Pattern 'agent starting' -Quiet) } 30 'the service writes its log to state\agent.log'
+WaitFor { Select-String -Path $ServiceLog -Pattern 'the first records since the start are delivered' -Quiet } 60 'the service delivers its first records'
 # Windows Installer keeps ARPPRODUCTICON as ProductIcon in its own product key.
 $product = Get-ItemProperty 'HKLM:\SOFTWARE\Classes\Installer\Products\*' |
     Where-Object { $_.PSObject.Properties['ProductName'] -and $_.ProductName -eq 'HyperI Agent' }

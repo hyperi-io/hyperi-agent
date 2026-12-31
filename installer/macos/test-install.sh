@@ -130,9 +130,9 @@ if ! env HYPERI_AGENT_URL="file://${signed}" sh "${work}/install.sh" >"${work}/i
 	fail "the signed install failed"
 fi
 cat "${work}/install.out"
-grep -q 'is installed and running\.$' "${work}/install.out" || fail "install.sh does not say the agent is running"
+grep -q 'is installed and running, and its first records are delivered\.$' "${work}/install.out" || fail "install.sh does not say the agent delivered"
 [ -s "${support}/doc/LICENSE" ] && [ -s "${support}/doc/THIRD-PARTY-NOTICES" ] || fail "the install left out the licence files"
-echo "ok: install.sh says the agent is running when the config was already there"
+echo "ok: install.sh says the agent runs and delivers when the config was already there"
 # shellcheck disable=SC2016 # wait_for evaluates it.
 wait_for '[ -n "$(agent_pid)" ]' "the daemon runs after a signed install"
 first=$(agent_pid)
