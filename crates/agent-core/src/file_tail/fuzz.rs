@@ -10,7 +10,6 @@
 //! The cargo-fuzz targets in `fuzz/` and the seed replay test call these, so both check the
 //! same things. A byte or two at the front of the input picks the parser's settings.
 
-use std::cell::RefCell;
 use std::fs::File;
 use std::path::{Path, PathBuf};
 use std::time::Instant;
@@ -25,8 +24,8 @@ use super::dns::{self, DateOrder, MAX_LABEL_BYTES, MAX_NAME_BYTES};
 use super::format::{Format, MAX_NAMES_BYTES, Names, split_csv};
 use super::held::Held;
 use super::{
-    Encoding, Head, Line, Text, Tracked, align, decode_position, encode_position, leading_nuls,
-    line_limit, take_lines,
+    Encoding, Head, Line, Mark, TailWindow, Text, Tracked, align, decode_position, encode_position,
+    leading_nuls, line_limit, take_lines,
 };
 use crate::cursor::Cursor;
 
@@ -227,16 +226,17 @@ fn cut(text: Text, body: &[u8], limit: usize, read: usize) -> Option<(Vec<Line>,
         skipping: false,
         grew_at: Instant::now(),
         padding: 0,
-        mark: (0, Head::of(b"")),
+        mark: Mark::default(),
+        held: Vec::new(),
         rewrites: 0,
         index: None,
         first: 0,
         pending: None,
         runs: [None, None],
-        dropping: [false, false],
+        cuts: [Vec::new(), Vec::new()],
         holding: None,
         names: None,
-        tail_window: RefCell::default(),
+        tail_window: TailWindow::default(),
     };
     let mut lines = Vec::new();
     for chunk in body.chunks(read) {

@@ -98,7 +98,7 @@ impl OneFile {
         tracked.consumed = 0;
         tracked.partial.clear();
         tracked.skipping = false;
-        tracked.tail_window.replace(TailWindow::default());
+        tracked.tail_window = TailWindow::default();
         Some(tracked)
     }
 
