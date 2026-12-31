@@ -68,6 +68,7 @@ The package starts the service when the config is there at install, else start i
 
 - Where no package fits, or rpm is older than 4.16 (RHEL 7 and 8, Amazon Linux 2, SLES 15), `install.sh` installs the tarball after checking it against the release's signed `SHA384SUMS`.
 - Upgrade with the distro's package manager, or run `install.sh` again. Both keep the config and state. An upgrade restarts a running service and leaves one you stopped, disabled or masked as it is.
+- For a host whose audit trail matters, put `audit=1` on the kernel's command line. Without it the kernel can lose most audit events while auditd is stalled, and its own count of lost events stays at 0. `validate --explain` and the agent's log name a host booted without it.
 - A first install, from a deb, an rpm or the tarball, stops when the filesystem holding `/var/lib/hyperi-agent` has under 200 MB free. apk runs its scripts after it unpacks, so Alpine isn't checked.
 
 Every Linux install runs it as the `hyperi-agent` user, which reads every log through `CAP_DAC_READ_SEARCH`. Under systemd it can write nothing but `/var/lib/hyperi-agent`, `/var/log/hyperi-agent` and a private `/tmp` that goes when the service stops. Its limits are fewer on [older systemd](supported-distros.md#older-systemd). OpenRC sets the user and capability and confines no writes. systemd restarts it if it fails or stops answering its watchdog, and OpenRC's `supervise-daemon` if it dies. It logs to the journal, or to syslog under OpenRC.

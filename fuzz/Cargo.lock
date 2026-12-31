@@ -99,6 +99,7 @@ dependencies = [
  "agent-core",
  "bytes",
  "roxmltree",
+ "serde",
  "serde_json",
  "thiserror",
  "time",

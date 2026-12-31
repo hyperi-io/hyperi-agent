@@ -30,6 +30,7 @@ mod site;
 mod tls;
 
 use std::collections::BTreeMap;
+use std::fmt::Write as _;
 use std::fs::File;
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
@@ -113,6 +114,7 @@ struct Layout<'a> {
     auth: &'a [&'a str],
     syslog: &'a [&'a str],
     audit: &'a str,
+    cmdline: &'a str,
     packages: &'a [&'a str],
     journald: &'a str,
 }
@@ -121,6 +123,7 @@ const LIVE: Layout<'static> = Layout {
     auth: AUTH_LOGS,
     syslog: SYSLOG_LOGS,
     audit: AUDIT_LOG,
+    cmdline: "/proc/cmdline",
     packages: PACKAGE_LOGS,
     journald: JOURNALD_RUNNING,
 };
@@ -317,6 +320,17 @@ fn has_log(path: &str) -> bool {
         .is_ok()
 }
 
+/// What a host started without `audit=1` risks: the kernel's own count of lost events stays at 0.
+const NOT_FROM_BOOT: &str = "wasn't booted with `audit=1`, so audit events can be lost without a \
+     count when auditd stalls";
+
+/// Whether the kernel's command line turns auditing on, as the kernel reads it: the last one wins.
+fn audits_from_boot(cmdline: &str) -> bool {
+    let mut values = cmdline.split_ascii_whitespace().rev();
+    let last = values.find_map(|word| word.strip_prefix("audit="));
+    matches!(last, Some("1" | "on"))
+}
+
 /// The default sources at `level`: `auth`, `audit`, the package manager logs and the journal at
 /// every level, with more of the journal at each. A system log file can't be read by priority, so
 /// it waits for `medium`.
@@ -328,9 +342,14 @@ fn default_sources(layout: &Layout<'_>, level: Level, why: &str) -> Vec<Detected
     let is_there = Path::new(layout.audit).exists();
     let audit = is_there && has_log(layout.audit) && File::open(layout.audit).is_ok();
     if is_there {
+        let mut reason = format!("{} exists", layout.audit);
+        if std::fs::read_to_string(layout.cmdline).is_ok_and(|line| !audits_from_boot(&line)) {
+            tracing::warn!("this host {NOT_FROM_BOOT}");
+            let _ = write!(reason, ", and this host {NOT_FROM_BOOT}");
+        }
         found.push(Detected {
             section: SourceSection::File(FileSection::new("audit", vec![layout.audit.to_owned()])),
-            reason: format!("{} exists", layout.audit),
+            reason,
         });
     }
     let at = format!("collection level {level} ({why})");
@@ -595,6 +614,7 @@ mod tests {
                     auth: &[],
                     syslog: &[],
                     audit: refused,
+                    cmdline: "/no/such/cmdline",
                     packages: &[],
                     journald: &journal,
                 };
@@ -646,6 +666,35 @@ mod tests {
             })
             .unwrap_or_default();
         (names, matches)
+    }
+
+    #[test]
+    fn an_audit_log_is_read_with_a_word_on_a_host_not_booted_with_audit_on() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = |name: &str| dir.path().join(name).display().to_string();
+        let (audit, cmdline) = (path("audit.log"), path("cmdline"));
+        std::fs::write(&audit, "").unwrap();
+        // (the kernel's command line, whether the reason has the word)
+        for (line, is_told) in [
+            ("BOOT_IMAGE=/vmlinuz root=/dev/sda1 ro audit=1\n", false),
+            ("audit=on quiet", false),
+            ("audit=1 audit=0", true),
+            ("audit=0 audit=1", false),
+            ("ro quiet", true),
+            ("ro xaudit=1 audit_backlog_limit=8192", true),
+        ] {
+            std::fs::write(&cmdline, line).unwrap();
+            let layout = Layout {
+                auth: &[],
+                syslog: &[],
+                audit: &audit,
+                cmdline: &cmdline,
+                packages: &[],
+                journald: "/no/such/journal",
+            };
+            let reason = &default_sources(&layout, Level::Low, "test")[0].reason;
+            assert_eq!(reason.contains(NOT_FROM_BOOT), is_told, "{line}: {reason}");
+        }
     }
 
     #[test]
@@ -730,11 +779,13 @@ mod tests {
                 &none,
             ),
         ];
+        let cmdline = path("cmdline");
         for (audit, syslog, journal, level, names, matches) in cases {
             let layout = Layout {
                 auth: &[&auth],
                 syslog: &[syslog],
                 audit,
+                cmdline: &cmdline,
                 packages: &["/no/such/yum.log", &dpkg],
                 journald: journal,
             };
