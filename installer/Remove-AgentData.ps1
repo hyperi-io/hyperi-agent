@@ -110,18 +110,13 @@ if ($script:kept.Count) {
     }
     Write-Host "$($script:kept.Count) file(s) may hold records that weren't sent, so they stay: $($script:kept -join ', ')"
 }
-# Windows holds the profile for a moment after the service stops.
-$until = (Get-Date).AddSeconds(30)
-do {
-    $failed = $null
-    try {
-        Get-CimInstance Win32_UserProfile -Filter "SID='$Sid'" | Remove-CimInstance
-    } catch {
-        $failed = $_.Exception.Message
-        Start-Sleep -Milliseconds 500
-    }
-} while ($failed -and (Get-Date) -lt $until)
-if ($failed) { Write-Host "the service account's profile was not removed: $failed" }
+# Once the service has run, Windows keeps its account's profile loaded until a restart.
+$account = Get-CimInstance Win32_UserProfile -Filter "SID='$Sid'"
+if ($account.Loaded) {
+    Write-Host "$($account.LocalPath) stays: Windows uses the service account's profile until it restarts"
+} elseif ($account) {
+    try { Remove-CimInstance $account } catch { Write-Host "$($account.LocalPath) was not removed: $($_.Exception.Message)" }
+}
 if ($Copy) {
     [IO.File]::Delete($PSCommandPath)
     foreach ($path in $PSScriptRoot, (Split-Path $PSScriptRoot)) {

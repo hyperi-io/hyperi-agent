@@ -101,6 +101,7 @@ An uninstall leaves the host as it was before the install. The program, service,
 Files in the agent's folders that may hold the only copy of a record stay, for an administrator alone. Those are the disk queue, `rejects.ndjson` and a `file` sink's `.ndjson` output, or on Linux anything in `/var/log/hyperi-agent`. The uninstall names them, on Windows in the `/l*v` log. A reinstall sends the queue.
 
 - On Windows, Add or Remove Programs does the same. `msiexec` needs the MSI of the version installed. To remove records after an uninstall, delete `C:\ProgramData\HyperI\Agent`.
+- Windows keeps the service account's profile, `C:\Windows\ServiceProfiles\HyperIAgent`, in use until it restarts, so the uninstall leaves it. After a restart, remove it as an administrator with `Get-CimInstance Win32_UserProfile | Where-Object LocalPath -like '*\ServiceProfiles\HyperIAgent' | Remove-CimInstance`.
 - For a package, download [install.sh](https://downloads.hyperi.io/hyperi-agent/linux/latest/install.sh) first. When the package manager fails, it stops with everything else in place.
 - `apt remove`, `dnf remove` and `apk del` keep the config, state and account, so a reinstall resumes where it stopped. `apt purge` removes those, unsent records too, and leaves the repo entry.
 - A `state_dir` outside the agent's own folders stays, and so does a profile an MDM or Group Policy put there.
@@ -142,11 +143,3 @@ wget -qO /etc/apk/keys/hyperi-agent.rsa.pub https://downloads.hyperi.io/keys/hyp
 echo https://downloads.hyperi.io/hyperi-agent/apk/release >>/etc/apk/repositories
 apk add --update-cache hyperi-agent
 ```
-
-## Moving from beta
-
-A beta install keeps following the beta channel, which gets no more releases. Moving it keeps the config, state and cursors:
-
-- Windows: install the release MSI over it. The upgrade moves the update task to the release channel and feed. A site that set its own `UPDATEFEED` points it at a release feed too.
-- Linux from a repo: change `beta` to `stable` in the apt line, or to `release` in the rpm or apk one, then upgrade the package.
-- Linux from the tarball, and macOS: run the release `install.sh` above.

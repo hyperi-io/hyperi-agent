@@ -149,7 +149,8 @@ function HostTraces {
     @(
         Get-ChildItem $folders -Force -ErrorAction SilentlyContinue | ForEach-Object { $_.FullName }
         Get-ChildItem $services, "$services\EventLog\Application", 'HKLM:\SOFTWARE' -ErrorAction SilentlyContinue | ForEach-Object { $_.Name }
-        Get-CimInstance Win32_UserProfile -Filter "SID='$ServiceSid'" | ForEach-Object { "HyperI profile $($_.LocalPath)" }
+        # Windows keeps one loaded until a restart, which the uninstall says.
+        Get-CimInstance Win32_UserProfile -Filter "SID='$ServiceSid'" | Where-Object { -not $_.Loaded } | ForEach-Object { "HyperI profile $($_.LocalPath)" }
     ) | Where-Object { $_ -like '*HyperI*' -and $_ -notlike '*hyperitest*' }
 }
 $TracesBefore = @(HostTraces)

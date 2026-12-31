@@ -268,6 +268,7 @@ Check (-not (Test-Path 'HKLM:\SOFTWARE\HyperI')) 'the uninstall removed its reco
 Msiexec 'i' $First 'install-to-purge.log'
 Msiexec 'x' $First 'purge.log' @('PURGE=1')
 Check-NoTrace 'a purge'
+Check (Select-String -Path 'purge.log' -SimpleMatch -Pattern "Windows uses the service account's profile until it restarts" -Quiet) 'its log says the profile stays until a restart'
 
 # A drive with less than the 200 MB of headroom the state folder needs refuses the install and
 # says how much it wants. STATEFOLDER puts the state folder on a 100 MB drive made for the test.
