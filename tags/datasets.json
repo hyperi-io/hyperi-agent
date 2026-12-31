@@ -116,6 +116,10 @@
       "smtp-receive": "exchange.smtp_receive",
       "smtp-send": "exchange.smtp_send"
     },
+    "exim": {
+      "journal": "exim.journal",
+      "log": "exim.log"
+    },
     "falco": {
       "journal": "falco.journal"
     },
@@ -179,6 +183,12 @@
     "nps": {
       "accounting": "nps.accounting"
     },
+    "php-fpm": {
+      "error": "php-fpm.error",
+      "journal": "php-fpm.journal",
+      "php": "php-fpm.php",
+      "slow": "php-fpm.slow"
+    },
     "postfix": {
       "journal": "postfix.journal",
       "mail": "postfix.mail"
@@ -191,6 +201,10 @@
     },
     "rancher": {
       "pods": "rancher.pods"
+    },
+    "redis": {
+      "journal": "redis.journal",
+      "server": "redis.server"
     },
     "rke2": {
       "audit": "kubernetes.audit",
@@ -214,8 +228,22 @@
     "tetragon": {
       "events": "tetragon.events"
     },
+    "tomcat": {
+      "access": "tomcat.access",
+      "catalina": "tomcat.catalina",
+      "journal": "tomcat.journal"
+    },
     "traefik": {
       "pods": "traefik.pods"
+    },
+    "valkey": {
+      "journal": "valkey.journal",
+      "server": "valkey.server"
+    },
+    "vsftpd": {
+      "journal": "vsftpd.journal",
+      "log": "vsftpd.log",
+      "xferlog": "vsftpd.xferlog"
     }
   }
 }

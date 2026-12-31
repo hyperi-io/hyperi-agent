@@ -125,6 +125,9 @@ pub fn check_trusted_path(path: &Path) -> Result<(), SecretFileError> {
 /// [`check_trusted_path`] with root and the account `owner` trusted, in place of the agent's own
 /// user, as for a service's config that its own account owns.
 ///
+/// The account's main group is trusted too when it has the account's name, as Debian's
+/// `/etc/redis` lets it write.
+///
 /// # Errors
 ///
 /// Returns [`SecretFileError`] naming the part of the path that failed, or an `owner` the host
@@ -146,14 +149,28 @@ pub fn check_trusted_path_owned_by(path: &Path, owner: &str) -> Result<(), Secre
     }
 }
 
-/// Root and the account `owner` trusted, and no group.
+/// Root and the account `owner` trusted, with the account's own group where it has one.
 #[cfg(unix)]
 fn trusting(owner: &str) -> Result<fs_mistrust::Mistrust, fs_mistrust::Error> {
-    fs_mistrust::Mistrust::builder()
-        .ignore_environment()
-        .trust_user(owner)
-        .trust_no_group_id()
-        .build()
+    let mut trust = fs_mistrust::Mistrust::builder();
+    trust.ignore_environment().trust_user(owner);
+    match own_group(owner) {
+        Some(gid) => trust.trust_group(gid),
+        None => trust.trust_no_group_id(),
+    };
+    trust.build()
+}
+
+/// The main group of the account `owner`, when it has the account's name. Any other group may
+/// have members who aren't meant to act for the account.
+#[cfg(unix)]
+fn own_group(owner: &str) -> Option<u32> {
+    if owner == "root" {
+        return None;
+    }
+    let account = pwd_grp::getpwnam(owner).ok().flatten()?;
+    let group = pwd_grp::getgrgid(account.gid).ok().flatten()?;
+    (group.gid != 0 && group.name == account.name).then_some(group.gid)
 }
 
 /// Why a file an administrator alone should control can't be relied on.
@@ -575,5 +592,19 @@ mod tests {
             .unwrap_err()
             .to_string();
         assert!(missing.contains("no-such-account-hyperi"), "{missing}");
+
+        let account = pwd_grp::getpwuid(rustix::process::getuid().as_raw())
+            .unwrap()
+            .unwrap();
+        let group = pwd_grp::getgrgid(account.gid).unwrap().unwrap();
+        let has_own_group = !is_root && group.name == account.name;
+        std::os::unix::fs::chown(&file, None, Some(account.gid)).unwrap();
+        // (mode, trusted): the account's own group may write, and nobody else.
+        for (mode, trusted) in [(0o664, has_own_group), (0o646, false)] {
+            fs::set_permissions(&file, fs::Permissions::from_mode(mode)).unwrap();
+            let got = check_trusted_path_owned_by(&file, &account.name);
+            assert_eq!(got.is_ok(), trusted, "{mode:o}: {got:?}");
+            assert!(check_trusted_path_owned_by(&file, "root").is_err());
+        }
     }
 }

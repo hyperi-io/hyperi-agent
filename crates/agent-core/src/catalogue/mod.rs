@@ -92,6 +92,30 @@ const BUILT_IN: &[(&str, &str)] = &[
         include_str!("../../../../catalogue/linux/samba.yaml"),
     ),
     (
+        "catalogue/linux/tomcat.yaml",
+        include_str!("../../../../catalogue/linux/tomcat.yaml"),
+    ),
+    (
+        "catalogue/linux/php-fpm.yaml",
+        include_str!("../../../../catalogue/linux/php-fpm.yaml"),
+    ),
+    (
+        "catalogue/linux/redis.yaml",
+        include_str!("../../../../catalogue/linux/redis.yaml"),
+    ),
+    (
+        "catalogue/linux/valkey.yaml",
+        include_str!("../../../../catalogue/linux/valkey.yaml"),
+    ),
+    (
+        "catalogue/linux/exim.yaml",
+        include_str!("../../../../catalogue/linux/exim.yaml"),
+    ),
+    (
+        "catalogue/linux/vsftpd.yaml",
+        include_str!("../../../../catalogue/linux/vsftpd.yaml"),
+    ),
+    (
         "catalogue/linux/kubelet.yaml",
         include_str!("../../../../catalogue/linux/kubelet.yaml"),
     ),

@@ -9,7 +9,7 @@
 //! The Linux catalogue services against a host held in memory: the files and units each service
 //! reads are set up per test, so the three discovery steps run on any Unix. Windows joins paths
 //! with `\`, which a Linux path never holds. The configs are condensed from what the Debian and
-//! RHEL packages install and have not been run against a real install of each service.
+//! RHEL packages install, and not every service has been run against a real install.
 
 #![cfg(unix)]
 
@@ -51,6 +51,20 @@ const SLAPD_LDIF: &str = include_str!("fixtures/slapd-config.ldif");
 const SLAPD_CONF: &str = include_str!("fixtures/slapd.conf");
 const SMB: &str = include_str!("fixtures/smb.conf");
 const SMB_JOURNAL: &str = include_str!("fixtures/smb-journal.conf");
+const TOMCAT11_UNIT: &str = include_str!("fixtures/tomcat11.service");
+const TOMCAT_UNIT: &str = include_str!("fixtures/tomcat.service");
+const TOMCAT_CONF: &str = include_str!("fixtures/tomcat.conf");
+const FPM_DEBIAN: &str = include_str!("fixtures/php-fpm-debian.conf");
+const FPM_POOL_DEBIAN: &str = include_str!("fixtures/php-fpm-pool-debian.conf");
+const FPM_RHEL: &str = include_str!("fixtures/php-fpm-rhel.conf");
+const FPM_POOL_RHEL: &str = include_str!("fixtures/php-fpm-pool-rhel.conf");
+const REDIS_DEBIAN: &str = include_str!("fixtures/redis-debian.conf");
+const VALKEY_DEBIAN: &str = include_str!("fixtures/valkey-debian.conf");
+const VALKEY_RHEL: &str = include_str!("fixtures/valkey-rhel.conf");
+const EXIM_DEBIAN: &str = include_str!("fixtures/exim-debian.conf");
+const EXIM_RHEL: &str = include_str!("fixtures/exim-rhel.conf");
+const VSFTPD_DEBIAN: &str = include_str!("fixtures/vsftpd-debian.conf");
+const VSFTPD_RHEL: &str = include_str!("fixtures/vsftpd-rhel.conf");
 
 const UNIT_DIR: &str = "/usr/lib/systemd/system";
 
@@ -260,7 +274,7 @@ const NO_FILE: &str = "an include matches no file";
 const NO_HOST_NAME: &str = "slow log not read: base: host is not set";
 
 /// Every Linux built-in, in catalogue order.
-const LINUX_IDS: [&str; 33] = [
+const LINUX_IDS: [&str; 39] = [
     "nginx",
     "httpd",
     "postgresql",
@@ -272,6 +286,12 @@ const LINUX_IDS: [&str; 33] = [
     "dovecot",
     "slapd",
     "samba",
+    "tomcat",
+    "php-fpm",
+    "redis",
+    "valkey",
+    "exim",
+    "vsftpd",
     "kubelet",
     "containerd",
     "crio",
@@ -932,7 +952,7 @@ fn docker_reads_its_containers_under_the_data_root_daemon_json_names() {
 #[test]
 fn a_service_is_not_installed_without_its_unit_or_config_and_the_reason_names_both() {
     let kubernetes: &[&str] = &["kubelet.service", "k3s.service", "rke2-agent.service"];
-    let rows: [(&str, &[&str]); 33] = [
+    let rows: [(&str, &[&str]); 39] = [
         ("nginx", &["nginx.service", "/etc/nginx/nginx.conf"]),
         ("httpd", &["apache2.service", "/etc/httpd/conf/httpd.conf"]),
         ("postgresql", &["/etc/postgresql", "postgresql*.service"]),
@@ -944,6 +964,12 @@ fn a_service_is_not_installed_without_its_unit_or_config_and_the_reason_names_bo
         ("dovecot", &["dovecot.service", "/etc/dovecot/dovecot.conf"]),
         ("slapd", &["slapd.service", "/etc/ldap/slapd.conf"]),
         ("samba", &["smbd.service", "samba.service"]),
+        ("tomcat", &["tomcat11.service", "tomcat.service"]),
+        ("php-fpm", &["php-fpm.service", "/etc/php-fpm.d"]),
+        ("redis", &["redis-server.service", "/etc/redis/redis.conf"]),
+        ("valkey", &["valkey.service", "/etc/valkey/valkey.conf"]),
+        ("exim", &["exim4.service", "/etc/exim/exim.conf"]),
+        ("vsftpd", &["vsftpd.service", "/etc/vsftpd.conf"]),
         ("kubelet", &["kubelet.service"]),
         ("containerd", &["containerd.service"]),
         ("crio", &["crio.service"]),
@@ -967,7 +993,12 @@ fn a_service_is_not_installed_without_its_unit_or_config_and_the_reason_names_bo
         ("falco-pods", kubernetes),
         ("tetragon", &["tetragon.service", "tetragon.log"]),
     ];
-    let empty = Fs::default().host();
+    // PHP's command line alone is not PHP-FPM.
+    let empty = Fs::default()
+        .file("/etc/php.ini", "")
+        .file("/etc/php.d/20-curl.ini", "")
+        .file("/etc/php/8.4/cli/php.ini", "")
+        .host();
     let listed: Vec<&str> = rows.iter().map(|(id, _)| *id).collect();
     let mut sorted = listed.clone();
     sorted.sort_unstable();
@@ -2793,6 +2824,237 @@ fn each_condition_of_a_service_decides_what_is_read() {
             ),
             vec![("access", strings(&["/srv/s/a.log"]))],
             &["access_log `udp://192.0.2.1:514` is not a file the agent can read"],
+        ),
+    ];
+    check_reads(rows);
+}
+
+#[test]
+fn a_packaged_config_gives_the_packaged_log_and_a_moved_one_is_found() {
+    let with = |unit: &str, path: &str, conf: &str| Fs::default().unit(unit, "").file(path, conf);
+    let journal = |unit: &str| ("journal", strings(&[unit]));
+    let file = |part, path: &str| (part, strings(&[path]));
+    let tomcat = |base: &str, unit: &str| {
+        let under = |leaf: &str| format!("{base}/logs/{leaf}");
+        let catalina = vec![under("catalina.*.log"), under("localhost.*.log")];
+        let access = vec![under("localhost_access_log.*.txt")];
+        vec![("access", access), ("catalina", catalina), journal(unit)]
+    };
+    let tomcat_rhel = || {
+        Fs::default()
+            .unit("tomcat.service", TOMCAT_UNIT)
+            .file("/etc/tomcat/tomcat.conf", TOMCAT_CONF)
+            .file("/usr/share/tomcat/conf/server.xml", "")
+    };
+    let start = |version: &str| {
+        let conf = format!("/etc/php/{version}/fpm/php-fpm.conf");
+        format!("[Service]\nExecStart=/usr/sbin/php-fpm --fpm-config {conf}\n")
+    };
+    let fpm_debian = || {
+        Fs::default()
+            .unit("php8.4-fpm.service", &start("8.4"))
+            .file("/etc/php/8.4/fpm/php-fpm.conf", FPM_DEBIAN)
+            .file("/etc/php/8.4/fpm/pool.d/www.conf", FPM_POOL_DEBIAN)
+    };
+    let older = FPM_DEBIAN.replace("8.4", "8.2");
+    let fpm_rhel = |main: &str, pool: &str| {
+        with("php-fpm.service", "/etc/php-fpm.conf", main).file("/etc/php-fpm.d/www.conf", pool)
+    };
+    let fpm_syslog = FPM_RHEL.replace("/var/log/php-fpm/error.log", "syslog");
+    let fpm_moved = FPM_POOL_RHEL.replace("/var/log/php-fpm", "/srv/fpm");
+    let redis = |conf: &str| with("redis-server.service", "/etc/redis/redis.conf", conf);
+    let redis_log = |to: &str| redis(&REDIS_DEBIAN.replace("/var/log/redis/redis-server.log", to));
+    let valkey = |unit: &str, conf: &str| with(unit, "/etc/valkey/valkey.conf", conf);
+    let autogenerated = "/var/lib/exim4/config.autogenerated";
+    let exim_debian = |conf: &str| with("exim4.service", autogenerated, conf);
+    let exim_rhel = |conf: &str| with("exim.service", "/etc/exim/exim.conf", conf);
+    let ftp = |path: &str, conf: String| with("vsftpd.service", path, &conf);
+    let ftp_debian = |extra| ftp("/etc/vsftpd.conf", format!("{VSFTPD_DEBIAN}{extra}"));
+    let ftp_rhel = |extra| ftp("/etc/vsftpd/vsftpd.conf", format!("{VSFTPD_RHEL}{extra}"));
+
+    let rows: Vec<Read> = vec![
+        (
+            "Debian's unit",
+            "tomcat",
+            Fs::default()
+                .unit("tomcat11.service", TOMCAT11_UNIT)
+                .file("/var/lib/tomcat11/conf/server.xml", ""),
+            tomcat("/var/lib/tomcat11", "tomcat11.service"),
+            &[],
+        ),
+        (
+            "RHEL's unit, which sets no CATALINA_BASE",
+            "tomcat",
+            tomcat_rhel(),
+            tomcat("/usr/share/tomcat", "tomcat.service"),
+            &[],
+        ),
+        (
+            "a CATALINA_BASE of the site's own",
+            "tomcat",
+            tomcat_rhel()
+                .file("/etc/sysconfig/tomcat", "CATALINA_BASE=\"/srv/tomcat\"\n")
+                .file("/srv/tomcat/conf/server.xml", ""),
+            tomcat("/srv/tomcat", "tomcat.service"),
+            &[],
+        ),
+        (
+            "Debian's config",
+            "php-fpm",
+            fpm_debian(),
+            vec![file("error", "/var/log/php8.4-fpm.log")],
+            &[],
+        ),
+        (
+            "two versions, of which the newer is read",
+            "php-fpm",
+            fpm_debian()
+                .unit("php8.2-fpm.service", &start("8.2"))
+                .file("/etc/php/8.2/fpm/php-fpm.conf", &older),
+            vec![file("error", "/var/log/php8.4-fpm.log")],
+            &[],
+        ),
+        (
+            "RHEL's config",
+            "php-fpm",
+            fpm_rhel(FPM_RHEL, FPM_POOL_RHEL),
+            vec![
+                file("error", "/var/log/php-fpm/error.log"),
+                file("slow", "/var/log/php-fpm/www-slow.log"),
+                file("php", "/var/log/php-fpm/www-error.log"),
+            ],
+            &[],
+        ),
+        (
+            "moved logs, and the error log to syslog",
+            "php-fpm",
+            fpm_rhel(&fpm_syslog, &fpm_moved),
+            vec![
+                journal("php-fpm.service"),
+                file("slow", "/srv/fpm/www-slow.log"),
+                file("php", "/srv/fpm/www-error.log"),
+            ],
+            &[],
+        ),
+        (
+            "Debian's config",
+            "redis",
+            redis(REDIS_DEBIAN),
+            vec![file("server", "/var/log/redis/redis-server.log")],
+            &[],
+        ),
+        (
+            "a logfile under dir",
+            "redis",
+            redis_log("\"r.log\""),
+            vec![file("server", "/var/lib/redis/r.log")],
+            &[],
+        ),
+        (
+            "an empty logfile",
+            "redis",
+            redis_log("\"\""),
+            vec![journal("redis-server.service")],
+            &[],
+        ),
+        (
+            "syslog beside the file",
+            "redis",
+            redis(&REDIS_DEBIAN.replace("# syslog-enabled no", "syslog-enabled yes")),
+            vec![
+                file("server", "/var/log/redis/redis-server.log"),
+                journal("redis-server.service"),
+            ],
+            &[],
+        ),
+        (
+            "Debian's config",
+            "valkey",
+            valkey("valkey-server.service", VALKEY_DEBIAN),
+            vec![file("server", "/var/log/valkey/valkey-server.log")],
+            &[],
+        ),
+        (
+            "RHEL's config",
+            "valkey",
+            valkey("valkey.service", VALKEY_RHEL),
+            vec![file("server", "/var/log/valkey/valkey.log")],
+            &[NO_FILE],
+        ),
+        (
+            "a moved logfile",
+            "valkey",
+            valkey(
+                "valkey.service",
+                &VALKEY_RHEL.replace("/var/log/valkey/", "/srv/v/"),
+            ),
+            vec![file("server", "/srv/v/valkey.log")],
+            &[NO_FILE],
+        ),
+        (
+            "Debian's config",
+            "exim",
+            exim_debian(EXIM_DEBIAN),
+            vec![file("log", "/var/log/exim4/*log")],
+            &[],
+        ),
+        (
+            "RHEL's config",
+            "exim",
+            exim_rhel(EXIM_RHEL),
+            vec![file("log", "/var/log/exim/*.log")],
+            &[],
+        ),
+        (
+            "a moved log_file_path",
+            "exim",
+            exim_debian(&format!("log_file_path = /srv/m/%slog\n{EXIM_DEBIAN}")),
+            vec![file("log", "/srv/m/*log")],
+            &[],
+        ),
+        (
+            "syslog listed before the file",
+            "exim",
+            exim_rhel(&format!(
+                "log_file_path = syslog : /srv/m/%s.log\n{EXIM_RHEL}"
+            )),
+            vec![journal("exim.service"), file("log", "/srv/m/*.log")],
+            &[],
+        ),
+        (
+            "Debian's config",
+            "vsftpd",
+            ftp_debian(""),
+            vec![file("log", "/var/log/vsftpd.log")],
+            &[],
+        ),
+        (
+            "RHEL's config",
+            "vsftpd",
+            ftp_rhel(""),
+            vec![file("xferlog", "/var/log/xferlog")],
+            &[],
+        ),
+        (
+            "a moved log of its own",
+            "vsftpd",
+            ftp_debian("vsftpd_log_file=/srv/f/v.log\n"),
+            vec![file("log", "/srv/f/v.log")],
+            &[],
+        ),
+        (
+            "both logs, each moved",
+            "vsftpd",
+            ftp_rhel("dual_log_enable=YES\nvsftpd_log_file=/srv/f/v.log\nxferlog_file=/srv/f/x\n"),
+            vec![file("log", "/srv/f/v.log"), file("xferlog", "/srv/f/x")],
+            &[],
+        ),
+        (
+            "its own log sent to syslog",
+            "vsftpd",
+            ftp_debian("syslog_enable=YES\n"),
+            vec![journal("vsftpd.service")],
+            &[],
         ),
     ];
     check_reads(rows);

@@ -81,7 +81,7 @@ What the agent reads of each. `events` is an Event Log list in the default colle
 | `envoy` | proxy | - | - |
 | `etcd` | container | logs, container logs | - |
 | `exchange` | mail | - | logs |
-| `exim` | mail | - | - |
+| `exim` | mail | logs | - |
 | `falco` | container | logs, container logs | - |
 | `file-server` | file | - | events |
 | `flannel` | container | container logs | - |
@@ -124,7 +124,7 @@ What the agent reads of each. `events` is an Event Log list in the default colle
 | `openldap` | directory | logs | - |
 | `openvpn` | vpn | - | - |
 | `oracle` | database | - | - |
-| `php-fpm` | web | - | - |
+| `php-fpm` | web | logs | - |
 | `podman` | container | - | - |
 | `postfix` | mail | logs | - |
 | `postgresql` | database | logs | - |
@@ -136,7 +136,7 @@ What the agent reads of each. `events` is an Event Log list in the default colle
 | `rabbitmq` | messaging | - | - |
 | `rancher` | container | container logs | - |
 | `rd-gateway` | jump | - | events |
-| `redis` | database | - | - |
+| `redis` | database | logs | - |
 | `redpanda` | messaging | - | - |
 | `restic` | backup | - | - |
 | `rke2` | container | logs | - |
@@ -149,14 +149,14 @@ What the agent reads of each. `events` is an Event Log list in the default colle
 | `strongswan` | vpn | - | - |
 | `tailscale` | vpn | - | - |
 | `tetragon` | container | logs | - |
-| `tomcat` | web | - | - |
+| `tomcat` | web | logs | - |
 | `traefik` | proxy | container logs | - |
 | `unbound` | dns | - | - |
-| `valkey` | database | - | - |
+| `valkey` | database | logs | - |
 | `varnish` | proxy | - | - |
 | `vault` | secrets | - | - |
 | `veeam` | backup | - | - |
-| `vsftpd` | file | - | - |
+| `vsftpd` | file | logs | - |
 | `windows-backup` | backup | - | - |
 | `wireguard` | vpn | - | - |
 | `wsus` | automation | - | - |

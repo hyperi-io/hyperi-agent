@@ -1,0 +1,31 @@
+# Project:   hyperi-agent
+# File:      catalogue/linux/tomcat.yaml
+# Purpose:   Tomcat: the access, catalina and localhost logs under CATALINA_BASE, and the journal
+#
+# License:   Apache-2.0 - HYPERI PTY LIMITED
+# Copyright: (c) 2026 HYPERI PTY LIMITED
+#
+# The access log's folder and name are attributes in server.xml, which is not read, so the defaults stand.
+
+id: tomcat
+name: Tomcat
+os: linux
+installed:
+  - unit: tomcat11.service
+  - unit: tomcat10.service
+  - unit: tomcat.service
+  - unit: tomcat9.service
+config:
+  - unit_env: { unit: tomcat11.service, var: CATALINA_BASE }
+  - unit_env: { unit: tomcat10.service, var: CATALINA_BASE }
+  - unit_env: { unit: tomcat.service, var: CATALINA_BASE }
+  - unit_env: { unit: tomcat9.service, var: CATALINA_BASE }
+  - file: /usr/share/tomcat
+logs:
+  - part: access
+    file: "{config}/logs/localhost_access_log.*.txt"
+  - part: catalina
+    file: ["{config}/logs/catalina.*.log", "{config}/logs/localhost.*.log"]
+    multiline: { start: '^\d{2}-\w{3}-\d{4} ' }
+  - part: journal
+    journal: true
