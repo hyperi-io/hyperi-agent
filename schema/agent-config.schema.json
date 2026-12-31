@@ -647,7 +647,7 @@
       "type": "object",
       "properties": {
         "containers": {
-          "description": "With `all`: read the logs of Docker containers and Kubernetes pods too. A service that\n`services` names is read whole either way.",
+          "description": "With `all`: read the logs of Docker containers and Kubernetes pods too. A service that\n`services` names is read whole either way. On Linux it also adds the container to each\nrecord of auditd's log.",
           "type": "boolean",
           "default": false
         },

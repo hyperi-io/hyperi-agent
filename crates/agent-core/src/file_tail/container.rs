@@ -146,12 +146,14 @@ fn parse_time(time: &[u8]) -> Result<(&str, OffsetDateTime), String> {
         .ok_or_else(|| "the time is not RFC 3339".to_owned())
 }
 
-/// The pod, container and restart a kubelet log path names:
-/// `.../pods/<namespace>_<pod>_<uid>/<container>/<n>.log`, with a rotation suffix after `.log`
-/// allowed. Neither a pod name nor a uid holds `_`, so the folder splits from the right into
-/// uid and pod, and what is left is the namespace. A static pod's folder holds a config hash
-/// where the uid would be.
-pub(super) fn pod_fields(path: &Path) -> Option<Map<String, Value>> {
+/// The pod, container and restart a kubelet log path names.
+///
+/// The path is `.../pods/<namespace>_<pod>_<uid>/<container>/<n>.log`, with a rotation suffix
+/// after `.log` allowed. Neither a pod name nor a uid holds `_`, so the folder splits from the
+/// right into uid and pod, and what is left is the namespace. A static pod's folder holds a
+/// config hash where the uid would be.
+#[must_use]
+pub fn pod_fields(path: &Path) -> Option<Map<String, Value>> {
     let name = path.file_name()?.to_str()?;
     let (restart, suffix) = name.split_once(".log")?;
     if !(suffix.is_empty() || suffix.starts_with('.'))
@@ -186,11 +188,13 @@ pub(super) fn pod_fields(path: &Path) -> Option<Map<String, Value>> {
 /// Docker's `config.v2.json` is a few KB. Past this it is not read.
 const MAX_DOCKER_CONFIG: u64 = 1 << 20;
 
-/// The container a Docker json-file log path names, `.../containers/<id>/<id>-json.log` with a
-/// rotation suffix allowed, and its name and image from the `config.v2.json` beside the log.
-/// That file goes through the file trust check, and one that fails it or doesn't parse leaves
-/// the id alone.
-pub(super) fn docker_fields(path: &Path) -> Option<Map<String, Value>> {
+/// The container a Docker json-file log path names, with its name and image.
+///
+/// The path is `.../containers/<id>/<id>-json.log`, with a rotation suffix allowed, and the name
+/// and image are from the `config.v2.json` beside it. That file goes through the file trust
+/// check, and one that fails it or doesn't parse leaves the id alone.
+#[must_use]
+pub fn docker_fields(path: &Path) -> Option<Map<String, Value>> {
     let dir = path.parent()?;
     let id = dir.file_name()?.to_str()?;
     let rest = path.file_name()?.to_str()?.strip_prefix(id)?;

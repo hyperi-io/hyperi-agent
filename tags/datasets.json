@@ -109,6 +109,12 @@
       "smtp-receive": "exchange.smtp_receive",
       "smtp-send": "exchange.smtp_send"
     },
+    "falco": {
+      "journal": "falco.journal"
+    },
+    "falco-pods": {
+      "pods": "falco.pods"
+    },
     "flannel": {
       "pods": "flannel.pods"
     },
@@ -198,6 +204,9 @@
       "access": "squid.access",
       "cache": "squid.cache",
       "journal": "squid.journal"
+    },
+    "tetragon": {
+      "events": "tetragon.events"
     },
     "traefik": {
       "pods": "traefik.pods"

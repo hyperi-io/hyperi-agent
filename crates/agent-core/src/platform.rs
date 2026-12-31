@@ -19,6 +19,7 @@ use crate::checks::facts::{Fact, FactRequest, Unreadable};
 use crate::checks::service::Packages;
 use crate::config::{CollectionSection, ConfigError, SourceSection};
 use crate::discover::Service;
+use crate::file_tail::LineFacts;
 use crate::host::{Disk, Extras, HostReading, Mount, Space};
 use crate::record::{AgentInfo, Host};
 use crate::route::{Net, NoGateway};
@@ -290,6 +291,12 @@ pub trait Platform: Send + Sync {
     /// Why not, and the part of the path that failed.
     fn check_admin_only(&self, path: &Path) -> Result<(), Untrusted> {
         secret::check_admin_only(path)
+    }
+
+    /// What the host can add to each line of the log at `paths`, such as the container an audit
+    /// record is from. Asked where the site has turned container logs on.
+    fn container_facts(&self, _paths: &[String]) -> Option<Arc<dyn LineFacts>> {
+        None
     }
 
     /// Whether an access list has a say in who has that right to what `fd` holds.

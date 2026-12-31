@@ -71,6 +71,7 @@ pub(crate) mod fuzz;
 mod held;
 
 use container::{Origin, Piece, Stream};
+pub use container::{docker_fields, pod_fields};
 pub use dns::DateOrder;
 use format::Names;
 pub use format::{Format, MAX_NAMES_BYTES};
@@ -204,6 +205,12 @@ pub struct Multiline {
     pub max_wait: Duration,
 }
 
+/// What the host knows of a line beside its text, such as the container an audit record is from.
+pub trait LineFacts: std::fmt::Debug + Send + Sync {
+    /// The fields for `line`, sent as `event.fields`. It is asked once a line, in order.
+    fn fields(&self, line: &str) -> Option<Map<String, Value>>;
+}
+
 /// One file tail source's settings.
 #[derive(Debug, Clone)]
 pub struct FileTailConfig {
@@ -230,6 +237,8 @@ pub struct FileTailConfig {
     pub piece_wait: Duration,
     /// How a record's text is split into fields.
     pub format: Format,
+    /// Adds fields to the lines of a plain log.
+    pub facts: Option<Arc<dyn LineFacts>>,
     /// Polls with no growth after which a file that left the glob is let go.
     pub release_after_idle_polls: u32,
     /// Polls with no growth after which a file still in the glob is closed, so a quiet file
@@ -2741,6 +2750,10 @@ impl Shaper<'_> {
                 Err(reason) => packet = Some(Err(reason)),
             }
         }
+        // Before the filters, as a line they drop may be the one that names an event's process.
+        let facts = self.config.facts.as_ref();
+        let facts = facts.filter(|_| matches!(format, Format::Plain));
+        let facts = facts.and_then(|facts| facts.fields(&message));
         let excluded = self.config.exclude.iter().any(|re| re.is_match(&message));
         let unmatched = !self.config.include.is_empty()
             && !self.config.include.iter().any(|re| re.is_match(&message));
@@ -2761,6 +2774,9 @@ impl Shaper<'_> {
                 Ok(fields) => event["fields"] = Value::Object(fields),
                 Err(reason) => event["parse_error"] = Value::String(reason),
             }
+        }
+        if let Some(facts) = facts {
+            event["fields"] = Value::Object(facts);
         }
         let mut time = None;
         match packet {
