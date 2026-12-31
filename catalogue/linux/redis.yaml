@@ -1,0 +1,36 @@
+# Project:   hyperi-agent
+# File:      catalogue/linux/redis.yaml
+# Purpose:   Redis: the logfile redis.conf names, or its journal
+#
+# License:   Apache-2.0 - HYPERI PTY LIMITED
+# Copyright: (c) 2026 HYPERI PTY LIMITED
+#
+# A relative logfile is read against `dir`. With no logfile the server writes to stdout.
+
+id: redis
+name: Redis
+os: linux
+config_owners: [redis]
+installed:
+  - unit: redis-server.service
+  - unit: redis.service
+  - file: /etc/redis/redis.conf
+config:
+  - file: /etc/redis/redis.conf
+  - file: /etc/redis.conf
+format: keyvalue
+values:
+  dir: { setting: dir, word: 1, default: /var/lib/redis }
+  logfile: { setting: logfile, word: 1, default: "", relative_to: "{dir}" }
+logs:
+  - part: server
+    each: { value: logfile }
+    rules:
+      - { match: ["", stdout], journal: true }
+      - { match: "/*", file: "{value}" }
+      - { skip: "is not a file the agent can read" }
+  - part: journal
+    when:
+      - { setting: syslog-enabled, is: on }
+      - { value: logfile, is: set }
+    journal: true

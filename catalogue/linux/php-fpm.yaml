@@ -1,0 +1,55 @@
+# Project:   hyperi-agent
+# File:      catalogue/linux/php-fpm.yaml
+# Purpose:   PHP-FPM: the error, PHP error and slow logs from php-fpm.conf and its pools
+#
+# License:   Apache-2.0 - HYPERI PTY LIMITED
+# Copyright: (c) 2026 HYPERI PTY LIMITED
+#
+# Of several PHP versions one is read, the newest with an enabled unit. The command line's own
+# /etc/php does not count as installed.
+
+id: php-fpm
+name: PHP-FPM
+os: linux
+installed:
+  - unit: php-fpm.service
+  - unit: php8.5-fpm.service
+  - unit: php8.4-fpm.service
+  - unit: php8.3-fpm.service
+  - unit: php8.2-fpm.service
+  - unit: php8.1-fpm.service
+  - unit: php7.4-fpm.service
+  - dir: /etc/php-fpm.d
+config:
+  - unit_arg: { unit: [php8.5-fpm.service, php8.4-fpm.service, php8.3-fpm.service, php8.2-fpm.service, php8.1-fpm.service, php7.4-fpm.service], flag: [--fpm-config, -y] }
+  - file: /etc/php-fpm.conf
+  - file: /etc/php/8.5/fpm/php-fpm.conf
+  - file: /etc/php/8.4/fpm/php-fpm.conf
+  - file: /etc/php/8.3/fpm/php-fpm.conf
+  - file: /etc/php/8.2/fpm/php-fpm.conf
+  - file: /etc/php/8.1/fpm/php-fpm.conf
+  - file: /etc/php/7.4/fpm/php-fpm.conf
+format: ini
+logs:
+  - part: error
+    each: { setting: error_log, section: global }
+    rules: &targets
+      - { match: [syslog, "/proc/self/fd/*", "/dev/std*"], journal: true }
+      - { match: "/*", file: "{value}" }
+      - { skip: "is not an absolute path" }
+    multiline: &dated { start: '^\[\d{2}-\w{3}-\d{4} ' }
+  - part: php
+    each: { setting: "php_admin_value[error_log]", variables: dollar }
+    rules: *targets
+    multiline: *dated
+  - part: php
+    each: { setting: "php_value[error_log]", variables: dollar }
+    rules: *targets
+    multiline: *dated
+  - part: access
+    each: { setting: access.log, variables: dollar }
+    rules: *targets
+  - part: slow
+    each: { setting: slowlog, variables: dollar }
+    rules: *targets
+    multiline: *dated

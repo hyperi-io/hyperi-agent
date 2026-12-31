@@ -15,6 +15,9 @@
 use std::collections::{BTreeMap, HashMap};
 use std::path::{Component, Path, PathBuf};
 
+use base64::Engine as _;
+use base64::prelude::BASE64_STANDARD;
+
 use super::probe::{Probe, Unread};
 
 /// Most files one config may pull in through includes.
@@ -29,8 +32,8 @@ pub(crate) const MAX_MATCHES: usize = 2000;
 const MAX_LISTINGS: usize = 2000;
 /// Deepest block nesting parsed.
 pub(crate) const MAX_BLOCK_DEPTH: usize = 64;
-/// Most characters of an Apache `Define`, as each can hold several of the one before.
-const MAX_DEFINE: usize = 4096;
+/// Most characters of a variable a config sets, as each can hold several of the one before.
+pub(super) const MAX_DEFINE: usize = 4096;
 /// Lines of a `TAG:` block searched for its `Default:`.
 const TAG_LINES: usize = 400;
 
@@ -164,7 +167,9 @@ impl<'a> Reader<'a> {
                 }),
                 Item::Include { patterns, required } => {
                     let files = self.expand_all(&patterns);
-                    if files.is_empty() && required && self.listings > 0 {
+                    // A glob over a folder with no file yet is how packages ship one.
+                    let is_named = patterns.iter().any(|p| !has_wildcard(&p.to_string_lossy()));
+                    if files.is_empty() && required && is_named && self.listings > 0 {
                         self.passed.notes.push(format!(
                             "{}: an include matches no file: {}",
                             path.display(),
@@ -498,7 +503,15 @@ fn expand_noted(
         next.truncate(MAX_MATCHES);
         current = next;
     }
-    current.retain(|path| host.exists(path));
+    let mut unseen = None;
+    current.retain(|path| {
+        let is_there = host.exists(path);
+        if !is_there && unseen.is_none() {
+            unseen = host.unseen(path);
+        }
+        is_there
+    });
+    notes.extend(unseen);
     current.sort();
     if cut {
         notes.push(format!(
@@ -649,6 +662,36 @@ pub fn json_settings(text: &str) -> Result<Vec<Setting>, String> {
     let value = serde_json::from_str(text.trim_start_matches('\u{feff}'))
         .map_err(|e| format!("is not valid JSON: {e}"))?;
     tree_settings(&value).ok_or_else(|| "is not a JSON object".to_owned())
+}
+
+/// The settings of an LDIF file. A value in base64 that isn't text is left out.
+#[must_use]
+pub fn ldif_settings(text: &str) -> Vec<Setting> {
+    let mut lines: Vec<String> = Vec::new();
+    for line in text.trim_start_matches('\u{feff}').lines() {
+        match (line.strip_prefix(' '), lines.last_mut()) {
+            (Some(rest), Some(last)) => last.push_str(rest),
+            _ => lines.push(line.to_owned()),
+        }
+    }
+    lines
+        .iter()
+        .filter(|line| !line.starts_with('#'))
+        .filter_map(|line| line.split_once(':'))
+        .filter_map(|(name, value)| {
+            let value = match value.strip_prefix(':') {
+                Some(encoded) => {
+                    String::from_utf8(BASE64_STANDARD.decode(encoded.trim()).ok()?).ok()?
+                }
+                None => value.trim().to_owned(),
+            };
+            Some(Setting {
+                section: String::new(),
+                name: name.to_owned(),
+                value,
+            })
+        })
+        .collect()
 }
 
 /// The settings of a YAML mapping, read as [`json_settings`] reads a JSON object.
@@ -1254,6 +1297,117 @@ impl<'a> Apache<'a> {
     }
 }
 
+/// Reads the lines of a lighttpd config, and keeps what each name is set to for those after it.
+pub struct Lighttpd<'a> {
+    dir: &'a Path,
+    set: BTreeMap<String, String>,
+}
+
+impl<'a> Lighttpd<'a> {
+    /// A reader of `config`, whose folder each relative `include` is read against.
+    #[must_use]
+    pub fn new(config: &'a Path) -> Self {
+        Self {
+            dir: dir_of(config),
+            set: BTreeMap::new(),
+        }
+    }
+
+    /// What one logical line of the config is.
+    pub fn classify(&mut self, line: &str) -> Item {
+        let (name, rest) = split_name(past_condition(line));
+        let rest = rest.trim_start();
+        if name == "include" {
+            let pattern = self.value(rest).unwrap_or_else(|| rest.to_owned());
+            return Item::Include {
+                patterns: vec![resolve(self.dir, &pattern)],
+                required: true,
+            };
+        }
+        let adds = rest.starts_with("+=");
+        let value = ["+=", ":=", "="]
+            .iter()
+            .find_map(|op| rest.strip_prefix(op));
+        let value = value.filter(|v| !name.is_empty() && !v.starts_with(['=', '~', '>']));
+        let Some(value) = value else {
+            return Item::Skip;
+        };
+        let Some(mut text) = self.value(value) else {
+            self.set.remove(name);
+            return Item::Setting(name.to_owned(), value.trim().to_owned());
+        };
+        if adds && let Some(before) = self.set.get(name) {
+            text.insert_str(0, before);
+        }
+        if text.len() <= MAX_DEFINE {
+            self.set.insert(name.to_owned(), text.clone());
+        }
+        Item::Setting(name.to_owned(), text)
+    }
+
+    /// The strings and names joined with `+` at the start of `text`, or `None` where it is
+    /// anything else or names something not set.
+    fn value(&self, text: &str) -> Option<String> {
+        let mut out = String::new();
+        let mut rest = text.trim_start();
+        loop {
+            if let Some(quoted) = rest.strip_prefix('"') {
+                let end = closing(quoted, '"')?;
+                out.push_str(&quoted[..end].replace("\\\"", "\""));
+                rest = &quoted[end + 1..];
+            } else {
+                let (name, after) = split_name(rest);
+                let set = self.set.get(name);
+                out.push_str(set.or_else(|| self.set.get(&format!("var.{name}")))?);
+                rest = after;
+            }
+            rest = rest.trim_start();
+            match rest.strip_prefix('+') {
+                Some(more) => rest = more.trim_start(),
+                None => break,
+            }
+        }
+        let ends = rest.is_empty() || rest.starts_with(['#', '}']);
+        (ends && out.len() <= MAX_DEFINE).then_some(out)
+    }
+}
+
+/// The name `text` starts with, as lighttpd writes one, and what follows it.
+fn split_name(text: &str) -> (&str, &str) {
+    let ends = |c: char| !(c.is_ascii_alphanumeric() || "._-".contains(c));
+    text.split_at(text.find(ends).unwrap_or(text.len()))
+}
+
+/// What follows the `{` of the lighttpd condition that `line` opens, or `line` where it opens none.
+fn past_condition(line: &str) -> &str {
+    let mut line = line;
+    loop {
+        line = line.trim_start_matches(|c: char| c == '}' || c.is_whitespace());
+        if !line.starts_with('$') && split_name(line).0 != "else" {
+            return line;
+        }
+        let mut quoted = false;
+        let opens = line.char_indices().find(|(_, c)| {
+            quoted ^= *c == '"';
+            *c == '{' && !quoted
+        });
+        let Some((at, _)) = opens else {
+            return "";
+        };
+        line = &line[at + 1..];
+    }
+}
+
+/// Where `quote` closes in `text`. One after a backslash is part of the value.
+pub(super) fn closing(text: &str, quote: char) -> Option<usize> {
+    let mut escaped = false;
+    text.char_indices().find_map(|(at, c)| {
+        let ends = c == quote && !escaped;
+        escaped = c == '\\' && !escaped;
+        ends.then_some(at)
+    })
+}
+
 /// `$NAME` and `${NAME}` replaced from `defines`. A name not defined is handled as `unset` says:
 /// the script `envvars` is empties it, and a config leaves it as written.
 fn fill(text: &str, defines: &BTreeMap<String, String>, unset: Unset) -> String {
@@ -1442,6 +1596,43 @@ mod tests {
                 "/m/* names more than {MAX_MATCHES} files: the rest are not read"
             )]
         );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_lighttpd_line_is_a_setting_an_include_or_passed_over() {
+        let set = |name: &str, value: &str| Item::Setting(name.to_owned(), value.to_owned());
+        let include = |path: &str| Item::Include {
+            patterns: vec![PathBuf::from(path)],
+            required: true,
+        };
+        let mut config = Lighttpd::new(Path::new("/c/l.conf"));
+        for (line, want) in [
+            ("var.root = \"/v\"", set("var.root", "/v")),
+            ("a.b=root+\"/a \\\"b\\\"\"# note", set("a.b", "/v/a \"b\"")),
+            ("a.b += \"/c\"", set("a.b", "/v/a \"b\"/c")),
+            ("a.b := var.root", set("a.b", "/v")),
+            ("a.b = root + gone", set("a.b", "root + gone")),
+            ("c.d = a.b", set("c.d", "a.b")),
+            ("m = ( \"x\" => \"y\" )", set("m", "( \"x\" => \"y\" )")),
+            (
+                "} else $HTTP[\"url\"] =~ \"^/{2}\" { k = \"v\" }",
+                set("k", "v"),
+            ),
+            ("$HTTP[\"host\"] == \"a\" {", Item::Skip),
+            ("else {", Item::Skip),
+            ("}", Item::Skip),
+            ("\"key\" => \"value\",", Item::Skip),
+            ("include root + \"/x/*.conf\"", include("/v/x/*.conf")),
+            ("include \"y.conf\"", include("/c/y.conf")),
+            ("include_shell \"cat /etc/shadow\"", Item::Skip),
+        ] {
+            assert_eq!(config.classify(line), want, "{line}");
+        }
+        for _ in 0..64 {
+            config.classify("var.root = root + root");
+        }
+        assert!(config.set.values().all(|value| value.len() <= MAX_DEFINE));
     }
 
     #[cfg(unix)]

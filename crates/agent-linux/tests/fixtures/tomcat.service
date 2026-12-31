@@ -1,0 +1,8 @@
+[Unit]
+Description=Apache Tomcat Web Application Container
+[Service]
+EnvironmentFile=/etc/tomcat/tomcat.conf
+Environment="NAME="
+EnvironmentFile=-/etc/sysconfig/tomcat
+ExecStart=/usr/libexec/tomcat/server start
+User=tomcat

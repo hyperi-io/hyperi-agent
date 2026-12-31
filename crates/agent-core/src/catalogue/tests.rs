@@ -324,7 +324,7 @@ fn a_place_that_cannot_be_looked_in_never_says_that_a_service_is_not_there() {
         .denied("K")
         .denied(r"SYSTEM\CurrentControlSet\Services\X");
     host.is_shut = true;
-    let glob = "copies: { glob: { pattern: '/shut/*/pg.conf', instance: '{1}' } }";
+    let glob = "copies: { glob: [{ pattern: '/shut/*/pg.conf', instance: '{1}' }] }";
     for (how, why) in [
         (
             "installed: [{ registry_value: { key: K, name: N } }]",
@@ -369,6 +369,20 @@ fn a_place_that_cannot_be_looked_in_never_says_that_a_service_is_not_there() {
 
 #[cfg(unix)]
 #[test]
+fn a_copy_that_is_found_never_hides_a_folder_that_cannot_be_looked_in() {
+    let mut host = Mem::default().file("/etc/pg/main/pg.conf", "");
+    host.is_shut = true;
+    let body = format!(
+        "os: linux\ncopies: {{ glob: [{{ pattern: '/etc/pg/*/pg.conf', instance: '{{1}}' }}, \
+         {{ pattern: '/shut/*/pg.conf', instance: '{{1}}' }}] }}\n{LOG}"
+    );
+    let service = service(&body, &host, &Handlers::new()).unwrap();
+    assert_eq!(service.installed().unwrap().len(), 1);
+    assert_eq!(service.unlisted().as_deref(), Some("/shut: closed"));
+}
+
+#[cfg(unix)]
+#[test]
 fn only_a_path_that_cannot_be_looked_for_is_unseen() {
     let dir = tempfile::tempdir().unwrap();
     let file = dir.path().join("file");
@@ -392,7 +406,7 @@ fn each_copy_is_its_own_source_named_by_what_listed_it() {
         .reg("Names", "B", text("inst-b"))
         .key(r"R\inst-a");
     let glob = "os: linux
-copies: { glob: { pattern: '/etc/pg/*/*/pg.conf', instance: '{1}-{2}' } }
+copies: { glob: [{ pattern: '/etc/pg/*/*/pg.conf', instance: '{1}-{2}' }] }
 config: [file: '{copy}']
 logs: [{ part: main, file: '{config_dir}/*.log' }]";
     let values = r"os: windows
@@ -400,7 +414,7 @@ copies: { registry_values: Names }
 config: [registry_key: 'R\{copy}']
 logs: [{ part: p, file: 'D:\{copy}\x.log' }]";
     let none = "os: linux
-copies: { glob: { pattern: '/srv/*/x.conf', instance: '{1}' } }
+copies: { glob: [{ pattern: '/srv/*/x.conf', instance: '{1}' }] }
 logs: [{ part: p, file: /v/p.log }]";
     let both: &[&str] = &[
         "16-main/main /etc/pg/16/main/*.log",
@@ -418,6 +432,28 @@ logs: [{ part: p, file: /v/p.log }]";
         .file("/etc/pg/a/2/pg.conf", "")
         .file("/etc/pg/a-2/1/pg.conf", "");
     check("one name", run(&one_name, &alike), Ok(numbered));
+    let two = glob.replace(
+        "{ glob: [{ pattern: '/etc/pg/*/*/pg.conf', instance: '{1}-{2}' }] }",
+        "{ glob: [{ pattern: '/etc/pg/*.conf', instance: '{1}' }, \
+         { pattern: '/etc/pg/*/*/pg.conf', instance: '{1}-{2}' }] }",
+    );
+    let flat = host.clone().file("/etc/pg/old.conf", "");
+    let all: &[&str] = &["old.conf/main /etc/pg/*.log", both[0], both[1]];
+    check("two globs", run(&two, &flat), Ok(all));
+    let twice = two.replace(
+        "'/etc/pg/*.conf', instance: '{1}'",
+        "'/etc/pg/1*/*/pg.conf', instance: '{1}', except: '/etc/pg/*/web/*'",
+    );
+    check(
+        "a path two globs match, and one left out of the first",
+        run(&twice, &host),
+        Ok(&["16/main /etc/pg/16/main/*.log", both[1]]),
+    );
+    check(
+        "two globs, no copy",
+        run(&two, &Mem::default()),
+        Err(&["no file matches /etc/pg/*.conf or /etc/pg/*/*/pg.conf"]),
+    );
     let absent: &[&str] = &[r"HKLM\R\inst-b is absent", "discover.overrides.t.config"];
     check("one key absent", run(values, &host), Err(absent));
     check(
@@ -534,8 +570,12 @@ fn each_format_is_read_with_its_includes_and_a_selector_picks_from_it() {
             "\u{feff}{\"log\": [\"/v/j.log\", {\"x\": 1}, \"/v/l.log\"], \"other\": \"/v/no.log\"}",
         )
         .file("/c/list.json", "[\"/v/j.log\"]")
+        .file(
+            "/c/d.ldif",
+            "# log: /v/no.log\ndn: cn=config\nlog: /v/a-na\n me.log\nlog:: L3YvbmV4dC5sb2c=\nlog:: /w==\nlog: /v/b.log\n",
+        )
         .file("/c/bad.json", "{");
-    let cases: [(&str, &str, &str, Want<'_>); 8] = [
+    let cases: [(&str, &str, &str, Want<'_>); 9] = [
         (
             "nginx",
             "/c/nginx.conf",
@@ -571,6 +611,12 @@ fn each_format_is_read_with_its_includes_and_a_selector_picks_from_it() {
             "/c/d.json",
             "{ setting: log }",
             Ok(&["-/p /v/j.log,/v/l.log"]),
+        ),
+        (
+            "ldif",
+            "/c/d.ldif",
+            "{ setting: log }",
+            Ok(&["-/p /v/a-name.log,/v/next.log,/v/b.log"]),
         ),
         (
             "json",
@@ -1116,8 +1162,26 @@ fn a_definition_that_breaks_a_check_is_refused_naming_its_key() {
             "format: follows includes by paths that start at `/`",
         ),
         (
-            format!("{windows}copies: {{ glob: {{ pattern: 'C:/*', instance: '{{1}}' }} }}\n{LOG}"),
+            format!(
+                "{windows}copies: {{ glob: [{{ pattern: 'C:/*', instance: '{{1}}' }}] }}\n{LOG}"
+            ),
             "copies: `glob` lists paths from `/`",
+        ),
+        (
+            format!("os: linux\ncopies: {{ glob: [] }}\n{LOG}"),
+            "copies.glob: give a glob",
+        ),
+        (
+            format!("os: linux\ncopies: {{ glob: [{{ patern: '/a/*', instance: x }}] }}\n{LOG}"),
+            "patern",
+        ),
+        (
+            format!("{ok}config: [optional_files: []]\nformat: ini\n{LOG}"),
+            "config[0]: give a file",
+        ),
+        (
+            format!("{ok}config: [optional_files: [/a]]\nformat: xml\n{LOG}"),
+            "config[0]: `optional_files` reads `format: ini` or `keyvalue`",
         ),
         (
             format!(
@@ -1201,9 +1265,9 @@ fn an_ini_setting_is_found_by_its_folded_name_in_any_listed_section() {
 fn a_keyvalue_config_skips_blocks_documents_defaults_and_names_other_settings() {
     let conf = "#  TAG: acc\n#Default:\n# acc daemon:/var/d.log squid\na: /v/colon.log\n\
                 b \"/v/q q.log\" extra\nblk {\n  a /v/inner.log\n}\nbase = /srv\n\
-                log = $base/x.log\nbad = $missing/x.log\n";
+                log = $base/x.log\nbad = $missing/x.log\nlist = /v/1.log:/v/2.log\nloop = $loop/x\n";
     let host = Mem::default().file("/c/kv.conf", conf);
-    let cases: [(&str, Want<'_>); 7] = [
+    let cases: [(&str, Want<'_>); 9] = [
         ("{ setting: a }", Ok(&["-/p /v/colon.log"])),
         ("{ setting: b, word: 1 }", Ok(&["-/p /v/q q.log"])),
         (
@@ -1214,6 +1278,14 @@ fn a_keyvalue_config_skips_blocks_documents_defaults_and_names_other_settings() 
         (
             "{ setting: log, expand_settings: true }",
             Ok(&["-/p /srv/x.log"]),
+        ),
+        (
+            "{ setting: list, split: ':' }",
+            Ok(&["-/p /v/1.log,/v/2.log"]),
+        ),
+        (
+            "{ setting: loop, expand_settings: true }",
+            Err(&["`$loop/x` names variables that nest too deep"]),
         ),
         (
             "{ setting: bad, expand_settings: true }",

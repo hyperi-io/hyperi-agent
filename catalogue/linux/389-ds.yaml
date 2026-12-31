@@ -1,0 +1,44 @@
+# Project:   hyperi-agent
+# File:      catalogue/linux/389-ds.yaml
+# Purpose:   389 DS: each instance's access, errors, audit and security logs, from dse.ldif
+#
+# License:   Apache-2.0 - HYPERI PTY LIMITED
+# Copyright: (c) 2026 HYPERI PTY LIMITED
+#
+# dse.ldif holds the root password's hash. It is read for the log settings and never sent.
+
+id: 389-ds
+name: 389 DS
+os: linux
+config_owners: [dirsrv]
+copies:
+  glob:
+    - { pattern: "/etc/dirsrv/slapd-*/dse.ldif", instance: "{1}", except: "/etc/dirsrv/*.removed/dse.ldif" }
+config:
+  - file: "{copy}"
+format: ldif
+logs:
+  - part: access
+    when: [{ setting: nsslapd-accesslog-logging-enabled, not: "off" }]
+    each: { setting: nsslapd-accesslog }
+    rules: &file
+      - { match: "/*", file: "{value}" }
+      - { skip: "is not an absolute path" }
+  - part: errors
+    when: [{ setting: nsslapd-errorlog-logging-enabled, not: "off" }]
+    each: { setting: nsslapd-errorlog }
+    rules: *file
+  - part: audit
+    when: [{ setting: nsslapd-auditlog-logging-enabled, is: on }]
+    each: { setting: nsslapd-auditlog }
+    rules: *file
+    multiline: &changes { start: '^time: \d{14}' }
+  - part: audit
+    when: [{ setting: nsslapd-auditfaillog-logging-enabled, is: on }]
+    each: { setting: nsslapd-auditfaillog }
+    rules: *file
+    multiline: *changes
+  - part: security
+    when: [{ setting: nsslapd-securitylog-logging-enabled, not: "off" }]
+    each: { setting: nsslapd-securitylog }
+    rules: *file

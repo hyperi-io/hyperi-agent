@@ -22,7 +22,7 @@ On Unix a symbolic link in place of any of these files is rejected, so a config 
 
 Service discovery holds every service config file it reads to the same check, and on Linux every include, unit file and `envvars` file too. Where the data goes stays in the agent's own config. On Linux:
 
-- A definition's `config_owners` may own that service's files too, as stock PostgreSQL (`postgres`) and slapd (`openldap`, `ldap`) install them.
+- A definition's `config_owners` may own that service's files too, as stock PostgreSQL (`postgres`) and slapd (`openldap`, `ldap`) install them. That account's own group, the one with its name, may write them too, because Debian's Redis and Valkey packages ship them that way.
 - When one of those accounts is trusted to read a config, the agent reads only the log files that account owns, checked as each file is opened. So a config it owns can't point the agent at `/etc/shadow` or another account's file.
 - A link is followed only when the link and its folder pass the check too.
 - A log folder those configs name may have any owner. It's rejected only when it, or a folder above it, is writable by anyone without the sticky bit.

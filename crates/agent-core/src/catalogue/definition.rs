@@ -48,7 +48,7 @@ pub struct Definition {
     /// tried once for each, in order, and an account the host doesn't have is passed over.
     #[serde(default)]
     pub config_owners: Vec<String>,
-    /// Which shared parser reads the config. Windows takes only `none`, `xml` or `json`.
+    /// Which shared parser reads the config. Windows takes only `none`, `xml`, `json` or `ldif`.
     #[serde(default)]
     pub format: ConfigFormat,
     /// Values read once per copy, used as `{name}` in templates. A template also has `{value}`,
@@ -148,16 +148,24 @@ pub enum InstallCheck {
 #[derive(Debug, Clone, Deserialize, Serialize, JsonSchema)]
 #[serde(rename_all = "snake_case", deny_unknown_fields)]
 pub enum Copies {
-    /// Each path a glob matches is a copy, and `{copy}` is that path.
-    Glob {
-        /// An absolute glob.
-        pattern: String,
-        /// The copy's name: `{1}`, `{2}` are what the first and second wildcard folder matched.
-        instance: String,
-    },
+    /// Each path one of these globs matches is a copy, and `{copy}` is that path.
+    Glob(#[schemars(length(min = 1))] Vec<CopyGlob>),
     /// Each string value of a registry key is a copy: its name names the copy, and `{copy}` is
     /// its data.
     RegistryValues(String),
+}
+
+/// A glob that lists copies, and what it names each.
+#[derive(Debug, Clone, Deserialize, Serialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct CopyGlob {
+    /// An absolute glob.
+    pub pattern: String,
+    /// The copy's name: `{1}`, `{2}` are what the first and second wildcard folder matched.
+    pub instance: String,
+    /// An absolute glob of paths that are no copy, such as the config a removed one leaves.
+    #[serde(default)]
+    pub except: Option<String>,
 }
 
 /// A step 2 lookup. Only `{copy}` is filled in: in a path, a unit name, a registry key and the
@@ -170,6 +178,9 @@ pub enum ConfigLookup {
     /// A file the service may not have: when it is absent it is still the config, holding
     /// nothing, so each value takes its default. On Windows `%VAR%` is filled in.
     OptionalFile(String),
+    /// With `format: ini` or `keyvalue`: files read in this order as one config, any of which the
+    /// service may not have.
+    OptionalFiles(#[schemars(length(min = 1))] Vec<String>),
     /// The path after `flag` in the `ExecStart` of the first of `unit` this host has that names
     /// one, joined with `file` when given.
     UnitArg {
@@ -232,6 +243,10 @@ pub enum ConfigFormat {
     /// `Define` and `${NAME}`, and the `export` lines of an `envvars` file beside the config.
     /// `<Section>` lines are skipped and what is inside them is read. Read by `setting`.
     Apache,
+    /// lighttpd: `name = value`, `+=` and `:=`, a value joined with `+` from strings and the names
+    /// set before it, and `include`. What is inside a condition is read too. A value built from
+    /// anything else stays as written, and `include_shell` is not run. Read by `setting`.
+    Lighttpd,
     /// XML: each element is a setting named by its `name` attribute or else its tag, valued by
     /// its `value` attribute, its own text or its `Value` child's text. An element with no value
     /// is not a setting. Read by `setting`.
@@ -239,6 +254,9 @@ pub enum ConfigFormat {
     /// A JSON object: each string, number or boolean in it, at any depth, is a setting named
     /// by the nearest key above it. Read by `setting`.
     Json,
+    /// LDIF: `name: value` lines, where one that starts with a space carries on the line above, and
+    /// `name:: value` holds base64. Read by `setting`.
+    Ldif,
     /// A YAML mapping, read as `json` is, then each `.yaml` and `.yml` file in `<config>.d` by
     /// name. A key there replaces an earlier one, and `key+` adds to it. Read by `setting`.
     Yaml,
@@ -262,7 +280,7 @@ pub struct Lookup {
     /// With `directive`: the blocks it must sit in, outermost first.
     #[serde(default)]
     pub parents: Vec<String>,
-    /// A `keyvalue`, `ini`, `apache`, `xml`, `json` or `yaml` setting.
+    /// A `keyvalue`, `ini`, `apache`, `lighttpd`, `xml`, `json`, `ldif` or `yaml` setting.
     pub setting: Option<String>,
     /// With `setting`: the `ini` section it must sit in, or the sections it may.
     pub section: Option<OneOrMany>,
@@ -303,6 +321,8 @@ pub struct Lookup {
     /// name and its value, as `squid.conf` writes them.
     #[serde(default)]
     pub documented: bool,
+    /// The value is a list with this between its items, and each item is a value of its own.
+    pub split: Option<char>,
     /// Keep only this word of the value, counting from 1 and honouring quotes. A value with
     /// fewer words becomes empty.
     #[schemars(range(min = 1))]
@@ -321,7 +341,7 @@ pub struct Lookup {
     /// Fill in `%VAR%` on Windows and `$VAR` on Linux from the agent's environment.
     #[serde(default)]
     pub expand_env: bool,
-    /// Fill in `$name` and `${name}` from the config's own settings.
+    /// Fill in `$name` and `${name}` from the config's own settings, and those in what they hold.
     #[serde(default)]
     pub expand_settings: bool,
     /// Variables the service fills in at run time, which become `*` where the value is used.

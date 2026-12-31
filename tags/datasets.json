@@ -64,6 +64,12 @@
     "agent_log": "hyperi.log"
   },
   "services": {
+    "389-ds": {
+      "access": "389-ds.access",
+      "audit": "389-ds.audit",
+      "errors": "389-ds.errors",
+      "security": "389-ds.security"
+    },
     "bind": {
       "journal": "bind.journal",
       "log": "bind.log"
@@ -117,6 +123,10 @@
       "smtp-receive": "exchange.smtp_receive",
       "smtp-send": "exchange.smtp_send"
     },
+    "exim": {
+      "journal": "exim.journal",
+      "log": "exim.log"
+    },
     "falco": {
       "journal": "falco.journal"
     },
@@ -125,6 +135,10 @@
     },
     "flannel": {
       "pods": "flannel.pods"
+    },
+    "freeradius": {
+      "journal": "freeradius.journal",
+      "log": "freeradius.log"
     },
     "haproxy": {
       "journal": "haproxy.journal"
@@ -151,6 +165,11 @@
     "keepalived": {
       "journal": "keepalived.journal"
     },
+    "krb5-kdc": {
+      "journal": "krb5-kdc.journal",
+      "kadmin": "krb5-kdc.kadmin",
+      "kdc": "krb5-kdc.kdc"
+    },
     "kube-control-plane": {
       "apiserver": "kubernetes.apiserver",
       "audit": "kubernetes.audit",
@@ -162,6 +181,11 @@
     },
     "kubelet": {
       "journal": "kubelet.journal"
+    },
+    "lighttpd": {
+      "access": "lighttpd.access",
+      "error": "lighttpd.error",
+      "journal": "lighttpd.journal"
     },
     "mssql": {
       "errorlog": "mssql.errorlog"
@@ -180,6 +204,16 @@
     "nps": {
       "accounting": "nps.accounting"
     },
+    "openvpn": {
+      "log": "openvpn.log"
+    },
+    "php-fpm": {
+      "access": "php-fpm.access",
+      "error": "php-fpm.error",
+      "journal": "php-fpm.journal",
+      "php": "php-fpm.php",
+      "slow": "php-fpm.slow"
+    },
     "postfix": {
       "journal": "postfix.journal",
       "mail": "postfix.mail"
@@ -190,8 +224,20 @@
       "jsonlog": "postgresql.jsonlog",
       "stderr": "postgresql.stderr"
     },
+    "proftpd": {
+      "controls": "proftpd.controls",
+      "extended": "proftpd.extended",
+      "journal": "proftpd.journal",
+      "log": "proftpd.log",
+      "module": "proftpd.module",
+      "xferlog": "proftpd.xferlog"
+    },
     "rancher": {
       "pods": "rancher.pods"
+    },
+    "redis": {
+      "journal": "redis.journal",
+      "server": "redis.server"
     },
     "rke2": {
       "audit": "kubernetes.audit",
@@ -215,8 +261,22 @@
     "tetragon": {
       "events": "tetragon.events"
     },
+    "tomcat": {
+      "access": "tomcat.access",
+      "catalina": "tomcat.catalina",
+      "journal": "tomcat.journal"
+    },
     "traefik": {
       "pods": "traefik.pods"
+    },
+    "valkey": {
+      "journal": "valkey.journal",
+      "server": "valkey.server"
+    },
+    "vsftpd": {
+      "journal": "vsftpd.journal",
+      "log": "vsftpd.log",
+      "xferlog": "vsftpd.xferlog"
     }
   }
 }

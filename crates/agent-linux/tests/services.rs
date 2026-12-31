@@ -9,7 +9,7 @@
 //! The Linux catalogue services against a host held in memory: the files and units each service
 //! reads are set up per test, so the three discovery steps run on any Unix. Windows joins paths
 //! with `\`, which a Linux path never holds. The configs are condensed from what the Debian and
-//! RHEL packages install and have not been run against a real install of each service.
+//! RHEL packages install, and not every service has been run against a real install.
 
 #![cfg(unix)]
 
@@ -51,6 +51,30 @@ const SLAPD_LDIF: &str = include_str!("fixtures/slapd-config.ldif");
 const SLAPD_CONF: &str = include_str!("fixtures/slapd.conf");
 const SMB: &str = include_str!("fixtures/smb.conf");
 const SMB_JOURNAL: &str = include_str!("fixtures/smb-journal.conf");
+const TOMCAT11_UNIT: &str = include_str!("fixtures/tomcat11.service");
+const TOMCAT_UNIT: &str = include_str!("fixtures/tomcat.service");
+const TOMCAT_CONF: &str = include_str!("fixtures/tomcat.conf");
+const FPM_DEBIAN: &str = include_str!("fixtures/php-fpm-debian.conf");
+const FPM_POOL_DEBIAN: &str = include_str!("fixtures/php-fpm-pool-debian.conf");
+const FPM_RHEL: &str = include_str!("fixtures/php-fpm-rhel.conf");
+const FPM_POOL_RHEL: &str = include_str!("fixtures/php-fpm-pool-rhel.conf");
+const REDIS_DEBIAN: &str = include_str!("fixtures/redis-debian.conf");
+const VALKEY_DEBIAN: &str = include_str!("fixtures/valkey-debian.conf");
+const VALKEY_RHEL: &str = include_str!("fixtures/valkey-rhel.conf");
+const EXIM_DEBIAN: &str = include_str!("fixtures/exim-debian.conf");
+const EXIM_RHEL: &str = include_str!("fixtures/exim-rhel.conf");
+const VSFTPD_DEBIAN: &str = include_str!("fixtures/vsftpd-debian.conf");
+const VSFTPD_RHEL: &str = include_str!("fixtures/vsftpd-rhel.conf");
+const RADIUS_DEBIAN: &str = include_str!("fixtures/radiusd-debian.conf");
+const RADIUS_RHEL: &str = include_str!("fixtures/radiusd-rhel.conf");
+const DSE_LDIF: &str = include_str!("fixtures/389-dse.ldif");
+const KRB5_DEBIAN: &str = include_str!("fixtures/krb5-debian.conf");
+const KRB5_RHEL: &str = include_str!("fixtures/krb5-rhel.conf");
+const PROFTPD_DEBIAN: &str = include_str!("fixtures/proftpd-debian.conf");
+const PROFTPD_RHEL: &str = include_str!("fixtures/proftpd-rhel.conf");
+const LIGHTTPD_DEBIAN: &str = include_str!("fixtures/lighttpd-debian.conf");
+const LIGHTTPD_RHEL: &str = include_str!("fixtures/lighttpd-rhel.conf");
+const OPENVPN: &str = include_str!("fixtures/openvpn-server.conf");
 
 const UNIT_DIR: &str = "/usr/lib/systemd/system";
 
@@ -260,7 +284,7 @@ const NO_FILE: &str = "an include matches no file";
 const NO_HOST_NAME: &str = "slow log not read: base: host is not set";
 
 /// Every Linux built-in, in catalogue order.
-const LINUX_IDS: [&str; 33] = [
+const LINUX_IDS: [&str; 45] = [
     "nginx",
     "httpd",
     "postgresql",
@@ -272,6 +296,18 @@ const LINUX_IDS: [&str; 33] = [
     "dovecot",
     "slapd",
     "samba",
+    "tomcat",
+    "php-fpm",
+    "redis",
+    "valkey",
+    "exim",
+    "vsftpd",
+    "freeradius",
+    "389-ds",
+    "krb5-kdc",
+    "proftpd",
+    "lighttpd",
+    "openvpn",
     "kubelet",
     "containerd",
     "crio",
@@ -932,7 +968,7 @@ fn docker_reads_its_containers_under_the_data_root_daemon_json_names() {
 #[test]
 fn a_service_is_not_installed_without_its_unit_or_config_and_the_reason_names_both() {
     let kubernetes: &[&str] = &["kubelet.service", "k3s.service", "rke2-agent.service"];
-    let rows: [(&str, &[&str]); 33] = [
+    let rows: [(&str, &[&str]); 45] = [
         ("nginx", &["nginx.service", "/etc/nginx/nginx.conf"]),
         ("httpd", &["apache2.service", "/etc/httpd/conf/httpd.conf"]),
         ("postgresql", &["/etc/postgresql", "postgresql*.service"]),
@@ -944,6 +980,24 @@ fn a_service_is_not_installed_without_its_unit_or_config_and_the_reason_names_bo
         ("dovecot", &["dovecot.service", "/etc/dovecot/dovecot.conf"]),
         ("slapd", &["slapd.service", "/etc/ldap/slapd.conf"]),
         ("samba", &["smbd.service", "samba.service"]),
+        ("tomcat", &["tomcat11.service", "tomcat.service"]),
+        ("php-fpm", &["php-fpm.service", "/etc/php-fpm.d"]),
+        ("redis", &["redis-server.service", "/etc/redis/redis.conf"]),
+        ("valkey", &["valkey.service", "/etc/valkey/valkey.conf"]),
+        ("exim", &["exim4.service", "/etc/exim/exim.conf"]),
+        ("vsftpd", &["vsftpd.service", "/etc/vsftpd.conf"]),
+        (
+            "freeradius",
+            &["radiusd.service", "/etc/raddb/radiusd.conf"],
+        ),
+        ("389-ds", &["/etc/dirsrv/slapd-*/dse.ldif"]),
+        ("krb5-kdc", &["krb5-kdc.service", "krb5kdc.service"]),
+        ("proftpd", &["proftpd.service", "/etc/proftpd.conf"]),
+        (
+            "lighttpd",
+            &["lighttpd.service", "/etc/lighttpd/lighttpd.conf"],
+        ),
+        ("openvpn", &["/etc/openvpn/*.conf", "/etc/openvpn/*/*.conf"]),
         ("kubelet", &["kubelet.service"]),
         ("containerd", &["containerd.service"]),
         ("crio", &["crio.service"]),
@@ -967,7 +1021,13 @@ fn a_service_is_not_installed_without_its_unit_or_config_and_the_reason_names_bo
         ("falco-pods", kubernetes),
         ("tetragon", &["tetragon.service", "tetragon.log"]),
     ];
-    let empty = Fs::default().host();
+    // PHP's command line alone is not PHP-FPM, nor is a Kerberos client's config a KDC.
+    let empty = Fs::default()
+        .file("/etc/php.ini", "")
+        .file("/etc/php.d/20-curl.ini", "")
+        .file("/etc/php/8.4/cli/php.ini", "")
+        .file("/etc/krb5.conf", KRB5_RHEL)
+        .host();
     let listed: Vec<&str> = rows.iter().map(|(id, _)| *id).collect();
     let mut sorted = listed.clone();
     sorted.sort_unstable();
@@ -982,6 +1042,18 @@ fn a_service_is_not_installed_without_its_unit_or_config_and_the_reason_names_bo
             assert!(why.contains(needle), "{id}: `{needle}` not in: {why}");
         }
     }
+}
+
+#[test]
+fn openvpns_sample_config_names_no_log_to_read() {
+    let host = Fs::default()
+        .file("/etc/openvpn/server/server.conf", OPENVPN)
+        .host();
+    let openvpn = svc(&host, "openvpn");
+    let copies = openvpn.installed().unwrap();
+    let config = openvpn.config_of(&copies[0]).unwrap();
+    let why = openvpn.logs_from(&copies[0], &config).unwrap_err().why;
+    assert!(why.contains("log"), "{why}");
 }
 
 #[test]
@@ -2090,7 +2162,7 @@ fn squid_reads_the_defaults_it_documents_and_a_syslog_target_from_the_journal() 
         .unit("squid.service", "")
         .file("/etc/squid/squid.conf", SQUID)
         .host();
-    let logs = logs_beside(svc(&host, "squid").as_ref(), &[NO_FILE]);
+    let logs = logs_beside(svc(&host, "squid").as_ref(), &[]);
     assert_eq!(
         shape(&logs),
         [
@@ -2223,7 +2295,7 @@ fn dovecot_reads_top_level_log_paths_and_defaults_to_the_journal() {
         .unit("dovecot.service", "")
         .file("/etc/dovecot/dovecot.conf", DOVECOT)
         .host();
-    let logs = logs_beside(svc(&host, "dovecot").as_ref(), &[NO_FILE]);
+    let logs = logs_beside(svc(&host, "dovecot").as_ref(), &[]);
     assert_eq!(shape(&logs), [("journal", strings(&["dovecot.service"]))]);
 }
 
@@ -2798,6 +2870,576 @@ fn each_condition_of_a_service_decides_what_is_read() {
     check_reads(rows);
 }
 
+/// A host with one unit and one config file.
+fn with(unit: &str, path: &str, conf: &str) -> Fs {
+    Fs::default().unit(unit, "").file(path, conf)
+}
+
+fn journal(unit: &str) -> (&'static str, Vec<String>) {
+    ("journal", strings(&[unit]))
+}
+
+fn file(part: &'static str, path: &str) -> (&'static str, Vec<String>) {
+    (part, strings(&[path]))
+}
+
+#[test]
+fn a_web_servers_or_caches_packaged_config_gives_its_log_and_a_moved_one_is_found() {
+    let tomcat = |base: &str, unit: &str| {
+        let under = |leaf: &str| format!("{base}/logs/{leaf}");
+        let catalina = ["catalina.*.log", "localhost.*.log", "*manager.*.log"];
+        let catalina = catalina.map(under).to_vec();
+        let access = vec![under("localhost_access_log.*.txt")];
+        vec![("access", access), ("catalina", catalina), journal(unit)]
+    };
+    let tomcat_rhel = || {
+        Fs::default()
+            .unit("tomcat.service", TOMCAT_UNIT)
+            .file("/etc/tomcat/tomcat.conf", TOMCAT_CONF)
+            .file("/usr/share/tomcat/conf/server.xml", "")
+    };
+    let start = |version: &str| {
+        let conf = format!("/etc/php/{version}/fpm/php-fpm.conf");
+        format!("[Service]\nExecStart=/usr/sbin/php-fpm --fpm-config {conf}\n")
+    };
+    let fpm_debian = || {
+        Fs::default()
+            .unit("php8.4-fpm.service", &start("8.4"))
+            .file("/etc/php/8.4/fpm/php-fpm.conf", FPM_DEBIAN)
+            .file("/etc/php/8.4/fpm/pool.d/www.conf", FPM_POOL_DEBIAN)
+    };
+    let older = FPM_DEBIAN.replace("8.4", "8.2");
+    let fpm_rhel = |main: &str, pool: &str| {
+        with("php-fpm.service", "/etc/php-fpm.conf", main).file("/etc/php-fpm.d/www.conf", pool)
+    };
+    let fpm_syslog = FPM_RHEL.replace("/var/log/php-fpm/error.log", "syslog");
+    let fpm_moved = FPM_POOL_RHEL.replace("/var/log/php-fpm", "/srv/fpm");
+    let redis = |conf: &str| with("redis-server.service", "/etc/redis/redis.conf", conf);
+    let redis_log = |to: &str| redis(&REDIS_DEBIAN.replace("/var/log/redis/redis-server.log", to));
+    let valkey = |unit: &str, conf: &str| with(unit, "/etc/valkey/valkey.conf", conf);
+    let lighttpd = |conf: &str| with("lighttpd.service", "/etc/lighttpd/lighttpd.conf", conf);
+    let lighttpd_rhel = |conf: &str| {
+        lighttpd(conf).file("/etc/lighttpd/modules.conf", "").file(
+            "/etc/lighttpd/conf.d/access_log.conf",
+            "accesslog.filename = log_root + \"/access.log\"\n",
+        )
+    };
+
+    check_reads(vec![
+        (
+            "Debian's unit",
+            "tomcat",
+            Fs::default()
+                .unit("tomcat11.service", TOMCAT11_UNIT)
+                .file("/var/lib/tomcat11/conf/server.xml", ""),
+            tomcat("/var/lib/tomcat11", "tomcat11.service"),
+            &[],
+        ),
+        (
+            "RHEL's unit, which sets no CATALINA_BASE",
+            "tomcat",
+            tomcat_rhel(),
+            tomcat("/usr/share/tomcat", "tomcat.service"),
+            &[],
+        ),
+        (
+            "a CATALINA_BASE of the site's own",
+            "tomcat",
+            tomcat_rhel()
+                .file("/etc/sysconfig/tomcat", "CATALINA_BASE=\"/srv/tomcat\"\n")
+                .file("/srv/tomcat/conf/server.xml", ""),
+            tomcat("/srv/tomcat", "tomcat.service"),
+            &[],
+        ),
+        (
+            "a unit that sets CATALINA_HOME alone",
+            "tomcat",
+            Fs::default()
+                .unit("tomcat9.service", "Environment=CATALINA_HOME=/opt/tomcat\n")
+                .file("/opt/tomcat/conf/server.xml", ""),
+            tomcat("/opt/tomcat", "tomcat9.service"),
+            &[],
+        ),
+        (
+            "Debian's config",
+            "php-fpm",
+            fpm_debian(),
+            vec![file("error", "/var/log/php8.4-fpm.log")],
+            &[],
+        ),
+        (
+            "two versions, of which the newer is read",
+            "php-fpm",
+            fpm_debian()
+                .unit("php8.2-fpm.service", &start("8.2"))
+                .file("/etc/php/8.2/fpm/php-fpm.conf", &older),
+            vec![file("error", "/var/log/php8.4-fpm.log")],
+            &[],
+        ),
+        (
+            "RHEL's config",
+            "php-fpm",
+            fpm_rhel(FPM_RHEL, FPM_POOL_RHEL),
+            vec![
+                file("error", "/var/log/php-fpm/error.log"),
+                file("slow", "/var/log/php-fpm/www-slow.log"),
+                file("php", "/var/log/php-fpm/www-error.log"),
+            ],
+            &[],
+        ),
+        (
+            "moved logs, and the error log to syslog",
+            "php-fpm",
+            fpm_rhel(&fpm_syslog, &fpm_moved),
+            vec![
+                journal("php-fpm.service"),
+                file("slow", "/srv/fpm/www-slow.log"),
+                file("php", "/srv/fpm/www-error.log"),
+            ],
+            &[],
+        ),
+        (
+            "a pool's access log, and its errors to stderr",
+            "php-fpm",
+            fpm_rhel(
+                &FPM_RHEL.replace("/var/log/php-fpm/error.log", "/proc/self/fd/2"),
+                "[www]\naccess.log = /srv/fpm/$pool.access.log\nphp_value[error_log] = /srv/fpm/e.log\n",
+            ),
+            vec![
+                journal("php-fpm.service"),
+                file("access", "/srv/fpm/*.access.log"),
+                file("php", "/srv/fpm/e.log"),
+            ],
+            &[],
+        ),
+        (
+            "Debian's config",
+            "redis",
+            redis(REDIS_DEBIAN),
+            vec![file("server", "/var/log/redis/redis-server.log")],
+            &[],
+        ),
+        (
+            "a logfile under dir",
+            "redis",
+            redis_log("\"r.log\""),
+            vec![file("server", "/var/lib/redis/r.log")],
+            &[],
+        ),
+        (
+            "an empty logfile",
+            "redis",
+            redis_log("\"\""),
+            vec![journal("redis-server.service")],
+            &[],
+        ),
+        (
+            "syslog beside the file",
+            "redis",
+            redis(&REDIS_DEBIAN.replace("# syslog-enabled no", "syslog-enabled yes")),
+            vec![
+                file("server", "/var/log/redis/redis-server.log"),
+                journal("redis-server.service"),
+            ],
+            &[],
+        ),
+        (
+            "Debian's config",
+            "valkey",
+            valkey("valkey-server.service", VALKEY_DEBIAN),
+            vec![file("server", "/var/log/valkey/valkey-server.log")],
+            &[],
+        ),
+        (
+            "RHEL's config",
+            "valkey",
+            valkey("valkey.service", VALKEY_RHEL),
+            vec![file("server", "/var/log/valkey/valkey.log")],
+            &[],
+        ),
+        (
+            "a moved logfile",
+            "valkey",
+            valkey(
+                "valkey.service",
+                &VALKEY_RHEL.replace("/var/log/valkey/", "/srv/v/"),
+            ),
+            vec![file("server", "/srv/v/valkey.log")],
+            &[],
+        ),
+        (
+            "Debian's config",
+            "lighttpd",
+            lighttpd(LIGHTTPD_DEBIAN),
+            vec![file("error", "/var/log/lighttpd/error.log")],
+            &[],
+        ),
+        (
+            "Debian's access log, enabled and moved",
+            "lighttpd",
+            lighttpd(LIGHTTPD_DEBIAN).file(
+                "/etc/lighttpd/conf-enabled/10-accesslog.conf",
+                "accesslog.filename = \"/srv/l/access.log\"\n",
+            ),
+            vec![
+                file("error", "/var/log/lighttpd/error.log"),
+                file("access", "/srv/l/access.log"),
+            ],
+            &[],
+        ),
+        (
+            "RHEL's config",
+            "lighttpd",
+            lighttpd_rhel(LIGHTTPD_RHEL),
+            vec![
+                file("error", "/var/log/lighttpd/error.log"),
+                file("access", "/var/log/lighttpd/access.log"),
+            ],
+            &[],
+        ),
+        (
+            "a moved log folder",
+            "lighttpd",
+            lighttpd_rhel(&LIGHTTPD_RHEL.replace("\"/var/log/lighttpd\"", "\"/srv/light\"")),
+            vec![
+                file("error", "/srv/light/error.log"),
+                file("access", "/srv/light/access.log"),
+            ],
+            &[],
+        ),
+        (
+            "settings with no spaces, one in a condition and one from the environment",
+            "lighttpd",
+            lighttpd(
+                "var.top=\"/srv\"\nserver.errorlog=top+\"/e.log\"\n\
+                 $HTTP[\"host\"]==\"a\"{accesslog.filename=\"/srv/a.log\"}\n\
+                 accesslog.filename=env.LOGS+\"/b.log\"\n",
+            ),
+            vec![file("error", "/srv/e.log"), file("access", "/srv/a.log")],
+            &["accesslog.filename `env.LOGS+\"/b.log\"` is not an absolute path"],
+        ),
+    ]);
+}
+
+#[test]
+fn a_mail_or_file_servers_packaged_config_gives_its_log_and_a_moved_one_is_found() {
+    let autogenerated = "/var/lib/exim4/config.autogenerated";
+    let exim_debian = |conf: &str| with("exim4.service", autogenerated, conf);
+    let exim_rhel = |conf: &str| with("exim.service", "/etc/exim/exim.conf", conf);
+    let ftp = |path: &str, conf: String| with("vsftpd.service", path, &conf);
+    let ftp_debian = |extra| ftp("/etc/vsftpd.conf", format!("{VSFTPD_DEBIAN}{extra}"));
+    let ftp_rhel = |extra| ftp("/etc/vsftpd/vsftpd.conf", format!("{VSFTPD_RHEL}{extra}"));
+    let proftpd = |path: &str, conf: &str| with("proftpd.service", path, conf);
+    let proftpd_debian = |conf: &str| proftpd("/etc/proftpd/proftpd.conf", conf);
+
+    check_reads(vec![
+        (
+            "Debian's config",
+            "exim",
+            exim_debian(EXIM_DEBIAN),
+            vec![file("log", "/var/log/exim*/*log")],
+            &[],
+        ),
+        (
+            "RHEL's config",
+            "exim",
+            exim_rhel(EXIM_RHEL),
+            vec![file("log", "/var/log/exim*/*log")],
+            &[],
+        ),
+        (
+            "a moved log_file_path",
+            "exim",
+            exim_debian(&format!("log_file_path = /srv/m/%slog\n{EXIM_DEBIAN}")),
+            vec![file("log", "/srv/m/*log")],
+            &[],
+        ),
+        (
+            "syslog listed before the file",
+            "exim",
+            exim_rhel(&format!(
+                "log_file_path = syslog : /srv/m/%s.log\n{EXIM_RHEL}"
+            )),
+            vec![journal("exim.service"), file("log", "/srv/m/*.log")],
+            &[],
+        ),
+        (
+            "a list with no space in it, in an included file",
+            "exim",
+            exim_rhel(&format!(".include /etc/exim/log.conf\n{EXIM_RHEL}"))
+                .file("/etc/exim/log.conf", "log_file_path=/srv/m/%s.log:syslog\n"),
+            vec![file("log", "/srv/m/*.log"), journal("exim.service")],
+            &[],
+        ),
+        (
+            "the default path beside syslog",
+            "exim",
+            exim_debian(&format!("log_file_path = :syslog\n{EXIM_DEBIAN}")),
+            vec![file("log", "/var/log/exim*/*log"), journal("exim4.service")],
+            &[],
+        ),
+        (
+            "Debian's config",
+            "vsftpd",
+            ftp_debian(""),
+            vec![file("log", "/var/log/vsftpd.log")],
+            &[],
+        ),
+        (
+            "RHEL's config",
+            "vsftpd",
+            ftp_rhel(""),
+            vec![file("xferlog", "/var/log/xferlog")],
+            &[],
+        ),
+        (
+            "a moved log of its own",
+            "vsftpd",
+            ftp_debian("vsftpd_log_file=/srv/f/v.log\n"),
+            vec![file("log", "/srv/f/v.log")],
+            &[],
+        ),
+        (
+            "both logs, each moved",
+            "vsftpd",
+            ftp_rhel("dual_log_enable=YES\nvsftpd_log_file=/srv/f/v.log\nxferlog_file=/srv/f/x\n"),
+            vec![file("log", "/srv/f/v.log"), file("xferlog", "/srv/f/x")],
+            &[],
+        ),
+        (
+            "its own log sent to syslog",
+            "vsftpd",
+            ftp_debian("syslog_enable=YES\n"),
+            vec![journal("vsftpd.service")],
+            &[],
+        ),
+        (
+            "Debian's config",
+            "proftpd",
+            proftpd_debian(PROFTPD_DEBIAN),
+            vec![
+                file("xferlog", "/var/log/proftpd/xferlog"),
+                file("log", "/var/log/proftpd/proftpd.log"),
+                file("controls", "/var/log/proftpd/controls.log"),
+            ],
+            &[NO_FILE, NO_FILE],
+        ),
+        (
+            "RHEL's config, which names no SystemLog or TransferLog",
+            "proftpd",
+            proftpd("/etc/proftpd.conf", PROFTPD_RHEL),
+            vec![
+                file("controls", "/var/log/proftpd/controls.log"),
+                journal("proftpd.service"),
+                file("xferlog", "/var/log/xferlog"),
+            ],
+            &[NO_FILE],
+        ),
+        (
+            "a moved log, and no transfer log",
+            "proftpd",
+            proftpd_debian("SystemLog /srv/ftp/p.log\nTransferLog NONE\n"),
+            vec![file("log", "/srv/ftp/p.log")],
+            &[],
+        ),
+        (
+            "the logs of a virtual host and of the modules",
+            "proftpd",
+            proftpd_debian(
+                "SystemLog /srv/ftp/p.log\nTransferLog NONE\nServerLog /srv/ftp/v.log\n\
+                 SFTPLog /srv/ftp/sftp.log\nTLSLog /srv/ftp/tls.log\nBanLog /srv/ftp/ban.log\n",
+            ),
+            vec![
+                ("log", strings(&["/srv/ftp/p.log", "/srv/ftp/v.log"])),
+                (
+                    "module",
+                    strings(&["/srv/ftp/sftp.log", "/srv/ftp/tls.log", "/srv/ftp/ban.log"]),
+                ),
+            ],
+            &[],
+        ),
+    ]);
+}
+
+#[test]
+fn a_sign_in_or_vpn_servers_packaged_config_gives_its_log_and_a_moved_one_is_found() {
+    let radius_debian = |conf: &str| {
+        with(
+            "freeradius.service",
+            "/etc/freeradius/3.0/radiusd.conf",
+            conf,
+        )
+    };
+    let radius_rhel = |conf: &str| with("radiusd.service", "/etc/raddb/radiusd.conf", conf);
+    let dse = |conf: &str| Fs::default().file("/etc/dirsrv/slapd-probe/dse.ldif", conf);
+    let ds_log = |part, leaf: &str| file(part, &format!("/var/log/dirsrv/slapd-probe/{leaf}"));
+    let ds_stock = || {
+        vec![
+            ds_log("access", "access"),
+            ds_log("security", "security"),
+            ds_log("errors", "errors"),
+        ]
+    };
+    let kdc = |conf: &str| with("krb5kdc.service", "/etc/krb5.conf", conf);
+    let vpn = |conf: &str| Fs::default().file("/etc/openvpn/server/server.conf", conf);
+
+    check_reads(vec![
+        (
+            "Debian's config",
+            "freeradius",
+            radius_debian(RADIUS_DEBIAN),
+            vec![file("log", "/var/log/freeradius/radius.log")],
+            &[],
+        ),
+        (
+            "RHEL's config, whose log folder names another setting",
+            "freeradius",
+            radius_rhel(RADIUS_RHEL),
+            vec![file("log", "/var/log/radius/radius.log")],
+            &[],
+        ),
+        (
+            "a moved log folder",
+            "freeradius",
+            radius_rhel(&RADIUS_RHEL.replace("${localstatedir}/log/radius", "/srv/radius")),
+            vec![file("log", "/srv/radius/radius.log")],
+            &[],
+        ),
+        (
+            "a log under another setting's folder, two settings deep",
+            "freeradius",
+            radius_rhel(
+                &RADIUS_RHEL
+                    .replace("${logdir}/radius.log", "${raddbdir}/r.log")
+                    .replace(
+                        "prefix = /usr",
+                        "sysconfdir = ${prefix}/etc\nprefix = /opt/r",
+                    ),
+            ),
+            vec![file("log", "/opt/r/etc/raddb/r.log")],
+            &[],
+        ),
+        (
+            "sent to syslog",
+            "freeradius",
+            radius_debian(&RADIUS_DEBIAN.replace("destination = files", "destination = syslog")),
+            vec![journal("freeradius.service")],
+            &[],
+        ),
+        (
+            "a new instance's config",
+            "389-ds",
+            dse(DSE_LDIF),
+            ds_stock(),
+            &[],
+        ),
+        (
+            "a moved log, with the audit log on",
+            "389-ds",
+            dse(&format!(
+                "{}nsslapd-auditlog-logging-enabled: on\n",
+                DSE_LDIF.replace("/var/log/dirsrv/slapd-probe/errors", "/srv/ds/errors")
+            )),
+            vec![
+                ds_log("access", "access"),
+                ds_log("security", "security"),
+                file("errors", "/srv/ds/errors"),
+                ds_log("audit", "audit"),
+            ],
+            &[],
+        ),
+        (
+            "failed changes alone, to a file named in base64",
+            "389-ds",
+            dse(
+                "nsslapd-auditlog: /srv/ds/audit\nnsslapd-auditfaillog:: L3Nydi9kcy9mYWls\n\
+                 nsslapd-auditfaillog-logging-enabled: on\n",
+            ),
+            vec![file("audit", "/srv/ds/fail")],
+            &[],
+        ),
+        (
+            "an instance whose name is long enough to fold a line",
+            "389-ds",
+            dse(
+                "nsslapd-errorlog: /var/log/dirsrv/slapd-IDM-CORP-EXAMPLE-COM-AU-SITE-ONE/er\n rors\n",
+            ),
+            vec![file(
+                "errors",
+                "/var/log/dirsrv/slapd-IDM-CORP-EXAMPLE-COM-AU-SITE-ONE/errors",
+            )],
+            &[],
+        ),
+        (
+            "Debian's config, which has no [logging]",
+            "krb5-kdc",
+            kdc(KRB5_DEBIAN),
+            vec![journal("krb5kdc.service")],
+            &[],
+        ),
+        (
+            "RHEL's config",
+            "krb5-kdc",
+            kdc(KRB5_RHEL),
+            vec![
+                file("kdc", "/var/log/krb5kdc.log"),
+                file("kadmin", "/var/log/kadmind.log"),
+            ],
+            &[],
+        ),
+        (
+            "one moved log, and the other daemon on the default",
+            "krb5-kdc",
+            kdc("[logging]\n default = FILE=/srv/k/all.log\n kdc = FILE:/srv/k/kdc.log\n"),
+            vec![
+                file("kadmin", "/srv/k/all.log"),
+                file("kdc", "/srv/k/kdc.log"),
+            ],
+            &[],
+        ),
+        (
+            "a target in kdc.conf beside those in krb5.conf",
+            "krb5-kdc",
+            kdc(KRB5_RHEL).file(
+                "/var/kerberos/krb5kdc/kdc.conf",
+                "[logging]\n kdc = FILE:/srv/k/kdc.log\n",
+            ),
+            vec![
+                ("kdc", strings(&["/srv/k/kdc.log", "/var/log/krb5kdc.log"])),
+                file("kadmin", "/var/log/kadmind.log"),
+            ],
+            &[],
+        ),
+        (
+            "a moved log of each kind",
+            "openvpn",
+            vpn(&format!("{OPENVPN}log /srv/vpn/a.log\nlog-append b.log\n")),
+            vec![(
+                "log",
+                strings(&["/srv/vpn/a.log", "/etc/openvpn/server/b.log"]),
+            )],
+            &[],
+        ),
+        (
+            "a log under the folder `cd` names",
+            "openvpn",
+            vpn(&format!("{OPENVPN}cd /srv/vpn\nlog a.log\n")),
+            vec![file("log", "/srv/vpn/a.log")],
+            &[],
+        ),
+        (
+            "a config straight in Debian's folder",
+            "openvpn",
+            Fs::default().file(
+                "/etc/openvpn/office.conf",
+                "log-append /var/log/office.log\n",
+            ),
+            vec![file("log", "/var/log/office.log")],
+            &[],
+        ),
+    ]);
+}
+
 fn check_reads(rows: Vec<Read>) {
     for (case, id, fs, want, passed_over) in rows {
         let logs = logs_beside(svc(&fs.host(), id).as_ref(), passed_over);
@@ -3047,7 +3689,6 @@ fn a_flag_a_comment_or_an_empty_value_is_read_as_the_service_does() {
     let with = |unit: &str, path: &str, conf: &str| Fs::default().unit(unit, "").file(path, conf);
     let journal = |unit: &str| ("journal", strings(&[unit]));
     let log = |path: &str| ("log", strings(&[path]));
-    let include_dir = "include_dir = 'conf.d'\nlogging_collector = on\nlog_directory = '/srv/pg'\nlog_filename = 'pg.log'\n";
     let rows: Vec<Read> = vec![
         (
             "a logging block's own include",
@@ -3216,6 +3857,14 @@ fn a_flag_a_comment_or_an_empty_value_is_read_as_the_service_does() {
             vec![("error", strings(&["/srv/m.err"]))],
             &[],
         ),
+    ];
+    check_reads(rows);
+}
+
+#[test]
+fn postgresql_reads_its_config_beside_a_folder_with_none() {
+    let include_dir = "include_dir = 'conf.d'\nlogging_collector = on\nlog_directory = '/srv/pg'\nlog_filename = 'pg.log'\n";
+    let rows: Vec<Read> = vec![
         (
             "PostgreSQL's conf.d with no config in it",
             "postgresql",
@@ -3230,18 +3879,18 @@ fn a_flag_a_comment_or_an_empty_value_is_read_as_the_service_does() {
             "postgresql",
             Fs::default().file("/etc/postgresql/16/main/postgresql.conf", include_dir),
             vec![("stderr", strings(&["/srv/pg/pg.log"]))],
-            &["an include matches no file: /etc/postgresql/16/main/conf.d/*.conf"],
+            &[],
         ),
         (
             "a clusters' folder that can't be listed, beside a unit of its own",
             "postgresql",
-            with(
-                "postgresql.service",
-                "/srv/data/postgresql.conf",
-                "logging_collector = on\nlog_directory = '/srv/pg'\nlog_filename = 'pg.log'\n",
-            )
-            .unit("postgresql.service", "Environment=PGDATA=/srv/data\n")
-            .file("/etc/postgresql", ""),
+            Fs::default()
+                .file(
+                    "/srv/data/postgresql.conf",
+                    "logging_collector = on\nlog_directory = '/srv/pg'\nlog_filename = 'pg.log'\n",
+                )
+                .unit("postgresql.service", "Environment=PGDATA=/srv/data\n")
+                .file("/etc/postgresql", ""),
             vec![("stderr", strings(&["/srv/pg/pg.log"]))],
             &["/etc/postgresql: cannot be listed"],
         ),

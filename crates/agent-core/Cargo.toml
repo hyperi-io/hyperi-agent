@@ -23,6 +23,7 @@ fips = ["tokio-rustls/fips"]
 bench-internals = []
 
 [dependencies]
+base64.workspace = true
 bytes.workspace = true
 file-id.workspace = true
 glob.workspace = true
@@ -64,7 +65,6 @@ fs-mistrust.workspace = true
 pwd-grp.workspace = true
 
 [target.'cfg(any(target_os = "linux", target_os = "macos"))'.dependencies]
-base64.workspace = true
 rustix = { workspace = true, features = ["fs", "process"] }
 
 [dev-dependencies]

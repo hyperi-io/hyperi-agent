@@ -144,6 +144,11 @@ pub trait Service: Send + Sync {
     /// Why the host has none, or why that can't be told.
     fn installed(&self) -> Result<Vec<Installed>, Missing>;
 
+    /// Why the host may have more copies than [`Self::installed`] gives.
+    fn unlisted(&self) -> Option<String> {
+        None
+    }
+
     /// Step 2: where this copy's config is, read from the service's own registration.
     ///
     /// # Errors
@@ -477,6 +482,14 @@ fn find(
             return;
         }
     };
+    if let Some(why) = service.unlisted() {
+        look.skipped
+            .push(format!("{id}: there may be more of it: {why}"));
+        look.unsure.push(Owner {
+            service: id.to_owned(),
+            copies: Copies::All,
+        });
+    }
     let filters = overrides.and_then(|o| o.filters.clone());
     let profile = overrides.and_then(|o| o.profile.as_deref());
     let dataset = overrides.and_then(|o| o.dataset.as_deref());
@@ -504,11 +517,10 @@ fn find(
         look.wanted.push(Wanted { found, owner });
         return;
     }
-    // Copies that share the override's config may name the same logs.
-    let shared = overrides.is_some_and(|o| o.config.is_some());
+    // Two copies may name one log, as OpenVPN's instances can.
     let first = look.wanted.len();
     for copy in copies {
-        let earlier = if shared { first } else { look.wanted.len() }..look.wanted.len();
+        let earlier = first..look.wanted.len();
         let base = copy
             .instance
             .as_ref()

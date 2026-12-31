@@ -1,0 +1,32 @@
+# Project:   hyperi-agent
+# File:      catalogue/linux/lighttpd.yaml
+# Purpose:   lighttpd: its error and access logs, from lighttpd.conf
+#
+# License:   Apache-2.0 - HYPERI PTY LIMITED
+# Copyright: (c) 2026 HYPERI PTY LIMITED
+#
+id: lighttpd
+name: lighttpd
+os: linux
+installed:
+  - unit: lighttpd.service
+  - file: /etc/lighttpd/lighttpd.conf
+config:
+  - unit_arg: { unit: lighttpd.service, flag: -f }
+  - file: /etc/lighttpd/lighttpd.conf
+format: lighttpd
+logs:
+  - part: error
+    each: { setting: server.errorlog }
+    rules: &targets
+      - { match: "/*", file: "{value}" }
+      - { skip: "is not an absolute path" }
+  - part: access
+    each: { setting: accesslog.filename }
+    rules: *targets
+  - part: journal
+    when_any:
+      - { setting: server.errorlog, is: unset }
+      - { setting: server.errorlog-use-syslog, equals: enable }
+      - { setting: accesslog.use-syslog, equals: enable }
+    journal: true

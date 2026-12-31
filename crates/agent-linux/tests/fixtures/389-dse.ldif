@@ -1,0 +1,10 @@
+dn: cn=config
+cn: config
+nsslapd-accesslog: /var/log/dirsrv/slapd-probe/access
+nsslapd-securitylog: /var/log/dirsrv/slapd-probe/security
+nsslapd-port: 389
+nsslapd-localuser: dirsrv
+nsslapd-errorlog: /var/log/dirsrv/slapd-probe/errors
+nsslapd-auditlog: /var/log/dirsrv/slapd-probe/audit
+nsslapd-auditfaillog: /var/log/dirsrv/slapd-probe/audit
+nsslapd-rootdn: cn=Directory Manager

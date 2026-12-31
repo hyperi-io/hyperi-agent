@@ -52,7 +52,7 @@ What the agent reads of each. `events` is an Event Log list in the default colle
 
 | Service | Overlays | Linux | Windows |
 |---|---|---|---|
-| `389-ds` | directory | - | - |
+| `389-ds` | directory | logs | - |
 | `ad-cs` | directory | - | logs |
 | `ad-ds` | directory | - | events |
 | `ad-fs` | directory | - | events, logs |
@@ -81,12 +81,12 @@ What the agent reads of each. `events` is an Event Log list in the default colle
 | `envoy` | proxy | - | - |
 | `etcd` | container | logs, container logs | - |
 | `exchange` | mail | - | logs |
-| `exim` | mail | - | - |
+| `exim` | mail | logs | - |
 | `falco` | container | logs, container logs | - |
 | `file-server` | file | - | events |
 | `flannel` | container | container logs | - |
 | `freeipa` | directory | - | - |
-| `freeradius` | directory | - | - |
+| `freeradius` | directory | logs | - |
 | `gitea` | automation | - | - |
 | `github-runner` | build | - | - |
 | `gitlab` | automation | - | - |
@@ -105,11 +105,12 @@ What the agent reads of each. `events` is an Event Log list in the default colle
 | `keepalived` | proxy | logs | - |
 | `keycloak` | directory | - | - |
 | `knot` | dns | - | - |
-| `krb5-kdc` | directory | - | - |
+| `krb5-kdc` | directory | logs | - |
 | `kube-control-plane` | container | logs, container logs | - |
 | `kube-proxy` | container | container logs | - |
 | `kubelet` | container | logs | - |
 | `libvirt` | hypervisor | - | - |
+| `lighttpd` | web | logs | - |
 | `minio` | file | - | - |
 | `mongodb` | database | - | - |
 | `mssql` | database | - | events, logs |
@@ -122,21 +123,21 @@ What the agent reads of each. `events` is an Event Log list in the default colle
 | `nsd` | dns | - | - |
 | `openbao` | secrets | - | - |
 | `openldap` | directory | logs | - |
-| `openvpn` | vpn | - | - |
+| `openvpn` | vpn | logs | - |
 | `oracle` | database | - | - |
-| `php-fpm` | web | - | - |
+| `php-fpm` | web | logs | - |
 | `podman` | container | - | - |
 | `postfix` | mail | logs | - |
 | `postgresql` | database | logs | - |
 | `powerdns` | dns | - | - |
-| `proftpd` | file | - | - |
+| `proftpd` | file | logs | - |
 | `proxmox-backup` | backup | - | - |
 | `proxmox-ve` | hypervisor | - | - |
 | `puppet` | automation | - | - |
 | `rabbitmq` | messaging | - | - |
 | `rancher` | container | container logs | - |
 | `rd-gateway` | jump | - | events |
-| `redis` | database | - | - |
+| `redis` | database | logs | - |
 | `redpanda` | messaging | - | - |
 | `restic` | backup | - | - |
 | `rke2` | container | logs | - |
@@ -149,14 +150,14 @@ What the agent reads of each. `events` is an Event Log list in the default colle
 | `strongswan` | vpn | - | - |
 | `tailscale` | vpn | - | - |
 | `tetragon` | container | logs | - |
-| `tomcat` | web | - | - |
+| `tomcat` | web | logs | - |
 | `traefik` | proxy | container logs | - |
 | `unbound` | dns | - | - |
-| `valkey` | database | - | - |
+| `valkey` | database | logs | - |
 | `varnish` | proxy | - | - |
 | `vault` | secrets | - | - |
 | `veeam` | backup | - | - |
-| `vsftpd` | file | - | - |
+| `vsftpd` | file | logs | - |
 | `windows-backup` | backup | - | - |
 | `wireguard` | vpn | - | - |
 | `wsus` | automation | - | - |

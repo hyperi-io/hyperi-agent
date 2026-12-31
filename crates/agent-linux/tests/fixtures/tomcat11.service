@@ -1,0 +1,10 @@
+[Unit]
+Description=Apache Tomcat 11 Web Application Server
+[Service]
+Environment="CATALINA_HOME=/usr/share/tomcat11"
+Environment="CATALINA_BASE=/var/lib/tomcat11"
+Environment="CATALINA_TMPDIR=/tmp"
+Environment="JAVA_OPTS=-Djava.awt.headless=true"
+ExecStart=/bin/sh /usr/libexec/tomcat11/tomcat-start.sh
+User=tomcat
+Group=tomcat

@@ -1,0 +1,49 @@
+# Project:   hyperi-agent
+# File:      catalogue/linux/vsftpd.yaml
+# Purpose:   vsftpd: its own log and the xferlog, as vsftpd.conf turns each on
+#
+# License:   Apache-2.0 - HYPERI PTY LIMITED
+# Copyright: (c) 2026 HYPERI PTY LIMITED
+#
+# xferlog_std_format writes transfers to xferlog_file in place of vsftpd_log_file, dual_log_enable
+# writes both, and syslog_enable sends vsftpd's own lines to syslog.
+
+id: vsftpd
+name: vsftpd
+os: linux
+installed:
+  - unit: vsftpd.service
+  - file: /etc/vsftpd.conf
+  - file: /etc/vsftpd/vsftpd.conf
+config:
+  - file: /etc/vsftpd.conf
+  - file: /etc/vsftpd/vsftpd.conf
+format: keyvalue
+values:
+  vsftpd_log: { setting: vsftpd_log_file, default: /var/log/vsftpd.log }
+  xferlog: { setting: xferlog_file, default: /var/log/xferlog }
+logs:
+  - part: log
+    when:
+      - { setting: xferlog_enable, default: "no", is: on }
+      - { setting: xferlog_std_format, default: "no", is: off }
+      - { setting: dual_log_enable, default: "no", is: off }
+      - { setting: syslog_enable, default: "no", is: off }
+    file: "{vsftpd_log}"
+  - part: log
+    when:
+      - { setting: dual_log_enable, default: "no", is: on }
+      - { setting: syslog_enable, default: "no", is: off }
+    file: "{vsftpd_log}"
+  - part: xferlog
+    when:
+      - { setting: xferlog_enable, default: "no", is: on }
+      - { setting: xferlog_std_format, default: "no", is: on }
+      - { setting: dual_log_enable, default: "no", is: off }
+    file: "{xferlog}"
+  - part: xferlog
+    when: [{ setting: dual_log_enable, default: "no", is: on }]
+    file: "{xferlog}"
+  - part: journal
+    when: [{ setting: syslog_enable, default: "no", is: on }]
+    journal: true

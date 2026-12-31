@@ -92,6 +92,54 @@ const BUILT_IN: &[(&str, &str)] = &[
         include_str!("../../../../catalogue/linux/samba.yaml"),
     ),
     (
+        "catalogue/linux/tomcat.yaml",
+        include_str!("../../../../catalogue/linux/tomcat.yaml"),
+    ),
+    (
+        "catalogue/linux/php-fpm.yaml",
+        include_str!("../../../../catalogue/linux/php-fpm.yaml"),
+    ),
+    (
+        "catalogue/linux/redis.yaml",
+        include_str!("../../../../catalogue/linux/redis.yaml"),
+    ),
+    (
+        "catalogue/linux/valkey.yaml",
+        include_str!("../../../../catalogue/linux/valkey.yaml"),
+    ),
+    (
+        "catalogue/linux/exim.yaml",
+        include_str!("../../../../catalogue/linux/exim.yaml"),
+    ),
+    (
+        "catalogue/linux/vsftpd.yaml",
+        include_str!("../../../../catalogue/linux/vsftpd.yaml"),
+    ),
+    (
+        "catalogue/linux/freeradius.yaml",
+        include_str!("../../../../catalogue/linux/freeradius.yaml"),
+    ),
+    (
+        "catalogue/linux/389-ds.yaml",
+        include_str!("../../../../catalogue/linux/389-ds.yaml"),
+    ),
+    (
+        "catalogue/linux/krb5-kdc.yaml",
+        include_str!("../../../../catalogue/linux/krb5-kdc.yaml"),
+    ),
+    (
+        "catalogue/linux/proftpd.yaml",
+        include_str!("../../../../catalogue/linux/proftpd.yaml"),
+    ),
+    (
+        "catalogue/linux/lighttpd.yaml",
+        include_str!("../../../../catalogue/linux/lighttpd.yaml"),
+    ),
+    (
+        "catalogue/linux/openvpn.yaml",
+        include_str!("../../../../catalogue/linux/openvpn.yaml"),
+    ),
+    (
         "catalogue/linux/kubelet.yaml",
         include_str!("../../../../catalogue/linux/kubelet.yaml"),
     ),
@@ -665,14 +713,14 @@ fn check(def: &Definition) -> Result<(), (String, String)> {
         }
         if !matches!(
             def.format,
-            ConfigFormat::None | ConfigFormat::Xml | ConfigFormat::Json
+            ConfigFormat::None | ConfigFormat::Xml | ConfigFormat::Json | ConfigFormat::Ldif
         ) {
             return Err((
                 "format".into(),
-                "follows includes by paths that start at `/`, which a Windows path does not: use `xml`, `json` or `none`".into(),
+                "follows includes by paths that start at `/`, which a Windows path does not: use `xml`, `json`, `ldif` or `none`".into(),
             ));
         }
-        if matches!(def.copies, Some(Copies::Glob { .. })) {
+        if matches!(def.copies, Some(Copies::Glob(_))) {
             return Err((
                 "copies".into(),
                 "`glob` lists paths from `/`, which a Windows path does not: use `registry_values`"
@@ -693,6 +741,19 @@ fn check(def: &Definition) -> Result<(), (String, String)> {
             ConfigLookup::File(t)
             | ConfigLookup::OptionalFile(t)
             | ConfigLookup::RegistryKey(t) => t,
+            ConfigLookup::OptionalFiles(paths) => {
+                if paths.is_empty() {
+                    return Err((format!("config[{i}]"), "give a file".into()));
+                }
+                if !matches!(def.format, ConfigFormat::Ini | ConfigFormat::Keyvalue) {
+                    let why = "`optional_files` reads `format: ini` or `keyvalue`";
+                    return Err((format!("config[{i}]"), why.into()));
+                }
+                for text in paths {
+                    names_only(text, copy).map_err(|m| (format!("config[{i}]"), m))?;
+                }
+                continue;
+            }
             ConfigLookup::UnitEnv { unit, .. } => unit,
             ConfigLookup::Registry { key, .. } => key,
             ConfigLookup::UnitArg {
@@ -723,6 +784,17 @@ fn check(def: &Definition) -> Result<(), (String, String)> {
             }
         };
         names_only(text, copy).map_err(|m| (format!("config[{i}]"), m))?;
+    }
+    if let Some(Copies::Glob(globs)) = &def.copies {
+        if globs.is_empty() {
+            return Err(("copies.glob".into(), "give a glob".into()));
+        }
+        for (i, glob) in globs.iter().enumerate() {
+            for pattern in std::iter::once(&glob.pattern).chain(&glob.except) {
+                glob::Pattern::new(pattern)
+                    .map_err(|e| (format!("copies.glob[{i}]"), format!("`{pattern}`: {e}")))?;
+            }
+        }
     }
     let mut known: Vec<&str> = def.values.keys().map(String::as_str).collect();
     known.extend(copy);
@@ -839,8 +911,10 @@ fn check_lookup(
             ConfigFormat::Keyvalue
             | ConfigFormat::Ini
             | ConfigFormat::Apache
+            | ConfigFormat::Lighttpd
             | ConfigFormat::Xml
             | ConfigFormat::Json
+            | ConfigFormat::Ldif
             | ConfigFormat::Yaml,
             _,
         )
@@ -862,7 +936,7 @@ fn check_lookup(
         (Selector::Directive(..), ..) => return Err("`directive` reads `format: nginx`".into()),
         (Selector::Setting(..), ..) => {
             return Err(
-                "`setting` reads `format: keyvalue`, `ini`, `apache`, `xml`, `json` or `yaml`"
+                "`setting` reads `format: keyvalue`, `ini`, `apache`, `lighttpd`, `xml`, `json`, `ldif` or `yaml`"
                     .into(),
             );
         }

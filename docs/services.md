@@ -7,7 +7,7 @@ The agent reads a site's definitions from:
 - `services.d/*.yaml` beside the agent's config: `/etc/hyperi-agent/services.d/` on Linux, `C:\ProgramData\HyperI\Agent\services.d\` on Windows.
 - Any path or glob listed under `discover.definitions` in the config.
 
-A definition decides which files the agent reads, and on Linux the agent can read every log on the host. So each one is held to the config's own trust check: one an ordinary user can change stops the config load, naming the file. A service's own config files are held to the same check, except that the Linux accounts a definition lists under `config_owners` may own them too. Name only the account the service runs as. A definition with the same `id` and `os` as a built-in replaces it. For each service found that way, `validate --explain` names the file.
+A definition decides which files the agent reads, and on Linux the agent can read every log on the host. So each one is held to the config's own trust check: one an ordinary user can change stops the config load, naming the file. A service's own config files are held to the same check, except that the Linux accounts a definition lists under `config_owners` may own them too. Name only the account the service runs as. A group of the same name as the account may write to them, where it's the account's main group. A definition with the same `id` and `os` as a built-in replaces it. For each service found that way, `validate --explain` names the file.
 
 Discovery runs on Linux and Windows. macOS has no catalogue, so `discover.services` finds nothing there. Discovery is off until `profiles` or `discover.services` selects something. `all` takes in a site's definitions too. Logs from inside containers (`cri` and `docker-json` fields) wait for `discover.containers: true`, unless `discover.services` names the definition. The agent logs each log it finds and can't read. The heartbeat's `discover` source counts them and has the last one, and `validate --explain` lists them all. A MySQL setting changed with `SET PERSIST` isn't read.
 
@@ -56,9 +56,9 @@ logs:
       - { skip: "is not an absolute path" }
 ```
 
-- `config`: the first lookup that resolves wins. `unit_arg` reads a flag from the unit's `ExecStart`, and `unit_env` a variable its `Environment` sets. `file` takes a fixed path, and `optional_file` one the service may not have, which then holds nothing so each value takes its default. On Windows `registry` reads a path from a registry value, and `registry_key` names the key that `registry` selectors read.
-- `format` picks the parser: `keyvalue` (`name = value` lines), `ini` (`[section]` files), `nginx` (block configs), `apache` (httpd's directives and includes), `xml`, `json` or `yaml`. `none` parses nothing.
-- `each` reads every value of a setting, and `rules` map each value to a file, the journal, or a skip with a reason. The first matching rule wins, and a rule with no `match` catches the rest. A rule's `extension` is added to a file name that has no `.`.
+- `config`: the first lookup that resolves wins. `unit_arg` reads a flag from the unit's `ExecStart`, and `unit_env` a variable its `Environment` sets. `file` takes a fixed path, and `optional_file` one the service may not have, which then holds nothing so each value takes its default. `optional_files` reads several of those as one config. On Windows `registry` reads a path from a registry value, and `registry_key` names the key that `registry` selectors read.
+- `format` picks the parser: `keyvalue` (`name = value` lines), `ini` (`[section]` files), `nginx` (block configs), `apache` (httpd's directives and includes), `lighttpd`, `xml`, `json`, `ldif` or `yaml`. `none` parses nothing.
+- `each` reads every value of a setting, and `rules` map each value to a file, the journal, or a skip with a reason. With `split`, each item of a list is a value of its own. The first matching rule wins, and a rule with no `match` catches the rest. A rule's `extension` is added to a file name that has no `.`.
 - A `host` value reads the host's name: `name` whole, or `short` up to its first `.`, as MySQL names its default logs.
 
 On Windows the same keys read the registry. The built-in DHCP Server definition reads its log folder from a registry value, with a default:
