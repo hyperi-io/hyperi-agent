@@ -946,7 +946,7 @@ fn a_service_is_not_installed_without_its_unit_or_config_and_the_reason_names_bo
         ("flannel", kubernetes),
         ("ingress-nginx", kubernetes),
         ("traefik", kubernetes),
-        ("falco", &["falco-modern-bpf.service", "falco-kmod.service"]),
+        ("falco", &["falco-modern-bpf.service", "falco-bpf.service"]),
         ("falco-pods", kubernetes),
         ("tetragon", &["tetragon.service", "tetragon.log"]),
     ];

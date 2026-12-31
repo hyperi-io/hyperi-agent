@@ -104,16 +104,15 @@ impl Containers {
         })
     }
 
-    /// The container of the process `told` names, or of the one that started it.
-    fn look(&self, told: &Told<'_>) -> Option<String> {
+    /// Where the process `told` names runs, or the one that started it.
+    fn look(&self, told: &Told<'_>) -> Runs {
         for id in [told.process, told.parent].into_iter().flatten() {
-            match self.runs(id, told.time) {
-                Runs::In(container) => return Some(container),
-                Runs::OnHost => return None,
-                Runs::Gone => {}
+            let runs = self.runs(id, told.time);
+            if !matches!(runs, Runs::Gone) {
+                return runs;
             }
         }
-        None
+        Runs::Gone
     }
 
     /// Where the process `id` runs, if it is one that ran at `time`.
@@ -128,10 +127,11 @@ impl Containers {
         if !ran_at(&stat, time) {
             return Runs::Gone;
         }
-        match container_in(&String::from_utf8_lossy(&cgroup)) {
+        let cgroup = String::from_utf8_lossy(&cgroup);
+        match container_in(&cgroup) {
             Some(container) => Runs::In(container),
-            // With cgroup v1 it has left its container by then.
-            None if has_ended(&stat) => Runs::Gone,
+            // With cgroup v1 one that has ended is moved to the root of each.
+            None if has_ended(&stat) && paths_in(&cgroup).all(|path| path == "/") => Runs::Gone,
             None => Runs::OnHost,
         }
     }
@@ -190,11 +190,12 @@ impl LineFacts for Containers {
         }
         // The records of an event that name no process come after the one that does.
         told.process?;
-        let fields = self.look(&told).map(|id| self.named(&mut state, &id));
-        // An SELinux record comes first and has no parent, so the next one is asked as well.
-        if fields.is_none() && told.parent.is_none() {
-            return None;
-        }
+        let fields = match self.look(&told) {
+            Runs::In(id) => Some(self.named(&mut state, &id)),
+            // An SELinux record comes first and has no parent, so the next one is asked as well.
+            Runs::Gone if told.parent.is_none() => return None,
+            Runs::Gone | Runs::OnHost => None,
+        };
         if state.events.len() >= EVENTS {
             state.events.pop_front();
         }
@@ -208,34 +209,42 @@ impl LineFacts for Containers {
 /// Reads `line` but for the text in it that a process chose, which is all in quotes. The kernel
 /// writes one that has a `"` as hex.
 fn told(line: &str) -> Option<Told<'_>> {
+    let line = line.lines().next()?;
     let (head, rest) = line.split_once("msg=audit(")?;
     let node = head.strip_prefix("node=");
     let node = node.and_then(|rest| rest.split_ascii_whitespace().next());
+    if node.is_none() && !head.starts_with("type=") {
+        return None;
+    }
     let (stamp, rest) = rest.split_once(')')?;
     let time = stamp.split_once(':')?.0.parse().ok()?;
-    // What a program sends itself is between single ones.
-    let own = rest.split('\'').next()?;
-    let number = |name| {
-        let words = own
-            .split('"')
-            .step_by(2)
-            .flat_map(str::split_ascii_whitespace);
-        let mut numbers = words.filter_map(|word| word.strip_prefix(name)?.parse().ok());
-        numbers.next()
-    };
+    let (mut process, mut parent) = (None, None);
+    for part in rest.split('"').step_by(2) {
+        // What a program sends itself is between single ones, to the end.
+        let (own, others) = part.split_once('\'').unzip();
+        for word in own.unwrap_or(part).split_ascii_whitespace() {
+            let number = |name| word.strip_prefix(name)?.parse().ok();
+            process = process.or_else(|| number("pid="));
+            parent = parent.or_else(|| number("ppid="));
+        }
+        if others.is_some() {
+            break;
+        }
+    }
     Some(Told {
         node,
         stamp,
         time,
-        process: number("pid="),
-        parent: number("ppid="),
+        process,
+        parent,
     })
 }
 
-/// Whether two names are of one host, either of them with its domain.
+/// Whether two names are of one host. Where only one has its domain, that is left out.
 fn is_same_host(one: &str, other: &str) -> bool {
-    let [one, other] = [one, other].map(|name| name.split('.').next().unwrap_or(name));
-    one.eq_ignore_ascii_case(other)
+    let has_both = one.contains('.') && other.contains('.');
+    let short = |name: &str| name.split('.').next().unwrap_or(name).to_owned();
+    one.eq_ignore_ascii_case(other) || !has_both && short(one).eq_ignore_ascii_case(&short(other))
 }
 
 /// The word at `index` of a `/proc/<pid>/stat`, from the process's state on. The name before that
@@ -271,14 +280,19 @@ fn ticks_a_second() -> f64 {
     rustix::param::clock_ticks_per_second() as f64
 }
 
+/// The path a `/proc/<pid>/cgroup` has for each hierarchy.
+fn paths_in(cgroup: &str) -> impl Iterator<Item = &str> {
+    let lines = cgroup.lines();
+    lines.filter_map(|line| line.splitn(3, ':').nth(2))
+}
+
 /// The container that a process with this `/proc/<pid>/cgroup` is in: the outermost, as whoever
 /// is root in one can name what is inside it. Those of a person, an LXC container or a machine of
 /// systemd's are left out, as their owner can give them any name.
 fn container_in(cgroup: &str) -> Option<String> {
     let others = ["user.slice", "lxc", "machine-", "systemd-nspawn@"];
     let is_ours = move |part: &&str| !others.iter().any(|other| part.starts_with(other));
-    let paths = cgroup.lines().filter_map(|line| line.splitn(3, ':').nth(2));
-    let mut parts = paths.flat_map(|path| path.split('/').take_while(is_ours));
+    let mut parts = paths_in(cgroup).flat_map(|path| path.split('/').take_while(is_ours));
     parts.find_map(|part| {
         let name = part.strip_suffix(".scope").unwrap_or(part);
         let id = name.rsplit(['-', ':']).next()?;
@@ -368,6 +382,7 @@ mod tests {
         me.start(10, 'S', &format!("0::/system.slice/docker-{WEB}.scope\n"));
         me.start(11, 'S', "0::/system.slice/sshd.service\n");
         me.start(13, 'Z', "4:memory:/\n0::/\n");
+        me.start(14, 'Z', "0::/system.slice/cron.service\n");
         let pod = "0::/kubepods.slice/kubepods-pod0a1b.slice";
         me.start(12, 'S', &format!("{pod}/cri-containerd-{DNS}.scope\n"));
         let web = json!({ "container_id": WEB, "container": "web", "image": "nginx:1.29" });
@@ -412,19 +427,33 @@ mod tests {
             ),
             // One that has ended, by the process that started it.
             (0.0, 13, "ppid=10 pid=13 comm=\"id\"", Some(&web)),
+            (0.0, 14, "ppid=10 pid=14 comm=\"id\"", None),
+            // One seen on the host stays there, whatever started it.
+            (
+                0.0,
+                15,
+                "avc:  denied  { read } for  pid=11 comm=\"su\"",
+                None,
+            ),
+            (0.0, 15, "ppid=10 pid=99 comm=\"su\"", None),
+            (0.0, 16, "name=\"/it's\" pid=10 comm=\"cat\"", Some(&web)),
         ] {
             let time = me.now - age;
             let line = format!("type=X msg=audit({time:.3}:{number}): {rest}");
             let got = me.containers.fields(&line).map(Value::Object);
             assert_eq!(got.as_ref(), want, "{number} {rest}");
         }
-        assert_eq!(me.containers.fields("not an audit record"), None);
+        let quoted = format!("x type=X msg=audit({:.3}:17): ppid=1 pid=10", me.now);
+        for line in ["not an audit record", &*quoted] {
+            assert_eq!(me.containers.fields(line), None, "{line}");
+        }
         // A collector's log has the records of other hosts, whose numbers are of their own.
         for (node, is_named) in [("WEB-1.example.com", true), ("web-2", false)] {
             let time = me.now;
             let line = format!("node={node} type=X msg=audit({time:.3}:{node}): ppid=1 pid=10");
             assert_eq!(me.containers.fields(&line).is_some(), is_named, "{node}");
         }
+        assert!(!is_same_host("web.a.example", "web.b.example"));
     }
 
     #[test]
@@ -460,6 +489,10 @@ mod tests {
             ("0::/user.slice/user-1000.slice/docker-ID.scope", false),
             ("0::/lxc.payload.a/system.slice/docker-ID.scope", false),
             ("0::/machine.slice/machine-a.scope/docker-ID.scope", false),
+            (
+                "0::/system.slice/systemd-nspawn@a.service/docker-ID.scope",
+                false,
+            ),
             ("0::/system.slice/docker.service", false),
             ("0::/system.slice/docker-1D.scope", false),
             ("", false),
