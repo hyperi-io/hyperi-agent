@@ -114,6 +114,8 @@ pub struct Wanted {
     ids: Vec<std::ops::RangeInclusive<u32>>,
     /// The providers the queries name.
     providers: Vec<String>,
+    /// Those of them named with no event id beside them.
+    whole: Vec<String>,
 }
 
 /// The provider of nearly every audit event.
@@ -196,7 +198,11 @@ impl Wanted {
             .filter_map(|test| test.split_once("@Name")?.1.split(['\'', '"']).nth(1))
             .collect();
         let is_all = named.is_empty() || named.contains(&AUDITING);
-        self.everything |= self.ids.len() == before && is_all;
+        let is_unlimited = self.ids.len() == before;
+        self.everything |= is_unlimited && is_all;
+        if is_unlimited {
+            self.whole.extend(named.iter().map(|&name| name.to_owned()));
+        }
         self.providers.extend(named.into_iter().map(str::to_owned));
     }
 
@@ -208,6 +214,12 @@ impl Wanted {
 
     fn names(&self, provider: &str) -> bool {
         self.everything || self.providers.iter().any(|name| name == provider)
+    }
+
+    /// Whether one of them selects all that `provider` writes.
+    #[must_use]
+    pub fn takes_all_of(&self, provider: &str) -> bool {
+        self.everything || self.whole.iter().any(|name| name == provider)
     }
 }
 

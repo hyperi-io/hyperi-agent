@@ -34,9 +34,7 @@ pub fn gaps(host: &dyn Machine, chosen: &[&SourceSection]) -> Vec<String> {
     if (4868..=4900).any(|id| security.has(id)) {
         gaps.extend(authority(host));
     }
-    if Wanted::of(chosen, "Application").has(18456) {
-        gaps.extend(sql_server(host));
-    }
+    gaps.extend(sql_server(host, &Wanted::of(chosen, "Application")));
     if Wanted::of(chosen, IIS_LOG).has(29) {
         gaps.extend(iis(host));
     }
@@ -45,8 +43,13 @@ pub fn gaps(host: &dyn Machine, chosen: &[&SourceSection]) -> Vec<String> {
 
 fn authority(host: &dyn Machine) -> Option<String> {
     let name = host.string(CA, "Active")?;
-    let filter = host.dword(&format!(r"{CA}\{name}"), "AuditFilter");
-    let writes = match filter.unwrap_or(0) & ALL_CA_EVENTS {
+    let key = format!(r"{CA}\{name}");
+    // With no such value, nothing is written. A key that can't be opened says nothing.
+    if !host.key_exists(&key) {
+        return None;
+    }
+    let filter = host.dword(&key, "AuditFilter").unwrap_or(0);
+    let writes = match filter & ALL_CA_EVENTS {
         ALL_CA_EVENTS => return None,
         0 => "none".to_owned(),
         some => format!("some (AuditFilter is {some})"),
@@ -57,7 +60,14 @@ fn authority(host: &dyn Machine) -> Option<String> {
     ))
 }
 
-fn sql_server(host: &dyn Machine) -> Vec<String> {
+fn sql_server(host: &dyn Machine, application: &Wanted) -> Vec<String> {
+    let is_read = |name: &str| {
+        application.has(18456)
+            || match name {
+                "MSSQLSERVER" => application.takes_all_of(name),
+                _ => application.takes_all_of(&format!("MSSQL${name}")),
+            }
+    };
     let instances = host.string_values(&format!(r"{SQL}\Instance Names\SQL"));
     let is_silent = |id: &str| {
         let level = host.dword(&format!(r"{SQL}\{id}\MSSQLServer"), "AuditLevel");
@@ -65,7 +75,7 @@ fn sql_server(host: &dyn Machine) -> Vec<String> {
     };
     let found = instances.into_iter().flatten();
     found
-        .filter(|(_, id)| is_silent(id))
+        .filter(|(name, id)| !name.is_empty() && is_read(name) && is_silent(id))
         .map(|(name, _)| {
             format!(
                 "SQL Server: the instance {name} writes no failed login (18456): set its login \

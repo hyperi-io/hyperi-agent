@@ -49,7 +49,8 @@ READS = (
 )
 FOR_INTEGRATIONS = (
     "The OSes where the agent or an endpoint integration uses the name. "
-    "`developer`, `connections`, `dns-lookups` and `compliance` add nothing to the agent."
+    "`connections`, `dns-lookups` and `compliance` add nothing to the agent. "
+    "`developer` adds one Event Log list to it on Windows."
 )
 PART = re.compile(r"^ +(?:- )?part:", re.MULTILINE)
 IN_CONTAINER = re.compile(r"^    fields: (?:cri|docker-json)(?: +#.*)?$", re.MULTILINE)

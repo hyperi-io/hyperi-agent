@@ -5,7 +5,7 @@
 #
 # License:   Apache-2.0
 # Copyright: (c) 2026 HYPERI PTY LIMITED
-"""Read a URL for the scripts beside this one, trying again after a fault that may pass."""
+"""Read a URL, for the scripts beside this one."""
 
 import http.client
 import json
@@ -17,7 +17,7 @@ from collections.abc import Callable
 
 # Seconds before each new try, for when a CDN is out of connections.
 WAITS = (2, 5, 15)
-# The longest wait a 429 may ask for. A build isn't held for longer.
+# The longest wait each 429 may ask for.
 MOST_WAIT = 120
 TIMEOUT = 120
 

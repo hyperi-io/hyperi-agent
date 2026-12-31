@@ -27,6 +27,8 @@ mod ffi;
 pub mod file_identity;
 #[doc(hidden)]
 pub mod fuzz;
+#[cfg(any(windows, test))]
+mod held;
 #[cfg(windows)]
 pub mod host;
 #[cfg(windows)]
@@ -175,7 +177,9 @@ impl Platform for WindowsPlatform {
 
     #[cfg(windows)]
     fn audit_gaps(&self, chosen: &[&SourceSection]) -> Vec<String> {
-        roles::gaps(&services::RegistryMachine, chosen)
+        let mut gaps = roles::gaps(&services::RegistryMachine, chosen);
+        gaps.extend(held::gaps(chosen));
+        gaps
     }
 
     #[cfg(windows)]

@@ -755,6 +755,26 @@ impl Setup {
             .collect()
     }
 
+    /// Warns of what the host is set not to write or keep of what the sources read, those of the
+    /// services it finds with them.
+    fn audit_look(&self, platform: &Arc<dyn Platform>) -> impl FnOnce() + Send + use<> {
+        let (platform, config) = (Arc::clone(platform), self.config.clone());
+        let mut sections: Vec<SourceSection> = self.sections().into_iter().cloned().collect();
+        let taken = self.taken();
+        move || {
+            if config.discover.is_on()
+                && let Ok(services) = platform.services(&config.catalogue)
+            {
+                let report =
+                    discover::discover(&config.catalogue, &services, &config.discover, &taken);
+                sections.extend(report.found.into_iter().map(|one| one.section));
+            }
+            for gap in platform.audit_gaps(&sections.iter().collect::<Vec<_>>()) {
+                tracing::warn!("{gap}");
+            }
+        }
+    }
+
     /// The source that finds and reads catalogue services, when the config turns it on.
     fn services_source(
         &self,
@@ -1048,9 +1068,6 @@ fn build(
     let setup = Setup::load_reading(platform.as_ref(), path.to_owned(), read)?;
     let scrubbers = setup.scrubbers(stats, Some(&setup.state_dir))?;
     let filtering = setup.filtering(platform.as_ref(), stats, scrubbers);
-    for gap in platform.audit_gaps(&setup.sections()) {
-        tracing::warn!("{gap}");
-    }
     let mut sources = setup.sources(platform, &filtering)?;
     let level = setup.leveled(platform, &mut sources, &filtering);
     sources.extend(setup.services_source(platform, &filtering)?);
@@ -1503,6 +1520,7 @@ async fn run_pipelines(
     let kept = kept_folder(&paths, &path);
     let (built, refused) =
         with_last_good(&kept, &path, |read| build(platform, &path, read, counts))?;
+    tokio::task::spawn_blocking(built.setup.audit_look(platform));
     if built.setup.config.state_dir.is_none()
         && kept != paths.state
         && paths.config.try_exists().unwrap_or(false)
