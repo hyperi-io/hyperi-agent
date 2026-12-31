@@ -143,6 +143,7 @@ tracing.workspace = true
 tracing-subscriber.workspace = true
 
 [dev-dependencies]
+flate2.workspace = true
 tempfile.workspace = true
 
 # The harness builds on Linux only. The rev is the one grippo-rs counts with.

@@ -1,6 +1,46 @@
 # Performance
 
-Instruction counts for the paths every record takes through the agent: the file read, the scrub, the filter rules and the encoding for a sink. They compare one revision with another and don't size a host. Pattern matching is benched in [grippo](https://github.com/hyperi-io/grippo-rs) and wire encoding in [scalo](https://github.com/hyperi-io/scalo-rs).
+What the agent costs a host, then the instruction counts of the paths every record takes: the file read, the scrub, the filter rules and the encoding for a sink. Pattern matching is benched in [grippo](https://github.com/hyperi-io/grippo-rs) and wire encoding in [scalo](https://github.com/hyperi-io/scalo-rs).
+
+## What it costs a host
+
+At 1,000 log lines a second the agent uses about 1% of one CPU core and 60 MiB of memory.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="charts/what-a-host-pays-dark.svg">
+  <img alt="The agent uses 0.03% of one CPU core idle, about 1% at 1,000 log lines a second and 13% to 15% at 10,000." src="charts/what-a-host-pays-light.svg">
+</picture>
+
+| Lines a second | Linux CPU [%] | Linux memory [MiB] | Mac CPU [%] | Mac memory [MiB] |
+| ---: | ---: | ---: | ---: | ---: |
+| 0 | 0.0 | 52 | 0.0 | 50 |
+| 100 | 0.2 | 56 | 0.2 | 52 |
+| 1,000 | 1.4 | 60 | 1.2 | 59 |
+| 10,000 | 15.3 | 67 | 12.7 | 68 |
+
+CPU is the share of one core over the second half of a run, and memory is the highest. Each is the median of 3 one-minute runs of the released binary. Linux is a quiet Intel i7-1255U and the Mac an Apple M5 laptop in use. The agent reads 4 files that rotate, scrubs secrets and personal data, and sends gzipped HTTP to a receiver on the same host. The lines are about 235 bytes, and every one arrived.
+
+TLS to the receiver isn't in it. Nor are filter rules of yours or other sources such as the journal.
+
+The installed service has a ceiling too. On Linux it's one core, and the agent gives way to other work (`CPUQuota=100%`, `CPUWeight=20`, `Nice=10`). On Windows it's 25% of the host's CPU ([`pipeline.cpu_cap_percent`](configuration.md)).
+
+To measure a host of yours:
+
+```bash
+env SOAK_AGENT_BIN=/usr/bin/hyperi-agent SOAK_RATE=1000 SOAK_SECS=60 \
+    SOAK_ROTATE_SECS=40 SOAK_SAMPLE_SECS=3 SOAK_FLAP_EVERY_SECS=0 \
+    SOAK_LINES="$PWD/benches/instr/fixtures/lines.txt" \
+    cargo test --release --features jemalloc --test soak soak_run -- --ignored --nocapture
+```
+
+## What a line costs
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="charts/what-a-line-costs-dark.svg">
+  <img alt="As shipped, masking secrets and personal data takes more than twice the instructions of reading the line from its file, and encoding it for HTTP takes the least. A filter rule you add takes less than the masking." src="charts/what-a-line-costs-light.svg">
+</picture>
+
+Gzip and TLS aren't in these counts, which are for comparing one revision with another.
 
 Every count is `instructions:u` on x86_64, read by [Gungraun](https://github.com/gungraun/gungraun)'s perf backend. The build is cargo's `bench` profile with jemalloc. It takes the settings in `[profile.release]`.
 
@@ -23,7 +63,7 @@ A plain run checks each arm's work and records nothing. To run one workload, add
 
 `scripts/gen_instr_fixture.py` writes the fixtures and each arm's expected digest from a fixed seed. `--check` fails when a committed file differs.
 
-`scripts/performance.py` writes the counts below from the newest run in performance.tsv, and CI runs its `--check`.
+`scripts/performance.py` writes the counts below from the newest run in performance.tsv, and CI runs its `--check`. After a change, draw the chart again in `docs/charts` with `merrow chart render what-a-line-costs.yaml --out .`.
 
 ## Workloads
 

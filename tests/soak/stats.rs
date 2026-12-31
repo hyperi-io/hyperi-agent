@@ -22,6 +22,8 @@ pub struct Sample {
     pub fds: f64,
     /// Threads.
     pub threads: f64,
+    /// CPU time used, in seconds.
+    pub cpu_secs: f64,
 }
 
 /// What one check decided. A check that could not look is not a pass.
@@ -259,6 +261,7 @@ mod tests {
                     rss_kib: rss(secs),
                     fds: fds(secs),
                     threads: 12.0,
+                    cpu_secs: 0.0,
                 }
             })
             .collect()
