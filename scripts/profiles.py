@@ -134,6 +134,8 @@ def goal_faults(files: rules.Files) -> Iterator[str]:
     known, everywhere = overlays(files), names(files) | {EVERY}
     here = {os: names(files, os) | {EVERY} for row in goals for os in row["on"]}
     standards = {row["id"] for row in rows(files, "standards")}
+    for one in rules.twice(row["id"] for row in rows(files, "standards")):
+        yield f"{one}: two standards have this id"
     for row in goals:
         for os, on in row["on"].items():
             for name in on["by"]:
@@ -148,7 +150,10 @@ def goal_faults(files: rules.Files) -> Iterator[str]:
         for ask in row.get("asks", ()):
             if ask.partition(" ")[0] not in standards:
                 yield f"{row['id']}: {ask} is of no standard in standards.json"
-        for one in row.get("normal_on", ()):
+        normal = row.get("normal_on", ())
+        for one in rules.twice(one["overlay"] for one in normal):
+            yield f"{row['id']}: {one} is twice under `normal_on`"
+        for one in normal:
             if one["overlay"] not in known:
                 yield f"{row['id']}: {one['overlay']} is no overlay"
 

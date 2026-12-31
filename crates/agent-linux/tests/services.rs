@@ -276,6 +276,7 @@ const LINUX_IDS: [&str; 32] = [
     "containerd",
     "crio",
     "etcd",
+    "etcd-pods",
     "keepalived",
     "k3s",
     "rke2",
@@ -442,8 +443,11 @@ fn node_services_read_their_journal_files_and_pod_logs() {
                     "scheduler",
                     &["kube-system_kube-scheduler-*_*/kube-scheduler/*.log"],
                 ),
-                pod_logs("etcd", &["kube-system_etcd-*_*/etcd/*.log"]),
             ],
+        ),
+        (
+            "etcd-pods",
+            vec![pod_logs("pods", &["kube-system_etcd-*_*/etcd/*.log"])],
         ),
         (
             "kube-proxy",
@@ -587,7 +591,7 @@ fn each_pod_log_pattern_matches_the_folders_a_kubelet_makes() {
             "kube-system_kube-scheduler-cp1",
             "kube-scheduler",
         ),
-        ("kube-control-plane", "etcd", "kube-system_etcd-cp1", "etcd"),
+        ("etcd-pods", "pods", "kube-system_etcd-cp1", "etcd"),
         (
             "kube-proxy",
             "pods",
@@ -932,6 +936,7 @@ fn a_service_is_not_installed_without_its_unit_or_config_and_the_reason_names_bo
         ("containerd", &["containerd.service"]),
         ("crio", &["crio.service"]),
         ("etcd", &["etcd.service"]),
+        ("etcd-pods", kubernetes),
         ("keepalived", &["keepalived.service"]),
         ("k3s", &["k3s.service", "k3s-agent.service"]),
         ("rke2", &["rke2-server.service", "rke2-agent.service"]),

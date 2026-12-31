@@ -118,7 +118,9 @@ def undrawn(chart: Path) -> list[str]:
     ]
     texts = {path.name: path.read_text(encoding="utf-8") for path in drawings}
     return [
-        name for name, text in texts.items() if any(f">{w}<" not in text for w in wanted)
+        name
+        for name, text in texts.items()
+        if any(f">{w}<" not in text for w in wanted)
     ]
 
 

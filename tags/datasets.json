@@ -106,6 +106,9 @@
     "etcd": {
       "journal": "etcd.journal"
     },
+    "etcd-pods": {
+      "pods": "kubernetes.etcd"
+    },
     "exchange": {
       "connectivity": "exchange.connectivity",
       "frontend-receive": "exchange.frontend_receive",
@@ -151,7 +154,6 @@
       "apiserver": "kubernetes.apiserver",
       "audit": "kubernetes.audit",
       "controller-manager": "kubernetes.controller_manager",
-      "etcd": "kubernetes.etcd",
       "scheduler": "kubernetes.scheduler"
     },
     "kube-proxy": {

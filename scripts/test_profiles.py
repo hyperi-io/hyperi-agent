@@ -40,6 +40,13 @@ SERVICE = {
 }
 
 
+def test_two_standards_with_one_id_are_refused() -> None:
+    """A goal that asks for it would not say which it means."""
+    row = profiles.rows(FILES, "standards")[0]
+    found = profiles.faults(with_row("standards", row))
+    assert f"{row['id']}: two standards have this id" in found
+
+
 def with_row(kind: str, row: dict, **more: object) -> rules.Files:
     """Return the repo's files with a row added, its fields replaced or taken out."""
     files = copy.deepcopy(FILES)
@@ -74,6 +81,7 @@ def test_the_profiles_here_are_whole() -> None:
         (on("linux", "low", attack=["T9999"]), "T9999 is not in"),
         ({"asks": ["hipaa 1"]}, "of no standard"),
         ({"normal_on": [{"overlay": "nginx", "tell": "x"}]}, "nginx is no overlay"),
+        ({"normal_on": [{"overlay": "web", "tell": "x"}] * 2}, "web is twice"),
         ({"id": "signed-in"}, "two goals have this id"),
         ({"from": None}, "not valid"),
         ({"what": "x" * 121}, "too long"),

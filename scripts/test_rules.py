@@ -372,6 +372,23 @@ def test_a_missing_field_matches_no_line() -> None:
 
 
 @pytest.mark.parametrize(
+    ("how", "taken"),
+    [
+        ("prefix", ["one two"]),
+        ("suffix", ["two one"]),
+        ("contains", ["one two", "two one", "two one two"]),
+    ],
+)
+def test_part_of_a_field_matches_where_it_should(how: str, taken: list[str]) -> None:
+    """Each comparison takes its own place in the text and no other."""
+    fields = FILES["rules/fields.json"]["windows-event"]
+    drop = {"match": [{"field": "ServiceName", how: "one"}]}
+    texts = ("one two", "two one", "two one two")
+    held = [text for text in texts if rules.holds(drop, {"ServiceName": text}, fields)]
+    assert held == taken
+
+
+@pytest.mark.parametrize(
     ("change", "want"),
     [
         ({"label": ["T9999"]}, "not in ATT&CK"),
