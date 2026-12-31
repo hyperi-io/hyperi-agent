@@ -445,6 +445,9 @@ case "$*" in
 esac
 
 [ "$(id -u)" -eq 0 ] || die "run it as root"
+# sudo can leave the caller's home here, and curl would read the caller's .curlrc as root.
+HOME=~root
+export HOME
 local_pkgs=false
 case "${base}" in /*) local_pkgs=true ;; esac
 work=$(mktemp -d)

@@ -125,7 +125,10 @@ mkdir -p "$(dirname "${out}")"
 mkdir -p "$(dirname "${config}")"
 printf 'sources:\n  - type: file\n    name: test\n    paths: [%s]\n    start: oldest\nsink:\n  type: file\n  path: %s\npipeline:\n  heartbeat_secs: 1\n' "${log}" "${out}" >"${config}"
 
-if ! env HYPERI_AGENT_URL="file://${signed}" sh "${work}/install.sh" >"${work}/install.out" 2>&1; then
+# The caller's curl settings, which would fail each download.
+mkdir "${work}/caller"
+echo 'max-filesize = 1' >"${work}/caller/.curlrc"
+if ! env HOME="${work}/caller" HYPERI_AGENT_URL="file://${signed}" sh "${work}/install.sh" >"${work}/install.out" 2>&1; then
 	cat "${work}/install.out" >&2
 	fail "the signed install failed"
 fi

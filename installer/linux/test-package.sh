@@ -412,7 +412,10 @@ chown -R 1001:1001 "${work}/tree"
 tar -czf "${work}/other/${name}" -C "${work}/tree" .
 refuses "unpacked as uid 0 0" "${work}/other"
 
-HYPERI_AGENT_URL="file://${signed}" sh "${work}/install.sh" >"${work}/install.out" 2>&1 || fail "the signed tarball did not install: $(cat "${work}/install.out")"
+# The caller's curl settings, which would fail each download.
+mkdir "${work}/caller"
+echo 'max-filesize = 1' >"${work}/caller/.curlrc"
+HOME="${work}/caller" HYPERI_AGENT_URL="file://${signed}" sh "${work}/install.sh" >"${work}/install.out" 2>&1 || fail "the signed tarball did not install: $(cat "${work}/install.out")"
 wait_for "${running}" "the service runs after a signed tarball install"
 if [ -d /run/systemd/system ]; then
 	grep -q 'its first records are delivered' "${work}/install.out" || fail "install.sh does not say the agent delivered: $(cat "${work}/install.out")"
