@@ -117,6 +117,13 @@ if ($account.Loaded) {
 } elseif ($account) {
     try { Remove-CimInstance $account } catch { Write-Host "$($account.LocalPath) was not removed: $($_.Exception.Message)" }
 }
+# Windows keeps the update task's folder when the task goes.
+$tasks = New-Object -ComObject Schedule.Service
+try {
+    $tasks.Connect()
+    $own = $tasks.GetFolder('\HyperI')
+    if ($own.GetTasks(1).Count + $own.GetFolders(0).Count -eq 0) { $tasks.GetFolder('\').DeleteFolder('HyperI', 0) }
+} catch { Write-Verbose $_.Exception.Message }
 if ($Copy) {
     [IO.File]::Delete($PSCommandPath)
     foreach ($path in $PSScriptRoot, (Split-Path $PSScriptRoot)) {
