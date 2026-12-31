@@ -89,6 +89,8 @@ A copy is a folder, `shared/`, with the same paths inside and a pin beside them:
 5. Keep Renovate off the copies, or it changes an action in one and the check fails: `{"matchFileNames": [".github/workflows/shared-files.yml", "shared/**"], "enabled": false}` in `packageRules`.
 6. gitleaks reads a hash in the pin as a key where the file's name has `key` or `secret` in it. Allow `shared/pin.json` in the allowlist of that one gitleaks rule.
 
+7. Write `settings-own.json` at the top of the repo, as this one's: the files a person sets the product up with, and the settings only it has. With it there, the workflow also fails a pull request on a setting under another name, type or default.
+
 On a pull request the workflow holds every copy to its hash, and reads the pin's commit and files in this repo to prove them: the commit has to be the one the release tag points at, or that many past it on main. A file in `shared/` that no pin lists fails, though a page may stay outside the folders copied whole. A file missing from one of those folders fails too, and so does one the pin names that isn't there at its commit.
 
 Each week it takes the newest release and opens a pull request that says what changes on a host. A file that is gone from this repo goes from the copy, and the pull request names it. The new files have to pass the checks that come with them, or nothing changes. Run by hand it takes any commit on main since that release. `scripts/regenerate-shared.sh`, where the repo has one, writes the files made from the copy. The pull request is a `fix(rules):`, unless only the checks changed.
