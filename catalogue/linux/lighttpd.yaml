@@ -5,9 +5,6 @@
 # License:   Apache-2.0 - HYPERI PTY LIMITED
 # Copyright: (c) 2026 HYPERI PTY LIMITED
 #
-# An include built from a variable, as RHEL writes them, is not followed, so the access log
-# there is taken from its default name under var.log_root.
-
 id: lighttpd
 name: lighttpd
 os: linux
@@ -17,36 +14,19 @@ installed:
 config:
   - unit_arg: { unit: lighttpd.service, flag: -f }
   - file: /etc/lighttpd/lighttpd.conf
-format: apache
-values:
-  log_root: { setting: var.log_root, word: 2, default: /var/log/lighttpd }
+format: lighttpd
 logs:
   - part: error
-    each: { setting: server.errorlog, word: 2 }
-    rules: &plain
+    each: { setting: server.errorlog }
+    rules: &targets
       - { match: "/*", file: "{value}" }
-      - { skip: true }
-  - part: error
-    when: [{ setting: server.errorlog, contains: "log_root +" }]
-    each: { setting: server.errorlog, word: 4 }
-    rules: &rooted
-      - { match: "/*", file: "{log_root}{value}" }
-      - { skip: true }
+      - { skip: "is not an absolute path" }
   - part: access
-    each: { setting: accesslog.filename, word: 2 }
-    rules: *plain
-  - part: access
-    when: [{ setting: accesslog.filename, contains: "log_root +" }]
-    each: { setting: accesslog.filename, word: 4 }
-    rules: *rooted
-  - part: access
-    when:
-      - { path: /etc/lighttpd/conf.d/access_log.conf, is: existing }
-      - { setting: accesslog.filename, is: unset }
-    file: "{log_root}/access.log"
+    each: { setting: accesslog.filename }
+    rules: *targets
   - part: journal
     when_any:
       - { setting: server.errorlog, is: unset }
-      - { setting: server.errorlog-use-syslog, contains: enable }
-      - { setting: accesslog.use-syslog, contains: enable }
+      - { setting: server.errorlog-use-syslog, equals: enable }
+      - { setting: accesslog.use-syslog, equals: enable }
     journal: true

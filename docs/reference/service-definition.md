@@ -18,7 +18,7 @@ tried once for each, in order, and an account the host doesn't have is passed ov
     - <a id="properties/copies/anyOf/0"></a>: Refer to *[#/$defs/Copies](#-defs/Copies)*.
     - <a id="properties/copies/anyOf/1"></a>*null*
 - <a id="properties/default_profile"></a>**`default_profile`** *(string or null)*: The profile a part's `profiles` apply when `discover.overrides.<id>.profile` names none. Default: `null`.
-- <a id="properties/format"></a>**`format`**: Which shared parser reads the config. Windows takes only `none`, `xml` or `json`. Refer to *[#/$defs/ConfigFormat](#-defs/ConfigFormat)*. Default: `"none"`.
+- <a id="properties/format"></a>**`format`**: Which shared parser reads the config. Windows takes only `none`, `xml`, `json` or `ldif`. Refer to *[#/$defs/ConfigFormat](#-defs/ConfigFormat)*. Default: `"none"`.
 - <a id="properties/handler"></a>**`handler`** *(string or null)*: Code this build holds that reads the logs in place of `logs`, and may list the copies and
 find their configs where `installed` and `config` can't. Default: `null`.
 - <a id="properties/id"></a>**`id`** *(string, required)*: Used in config and in source names: lower case letters, digits and `-`, with no `-` first.
@@ -54,14 +54,17 @@ a `loose-` prefix on a name, and `!include` and `!includedir` (its `*.cnf` files
     - <a id="-defs/ConfigFormat/oneOf/4"></a>*string*: Apache httpd: `Include` and `IncludeOptional` with globs, read against `ServerRoot`,
 `Define` and `${NAME}`, and the `export` lines of an `envvars` file beside the config.
 `<Section>` lines are skipped and what is inside them is read. Read by `setting`. Must be: `"apache"`.
-    - <a id="-defs/ConfigFormat/oneOf/5"></a>*string*: XML: each element is a setting named by its `name` attribute or else its tag, valued by
+    - <a id="-defs/ConfigFormat/oneOf/5"></a>*string*: lighttpd: `name = value`, `+=` and `:=`, a value joined with `+` from strings and the names
+set before it, and `include`. What is inside a condition is read too. A value built from
+anything else stays as written, and `include_shell` is not run. Read by `setting`. Must be: `"lighttpd"`.
+    - <a id="-defs/ConfigFormat/oneOf/6"></a>*string*: XML: each element is a setting named by its `name` attribute or else its tag, valued by
 its `value` attribute, its own text or its `Value` child's text. An element with no value
 is not a setting. Read by `setting`. Must be: `"xml"`.
-    - <a id="-defs/ConfigFormat/oneOf/6"></a>*string*: A JSON object: each string, number or boolean in it, at any depth, is a setting named
+    - <a id="-defs/ConfigFormat/oneOf/7"></a>*string*: A JSON object: each string, number or boolean in it, at any depth, is a setting named
 by the nearest key above it. Read by `setting`. Must be: `"json"`.
-    - <a id="-defs/ConfigFormat/oneOf/7"></a>*string*: LDIF: `name: value` lines, where one that starts with a space carries on the line above. A
-value in base64 (`name:: value`) is not read. Read by `setting`. Must be: `"ldif"`.
-    - <a id="-defs/ConfigFormat/oneOf/8"></a>*string*: A YAML mapping, read as `json` is, then each `.yaml` and `.yml` file in `<config>.d` by
+    - <a id="-defs/ConfigFormat/oneOf/8"></a>*string*: LDIF: `name: value` lines, where one that starts with a space carries on the line above, and
+`name:: value` holds base64. Read by `setting`. Must be: `"ldif"`.
+    - <a id="-defs/ConfigFormat/oneOf/9"></a>*string*: A YAML mapping, read as `json` is, then each `.yaml` and `.yml` file in `<config>.d` by
 name. A key there replaces an earlier one, and `key+` adds to it. Read by `setting`. Must be: `"yaml"`.
 - <a id="-defs/ConfigLookup"></a>**`ConfigLookup`**: A step 2 lookup. Only `{copy}` is filled in: in a path, a unit name, a registry key and the
 `file` of `unit_arg`.
@@ -71,36 +74,42 @@ name. A key there replaces an earlier one, and `key+` adds to it. Read by `setti
     - <a id="-defs/ConfigLookup/oneOf/1"></a>**`optional_file`** *object*: A file the service may not have: when it is absent it is still the config, holding
 nothing, so each value takes its default. On Windows `%VAR%` is filled in. Cannot contain additional properties.
       - <a id="-defs/ConfigLookup/oneOf/1/properties/optional_file"></a>**`optional_file`** *(string, required)*
-    - <a id="-defs/ConfigLookup/oneOf/2"></a>**`unit_arg`** *object*: The path after `flag` in the `ExecStart` of the first of `unit` this host has that names
+    - <a id="-defs/ConfigLookup/oneOf/2"></a>**`optional_files`** *object*: With `format: ini` or `keyvalue`: files read in this order as one config, any of which the
+service may not have. Cannot contain additional properties.
+      - <a id="-defs/ConfigLookup/oneOf/2/properties/optional_files"></a>**`optional_files`** *(array, required)*: Length must be at least 1.
+        - <a id="-defs/ConfigLookup/oneOf/2/properties/optional_files/items"></a>**Items** *(string)*
+    - <a id="-defs/ConfigLookup/oneOf/3"></a>**`unit_arg`** *object*: The path after `flag` in the `ExecStart` of the first of `unit` this host has that names
 one, joined with `file` when given. Cannot contain additional properties.
-      - <a id="-defs/ConfigLookup/oneOf/2/properties/unit_arg"></a>**`unit_arg`** *(object, required)*: Cannot contain additional properties.
-        - <a id="-defs/ConfigLookup/oneOf/2/properties/unit_arg/properties/every"></a>**`every`** *(string or null)*: With `format: keyvalue`: read the file each use of the flag names, in order, and in a
+      - <a id="-defs/ConfigLookup/oneOf/3/properties/unit_arg"></a>**`unit_arg`** *(object, required)*: Cannot contain additional properties.
+        - <a id="-defs/ConfigLookup/oneOf/3/properties/unit_arg/properties/every"></a>**`every`** *(string or null)*: With `format: keyvalue`: read the file each use of the flag names, in order, and in a
 folder those this glob names, such as `*.cfg`. Left out, only the first use is read. Default: `null`.
-        - <a id="-defs/ConfigLookup/oneOf/2/properties/unit_arg/properties/file"></a>**`file`** *(string or null)*: A file name under the folder the flag names. Default: `null`.
-        - <a id="-defs/ConfigLookup/oneOf/2/properties/unit_arg/properties/flag"></a>**`flag`** *(required)*: Such as `-c`, `--config`, or several. Refer to *[#/$defs/OneOrMany](#-defs/OneOrMany)*.
-        - <a id="-defs/ConfigLookup/oneOf/2/properties/unit_arg/properties/unit"></a>**`unit`** *(required)*: The unit, or the units to try in order. Refer to *[#/$defs/OneOrMany](#-defs/OneOrMany)*.
-    - <a id="-defs/ConfigLookup/oneOf/3"></a>**`unit_env`** *object*: A variable a systemd unit's `Environment` sets, joined with `file` when given. Cannot contain additional properties.
-      - <a id="-defs/ConfigLookup/oneOf/3/properties/unit_env"></a>**`unit_env`** *(object, required)*: Cannot contain additional properties.
-        - <a id="-defs/ConfigLookup/oneOf/3/properties/unit_env/properties/file"></a>**`file`** *(string or null)*: A file name under the folder the variable names. Default: `null`.
-        - <a id="-defs/ConfigLookup/oneOf/3/properties/unit_env/properties/unit"></a>**`unit`** *(string, required)*: The unit.
-        - <a id="-defs/ConfigLookup/oneOf/3/properties/unit_env/properties/var"></a>**`var`** *(string, required)*: The variable.
-    - <a id="-defs/ConfigLookup/oneOf/4"></a>**`registry`** *object*: A path held in a registry string value, `%VAR%` expanded, trailing `\` and `/` dropped. Cannot contain additional properties.
-      - <a id="-defs/ConfigLookup/oneOf/4/properties/registry"></a>**`registry`** *(object, required)*: Cannot contain additional properties.
-        - <a id="-defs/ConfigLookup/oneOf/4/properties/registry/properties/key"></a>**`key`** *(string, required)*: The key, under `HKLM`.
-        - <a id="-defs/ConfigLookup/oneOf/4/properties/registry/properties/name"></a>**`name`** *(string, required)*: The value's name.
-        - <a id="-defs/ConfigLookup/oneOf/4/properties/registry/properties/strip_suffix"></a>**`strip_suffix`** *(array)*: Endings the path may have, without regard to case, such as `\bin`: the first that
+        - <a id="-defs/ConfigLookup/oneOf/3/properties/unit_arg/properties/file"></a>**`file`** *(string or null)*: A file name under the folder the flag names. Default: `null`.
+        - <a id="-defs/ConfigLookup/oneOf/3/properties/unit_arg/properties/flag"></a>**`flag`** *(required)*: Such as `-c`, `--config`, or several. Refer to *[#/$defs/OneOrMany](#-defs/OneOrMany)*.
+        - <a id="-defs/ConfigLookup/oneOf/3/properties/unit_arg/properties/unit"></a>**`unit`** *(required)*: The unit, or the units to try in order. Refer to *[#/$defs/OneOrMany](#-defs/OneOrMany)*.
+    - <a id="-defs/ConfigLookup/oneOf/4"></a>**`unit_env`** *object*: A variable a systemd unit's `Environment` sets, joined with `file` when given. Cannot contain additional properties.
+      - <a id="-defs/ConfigLookup/oneOf/4/properties/unit_env"></a>**`unit_env`** *(object, required)*: Cannot contain additional properties.
+        - <a id="-defs/ConfigLookup/oneOf/4/properties/unit_env/properties/file"></a>**`file`** *(string or null)*: A file name under the folder the variable names. Default: `null`.
+        - <a id="-defs/ConfigLookup/oneOf/4/properties/unit_env/properties/unit"></a>**`unit`** *(string, required)*: The unit.
+        - <a id="-defs/ConfigLookup/oneOf/4/properties/unit_env/properties/var"></a>**`var`** *(string, required)*: The variable.
+    - <a id="-defs/ConfigLookup/oneOf/5"></a>**`registry`** *object*: A path held in a registry string value, `%VAR%` expanded, trailing `\` and `/` dropped. Cannot contain additional properties.
+      - <a id="-defs/ConfigLookup/oneOf/5/properties/registry"></a>**`registry`** *(object, required)*: Cannot contain additional properties.
+        - <a id="-defs/ConfigLookup/oneOf/5/properties/registry/properties/key"></a>**`key`** *(string, required)*: The key, under `HKLM`.
+        - <a id="-defs/ConfigLookup/oneOf/5/properties/registry/properties/name"></a>**`name`** *(string, required)*: The value's name.
+        - <a id="-defs/ConfigLookup/oneOf/5/properties/registry/properties/strip_suffix"></a>**`strip_suffix`** *(array)*: Endings the path may have, without regard to case, such as `\bin`: the first that
 does is removed. Default: `[]`.
-          - <a id="-defs/ConfigLookup/oneOf/4/properties/registry/properties/strip_suffix/items"></a>**Items** *(string)*
-    - <a id="-defs/ConfigLookup/oneOf/5"></a>**`registry_key`** *object*: A registry key, read by `registry` selectors. Cannot contain additional properties.
-      - <a id="-defs/ConfigLookup/oneOf/5/properties/registry_key"></a>**`registry_key`** *(string, required)*
+          - <a id="-defs/ConfigLookup/oneOf/5/properties/registry/properties/strip_suffix/items"></a>**Items** *(string)*
+    - <a id="-defs/ConfigLookup/oneOf/6"></a>**`registry_key`** *object*: A registry key, read by `registry` selectors. Cannot contain additional properties.
+      - <a id="-defs/ConfigLookup/oneOf/6/properties/registry_key"></a>**`registry_key`** *(string, required)*
 - <a id="-defs/Copies"></a>**`Copies`**: Where the copies of a service are listed.
   - **One of**
-    - <a id="-defs/Copies/oneOf/0"></a>**`glob`** *object*: Each path a glob matches is a copy, and `{copy}` is that path. Cannot contain additional properties.
-      - <a id="-defs/Copies/oneOf/0/properties/glob"></a>**`glob`** *(required)*: Refer to *[#/$defs/Globs](#-defs/Globs)*.
+    - <a id="-defs/Copies/oneOf/0"></a>**`glob`** *object*: Each path one of these globs matches is a copy, and `{copy}` is that path. Cannot contain additional properties.
+      - <a id="-defs/Copies/oneOf/0/properties/glob"></a>**`glob`** *(array, required)*: Length must be at least 1.
+        - <a id="-defs/Copies/oneOf/0/properties/glob/items"></a>**Items**: Refer to *[#/$defs/CopyGlob](#-defs/CopyGlob)*.
     - <a id="-defs/Copies/oneOf/1"></a>**`registry_values`** *object*: Each string value of a registry key is a copy: its name names the copy, and `{copy}` is
 its data. Cannot contain additional properties.
       - <a id="-defs/Copies/oneOf/1/properties/registry_values"></a>**`registry_values`** *(string, required)*
 - <a id="-defs/CopyGlob"></a>**`CopyGlob`** *(object)*: A glob that lists copies, and what it names each. Cannot contain additional properties.
+  - <a id="-defs/CopyGlob/properties/except"></a>**`except`** *(string or null)*: An absolute glob of paths that are no copy, such as the config a removed one leaves. Default: `null`.
   - <a id="-defs/CopyGlob/properties/instance"></a>**`instance`** *(string, required)*: The copy's name: `{1}`, `{2}` are what the first and second wildcard folder matched.
   - <a id="-defs/CopyGlob/properties/pattern"></a>**`pattern`** *(string, required)*: An absolute glob.
 - <a id="-defs/CsvSection"></a>**`CsvSection`** *(object)*: CSV settings. Cannot contain additional properties.
@@ -195,11 +204,6 @@ fields under `event` (`dns.question.name`, `dns.question.type`, `dns.response_co
 is the line's, host-local. A line that is not a `PACKET` line is dropped, and one that
 is but does not parse keeps its message with `event.parse_error`. Cannot contain additional properties.
       - <a id="-defs/FormatSection/oneOf/5/properties/windows-dns-debug"></a>**`windows-dns-debug`** *(required)*: Refer to *[#/$defs/DnsDebugSection](#-defs/DnsDebugSection)*.
-- <a id="-defs/Globs"></a>**`Globs`**: One glob, or several.
-  - **Any of**
-    - <a id="-defs/Globs/anyOf/0"></a>: One. Refer to *[#/$defs/CopyGlob](#-defs/CopyGlob)*.
-    - <a id="-defs/Globs/anyOf/1"></a>*array*: Several.
-      - <a id="-defs/Globs/anyOf/1/items"></a>**Items**: Refer to *[#/$defs/CopyGlob](#-defs/CopyGlob)*.
 - <a id="-defs/HostName"></a>**`HostName`**: How much of the host's name a `host` lookup reads.
   - **One of**
     - <a id="-defs/HostName/oneOf/0"></a>*string*: The whole name. Must be: `"name"`.
@@ -306,7 +310,7 @@ name and its value, as `squid.conf` writes them. Default: `false`.
       - <a id="-defs/Lookup/properties/equals/anyOf/0"></a>: Refer to *[#/$defs/Scalar](#-defs/Scalar)*.
       - <a id="-defs/Lookup/properties/equals/anyOf/1"></a>*null*
   - <a id="-defs/Lookup/properties/expand_env"></a>**`expand_env`** *(boolean)*: Fill in `%VAR%` on Windows and `$VAR` on Linux from the agent's environment. Default: `false`.
-  - <a id="-defs/Lookup/properties/expand_settings"></a>**`expand_settings`** *(boolean)*: Fill in `$name` and `${name}` from the config's own settings. Default: `false`.
+  - <a id="-defs/Lookup/properties/expand_settings"></a>**`expand_settings`** *(boolean)*: Fill in `$name` and `${name}` from the config's own settings, and those in what they hold. Default: `false`.
   - <a id="-defs/Lookup/properties/host"></a>**`host`**: The host's name as the system gives it: `name` whole, or `short`, up to its first `.`.
     - **Any of**
       - <a id="-defs/Lookup/properties/host/anyOf/0"></a>: Refer to *[#/$defs/HostName](#-defs/HostName)*.
@@ -342,7 +346,8 @@ value that starts with a `strip_prefix` is kept too. Default: `[]`.
     - **Any of**
       - <a id="-defs/Lookup/properties/section/anyOf/0"></a>: Refer to *[#/$defs/OneOrMany](#-defs/OneOrMany)*.
       - <a id="-defs/Lookup/properties/section/anyOf/1"></a>*null*
-  - <a id="-defs/Lookup/properties/setting"></a>**`setting`** *(string or null)*: A `keyvalue`, `ini`, `apache`, `xml`, `json`, `ldif` or `yaml` setting.
+  - <a id="-defs/Lookup/properties/setting"></a>**`setting`** *(string or null)*: A `keyvalue`, `ini`, `apache`, `lighttpd`, `xml`, `json`, `ldif` or `yaml` setting.
+  - <a id="-defs/Lookup/properties/split"></a>**`split`** *(string or null)*: The value is a list with this between its items, and each item is a value of its own. Length must be equal to 1.
   - <a id="-defs/Lookup/properties/strip_prefix"></a>**`strip_prefix`** *(array)*: Prefixes the value may start with, the first that does is removed. Default: `[]`.
     - <a id="-defs/Lookup/properties/strip_prefix/items"></a>**Items** *(string)*
   - <a id="-defs/Lookup/properties/unit_arg"></a>**`unit_arg`**: Each argument a flag has in the start command of the service's systemd units.

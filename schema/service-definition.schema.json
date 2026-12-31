@@ -41,7 +41,7 @@
       "default": null
     },
     "format": {
-      "description": "Which shared parser reads the config. Windows takes only `none`, `xml` or `json`.",
+      "description": "Which shared parser reads the config. Windows takes only `none`, `xml`, `json` or `ldif`.",
       "$ref": "#/$defs/ConfigFormat",
       "default": "none"
     },
@@ -138,6 +138,11 @@
           "const": "apache"
         },
         {
+          "description": "lighttpd: `name = value`, `+=` and `:=`, a value joined with `+` from strings and the names\nset before it, and `include`. What is inside a condition is read too. A value built from\nanything else stays as written, and `include_shell` is not run. Read by `setting`.",
+          "type": "string",
+          "const": "lighttpd"
+        },
+        {
           "description": "XML: each element is a setting named by its `name` attribute or else its tag, valued by\nits `value` attribute, its own text or its `Value` child's text. An element with no value\nis not a setting. Read by `setting`.",
           "type": "string",
           "const": "xml"
@@ -148,7 +153,7 @@
           "const": "json"
         },
         {
-          "description": "LDIF: `name: value` lines, where one that starts with a space carries on the line above. A\nvalue in base64 (`name:: value`) is not read. Read by `setting`.",
+          "description": "LDIF: `name: value` lines, where one that starts with a space carries on the line above, and\n`name:: value` holds base64. Read by `setting`.",
           "type": "string",
           "const": "ldif"
         },
@@ -186,6 +191,23 @@
           "additionalProperties": false,
           "required": [
             "optional_file"
+          ]
+        },
+        {
+          "description": "With `format: ini` or `keyvalue`: files read in this order as one config, any of which the\nservice may not have.",
+          "type": "object",
+          "properties": {
+            "optional_files": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              },
+              "minItems": 1
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "optional_files"
           ]
         },
         {
@@ -323,11 +345,15 @@
       "description": "Where the copies of a service are listed.",
       "oneOf": [
         {
-          "description": "Each path a glob matches is a copy, and `{copy}` is that path.",
+          "description": "Each path one of these globs matches is a copy, and `{copy}` is that path.",
           "type": "object",
           "properties": {
             "glob": {
-              "$ref": "#/$defs/Globs"
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/CopyGlob"
+              },
+              "minItems": 1
             }
           },
           "additionalProperties": false,
@@ -354,6 +380,14 @@
       "description": "A glob that lists copies, and what it names each.",
       "type": "object",
       "properties": {
+        "except": {
+          "description": "An absolute glob of paths that are no copy, such as the config a removed one leaves.",
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null
+        },
         "instance": {
           "description": "The copy's name: `{1}`, `{2}` are what the first and second wildcard folder matched.",
           "type": "string"
@@ -745,22 +779,6 @@
           "required": [
             "windows-dns-debug"
           ]
-        }
-      ]
-    },
-    "Globs": {
-      "description": "One glob, or several.",
-      "anyOf": [
-        {
-          "description": "One.",
-          "$ref": "#/$defs/CopyGlob"
-        },
-        {
-          "description": "Several.",
-          "type": "array",
-          "items": {
-            "$ref": "#/$defs/CopyGlob"
-          }
         }
       ]
     },
@@ -1157,7 +1175,7 @@
           "default": false
         },
         "expand_settings": {
-          "description": "Fill in `$name` and `${name}` from the config's own settings.",
+          "description": "Fill in `$name` and `${name}` from the config's own settings, and those in what they hold.",
           "type": "boolean",
           "default": false
         },
@@ -1268,11 +1286,20 @@
           ]
         },
         "setting": {
-          "description": "A `keyvalue`, `ini`, `apache`, `xml`, `json`, `ldif` or `yaml` setting.",
+          "description": "A `keyvalue`, `ini`, `apache`, `lighttpd`, `xml`, `json`, `ldif` or `yaml` setting.",
           "type": [
             "string",
             "null"
           ]
+        },
+        "split": {
+          "description": "The value is a list with this between its items, and each item is a value of its own.",
+          "type": [
+            "string",
+            "null"
+          ],
+          "maxLength": 1,
+          "minLength": 1
         },
         "strip_prefix": {
           "description": "Prefixes the value may start with, the first that does is removed.",

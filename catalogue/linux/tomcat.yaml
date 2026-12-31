@@ -20,12 +20,16 @@ config:
   - unit_env: { unit: tomcat10.service, var: CATALINA_BASE }
   - unit_env: { unit: tomcat.service, var: CATALINA_BASE }
   - unit_env: { unit: tomcat9.service, var: CATALINA_BASE }
+  - unit_env: { unit: tomcat11.service, var: CATALINA_HOME }
+  - unit_env: { unit: tomcat10.service, var: CATALINA_HOME }
+  - unit_env: { unit: tomcat.service, var: CATALINA_HOME }
+  - unit_env: { unit: tomcat9.service, var: CATALINA_HOME }
   - file: /usr/share/tomcat
 logs:
   - part: access
     file: "{config}/logs/localhost_access_log.*.txt"
   - part: catalina
-    file: ["{config}/logs/catalina.*.log", "{config}/logs/localhost.*.log"]
+    file: ["{config}/logs/catalina.*.log", "{config}/logs/localhost.*.log", "{config}/logs/*manager.*.log"]
     multiline: { start: '^\d{2}-\w{3}-\d{4} ' }
   - part: journal
     journal: true

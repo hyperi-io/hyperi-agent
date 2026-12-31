@@ -5,8 +5,8 @@
 # License:   Apache-2.0 - HYPERI PTY LIMITED
 # Copyright: (c) 2026 HYPERI PTY LIMITED
 #
-# A daemon [logging] gives no target logs to syslog. [logging] in kdc.conf or in an included
-# file is not read.
+# A daemon [logging] gives no target logs to syslog. The daemons use the targets of both files.
+# [logging] in an included file is not read.
 
 id: krb5-kdc
 name: MIT Kerberos
@@ -17,7 +17,11 @@ installed:
   - unit: krb5-admin-server.service
   - unit: kadmin.service
 config:
-  - optional_file: /etc/krb5.conf
+  - optional_files:
+      - /var/kerberos/krb5kdc/kdc.conf
+      - /etc/krb5kdc/kdc.conf
+      - /var/lib/kerberos/krb5kdc/kdc.conf
+      - /etc/krb5.conf
 format: ini
 logs:
   - part: kdc

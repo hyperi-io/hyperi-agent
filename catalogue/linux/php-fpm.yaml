@@ -34,13 +34,22 @@ logs:
   - part: error
     each: { setting: error_log, section: global }
     rules: &targets
-      - { match: syslog, journal: true }
+      - { match: [syslog, "/proc/self/fd/*", "/dev/std*"], journal: true }
       - { match: "/*", file: "{value}" }
       - { skip: "is not an absolute path" }
+    multiline: &dated { start: '^\[\d{2}-\w{3}-\d{4} ' }
   - part: php
     each: { setting: "php_admin_value[error_log]", variables: dollar }
+    rules: *targets
+    multiline: *dated
+  - part: php
+    each: { setting: "php_value[error_log]", variables: dollar }
+    rules: *targets
+    multiline: *dated
+  - part: access
+    each: { setting: access.log, variables: dollar }
     rules: *targets
   - part: slow
     each: { setting: slowlog, variables: dollar }
     rules: *targets
-    multiline: { start: '^\[\d{2}-\w{3}-\d{4} ' }
+    multiline: *dated

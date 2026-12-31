@@ -741,6 +741,19 @@ fn check(def: &Definition) -> Result<(), (String, String)> {
             ConfigLookup::File(t)
             | ConfigLookup::OptionalFile(t)
             | ConfigLookup::RegistryKey(t) => t,
+            ConfigLookup::OptionalFiles(paths) => {
+                if paths.is_empty() {
+                    return Err((format!("config[{i}]"), "give a file".into()));
+                }
+                if !matches!(def.format, ConfigFormat::Ini | ConfigFormat::Keyvalue) {
+                    let why = "`optional_files` reads `format: ini` or `keyvalue`";
+                    return Err((format!("config[{i}]"), why.into()));
+                }
+                for text in paths {
+                    names_only(text, copy).map_err(|m| (format!("config[{i}]"), m))?;
+                }
+                continue;
+            }
             ConfigLookup::UnitEnv { unit, .. } => unit,
             ConfigLookup::Registry { key, .. } => key,
             ConfigLookup::UnitArg {
@@ -771,6 +784,17 @@ fn check(def: &Definition) -> Result<(), (String, String)> {
             }
         };
         names_only(text, copy).map_err(|m| (format!("config[{i}]"), m))?;
+    }
+    if let Some(Copies::Glob(globs)) = &def.copies {
+        if globs.is_empty() {
+            return Err(("copies.glob".into(), "give a glob".into()));
+        }
+        for (i, glob) in globs.iter().enumerate() {
+            for pattern in std::iter::once(&glob.pattern).chain(&glob.except) {
+                glob::Pattern::new(pattern)
+                    .map_err(|e| (format!("copies.glob[{i}]"), format!("`{pattern}`: {e}")))?;
+            }
+        }
     }
     let mut known: Vec<&str> = def.values.keys().map(String::as_str).collect();
     known.extend(copy);
@@ -887,6 +911,7 @@ fn check_lookup(
             ConfigFormat::Keyvalue
             | ConfigFormat::Ini
             | ConfigFormat::Apache
+            | ConfigFormat::Lighttpd
             | ConfigFormat::Xml
             | ConfigFormat::Json
             | ConfigFormat::Ldif
@@ -911,7 +936,7 @@ fn check_lookup(
         (Selector::Directive(..), ..) => return Err("`directive` reads `format: nginx`".into()),
         (Selector::Setting(..), ..) => {
             return Err(
-                "`setting` reads `format: keyvalue`, `ini`, `apache`, `xml`, `json`, `ldif` or `yaml`"
+                "`setting` reads `format: keyvalue`, `ini`, `apache`, `lighttpd`, `xml`, `json`, `ldif` or `yaml`"
                     .into(),
             );
         }

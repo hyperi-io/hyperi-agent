@@ -14,9 +14,9 @@ use std::sync::Arc;
 
 use super::Handler;
 use super::conf::{
-    Apache, Includes, Item, Passed, Reader, Setting, Unset, dir_of, documented_default, fold,
-    has_extension, json_settings, ldif_settings, name_value, natural_key, resolve, substitute,
-    walk_blocks, words, xml_settings, yaml_settings,
+    Apache, Includes, Item, Lighttpd, MAX_DEFINE, MAX_DEPTH, Passed, Reader, SEGMENT, Setting,
+    Unset, closing, dir_of, documented_default, fold, has_extension, json_settings, ldif_settings,
+    name_value, natural_key, resolve, substitute, walk_blocks, words, xml_settings, yaml_settings,
 };
 use super::definition::{
     ConfigFormat, ConfigLookup, Copies, CopyGlob, Definition, EventLog, HostName, InstallCheck, Is,
@@ -138,11 +138,13 @@ impl DefinedService {
     /// [`Self::copies`] under the names the definition gives them.
     fn listed(&self, copies: &Copies) -> Vec<(String, String, String)> {
         match copies {
-            Copies::Glob(globs) => globs
-                .all()
-                .iter()
-                .flat_map(|glob| self.globbed(glob))
-                .collect(),
+            Copies::Glob(globs) => {
+                let mut seen: HashSet<String> = HashSet::new();
+                let found = globs.iter().flat_map(|glob| self.globbed(glob));
+                found
+                    .filter(|(_, path, _)| seen.insert(path.clone()))
+                    .collect()
+            }
             Copies::RegistryValues(key) => self
                 .probe
                 .string_values(key)
@@ -165,8 +167,14 @@ impl DefinedService {
             .filter(|(_, part)| part.as_os_str().to_string_lossy().contains(['*', '?', '[']))
             .map(|(at, _)| at)
             .collect();
+        let except = glob.except.as_deref();
+        let except = except.and_then(|pattern| glob::Pattern::new(pattern).ok());
         super::conf::expand(self.probe.as_ref(), Path::new(&glob.pattern))
             .into_iter()
+            .filter(|path| {
+                let is_out = |out: &glob::Pattern| out.matches_path_with(path, SEGMENT);
+                !except.as_ref().is_some_and(is_out)
+            })
             .map(|path| {
                 let parts: Vec<String> = path
                     .components()
@@ -247,6 +255,17 @@ impl DefinedService {
                     let none = || format!("{} does not exist", path.display());
                     Step::Missed(probe.unseen(&path).unwrap_or_else(none))
                 }
+            }
+            ConfigLookup::OptionalFiles(paths) => {
+                let mut filled: Vec<PathBuf> = Vec::new();
+                for path in paths {
+                    match self.filled(path, copy) {
+                        Ok(path) => filled.push(PathBuf::from(path)),
+                        Err(why) => return Step::Stop(format!("{path}: {why}")),
+                    }
+                }
+                let at = filled.iter().position(|path| probe.exists(path));
+                Step::Found(filled.swap_remove(at.unwrap_or_default()))
             }
             ConfigLookup::UnitArg {
                 unit,
@@ -364,7 +383,11 @@ impl DefinedService {
     /// Whether the config may be missing at a path that `fits`.
     fn defaults(&self, fits: impl Fn(&str) -> bool) -> bool {
         let mut lookups = self.definition.config.iter();
-        lookups.any(|lookup| matches!(lookup, ConfigLookup::OptionalFile(path) if fits(path)))
+        lookups.any(|lookup| match lookup {
+            ConfigLookup::OptionalFile(path) => fits(path),
+            ConfigLookup::OptionalFiles(paths) => paths.iter().any(|path| fits(path)),
+            _ => false,
+        })
     }
 
     /// Each unit file or drop-in a lookup reads that fails the file trust check.
@@ -403,7 +426,8 @@ impl DefinedService {
     }
 
     /// The files to parse for `config`: each one the flag names, when `config` is the first
-    /// absolute one of them and the lookup reads `every` use, else `config` alone.
+    /// absolute one of them and the lookup reads `every` use, each of the `optional_files` it is
+    /// one of that this host has, else `config` alone.
     fn config_files(
         &self,
         probe: &dyn Probe,
@@ -411,6 +435,24 @@ impl DefinedService {
         config: &Path,
         copy: Option<&str>,
     ) -> Vec<PathBuf> {
+        for lookup in &self.definition.config {
+            let ConfigLookup::OptionalFiles(paths) = lookup else {
+                continue;
+            };
+            let paths = paths.iter().filter_map(|path| self.filled(path, copy).ok());
+            let mut paths: Vec<PathBuf> = paths.map(PathBuf::from).collect();
+            if paths.iter().any(|path| path == config) {
+                paths.retain(|path| {
+                    let is_there = probe.exists(path);
+                    if !is_there && let Some(why) = probe.unseen(path) {
+                        let note = format!("config {why}: what it sets is not known");
+                        reader.passed.notes.push(note);
+                    }
+                    is_there
+                });
+                return paths;
+            }
+        }
         let named = self.definition.config.iter().find_map(|lookup| {
             let ConfigLookup::UnitArg {
                 unit,
@@ -510,16 +552,9 @@ impl Service for DefinedService {
         if found.is_empty() {
             let (unseen, none) = match copies {
                 Copies::Glob(globs) => {
-                    let patterns: Vec<&str> = globs
-                        .all()
-                        .iter()
-                        .map(|glob| glob.pattern.as_str())
-                        .collect();
-                    let unlisted = patterns.iter().find_map(|pattern| {
-                        super::conf::unlisted(self.probe.as_ref(), Path::new(pattern))
-                    });
+                    let patterns: Vec<&str> = globs.iter().map(|g| g.pattern.as_str()).collect();
                     let none = format!("no file matches {}", patterns.join(" or "));
-                    (unlisted, none)
+                    (self.unlisted(), none)
                 }
                 Copies::RegistryValues(key) => (
                     self.probe.unread_key(key),
@@ -537,6 +572,16 @@ impl Service for DefinedService {
                     .map_or_else(|| how.clone(), |d| format!("{d}; {how}")),
             })
             .collect())
+    }
+
+    fn unlisted(&self) -> Option<String> {
+        let Some(Copies::Glob(globs)) = &self.definition.copies else {
+            return None;
+        };
+        let probe = self.probe.as_ref();
+        globs
+            .iter()
+            .find_map(|glob| super::conf::unlisted(probe, Path::new(&glob.pattern)))
     }
 
     fn overridden(
@@ -890,6 +935,10 @@ impl Scope<'_> {
                 reader.passed.refused.extend(apache.refused);
                 settings
             }
+            ConfigFormat::Lighttpd => {
+                let mut lighttpd = Lighttpd::new(self.config);
+                reader.settings(self.config, "#", &mut |_file, line| lighttpd.classify(line))
+            }
             format @ (ConfigFormat::Xml
             | ConfigFormat::Json
             | ConfigFormat::Ldif
@@ -942,7 +991,9 @@ impl Scope<'_> {
                     }
                 }
             }
-            ConfigFormat::Keyvalue => {
+            format @ (ConfigFormat::Keyvalue | ConfigFormat::Ini) => {
+                let ini = format == ConfigFormat::Ini;
+                let comments = if ini { "#;" } else { "#" };
                 let copy = self.copy.as_deref();
                 let mut settings = Vec::new();
                 let files = self
@@ -950,15 +1001,12 @@ impl Scope<'_> {
                     .config_files(probe, &mut reader, self.config, copy);
                 for file in files {
                     let mut depth = 0;
-                    settings.extend(reader.settings(&file, "#", &mut |file, line| {
-                        classify(dir_of(file), line, false, &mut depth)
+                    settings.extend(reader.settings(&file, comments, &mut |file, line| {
+                        classify(dir_of(file), line, ini, &mut depth)
                     }));
                 }
                 settings
             }
-            ConfigFormat::Ini => reader.settings(self.config, "#;", &mut |file, line| {
-                classify(dir_of(file), line, true, &mut 0)
-            }),
         };
         self.entries = settings.into_iter().map(entry_of).collect();
         reader.passed
@@ -1061,6 +1109,13 @@ impl Scope<'_> {
             };
             raw.push((usize::MAX, text));
         }
+        if let Some(separator) = lookup.split {
+            let items = raw.iter().flat_map(|(at, text)| {
+                let items = text.split(separator);
+                items.map(|item| (*at, item.trim().to_owned()))
+            });
+            raw = items.collect();
+        }
         raw.into_iter()
             .map(|(at, text)| Ok((at, self.finish(lookup, &text)?)))
             .collect()
@@ -1162,8 +1217,19 @@ impl Scope<'_> {
             let entry = self.entries.iter().rfind(|e| fold(&e.name) == wanted)?;
             entry.args.first().cloned()
         };
-        substitute(text, &setting, Unset::Fail)
-            .ok_or_else(|| format!("`{text}` names a variable the config does not set"))
+        let mut filled = text.to_owned();
+        for _ in 0..MAX_DEPTH {
+            let next = substitute(&filled, &setting, Unset::Fail)
+                .ok_or_else(|| format!("`{text}` names a variable the config does not set"))?;
+            if next == filled {
+                return Ok(filled);
+            }
+            if next.len() > MAX_DEFINE {
+                break;
+            }
+            filled = next;
+        }
+        Err(format!("`{text}` names variables that nest too deep"))
     }
 
     /// `text` made absolute when it is relative: against the one base there is, else against the
@@ -1593,11 +1659,14 @@ fn classify(dir: &Path, line: &str, ini: bool, depth: &mut usize) -> Item {
             return Item::Skip;
         }
     }
-    if let Some(rest) = line.strip_prefix("!include_try ") {
+    let tried = ["!include_try ", ".include_if_exists "];
+    if let Some(rest) = tried.iter().find_map(|word| line.strip_prefix(word)) {
         return include(rest, false);
     }
     if let Some(rest) = line
         .strip_prefix("!include ")
+        // Exim's own.
+        .or_else(|| line.strip_prefix(".include ").filter(|_| !ini))
         .or_else(|| line.strip_prefix("include ").filter(|_| !ini))
     {
         return include(rest, true);
@@ -1617,16 +1686,6 @@ fn classify(dir: &Path, line: &str, ini: bool, depth: &mut usize) -> Item {
         "" => Item::Skip,
         name => Item::Setting(name.to_owned(), rest.trim().to_owned()),
     }
-}
-
-/// Where `quote` closes in `text`. One after a backslash is part of the value.
-fn closing(text: &str, quote: char) -> Option<usize> {
-    let mut escaped = false;
-    text.char_indices().find_map(|(at, c)| {
-        let ends = c == quote && !escaped;
-        escaped = c == '\\' && !escaped;
-        ends.then_some(at)
-    })
 }
 
 /// `line` up to a `#` that follows white space, outside a quoted value.

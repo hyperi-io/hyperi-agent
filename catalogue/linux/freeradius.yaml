@@ -28,7 +28,7 @@ logs:
     when_any:
       - { setting: destination, is: unset }
       - { setting: destination, equals: files }
-    each: { setting: file, strip_prefix: ["${logdir}/"], relative_to: "{logdir}", default: radius.log }
+    each: { setting: file, expand_settings: true, relative_to: "{logdir}", default: radius.log }
     rules:
       - { match: "/*", file: "{value}" }
       - { skip: "is not an absolute path" }

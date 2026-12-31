@@ -22,26 +22,11 @@ config:
 format: keyvalue
 logs:
   - part: log
-    each: { setting: log_file_path, word: 1, variables: percent }
-    rules: &targets
-      - { match: ["", ":"], quiet_skip: "is a list separator" }
-      - { match: [syslog, ":syslog"], journal: true }
+    # An empty item is the build's default path.
+    each: { setting: log_file_path, split: ":", variables: percent, default: "" }
+    rules:
+      - { match: "", file: /var/log/exim*/*log }
+      - { match: syslog, journal: true }
       - { match: "/*", file: "{value}" }
       - { skip: "is not an absolute path" }
-    multiline: &dated { start: '^\d{4}-\d{2}-\d{2} ' }
-  - part: log
-    each: { setting: log_file_path, word: 3, variables: percent }
-    rules: *targets
-    multiline: *dated
-  - part: log
-    when:
-      - { setting: log_file_path, is: unset }
-      - { path: "{config}", contains: exim4 }
-    file: /var/log/exim4/*log
-    multiline: *dated
-  - part: log
-    when:
-      - { setting: log_file_path, is: unset }
-      - { path: "{config}", equals: /etc/exim/exim.conf }
-    file: /var/log/exim/*.log
-    multiline: *dated
+    multiline: { start: '^\d{4}-\d{2}-\d{2} ' }

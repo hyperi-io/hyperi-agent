@@ -267,11 +267,18 @@ fn an_override_replaces_the_config_step_or_the_logs_step() {
         vec!["testsvc-a-main"],
         "and so is one config"
     );
-    assert!(
-        report.skipped[0].starts_with("testsvc-b: its main log is not read twice: testsvc-a-main"),
-        "{:?}",
-        report.skipped
+    let twice = "testsvc-b: its main log is not read twice: testsvc-a-main";
+    assert!(report.skipped[0].starts_with(twice), "{:?}", report.skipped);
+    for copy in ["a", "b"] {
+        fs::write(root.join(copy).with_extension("conf"), "log_dir = /x\n").unwrap();
+    }
+    let report = discover(&catalogue(), &services, &listed(), &HashSet::new());
+    assert_eq!(
+        names(&report),
+        vec!["testsvc-a-main"],
+        "two configs, one log"
     );
+    assert!(report.skipped[0].starts_with(twice), "{:?}", report.skipped);
     for (section, name, left) in [
         (&config_only, "testsvc-a-main", &["testsvc-b-main"][..]),
         (&fixed, "testsvc-files", &[]),
@@ -474,10 +481,10 @@ async fn a_child_that_fails_is_noted_at_once_and_starts_again_while_the_others_r
     let root = dir.path();
     fs::write(root.join("installed"), "a\nb\nc\n").unwrap();
     fs::write(root.join("a.conf"), "log_dir = /x\npart = reads\n").unwrap();
-    fs::write(root.join("c.conf"), "log_dir = /x\npart = configured\n").unwrap();
+    fs::write(root.join("c.conf"), "log_dir = /z\npart = configured\n").unwrap();
     fs::write(
         root.join("b.conf"),
-        "log_dir = /x\npart = fails\nrefused = /x/e.log not read\n",
+        "log_dir = /y\npart = fails\nrefused = /x/e.log not read\n",
     )
     .unwrap();
     let services: Vec<Arc<dyn Service>> = vec![Arc::new(DirService { root: root.into() })];

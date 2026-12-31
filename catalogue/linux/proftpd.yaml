@@ -32,6 +32,18 @@ logs:
   - part: xferlog
     each: { setting: TransferLog, word: 1, default: /var/log/xferlog }
     rules: *targets
+  - part: log
+    each: { setting: ServerLog, word: 1 }
+    rules: *targets
+  - part: module
+    each: { setting: SFTPLog, word: 1 }
+    rules: *targets
+  - part: module
+    each: { setting: TLSLog, word: 1 }
+    rules: *targets
+  - part: module
+    each: { setting: BanLog, word: 1 }
+    rules: *targets
   - part: extended
     each: { setting: ExtendedLog, word: 1 }
     rules: *targets

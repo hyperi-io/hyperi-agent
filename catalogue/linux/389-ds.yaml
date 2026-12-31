@@ -12,7 +12,8 @@ name: 389 DS
 os: linux
 config_owners: [dirsrv]
 copies:
-  glob: { pattern: "/etc/dirsrv/slapd-*/dse.ldif", instance: "{1}" }
+  glob:
+    - { pattern: "/etc/dirsrv/slapd-*/dse.ldif", instance: "{1}", except: "/etc/dirsrv/*.removed/dse.ldif" }
 config:
   - file: "{copy}"
 format: ldif
@@ -31,7 +32,12 @@ logs:
     when: [{ setting: nsslapd-auditlog-logging-enabled, is: on }]
     each: { setting: nsslapd-auditlog }
     rules: *file
-    multiline: { start: '^time: \d{14}' }
+    multiline: &changes { start: '^time: \d{14}' }
+  - part: audit
+    when: [{ setting: nsslapd-auditfaillog-logging-enabled, is: on }]
+    each: { setting: nsslapd-auditfaillog }
+    rules: *file
+    multiline: *changes
   - part: security
     when: [{ setting: nsslapd-securitylog-logging-enabled, not: "off" }]
     each: { setting: nsslapd-securitylog }

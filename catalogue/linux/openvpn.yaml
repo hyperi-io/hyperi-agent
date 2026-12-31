@@ -18,12 +18,14 @@ copies:
 config:
   - file: "{copy}"
 format: keyvalue
+values:
+  cd: { setting: cd, word: 1, default: "{config_dir}", relative_to: "{config_dir}" }
 logs:
   - part: log
-    each: { setting: log, word: 1, relative_to: "{config_dir}" }
+    each: { setting: log, word: 1, relative_to: "{cd}" }
     rules: &file
       - { match: "/*", file: "{value}" }
       - { skip: "is not an absolute path" }
   - part: log
-    each: { setting: log-append, word: 1, relative_to: "{config_dir}" }
+    each: { setting: log-append, word: 1, relative_to: "{cd}" }
     rules: *file

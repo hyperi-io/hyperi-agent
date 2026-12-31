@@ -207,6 +207,7 @@
       "log": "openvpn.log"
     },
     "php-fpm": {
+      "access": "php-fpm.access",
       "error": "php-fpm.error",
       "journal": "php-fpm.journal",
       "php": "php-fpm.php",
@@ -227,6 +228,7 @@
       "extended": "proftpd.extended",
       "journal": "proftpd.journal",
       "log": "proftpd.log",
+      "module": "proftpd.module",
       "xferlog": "proftpd.xferlog"
     },
     "rancher": {
