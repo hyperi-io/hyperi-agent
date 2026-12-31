@@ -1911,7 +1911,7 @@ fn the_checks_refuse_a_config_an_administrator_does_not_control() {
     use std::os::unix::fs::MetadataExt;
 
     let dir = tempfile::tempdir().unwrap();
-    let sources = file_source(dir.path()) + "checks: { tls: { enabled: true } }\n";
+    let sources = file_source(dir.path()) + "profiles: [tls-check]\n";
     let config = write_config(dir.path(), &sources);
     let agent = start_agent(dir.path(), &config);
     let out = dir.path().join("out.ndjson");

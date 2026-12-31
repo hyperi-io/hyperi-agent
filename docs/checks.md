@@ -5,9 +5,9 @@ The agent can compare a host's settings with a list and send the result as recor
 ## Turn them on
 
 ```yaml
+profiles: [tls-check]
 checks:
   tls:
-    enabled: true
     profile: cnsa2
 ```
 

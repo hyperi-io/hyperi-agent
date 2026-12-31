@@ -1,0 +1,281 @@
+# /// script
+# requires-python = ">=3.15"
+# dependencies = ["jsonschema>=4.26.0,<5"]
+# [tool.uv]
+# exclude-newer = "7 days"
+# ///
+# Project:   hyperi-agent
+# File:      scripts/profiles.py
+# Purpose:   Checks the shared profiles: levels, overlays, services and goals
+# Language:  Python
+#
+# License:   Apache-2.0
+# Copyright: (c) 2026 HYPERI PTY LIMITED
+#
+# Usage: uv run scripts/profiles.py [--check]
+# --check writes nothing and exits 1 when the reference page differs from the files.
+"""Check the shared profiles in rules/profiles/.
+
+The form is in rules/profiles/schema.json. This holds the files to each other: every name one uses
+is in the file that has it, and every technique is one MITRE still has.
+"""
+
+import argparse
+import sys
+from collections.abc import Iterable, Iterator, Mapping
+from typing import Any
+
+import jsonschema
+import wef_lists
+
+import rules
+
+FOLDER = "rules/profiles/"
+SCHEMA = f"{FOLDER}schema.json"
+KINDS = ("labels", "services", "goals", "standards")
+# Stands for each service a host runs.
+EVERY = "every-service"
+PAGE = "docs/reference/profiles.md"
+HEADER = "<!-- Written from rules/profiles/ by scripts/profiles.py. Don't edit it here. -->\n"
+READS = (
+    "What the agent reads of each: `events` is an Event Log list, `logs` its log files or journal. "
+    "A service with neither is a name the endpoint integrations use."
+)
+OSES = {"linux": "Linux", "windows": "Windows", "macos": "macOS"}
+
+type Row = dict[str, Any]
+
+
+def rows(files: rules.Files, kind: str) -> list[Row]:
+    """Return a profiles file's list."""
+    return files[f"{FOLDER}{kind}.json"][kind]
+
+
+def overlays(files: rules.Files) -> dict[str, Row]:
+    """Return each overlay by its name."""
+    return {row["overlay"]: row for row in rows(files, "labels") if "overlay" in row}
+
+
+def names(files: rules.Files, os: str | None = None) -> set[str]:
+    """Return every level, overlay and service, or those with something for one OS."""
+    services = [row for row in rows(files, "services") if os is None or os in row["on"]]
+    behind = {name for row in services for name in row["overlays"]}
+    kept = {
+        name
+        for name, row in overlays(files).items()
+        if os is None or name in behind or os in row.get("os", ())
+    }
+    return {*rules.LEVELS, *kept, *(row["id"] for row in services)}
+
+
+def form_faults(files: rules.Files) -> Iterator[str]:
+    """Yield each file that is missing, and what the others break of the schema."""
+    for kind in KINDS:
+        name = f"{FOLDER}{kind}.json"
+        if name not in files:
+            yield f"{name}: it isn't there"
+            continue
+        # The file's own part of the schema, as `oneOf` says nothing of what is wrong.
+        own = {"$ref": f"#/$defs/{kind}File", "$defs": files[SCHEMA]["$defs"]}
+        for error in rules.Validator(own).iter_errors(files[name]):
+            cause = jsonschema.exceptions.best_match([error]) or error
+            at = "/".join(map(str, error.absolute_path))
+            yield f"{name}: {at}: {cause.message[:300]}"
+
+
+def label_faults(files: rules.Files) -> Iterator[str]:
+    """Yield what is wrong with the levels and overlays."""
+    labels = rows(files, "labels")
+    levels = [row["level"] for row in labels if "level" in row]
+    if tuple(levels) != rules.LEVELS:
+        yield f"the levels are {', '.join(rules.LEVELS)}, in that order"
+    services = rows(files, "services")
+    every = [row["overlay"] for row in labels if "overlay" in row]
+    every += [*levels, EVERY, *(row["id"] for row in services)]
+    for one in rules.twice(every):
+        yield f"{one}: two of the levels, overlays and services have this name"
+    behind = {name for row in services for name in row["overlays"]}
+    for name, row in overlays(files).items():
+        if row["kind"] == "service" and name not in behind:
+            yield f"{name}: no service is in this overlay"
+
+
+def service_faults(files: rules.Files) -> Iterator[str]:
+    """Yield what is wrong with the services."""
+    known = overlays(files)
+    for row in rows(files, "services"):
+        for name in row["overlays"]:
+            if known.get(name, {}).get("kind") != "service":
+                yield f"{row['id']}: {name} is not an overlay of services"
+        for os, on in row["on"].items():
+            yield from path_faults(f"{row['id']} on {os}", on)
+
+
+def path_faults(where: str, on: Mapping[str, Any]) -> Iterator[str]:
+    """Yield each path a service says something of and doesn't list."""
+    kept = ("config", "tools", "programs", "secrets")
+    listed = {path for key in kept for path in on.get(key, ())}
+    for path in on.get("not_in_a_package", ()):
+        if path not in listed:
+            yield f"{where}: {path} is under `not_in_a_package` alone"
+    for path in on.get("readers", ()):
+        if path not in on.get("secrets", ()):
+            yield f"{where}: {path} has readers and is no secret"
+
+
+def goal_faults(files: rules.Files) -> Iterator[str]:
+    """Yield each goal that names something no other file has."""
+    goals = rows(files, "goals")
+    for one in rules.twice(row["id"] for row in goals):
+        yield f"{one}: two goals have this id"
+    known, everywhere = overlays(files), names(files) | {EVERY}
+    here = {os: names(files, os) | {EVERY} for row in goals for os in row["on"]}
+    standards = {row["id"] for row in rows(files, "standards")}
+    for row in goals:
+        for os, on in row["on"].items():
+            for name in on["by"]:
+                if name not in everywhere:
+                    yield f"{row['id']}: {name} is no level, overlay or service"
+                elif name not in here[os]:
+                    yield f"{row['id']}: {name} has nothing on {os}"
+            if len(set(on["by"]) & set(rules.LEVELS)) > 1:
+                yield f"{row['id']}: a level holds those below it, so {os} names one"
+            yield from attack_faults(row["id"], on.get("attack", ()), files)
+        yield from attack_faults(row["id"], row.get("attack", ()), files)
+        for ask in row.get("asks", ()):
+            if ask.partition(" ")[0] not in standards:
+                yield f"{row['id']}: {ask} is of no standard in standards.json"
+        for one in row.get("normal_on", ()):
+            if one["overlay"] not in known:
+                yield f"{row['id']}: {one['overlay']} is no overlay"
+
+
+def attack_faults(
+    goal: str, techniques: Iterable[str], files: rules.Files
+) -> Iterator[str]:
+    """Yield each technique MITRE has retired or doesn't have."""
+    attack = files["attack/attack.json"]
+    for one in techniques:
+        if one in attack["retired"]:
+            yield f"{goal}: {one} is retired, see attack/attack.json"
+        elif one not in attack["techniques"]:
+            yield f"{goal}: {one} is not in attack/attack.json"
+
+
+def rule_faults(files: rules.Files) -> Iterator[str]:
+    """Yield each event rule that names a profile or a goal no file has for its OS."""
+    goals = {row["id"]: row["on"] for row in rows(files, "goals")}
+    for path, file in files.items():
+        folder, _, os = path.removeprefix("rules/").removesuffix(".json").partition("/")
+        if folder not in ("collect", "labels"):
+            continue
+        known = names(files, os)
+        for rule in file["rules"]:
+            where = rules.places(rule) if folder == "collect" else ()
+            for name in where:
+                if name not in known:
+                    yield f"{rule['id']}: {name} is no profile with anything on {os}"
+            if len(set(where) & set(rules.LEVELS)) > 1:
+                yield f"{rule['id']}: a level holds those below it, so it names one"
+            for goal in rule.get("goals", ()):
+                if os not in goals.get(goal, ()):
+                    yield f"{rule['id']}: {goal} is no goal on {os}"
+
+
+def faults(files: rules.Files) -> list[str]:
+    """Return what is wrong with the profiles, and with the event rules' use of them."""
+    if form := list(form_faults(files)):
+        return form
+    return [
+        *label_faults(files),
+        *service_faults(files),
+        *goal_faults(files),
+        *rule_faults(files),
+    ]
+
+
+def page(files: rules.Files, listed: Iterable[str]) -> str:
+    """Return the reference page, given the services with an Event Log list."""
+    lines = [
+        HEADER,
+        "# Profile names",
+        "",
+        "Every name `profiles` and `leave_out` take. How they add up is in [profiles](../profiles.md).",
+        "",
+        "## Levels",
+        "",
+        "Each has all of the one before it.",
+        "",
+        "| Level | For |",
+        "|---|---|",
+        *(
+            f"| `{row['level']}` | {row['for']} |"
+            for row in rows(files, "labels")
+            if "level" in row
+        ),
+        "",
+        "## Overlays",
+        "",
+        "Where a name does something in at least one of the four products.",
+        "",
+        "| Overlay | For | OS |",
+        "|---|---|---|",
+    ]
+    lines += [
+        f"| `{name}` | {row['for']} | {', '.join(OSES[os] for os in OSES if name in names(files, os))} |"
+        for name, row in overlays(files).items()
+    ]
+    lines += [
+        "",
+        "## Services",
+        "",
+        READS,
+        "",
+        "<details>",
+        "<summary>Every service, and what the agent reads of it on each OS</summary>",
+        "",
+        "| Service | Overlays | Linux | Windows | macOS |",
+        "|---|---|---|---|---|",
+    ]
+    listed = set(listed)
+    for row in sorted(rows(files, "services"), key=lambda row: row["id"]):
+        cells = []
+        for os in OSES:
+            on = row["on"].get(os, {})
+            reads = ["events"] if os == "windows" and row["id"] in listed else []
+            cells.append(
+                " and ".join(reads + ["logs"] * bool(on.get("catalogue"))) or "-"
+            )
+        lines.append(
+            f"| `{row['id']}` | {', '.join(row['overlays'])} | {' | '.join(cells)} |"
+        )
+    return "\n".join([*lines, "", "</details>", ""])
+
+
+def main() -> int:
+    """Check the profiles, and write their reference page or say it differs."""
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--check", action="store_true")
+    args = parser.parse_args()
+    files = rules.load(rules.ROOT)
+    found = faults(files)
+    for one in found:
+        print(one, file=sys.stderr)
+    if found:
+        return 1
+    print(", ".join(f"{len(rows(files, kind))} {kind}" for kind in KINDS))
+    windows = files["rules/collect/windows.json"]["rules"]
+    text = page(files, wef_lists.picked(windows, rows(files, "services")))
+    path = rules.ROOT / PAGE
+    if path.exists() and path.read_text(encoding="utf-8") == text:
+        return 0
+    if args.check:
+        print(f"{PAGE}: differs from rules/profiles/", file=sys.stderr)
+        return 1
+    path.write_text(text, encoding="utf-8", newline="\n")
+    print(f"{PAGE}: written")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

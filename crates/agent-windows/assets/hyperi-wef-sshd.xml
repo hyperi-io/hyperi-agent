@@ -1,0 +1,20 @@
+<!-- Written from rules/collect/windows.json by scripts/wef_lists.py. Don't edit it here. -->
+<QueryList>
+  <Query Id="39" Path="Security">
+    <!-- win-network-logons: Network logon events. -->
+    <Select Path="Security">*[System[(EventID=4624)]] and (*[EventData[Data[@Name="LogonType"]="3"]])</Select>
+  </Query>
+  <Query Id="115" Path="Security">
+    <!-- win-explicit-credentials: Logon with explicit credentials (4648). -->
+    <Select Path="Security">*[System[(EventID=4648)]]</Select>
+  </Query>
+  <Query Id="118" Path="Microsoft-Windows-PowerShell/Operational">
+    <!-- win-powershell-script-blocks: PowerShell script blocks (4104). Query 100 has the first part of those PowerShell warns of. -->
+    <Select Path="Microsoft-Windows-PowerShell/Operational">*[System[(EventID=4104) and (Level!=3)]]</Select>
+    <Select Path="Microsoft-Windows-PowerShell/Operational">*[System[(EventID=4104) and (Level=3)]] and *[EventData[Data[@Name="MessageNumber"]!="1"]]</Select>
+  </Query>
+  <Query Id="119" Path="OpenSSH/Operational">
+    <!-- win-openssh-server: Windows' own OpenSSH server: sign-ins and refusals. -->
+    <Select Path="OpenSSH/Operational">*</Select>
+  </Query>
+</QueryList>

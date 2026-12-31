@@ -1,0 +1,262 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Profiles",
+  "description": "A file of rules/profiles. scripts/profiles.py checks what this can't.",
+  "oneOf": [
+    {"$ref": "#/$defs/labelsFile"},
+    {"$ref": "#/$defs/servicesFile"},
+    {"$ref": "#/$defs/goalsFile"},
+    {"$ref": "#/$defs/standardsFile"}
+  ],
+  "$defs": {
+    "id": {
+      "description": "For life. One that means something else gets another id.",
+      "type": "string",
+      "pattern": "^[a-z0-9]+(-[a-z0-9]+)*$(?!\\n)",
+      "maxLength": 64
+    },
+    "text": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 1024,
+      "pattern": "^[ -~]*$(?!\\n)"
+    },
+    "os": {"enum": ["linux", "windows", "macos"]},
+    "names": {"type": "array", "minItems": 1, "uniqueItems": true, "items": {"$ref": "#/$defs/id"}},
+    "texts": {"type": "array", "minItems": 1, "uniqueItems": true, "items": {"$ref": "#/$defs/text"}},
+    "paths": {
+      "description": "Absolute paths, where * stands for part of one name.",
+      "type": "array",
+      "minItems": 1,
+      "uniqueItems": true,
+      "items": {"$ref": "#/$defs/text", "pattern": "^/"}
+    },
+    "attack": {
+      "description": "ATT&CK techniques. A technique covers its sub-techniques.",
+      "type": "array",
+      "minItems": 1,
+      "uniqueItems": true,
+      "items": {"type": "string", "pattern": "^T[0-9]{4}(\\.[0-9]{3})?$(?!\\n)"}
+    },
+    "labelsFile": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["format", "labels"],
+      "properties": {
+        "format": {"type": "integer", "const": 1},
+        "labels": {
+          "type": "array",
+          "minItems": 1,
+          "items": {"oneOf": [{"$ref": "#/$defs/level"}, {"$ref": "#/$defs/overlay"}]}
+        }
+      }
+    },
+    "level": {
+      "description": "One a host, in order. Each holds the ones before it.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["level", "for"],
+      "properties": {
+        "level": {"$ref": "#/$defs/id"},
+        "for": {"$ref": "#/$defs/text"}
+      }
+    },
+    "overlay": {
+      "description": "Adds to the level, and a host takes any number.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["overlay", "kind", "for"],
+      "properties": {
+        "overlay": {"$ref": "#/$defs/id"},
+        "kind": {
+          "description": "`service` stands for the services that name it, `machine` for a use of the host, `option` for a choice.",
+          "enum": ["service", "machine", "option"]
+        },
+        "os": {"type": "array", "minItems": 1, "uniqueItems": true, "items": {"$ref": "#/$defs/os"}},
+        "for": {"$ref": "#/$defs/text"}
+      },
+      "if": {"properties": {"kind": {"const": "service"}}},
+      "then": {"not": {"required": ["os"]}},
+      "else": {"required": ["os"]}
+    },
+    "servicesFile": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["format", "services"],
+      "properties": {
+        "format": {"type": "integer", "const": 1},
+        "services": {"type": "array", "minItems": 1, "items": {"$ref": "#/$defs/service"}}
+      }
+    },
+    "service": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "name", "overlays", "on"],
+      "properties": {
+        "id": {"$ref": "#/$defs/id"},
+        "name": {"$ref": "#/$defs/text"},
+        "overlays": {"$ref": "#/$defs/names"},
+        "by_name_only": {"description": "Too common to turn on where it is found.", "const": true},
+        "on": {
+          "type": "object",
+          "minProperties": 1,
+          "propertyNames": {"$ref": "#/$defs/os"},
+          "additionalProperties": {"$ref": "#/$defs/serviceOn"}
+        }
+      }
+    },
+    "serviceOn": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "catalogue": {"description": "The agent's own definitions of it.", "$ref": "#/$defs/names"},
+        "config": {"$ref": "#/$defs/paths"},
+        "tools": {"description": "Its administration programs.", "$ref": "#/$defs/paths"},
+        "programs": {"description": "What it runs and loads.", "$ref": "#/$defs/paths"},
+        "accounts": {"$ref": "#/$defs/texts"},
+        "secrets": {"$ref": "#/$defs/paths"},
+        "readers": {
+          "description": "The programs that read a secret in the ordinary way.",
+          "type": "object",
+          "minProperties": 1,
+          "propertyNames": {"pattern": "^/"},
+          "additionalProperties": {"$ref": "#/$defs/paths"}
+        },
+        "starts_programs_if": {
+          "description": "A line that is in one of these files where the service starts programs as its everyday work.",
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["files", "line"],
+          "properties": {
+            "files": {"$ref": "#/$defs/paths"},
+            "line": {"description": "A POSIX extended regular expression.", "$ref": "#/$defs/text"}
+          }
+        },
+        "checked": {"description": "Each path was looked for on a host that runs it.", "type": "boolean"},
+        "not_in_a_package": {
+          "description": "Paths no package of Debian or Enterprise Linux holds.",
+          "type": "array",
+          "uniqueItems": true,
+          "items": {"$ref": "#/$defs/text", "pattern": "^/"}
+        },
+        "runs_in": {"type": "array", "minItems": 1, "uniqueItems": true, "items": {"enum": ["host", "container", "pod"]}},
+        "sigma": {
+          "description": "The Sigma log sources that read it.",
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "minProperties": 1,
+            "properties": {
+              "product": {"$ref": "#/$defs/text"},
+              "category": {"$ref": "#/$defs/text"},
+              "service": {"$ref": "#/$defs/text"}
+            }
+          }
+        }
+      }
+    },
+    "goalsFile": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["format", "goals"],
+      "properties": {
+        "format": {"type": "integer", "const": 1},
+        "goals": {"type": "array", "minItems": 1, "items": {"$ref": "#/$defs/goal"}}
+      }
+    },
+    "goal": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "what", "normal", "on"],
+      "properties": {
+        "id": {"$ref": "#/$defs/id"},
+        "what": {"description": "What a host shows, the same on every OS.", "$ref": "#/$defs/text", "maxLength": 120},
+        "normal": {"description": "The everyday work that makes the same event.", "$ref": "#/$defs/text"},
+        "on": {
+          "description": "An OS that isn't here has no answer yet.",
+          "type": "object",
+          "minProperties": 1,
+          "propertyNames": {"$ref": "#/$defs/os"},
+          "additionalProperties": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["by"],
+            "properties": {
+              "by": {"description": "Levels, overlays and services, any one of which shows it. A level stands for those above it.", "$ref": "#/$defs/names"},
+              "attack": {"description": "In place of the goal's own.", "$ref": "#/$defs/attack"},
+              "note": {"description": "What it misses here, or needs.", "$ref": "#/$defs/text"}
+            }
+          }
+        },
+        "attack": {"$ref": "#/$defs/attack"},
+        "asks": {
+          "description": "The controls that ask for it, each a standard's id and the control's number, or the id alone for the whole of it.",
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": {"$ref": "#/$defs/text", "pattern": "^[a-z0-9-]+( [^ ].*)?$"}
+        },
+        "seen": {
+          "description": "Reports of it being used.",
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": {"$ref": "#/$defs/text", "pattern": "^https://"}
+        },
+        "from": {"description": "Where it was first collected, with no report and no control behind it.", "$ref": "#/$defs/text"},
+        "cve": {"type": "string", "pattern": "^CVE-[0-9]{4}-[0-9]{4,}$(?!\\n)"},
+        "normal_on": {
+          "description": "Where it is everyday work, and what tells it apart there.",
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["overlay", "tell"],
+            "properties": {"overlay": {"$ref": "#/$defs/id"}, "tell": {"$ref": "#/$defs/text"}}
+          }
+        }
+      },
+      "anyOf": [{"required": ["asks"]}, {"required": ["seen"]}, {"required": ["from"]}]
+    },
+    "standardsFile": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["format", "standards"],
+      "properties": {
+        "format": {"type": "integer", "const": 1},
+        "standards": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["id", "name", "documents"],
+            "properties": {
+              "id": {"$ref": "#/$defs/id"},
+              "name": {"$ref": "#/$defs/text"},
+              "documents": {
+                "type": "array",
+                "minItems": 1,
+                "items": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": ["version", "url"],
+                  "properties": {
+                    "os": {"$ref": "#/$defs/os"},
+                    "name": {"$ref": "#/$defs/text"},
+                    "version": {"$ref": "#/$defs/text"},
+                    "url": {"$ref": "#/$defs/text", "pattern": "^https://"}
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}

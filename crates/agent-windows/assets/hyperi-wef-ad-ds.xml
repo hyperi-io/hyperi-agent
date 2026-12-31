@@ -20,17 +20,9 @@
     <!-- win-dc-restore-mode-password: Domain controllers: Directory Services Restore Mode administrator password set (4794). -->
     <Select Path="Security">*[System[(EventID=4794)]]</Select>
   </Query>
-  <Query Id="65" Path="Microsoft-Windows-DNSServer/Audit">
-    <!-- win-dc-dns-server: DNS Server Audit: zones and records created, changed and deleted through the DNS server. -->
-    <Select Path="Microsoft-Windows-DNSServer/Audit">*</Select>
-  </Query>
   <Query Id="92" Path="Security">
     <!-- win-dc-computer-accounts: Domain controllers: computer account created (4741), changed (4742) or deleted (4743). -->
     <Select Path="Security">*[System[(EventID=4741 or EventID=4742 or EventID=4743)]]</Select>
-  </Query>
-  <Query Id="93" Path="DNS Server">
-    <!-- win-dc-dns-plugins: Domain controllers: DNS server plug-in loaded (770) or not (150, 771). -->
-    <Select Path="DNS Server">*[System[(EventID=150 or EventID=770 or EventID=771)]]</Select>
   </Query>
   <Query Id="94" Path="System">
     <!-- win-dc-certificate-mapping: Domain controllers: certificate with no strong mapping to the account that signs in (39, 40), or for another account (41). -->
@@ -43,5 +35,9 @@
   <Query Id="96" Path="Application">
     <!-- win-dc-database-copied: Domain controllers: database location changed (216), created (325) or detached (327), as a copy of the directory made with ntdsutil does. -->
     <Select Path="Application">*[System[Provider[@Name='ESENT'] and (EventID=216 or EventID=325 or EventID=327)]]</Select>
+  </Query>
+  <Query Id="116" Path="Security">
+    <!-- win-ntlm-checks: A password checked over NTLM (4776). -->
+    <Select Path="Security">*[System[(EventID=4776)]]</Select>
   </Query>
 </QueryList>

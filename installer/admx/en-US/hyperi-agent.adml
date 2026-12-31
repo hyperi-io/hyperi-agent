@@ -9,6 +9,7 @@
       <string id="SUPPORTED_HyperIAgent">hyperi-agent on Windows Server 2016, Windows 10 or later</string>
       <string id="Category_Sink">Sink</string>
       <string id="Category_SinkTls">Sink TLS</string>
+      <string id="Category_Profiles">Profiles</string>
       <string id="Category_Discovery">Service discovery</string>
       <string id="Category_Sources">Sources</string>
       <string id="Category_Records">Records</string>
@@ -190,6 +191,26 @@ Example: {name=esh-intake, reason="EdgeStream Hub intake, TLS 1.2 only", version
 Not configured or Disabled leaves the config file's value.
 
 Registry: HKLM\Software\Policies\HyperI\Agent\sink\tls, value exception (REG_SZ). Config key: sink.tls.exception.</string>
+      <string id="Profiles">Profiles</string>
+      <string id="Profiles_Help">What this host collects, by name and in any order: a level (low, medium or high), overlays such as web and dns, and services such as nginx. docs/profiles.md lists them. They add up, and the highest level counts. With no level named it starts at medium. The Linux, Windows and macOS endpoint integrations take the same names.
+
+docs/profiles.md in the hyperi-agent repo lists the names.
+
+One per line.
+
+Example: [medium, web, tls-check]
+
+Not configured or Disabled leaves the config file's value.
+
+Registry: HKLM\Software\Policies\HyperI\Agent, value profiles (REG_MULTI_SZ). Config key: profiles.</string>
+      <string id="LeaveOut">Profiles to leave out</string>
+      <string id="LeaveOut_Help">Overlays and services to leave off, though profiles or the host has them. The same name in both lists is an error.
+
+One per line.
+
+Not configured or Disabled leaves the config file's value.
+
+Registry: HKLM\Software\Policies\HyperI\Agent, value leave_out (REG_MULTI_SZ). Config key: leave_out.</string>
       <string id="DiscoverServices">Services to discover</string>
       <string id="DiscoverServices_Help">none, all, or a list of catalogue ids.
 
@@ -438,14 +459,6 @@ Example: C:\ProgramData\HyperI\Agent\scrub.key
 Not configured or Disabled leaves the config file's value.
 
 Registry: HKLM\Software\Policies\HyperI\Agent\scrub, value hash_key_file (REG_SZ). Config key: scrub.hash_key_file.</string>
-      <string id="ChecksTlsEnabled">Check TLS settings</string>
-      <string id="ChecksTlsEnabled_Help">Checks TLS versions, cipher suites, key exchange groups, signature algorithms and certificate keys.
-
-Default: false
-
-Enabled sets it true and Disabled sets it false. Not configured leaves the config file's value.
-
-Registry: HKLM\Software\Policies\HyperI\Agent\checks\tls, value enabled (REG_SZ). Config key: checks.tls.enabled.</string>
       <string id="ChecksTlsProfile">TLS reporting profile</string>
       <string id="ChecksTlsProfile_Help">What the settings are compared with: cnsa2, cnsa2-strict or a whole profile, as in compliance/schema/profile.schema.json. It never changes what the agent's own connections accept. A mistake in it stops the TLS checks and is reported. The config still loads.
 
@@ -515,6 +528,12 @@ Registry: HKLM\Software\Policies\HyperI\Agent\checks, value interval_secs (REG_D
       </presentation>
       <presentation id="SinkTlsException">
         <textBox refId="SinkTlsException"><label>Exception</label></textBox>
+      </presentation>
+      <presentation id="Profiles">
+        <multiTextBox refId="Profiles">Names</multiTextBox>
+      </presentation>
+      <presentation id="LeaveOut">
+        <multiTextBox refId="LeaveOut">Names</multiTextBox>
       </presentation>
       <presentation id="DiscoverServices">
         <textBox refId="DiscoverServices"><label>Services</label><defaultValue>none</defaultValue></textBox>

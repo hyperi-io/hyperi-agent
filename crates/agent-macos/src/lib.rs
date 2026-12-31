@@ -24,14 +24,14 @@ mod tls;
 pub mod unified_log;
 
 use std::cell::Cell;
-use std::collections::BTreeSet;
+use std::collections::BTreeMap;
 use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use agent_core::checks::facts::{Fact, FactRequest};
 use agent_core::config::{
-    CollectionSection, HyperiAuditSection, HyperiAuditStream, SourceSection, StartSection,
+    CollectionSection, HyperiAuditSection, HyperiAuditStream, Level, SourceSection, StartSection,
     UnifiedLogSection,
 };
 use agent_core::platform::{
@@ -84,7 +84,7 @@ impl Platform for MacosPlatform {
             name: host_name(),
             fqdn: None,
             os: "macos".into(),
-            roles: BTreeSet::new(),
+            services: BTreeMap::new(),
         }
     }
 
@@ -153,8 +153,15 @@ impl Platform for MacosPlatform {
         acl::has_say(fd, right)
     }
 
-    fn detect_sources(&self, _host: &HostFacts, _collection: &CollectionSection) -> Vec<Detected> {
-        default_sources(&Path::new(STATE_DIR).join(INSTALLED))
+    fn detect_sources(&self, _host: &HostFacts, collection: &CollectionSection) -> Vec<Detected> {
+        let installed = Path::new(STATE_DIR).join(INSTALLED);
+        default_sources(&installed, collection.current(), collection.why())
+    }
+
+    /// The integration's own level picks what is in its spool.
+    fn levels_change_selection(&self) -> bool {
+        let installed = std::fs::metadata(Path::new(STATE_DIR).join(INSTALLED));
+        installed.is_err_and(|e| e.kind() != io::ErrorKind::PermissionDenied)
     }
 
     fn build_source(
@@ -176,9 +183,9 @@ impl Platform for MacosPlatform {
     }
 }
 
-/// The same sources at every collection level: both streams of the macOS endpoint integration's
-/// spool where `installed` shows it is installed, else the unified log through its predicate.
-fn default_sources(installed: &Path) -> Vec<Detected> {
+/// Both streams of the macOS endpoint integration's spool where `installed` shows it is installed,
+/// else the unified log at `level`.
+fn default_sources(installed: &Path, level: Level, why: &str) -> Vec<Detected> {
     let found = match std::fs::metadata(installed) {
         Ok(_) => format!("{} exists", installed.display()),
         // Its state folder is root's alone, so another account can't look inside.
@@ -192,12 +199,13 @@ fn default_sources(installed: &Path) -> Vec<Detected> {
                 section: SourceSection::UnifiedLog(UnifiedLogSection {
                     name: "syslog".into(),
                     predicate: None,
+                    level: Some(level),
                     start: StartSection::default(),
                     filters: Vec::new(),
                 }),
                 reason: format!(
                     "the macOS endpoint integration isn't installed ({} is absent), so the \
-                     unified log through `log stream`, with the integration's predicate",
+                     unified log through `log stream`, at level {level} ({why})",
                     installed.display()
                 ),
             }];
@@ -266,8 +274,12 @@ mod detect_tests {
                 .map(|d| (d.section.name().to_owned(), d.section.kind()))
                 .collect()
         };
-        let found = default_sources(&installed);
+        let found = default_sources(&installed, Level::High, "test");
         assert_eq!(picked(&found), [("syslog".to_owned(), "unified_log")]);
+        let SourceSection::UnifiedLog(log) = &found[0].section else {
+            panic!("not the unified log")
+        };
+        assert_eq!(log.level, Some(Level::High));
         assert!(
             found[0]
                 .reason
@@ -277,7 +289,7 @@ mod detect_tests {
         );
 
         std::fs::write(&installed, "2629e73\n").unwrap();
-        let found = default_sources(&installed);
+        let found = default_sources(&installed, Level::High, "test");
         assert_eq!(
             picked(&found),
             [

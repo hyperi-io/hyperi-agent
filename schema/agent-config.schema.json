@@ -21,31 +21,25 @@
       "default": false
     },
     "checks": {
-      "description": "Checks of this host's settings, sent as records. Off until `tls.enabled` or `site` turns one on.",
+      "description": "Checks of this host's settings, sent as records. Off until `tls-check` in `profiles` or `site` turns one on.",
       "$ref": "#/$defs/ChecksSection",
       "default": {
         "interval_secs": 3600,
         "site": [],
         "tls": {
-          "enabled": false,
           "live": false,
           "profile": "cnsa2"
         }
       }
     },
     "collection": {
-      "description": "How much the platform's default selection collects, when `sources` is left out.",
+      "description": "The load budget and the masks of the platform's default selection, when `sources` is left out.",
       "$ref": "#/$defs/CollectionSection",
       "default": {
         "budget": {
           "eps": null
         },
-        "keep_credentials": false,
-        "level": "auto",
-        "overlays": {
-          "add": [],
-          "remove": []
-        }
+        "keep_credentials": false
       }
     },
     "discover": {
@@ -66,6 +60,14 @@
       "default": [],
       "items": {
         "$ref": "#/$defs/FilterSection"
+      }
+    },
+    "leave_out": {
+      "description": "Overlays and services to leave off, though `profiles` or the host has them. The same name in both lists is an error.",
+      "type": "array",
+      "default": [],
+      "items": {
+        "type": "string"
       }
     },
     "log": {
@@ -216,6 +218,14 @@
         "max_wait_ms": 5000,
         "memory_limit_mb": 0,
         "sink_failing_secs": 300
+      }
+    },
+    "profiles": {
+      "description": "What this host collects, by name and in any order: a level (`low`, `medium` or `high`), overlays such as `web` and `dns`, and services such as `nginx`. `docs/profiles.md` lists them. They add up, and the highest level counts. With no level named it starts at `medium`. The Linux, Windows and macOS endpoint integrations take the same names.",
+      "type": "array",
+      "default": [],
+      "items": {
+        "type": "string"
       }
     },
     "scrub": {
@@ -490,7 +500,7 @@
       "type": "object",
       "properties": {
         "eps": {
-          "description": "Events per second the default selection may send, over 5 minutes. Over it for 10 minutes, an `auto` level steps down one level, never below `low`. It steps back up after an hour under half of it, never above `medium`. A pinned level never steps, and the heartbeat reports the volume. At least 1. Left out, nothing steps.",
+          "description": "Events per second the default selection may send, over 5 minutes. Over it for 10 minutes, the level steps down one, never below `low`. It steps back up after an hour under half of it, never above `medium`. A level `profiles` names never steps, and the heartbeat reports the volume. At least 1. Left out, nothing steps.",
           "type": [
             "integer",
             "null"
@@ -559,10 +569,9 @@
           }
         },
         "tls": {
-          "description": "The TLS settings of the OS and its services, compared with a reporting profile.",
+          "description": "What `tls-check` in `profiles` compares the TLS settings of the OS and its services with.",
           "$ref": "#/$defs/TlsChecksSection",
           "default": {
-            "enabled": false,
             "live": false,
             "profile": "cnsa2"
           }
@@ -575,7 +584,7 @@
       "type": "object",
       "properties": {
         "budget": {
-          "description": "A load budget that steps an `auto` level down and back up. Off unless set.",
+          "description": "A load budget that steps the level down and back up while `profiles` names none. Off unless set.",
           "$ref": "#/$defs/BudgetSection",
           "default": {
             "eps": null
@@ -585,19 +594,6 @@
           "description": "`true` turns off the Windows credential masks. By default the Windows selection masks\npasswords and tokens in process command lines (Security 4688, Sysmon 1), PowerShell script\nblocks and pipeline output (4104, 4103), and Windows PowerShell's 400, 403, 600 and 800,\nin the event's fields and its message text alike, whatever `scrub.mode` says. The scrub\nstill masks the credentials it finds.",
           "type": "boolean",
           "default": false
-        },
-        "level": {
-          "description": "`auto` starts at `medium`. `low`, `medium` or `high` pins that level.",
-          "$ref": "#/$defs/LevelSetting",
-          "default": "auto"
-        },
-        "overlays": {
-          "description": "Overlays to add to, or remove from, the ones this host's roles pick.",
-          "$ref": "#/$defs/OverlaysSection",
-          "default": {
-            "add": [],
-            "remove": []
-          }
         }
       },
       "additionalProperties": false
@@ -1401,31 +1397,6 @@
       },
       "additionalProperties": false
     },
-    "LevelSetting": {
-      "description": "`auto`, or a pinned level.",
-      "oneOf": [
-        {
-          "description": "Starts at `medium`.",
-          "type": "string",
-          "const": "auto"
-        },
-        {
-          "description": "Always `low`.",
-          "type": "string",
-          "const": "low"
-        },
-        {
-          "description": "Always `medium`.",
-          "type": "string",
-          "const": "medium"
-        },
-        {
-          "description": "Always `high`.",
-          "type": "string",
-          "const": "high"
-        }
-      ]
-    },
     "LogLevel": {
       "description": "How severe a message must be to be logged.",
       "oneOf": [
@@ -1783,49 +1754,6 @@
       "required": [
         "endpoint"
       ]
-    },
-    "Overlay": {
-      "description": "Extra rules for a host role, on top of the level.",
-      "oneOf": [
-        {
-          "description": "Domain controllers.",
-          "type": "string",
-          "const": "dc"
-        },
-        {
-          "description": "Web servers.",
-          "type": "string",
-          "const": "webserver"
-        },
-        {
-          "description": "SQL Server hosts.",
-          "type": "string",
-          "const": "sql"
-        }
-      ]
-    },
-    "OverlaysSection": {
-      "description": "Overlays named in the config.",
-      "type": "object",
-      "properties": {
-        "add": {
-          "description": "Overlays to turn on whatever the host's roles.",
-          "type": "array",
-          "default": [],
-          "items": {
-            "$ref": "#/$defs/Overlay"
-          }
-        },
-        "remove": {
-          "description": "Overlays to leave off, even where a role picks them.",
-          "type": "array",
-          "default": [],
-          "items": {
-            "$ref": "#/$defs/Overlay"
-          }
-        }
-      },
-      "additionalProperties": false
     },
     "PipelineSection": {
       "description": "Batching and retry tuning.",
@@ -3227,11 +3155,6 @@
       "description": "The TLS settings of the OS and its services, compared with a reporting profile.",
       "type": "object",
       "properties": {
-        "enabled": {
-          "description": "Checks TLS versions, cipher suites, key exchange groups, signature algorithms and certificate keys.",
-          "type": "boolean",
-          "default": false
-        },
         "live": {
           "description": "Also asks each running nginx, Apache and PostgreSQL on Linux what it accepts. A test that can't run changes no result. PostgreSQL logs a line for each connection that gets as far as TLS and one for each TLS version it rejects.",
           "type": "boolean",

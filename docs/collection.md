@@ -1,27 +1,24 @@
 # Default collection
 
-With no `sources` in the config, the agent picks what to read from the host. Service discovery adds the services it finds on top ([services.md](services.md)).
+With no `sources` in the config, the agent picks what to read from the host and its [`profiles`](profiles.md). Service discovery adds the services it finds on top ([services.md](services.md)).
 
-- Linux: the auth log and auditd's log at every level, then the rest of the system log and the package manager logs from `medium`.
-- Windows: the Event Log selection for the `collection` level, plus an overlay per detected role and `ForwardedEvents`.
-- macOS: both streams of the macOS endpoint integration's spool where its install marker is found, else the unified log through `log stream`. The level changes nothing.
+- Linux: the auth log, auditd's log, the package manager logs and the journal, with more of the journal at each level.
+- Windows: the Event Log selection for the level, plus a list per service found and `ForwardedEvents`.
+- macOS: both streams of the macOS endpoint integration's spool where its install marker is found, else the unified log through `log stream`.
 
 A journal read takes every boot the journal holds. It turns journald's `Suppressed N messages` and `Missed N kernel messages`, and the kernel's `audit_lost` total, into gap records sent ahead of the entry that reported them.
 
-On Linux each `collection.level` holds the one below, and `auto` starts at `medium`.
+On Linux each level holds the one below, and with none named the agent starts at `medium`.
 
-- `low`: the `auth` source reads `auth.log` or `secure`, else the journal's auth and authpriv entries. RHEL and its rebuilds keep auth entries, such as systemd-logind's sessions, out of `secure`, so `auth-journal` reads those from the journal. Once nothing has written the auth log for 24 hours, as when its syslog daemon is removed, the journal is read in its place from a minute before the log's last line until the log is written again. A log that old at the first start is left as history, and the journal is read from that start. That source is `auth-journal` beside `auth.log` and `auth-journal-secure` beside `secure`. The `audit` source reads `/var/log/audit/audit.log`, where auditd writes, including the keyed rules edge-integration-linux installs.
-- `medium`: the `system` source reads the journal at notice and above, else `/var/log/syslog` or `/var/log/messages`. The `packages` source reads `dpkg.log`, `dnf.rpm.log`, `yum.log` or zypper's `history`, whichever the host has.
+- `low`: the `auth` source reads `auth.log` or `secure`, else the journal's auth and authpriv entries. The `audit` source reads `/var/log/audit/audit.log`, where auditd writes, including the keyed rules edge-integration-linux installs. The `packages` source reads `dpkg.log`, `dnf.rpm.log`, `yum.log` or zypper's `history`, whichever the host has. The `system` source reads the journal at warning and above.
+- `medium`: the `system` source reads the journal at notice and above, and the kernel's lines on a program that crashed or a USB device put in. With no journal it reads `/var/log/syslog` or `/var/log/messages`.
 - `high`: the `system` source reads the journal down to info.
+
+RHEL and its rebuilds keep auth entries, such as systemd-logind's sessions, out of `secure`, so `auth-journal` reads those from the journal. Once nothing has written the auth log for 24 hours, the journal is read in its place from a minute before the log's last line until the log is written again. A log that old at the first start is left as history. That source is `auth-journal` beside `auth.log` and `auth-journal-secure` beside `secure`.
 
 A log that is a pipe or has a second hard link counts as missing, but the agent keeps trying auditd's.
 
-The defaults drop what another source already sends or nobody reads. The first two hold where `system` reads the journal, not a log file:
-
-- `system` leaves out the auth and authpriv facilities, which `auth` reads, and the agent's lines.
-- `system` leaves out the journal's copy of audit records where auditd's log can be read.
-
-[Known noise](filters.md#known-noise) is left out of the Windows and macOS selections too.
+From the journal, `system` leaves out the auth facilities, which `auth` reads, the agent's lines, and audit records where auditd's log can be read.
 
 On a host edge-integration-linux set up, set its `hyperi_audit_forward: false` so its rsyslog forwarder stops and each record reaches the receiver once. auditd keeps its rules, and the agent ships `audit.log` and the journal.
 
@@ -42,17 +39,17 @@ Set the integration's `outputs` to `hyperi-agent` in its config file, the `io.hy
 
 ## macOS without the integration
 
-The `syslog` source runs `log stream` with the integration's predicate. It matches sshd, sudo, su, login and loginwindow, the authorization and directory services, screen sharing, syspolicyd and XProtect. It matches system extensions, installers and software update, the MDM client, TCC, the kernel, managed client and securityd. Each record has `time`, `host` and `key`, and the integration's other fields where the log has them: `process`, `pid`, `uid`, `subsystem`, `category`, `level` and `message`.
+The `syslog` source runs `log stream`. Every level reads SSH and console sign-ins, sudo, account changes, installs, screen locks, passwords and privacy requests that were turned down, and what Gatekeeper or XProtect stopped. `high` adds every privacy request and what an MDM does. The predicates are in [the event rules](../rules/README.md). Each record has `time`, `host` and `key`, and the integration's other fields where the log has them: `process`, `pid`, `uid`, `subsystem`, `category`, `level` and `message`.
 
-After a restart `log show` reads from a second before the last record stored and skips what was sent. The 50 ms before that record can go out twice, or 30 seconds in a boot's first 3 minutes. A `lossEvent` sends a gap record ahead of it. When the live stream reports one, or more than 8 MB of it waits to be sent, the agent reads on through `log show` from the last record sent. A `unified_log` source's `predicate` replaces the default.
+After a restart `log show` reads from a second before the last record stored and skips what was sent. The 50 ms before that record can go out twice, or 30 seconds in a boot's first 3 minutes. macOS keeps sshd's sign-in lines in memory alone, so one from while the agent was stopped can be lost. A `lossEvent` sends a gap record ahead of it. When the live stream reports one, or more than 8 MB of it waits to be sent, the agent reads on through `log show` from the last record sent. A `unified_log` source's `predicate` replaces the default.
 
 macOS's `log stream` leaves records out for the first seconds after a boot and reports no loss. So for a Mac's first 3 minutes the agent reads through `log show` every 10 seconds, then opens the stream.
 
 Both sources drop the records of a root process named `hyperi-agent`, the agent's TLS checks, which log through securityd.
 
-## Windows levels and overlays
+## Windows levels and services
 
-The MSI installs one query list per level: `low`, `medium` and `high`, each holding the level below. An overlay adds the rules for a role the host has: `dc` on a domain controller, `webserver` where IIS is installed, and `sql` where a SQL Server instance is. Each channel but Security, System and Application is optional: one the host lacks or loses is looked for every 60 seconds.
+The MSI installs one query list per level, each holding the level below, and one per service: Active Directory, AD FS, DNS Server, File Server, IIS, NPS, OpenSSH, RD Gateway, Routing and Remote Access and SQL Server. A service's list is read where the host has it or `profiles` names it. A host with no Sysmon log also gets `hyperi-wef-no-sysmon-<level>.xml`, with the events that stand in for Sysmon's. Each channel but Security, System and Application is optional: one the host lacks or loses is looked for every 60 seconds.
 
 Each level reads `ForwardedEvents`, so a Windows Event Collector sends what other hosts forward, with the origin in `host.name` and the collector in `host.via`. To send fewer, select `ForwardedEvents` in each level's list.
 
@@ -66,9 +63,9 @@ CAPI2/Operational, SMBClient/Operational and IIS-Configuration/Operational grant
 
 ## The load budget
 
-`collection.budget.eps` sets a budget for the default selection, measured over 5 minutes. Over it for 10 minutes, an `auto` level steps down one level, never below `low`. It steps back up after an hour under half the budget, never above `medium`. A pinned level never steps. Forwarded events don't count.
+`collection.budget.eps` sets a budget for the default selection, measured over 5 minutes. Over it for 10 minutes, the level steps down one, never below `low`. It steps back up after an hour under half the budget, never above `medium`. A level `profiles` names never steps. Forwarded events don't count.
 
-Each step resumes every channel from its last position and is logged with its reason. A channel the higher level adds catches up from where it last stopped. On macOS the budget only reports.
+Each step resumes every channel from its last position and is logged with its reason. A channel the higher level adds catches up from where it last stopped.
 
 The heartbeat's `collection` field has the level, whether it's pinned, the budget, the measured rate, the 10 busiest streams and the last step.
 

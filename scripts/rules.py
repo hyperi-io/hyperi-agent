@@ -430,7 +430,9 @@ def form_faults(name: str, file: Any, schema: Rule) -> Iterator[str]:
 def faults(files: Files, extra: Files | None = None) -> list[str]:
     """Return what is wrong with the rules, and with macOS labels files given by name."""
     schema, fields = files["rules/schema.json"], files["rules/fields.json"]
-    if unread := sorted(n for n in files if n.startswith("rules/") and n not in READ):
+    # scripts/profiles.py reads the profiles.
+    mine = (n for n in files if n.startswith("rules/") and "/profiles/" not in n)
+    if unread := sorted(n for n in mine if n not in READ):
         return [f"{name}: nothing reads this file" for name in unread]
     folders = tuple(f"rules/{folder}/" for folder in FOLDERS)
     checked = {name: files[name] for name in files if name.startswith(folders)}
@@ -533,10 +535,26 @@ def collected(rule: Rule | None) -> list[str]:
     ]
 
 
-def hosts(rule: Rule) -> set[str]:
-    """Return the levels, or the role, that pick a rule up."""
+def hosts(rule: Rule) -> set[tuple[str, str]]:
+    """Return each profile that picks a rule up, and what its hosts are without."""
+    found = set()
+    for name in places(rule):
+        at = LEVELS.index(name) if name in LEVELS else None
+        found.update([name] if at is None else LEVELS[at:])
+    lacks = [rule["without"]] if "without" in rule else ["", "sysmon", "audit"]
+    return {(name, one) for name in found for one in lacks}
+
+
+def places(rule: Rule) -> list[str]:
+    """Return the level, overlays and services a rule names. One had a single name before."""
     where = rule["collect"]
-    return set(LEVELS[LEVELS.index(where) :]) if where in LEVELS else {where}
+    return [where] if isinstance(where, str) else where
+
+
+def placed(rule: Rule) -> str:
+    """Return where a rule is picked up, in words."""
+    lacks = f" without {rule['without']}" if "without" in rule else ""
+    return " and ".join(places(rule)) + lacks
 
 
 def is_narrowed(old: Rule, new: Rule | None) -> bool:
@@ -587,7 +605,7 @@ def report(old: Files, new: Files) -> tuple[str, list[str]]:
         after = now.get(one)
         if is_narrowed(rule, after):
             ids.append(one)
-            where = f"{rule['collect']} to {after['collect']}" if after else "removed"
+            where = f"{placed(rule)} to {placed(after)}" if after else "removed"
             cut.append(f"- {code(one)} ({where}): {rule['why']}")
             cut += changes(collected(rule), collected(after))
     for one, rule in now.items():
@@ -597,7 +615,7 @@ def report(old: Files, new: Files) -> tuple[str, list[str]]:
             collected(rule),
         )
         if one not in ids and not same:
-            wider.append(f"- {code(one)} ({rule['collect']}): {rule['why']}")
+            wider.append(f"- {code(one)} ({placed(rule)}): {rule['why']}")
             wider += changes(collected(before), collected(rule))
     was, now = rules_of(old, "noise"), rules_of(new, "noise")
     for one, rule in now.items():

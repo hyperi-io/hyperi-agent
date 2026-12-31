@@ -4,11 +4,6 @@
     <!-- win-antimalware-detections: Microsoft Antimalware detections (1116 to 1119). -->
     <Select Path="System">*[System[Provider[@Name='Microsoft Antimalware'] and (EventID &gt;= 1116 and EventID &lt;= 1119)]]</Select>
   </Query>
-  <Query Id="1" Path="Microsoft-Windows-AppLocker/EXE and DLL">
-    <!-- win-applocker-programs: Programs, installers and scripts AppLocker allowed or blocked. -->
-    <Select Path="Microsoft-Windows-AppLocker/EXE and DLL">*[UserData[RuleAndFileData[PolicyName="EXE"]]]</Select>
-    <Select Path="Microsoft-Windows-AppLocker/MSI and Script">*</Select>
-  </Query>
   <Query Id="2" Path="Security">
     <!-- win-wireless-8021x: Wireless Lan 802.1x authentication events with Peer MAC address. -->
     <Select Path="Security">*[System[(EventID=5632)]]</Select>
@@ -31,10 +26,6 @@
     <!-- win-session-reconnects: TS Session reconnect (4778), TS Session disconnect (4779). -->
     <Select Path="Security">*[System[(EventID=4778 or EventID=4779)]]</Select>
   </Query>
-  <Query Id="7" Path="Security">
-    <!-- win-share-access: Network share object access without IPC$ and Netlogon shares. -->
-    <Select Path="Security">*[System[(EventID=5140)]] and (*[EventData[Data[@Name="ShareName"]!="\\*\IPC$"]]) and (*[EventData[Data[@Name="ShareName"]!="\\*\NetLogon"]])</Select>
-  </Query>
   <Query Id="8" Path="Security">
     <!-- win-system-time-changed: System Time Change (4616). -->
     <Select Path="Security">*[System[(EventID=4616)]]</Select>
@@ -43,20 +34,8 @@
     <!-- win-shutdown-requested: Shutdown initiate requests, with user, process and reason (if supplied). -->
     <Select Path="System">*[System[Provider[@Name='USER32'] and (EventID=1074)]]</Select>
   </Query>
-  <Query Id="10" Path="Microsoft-Windows-AppLocker/Packaged app-Execution">
-    <!-- win-applocker-app-execution: Packaged apps AppLocker allowed or blocked from running. -->
-    <Select Path="Microsoft-Windows-AppLocker/Packaged app-Execution">*</Select>
-  </Query>
-  <Query Id="11" Path="Microsoft-Windows-AppLocker/Packaged app-Deployment">
-    <!-- win-applocker-app-deployment: Packaged apps AppLocker allowed or blocked from installing. -->
-    <Select Path="Microsoft-Windows-AppLocker/Packaged app-Deployment">*</Select>
-  </Query>
-  <Query Id="12" Path="Application">
-    <!-- win-emet: EMET events. -->
-    <Select Path="Application">*[System[Provider[@Name='EMET']]]</Select>
-  </Query>
   <Query Id="13" Path="System">
-    <!-- win-event-log-service: Event log service events. -->
+    <!-- win-event-log-service: Event log service events, a log being cleared among them (104). -->
     <Select Path="System">*[System[Provider[@Name='Microsoft-Windows-Eventlog']]]</Select>
   </Query>
   <Query Id="14" Path="Security">
@@ -67,21 +46,13 @@
     <!-- win-application-crash-reports: WER events for application crashes only. -->
     <Select Path="Application">*[System[Provider[@Name='Windows Error Reporting']]] and (*[EventData[Data[3] ="APPCRASH"]])</Select>
   </Query>
-  <Query Id="16" Path="Security">
-    <!-- win-security-log-cleared: Security Log cleared events (1102), EventLog Service shutdown (1100). -->
-    <Select Path="Security">*[System[(EventID=1102 or EventID = 1100)]]</Select>
-  </Query>
-  <Query Id="17" Path="System">
-    <!-- win-log-cleared: Other Log cleared events (104). -->
-    <Select Path="System">*[System[(EventID=104)]]</Select>
-  </Query>
   <Query Id="18" Path="Security">
     <!-- win-user-logoffs: User initiated logoff. -->
     <Select Path="Security">*[System[(EventID=4647)]]</Select>
   </Query>
   <Query Id="19" Path="Security">
-    <!-- win-local-logoffs: User logoff for all non-network logon sessions. -->
-    <Select Path="Security">*[System[(EventID=4634)]] and (*[EventData[Data[@Name="LogonType"] != "3"]])</Select>
+    <!-- win-local-logoffs: User logoff for all sessions but network logons and services. -->
+    <Select Path="Security">*[System[(EventID=4634)]] and (*[EventData[Data[@Name="LogonType"] != "3"]]) and (*[EventData[Data[@Name="LogonType"] != "5"]])</Select>
   </Query>
   <Query Id="20" Path="Security">
     <!-- win-service-account-logons: Service logon events if the user account isn't LocalSystem, NetworkService, LocalService. -->
@@ -91,12 +62,8 @@
     <!-- win-share-created-deleted: Network share created (5142), changed (5143) or deleted (5144). -->
     <Select Path="Security">*[System[(EventID=5142 or EventID=5143 or EventID=5144)]]</Select>
   </Query>
-  <Query Id="22" Path="Security">
-    <!-- win-process-started: Process Create (4688). -->
-    <Select Path="Security">*[System[EventID=4688]]</Select>
-  </Query>
   <Query Id="23" Path="Security">
-    <!-- win-security-event-log-service: Event log service events specific to Security channel. -->
+    <!-- win-security-event-log-service: Event log service events specific to Security channel: the log cleared (1102), the service stopped (1100). -->
     <Select Path="Security">*[System[Provider[@Name='Microsoft-Windows-Eventlog']]]</Select>
   </Query>
   <Query Id="24" Path="Security">
@@ -159,8 +126,8 @@
     <Select Path="Microsoft-Windows-Windows Defender/Operational">*[System[( (EventID &gt;= 1116 and EventID &lt;= 1119) )]]</Select>
   </Query>
   <Query Id="38" Path="Security">
-    <!-- win-failed-logons: An account Failed to Log on events. -->
-    <Select Path="Security">*[System[(EventID=4625)]] and (*[EventData[Data[@Name="LogonType"]!="2"]])</Select>
+    <!-- win-failed-logons: An account failed to log on, at the console too (4625). -->
+    <Select Path="Security">*[System[(EventID=4625)]]</Select>
   </Query>
   <Query Id="42" Path="Security">
     <!-- win-certificate-service: CA stop/Start events CA Service Started (4880), CA Service Stopped (4881), CA DB row(s) deleted (4896), CA Template loaded (4898). -->
@@ -243,16 +210,16 @@
     <Select Path="Microsoft-Windows-Windows Firewall With Advanced Security/Firewall">*[System[(EventID=2002 or EventID=2003 or EventID=2082 or EventID=2083)]]</Select>
   </Query>
   <Query Id="85" Path="Security">
-    <!-- win-account-changes: Accounts: password change (4723), account changed (4738), locked out (4740), unlocked (4767). -->
-    <Select Path="Security">*[System[(EventID=4723 or EventID=4738 or EventID=4740 or EventID=4767)]]</Select>
+    <!-- win-account-changes: Accounts: password change (4723), account changed (4738), unlocked (4767). -->
+    <Select Path="Security">*[System[(EventID=4723 or EventID=4738 or EventID=4767)]]</Select>
   </Query>
   <Query Id="86" Path="Security">
     <!-- win-security-groups-changed: Security groups created (4727, 4731, 4754), changed (4735, 4737, 4755), deleted (4730, 4734, 4758) or given another type (4764). -->
     <Select Path="Security">*[System[(EventID=4727 or EventID=4730 or EventID=4731 or EventID=4734 or EventID=4735 or EventID=4737 or EventID=4754 or EventID=4755 or EventID=4758 or EventID=4764)]]</Select>
   </Query>
   <Query Id="87" Path="Security">
-    <!-- win-tasks-changed: Scheduled task enabled (4700), disabled (4701) or updated (4702). -->
-    <Select Path="Security">*[System[(EventID=4700 or EventID=4701 or EventID=4702)]]</Select>
+    <!-- win-tasks-changed: Scheduled task enabled (4700) or disabled (4701). -->
+    <Select Path="Security">*[System[(EventID=4700 or EventID=4701)]]</Select>
   </Query>
   <Query Id="88" Path="Security">
     <!-- win-firewall-service: Firewall service stopped (5025), its policy unreadable (5027, 5028), or its service or driver failed (5029, 5030, 5035, 5037). -->
@@ -283,7 +250,57 @@
     <Select Path="Microsoft-Windows-WMI-Activity/Operational">*[System[(EventID=5861)]]</Select>
   </Query>
   <Query Id="100" Path="Microsoft-Windows-PowerShell/Operational">
-    <!-- win-powershell-warning: Script block PowerShell itself finds suspicious (4104 at the warning level), written with script block logging off too. -->
-    <Select Path="Microsoft-Windows-PowerShell/Operational">*[System[(EventID=4104) and (Level=3)]]</Select>
+    <!-- win-powershell-warning: First part of a script block PowerShell itself finds suspicious (4104 at the warning level), written with script block logging off too. -->
+    <Select Path="Microsoft-Windows-PowerShell/Operational">*[System[(EventID=4104) and (Level=3)]] and *[EventData[Data[@Name="MessageNumber"]="1"]]</Select>
+  </Query>
+  <Query Id="101" Path="Security">
+    <!-- win-account-locked-out: Account locked out (4740). -->
+    <Select Path="Security">*[System[(EventID=4740)]]</Select>
+  </Query>
+  <Query Id="102" Path="Security">
+    <!-- win-task-updated: Scheduled task updated (4702). -->
+    <Select Path="Security">*[System[(EventID=4702)]]</Select>
+  </Query>
+  <Query Id="104" Path="Microsoft-Windows-Windows Defender/Operational">
+    <!-- win-defender-blocked: Defender blocked by an attack surface rule (1121), a protected folder (1123) or network protection (1126). -->
+    <Select Path="Microsoft-Windows-Windows Defender/Operational">*[System[(EventID=1121 or EventID=1123 or EventID=1126)]]</Select>
+  </Query>
+  <Query Id="105" Path="Microsoft-Windows-Windows Defender/Operational">
+    <!-- win-defender-would-block: The same rules in audit mode (1122, 1124, 1125). -->
+    <Select Path="Microsoft-Windows-Windows Defender/Operational">*[System[(EventID=1122 or EventID=1124 or EventID=1125)]]</Select>
+  </Query>
+  <Query Id="106" Path="Microsoft-Windows-CodeIntegrity/Operational">
+    <!-- win-app-control-blocked: App Control or the driver blocklist blocked a file (3077), a kernel file has no valid signature (3004). -->
+    <Select Path="Microsoft-Windows-CodeIntegrity/Operational">*[System[(EventID=3004 or EventID=3077)]]</Select>
+  </Query>
+  <Query Id="107" Path="Microsoft-Windows-CodeIntegrity/Operational">
+    <!-- win-app-control-would-block: The same policies in audit mode (3034, 3076). -->
+    <Select Path="Microsoft-Windows-CodeIntegrity/Operational">*[System[(EventID=3034 or EventID=3076)]]</Select>
+  </Query>
+  <Query Id="108" Path="Application">
+    <!-- win-software-installed: Software installed (1033) or removed (1034) by Windows Installer. -->
+    <Select Path="Application">*[System[Provider[@Name='MsiInstaller'] and (EventID=1033 or EventID=1034)]]</Select>
+  </Query>
+  <Query Id="109" Path="Microsoft-Windows-AppLocker/EXE and DLL">
+    <!-- win-applocker-blocked: AppLocker or App Control blocked a program (8004), a script or installer (8007, 8029, 8036, 8040) or a packaged app (8022, 8025). -->
+    <Select Path="Microsoft-Windows-AppLocker/EXE and DLL">*[System[(EventID=8004)]]</Select>
+    <Select Path="Microsoft-Windows-AppLocker/MSI and Script">*[System[(EventID=8007 or EventID=8029 or EventID=8036 or EventID=8040)]]</Select>
+    <Select Path="Microsoft-Windows-AppLocker/Packaged app-Execution">*[System[(EventID=8022)]]</Select>
+    <Select Path="Microsoft-Windows-AppLocker/Packaged app-Deployment">*[System[(EventID=8025)]]</Select>
+  </Query>
+  <Query Id="110" Path="Microsoft-Windows-AppLocker/EXE and DLL">
+    <!-- win-applocker-would-block: The same policies in audit mode (8003, 8006, 8028, 8039, 8021, 8024). -->
+    <Select Path="Microsoft-Windows-AppLocker/EXE and DLL">*[System[(EventID=8003)]]</Select>
+    <Select Path="Microsoft-Windows-AppLocker/MSI and Script">*[System[(EventID=8006 or EventID=8028 or EventID=8039)]]</Select>
+    <Select Path="Microsoft-Windows-AppLocker/Packaged app-Execution">*[System[(EventID=8021)]]</Select>
+    <Select Path="Microsoft-Windows-AppLocker/Packaged app-Deployment">*[System[(EventID=8024)]]</Select>
+  </Query>
+  <Query Id="111" Path="Microsoft-Windows-WinRM/Operational">
+    <!-- win-winrm-sessions: Remote management session opened from this host (6) or on it (91). -->
+    <Select Path="Microsoft-Windows-WinRM/Operational">*[System[(EventID=6 or EventID=91)]]</Select>
+  </Query>
+  <Query Id="112" Path="Security">
+    <!-- win-admin-shares-opened: Share only administrators can open was opened (5140): ADMIN$ and drives C to F. -->
+    <Select Path="Security">*[System[(EventID=5140)]] and (*[EventData[Data[@Name="ShareName"]="\\*\ADMIN$"]] or *[EventData[Data[@Name="ShareName"]="\\*\C$"]] or *[EventData[Data[@Name="ShareName"]="\\*\D$"]] or *[EventData[Data[@Name="ShareName"]="\\*\E$"]] or *[EventData[Data[@Name="ShareName"]="\\*\F$"]])</Select>
   </Query>
 </QueryList>

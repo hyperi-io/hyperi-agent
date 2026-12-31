@@ -59,7 +59,7 @@ foreach ($name in 'LICENSE.txt', 'THIRD-PARTY-NOTICES.txt') {
     Check ((Get-Item (Join-Path (Split-Path $Bin) $name)).Length -gt 1000) "the install placed $name"
 }
 $selection = @(Get-ChildItem $Data -Filter 'hyperi-wef-*.xml').Count
-Check ($selection -eq 6) "the install placed the three levels and the three overlays (found $selection)"
+Check ($selection -eq 16) "the install placed every query list (found $selection)"
 foreach ($name in $Channels) {
     Check ((ChannelAccess $name).Contains($ChannelEntry)) "the account can read $name"
 }

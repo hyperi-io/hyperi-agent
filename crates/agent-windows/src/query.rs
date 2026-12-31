@@ -10,6 +10,7 @@
 //!
 //! Each channel gets its own subscription, so one channel a host lacks never stops the rest.
 
+use std::collections::HashSet;
 use std::fmt::Write as _;
 use std::sync::LazyLock;
 
@@ -351,7 +352,7 @@ pub fn filtered_query_list(
 /// Returns [`QueryError`] for XML that does not parse or a root that is not `QueryList`.
 pub fn merge(lists: &[&str]) -> Result<(String, usize), QueryError> {
     let mut xml = String::from("<QueryList>\n");
-    let mut count = 0;
+    let mut seen = HashSet::new();
     for text in lists {
         let doc = parse(text)?;
         for query in doc
@@ -359,13 +360,15 @@ pub fn merge(lists: &[&str]) -> Result<(String, usize), QueryError> {
             .children()
             .filter(|n| n.is_element() && n.tag_name().name() == "Query")
         {
-            xml.push_str(&text[query.range()]);
-            xml.push('\n');
-            count += 1;
+            let query = &text[query.range()];
+            if seen.insert(query) {
+                xml.push_str(query);
+                xml.push('\n');
+            }
         }
     }
     xml.push_str("</QueryList>");
-    Ok((xml, count))
+    Ok((xml, seen.len()))
 }
 
 /// Query ids are numbered again, because a WEF `QueryList` can repeat one.
@@ -615,6 +618,11 @@ mod tests {
             (vec!["1".to_owned(), "2".to_owned()], 2)
         );
         assert_eq!(from_query_list(&merged).unwrap().len(), 2);
+        assert_eq!(
+            merge(&[one, two, one]).unwrap(),
+            (merged, 2),
+            "a query two lists have"
+        );
         assert!(merge(&[one, "<QueryList><Query"]).is_err());
         assert!(
             merge(&["<Queries/>"])
@@ -656,36 +664,50 @@ mod tests {
     #[test]
     fn the_shipped_lists_select_what_they_did() {
         let lists = [
-            (
-                "low",
-                include_str!("../assets/hyperi-wef-low.xml"),
-                "05b77110f3fea6156813a3ff2c495cbb",
-            ),
+            ("low", include_str!("../assets/hyperi-wef-low.xml"), ""),
             (
                 "medium",
                 include_str!("../assets/hyperi-wef-medium.xml"),
-                "7a3a44aba630b098aee4aeca41a4b576",
+                "",
+            ),
+            ("high", include_str!("../assets/hyperi-wef-high.xml"), ""),
+            (
+                "no-sysmon-low",
+                include_str!("../assets/hyperi-wef-no-sysmon-low.xml"),
+                "",
             ),
             (
-                "high",
-                include_str!("../assets/hyperi-wef-high.xml"),
-                "1376c453aba7f2eac7cdb7052ec19f5a",
+                "no-sysmon-medium",
+                include_str!("../assets/hyperi-wef-no-sysmon-medium.xml"),
+                "",
             ),
             (
-                "dc",
-                include_str!("../assets/hyperi-wef-overlay-dc.xml"),
-                "db3a26daa8629183bce01968110edc78",
+                "no-sysmon-high",
+                include_str!("../assets/hyperi-wef-no-sysmon-high.xml"),
+                "",
+            ),
+            ("ad-ds", include_str!("../assets/hyperi-wef-ad-ds.xml"), ""),
+            ("ad-fs", include_str!("../assets/hyperi-wef-ad-fs.xml"), ""),
+            (
+                "dns-server",
+                include_str!("../assets/hyperi-wef-dns-server.xml"),
+                "",
             ),
             (
-                "webserver",
-                include_str!("../assets/hyperi-wef-overlay-webserver.xml"),
-                "9b5111f1125be85a7fc87c29c8b20b7c",
+                "file-server",
+                include_str!("../assets/hyperi-wef-file-server.xml"),
+                "",
             ),
+            ("iis", include_str!("../assets/hyperi-wef-iis.xml"), ""),
+            ("mssql", include_str!("../assets/hyperi-wef-mssql.xml"), ""),
+            ("nps", include_str!("../assets/hyperi-wef-nps.xml"), ""),
             (
-                "sql",
-                include_str!("../assets/hyperi-wef-overlay-sql.xml"),
-                "ae1f857c76a1b0f62bf991181ffe499c",
+                "rd-gateway",
+                include_str!("../assets/hyperi-wef-rd-gateway.xml"),
+                "",
             ),
+            ("rras", include_str!("../assets/hyperi-wef-rras.xml"), ""),
+            ("sshd", include_str!("../assets/hyperi-wef-sshd.xml"), ""),
         ];
         for (name, text, _) in lists {
             for query in from_query_list(text).unwrap() {

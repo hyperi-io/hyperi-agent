@@ -79,7 +79,7 @@ PATH, WORDS = MACOS["match"]
 COLLECT = {
     "id": "test-collect",
     "query_id": 9999,
-    "collect": "medium",
+    "collect": ["medium"],
     "urgent": True,
     "needs": [{"subcategory": "Logon", "success": True, "failure": True}],
     "select": [{"channel": "Test/Operational", "xpath": "*"}],
@@ -132,7 +132,10 @@ def test_the_rules_here_are_whole_and_the_query_lists_are_theirs() -> None:
     """The files here pass, and so do the made-up drops the other tests break."""
     assert rules.faults(FILES) == []
     assert rules.faults(with_drops()) == []
-    written = wef_lists.lists(FILES["rules/collect/windows.json"]["rules"])
+    written = wef_lists.lists(
+        FILES["rules/collect/windows.json"]["rules"],
+        FILES["rules/profiles/services.json"]["services"],
+    )
     committed = wef_lists.ASSETS.glob("*.xml")
     assert written == {p.name: p.read_text(encoding="utf-8") for p in committed}
 

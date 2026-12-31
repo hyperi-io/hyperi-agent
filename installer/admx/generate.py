@@ -67,6 +67,7 @@ SECRETS_BY_FILE = (
 CATEGORIES = {
     "Sink": "Sink",
     "SinkTls": "Sink TLS",
+    "Profiles": "Profiles",
     "Discovery": "Service discovery",
     "Sources": "Sources",
     "Records": "Records",
@@ -168,6 +169,15 @@ CHOICES = (
         example='{name=esh-intake, reason="EdgeStream Hub intake, TLS 1.2 only", versions=tls12}',
     ),
     Choice(
+        "profiles",
+        "Profiles",
+        "Profiles",
+        "Names",
+        example="[medium, web, tls-check]",
+        note="docs/profiles.md in the hyperi-agent repo lists the names.",
+    ),
+    Choice("leave_out", "Profiles", "Profiles to leave out", "Names"),
+    Choice(
         "discover.services",
         "Discovery",
         "Services to discover",
@@ -262,7 +272,6 @@ CHOICES = (
         example="C:\\ProgramData\\HyperI\\Agent\\scrub.key",
         note="The file holds the key, so only the agent's service account may read it.",
     ),
-    Choice("checks.tls.enabled", "Checks", "Check TLS settings"),
     Choice(
         "checks.tls.profile",
         "Checks",

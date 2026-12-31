@@ -42,7 +42,7 @@ use crate::http_sink::{
 use crate::memory::MemoryGate;
 use crate::otlp_sink::{HeaderFile, OtlpProtocol, OtlpSinkConfig, StoredCount};
 use crate::pipeline::PipelineConfig;
-use crate::platform::Role;
+use crate::profiles;
 use crate::record::{AgentInfo, Host, Interned, Labels};
 use crate::route::{self, ProofLevel, RoutesSection};
 use crate::secret::{Readers, SecretFileError, file_text, read_secret_file, read_trusted_file};
@@ -144,7 +144,13 @@ pub struct AgentConfig {
     /// Catalogue services to find and read, beside `sources`. Off unless named.
     #[serde(default)]
     pub discover: DiscoverSection,
-    /// How much the platform's default selection collects, when `sources` is left out.
+    /// What this host collects, by name and in any order: a level (`low`, `medium` or `high`), overlays such as `web` and `dns`, and services such as `nginx`. `docs/profiles.md` lists them. They add up, and the highest level counts. With no level named it starts at `medium`. The Linux, Windows and macOS endpoint integrations take the same names.
+    #[serde(default)]
+    pub profiles: Vec<String>,
+    /// Overlays and services to leave off, though `profiles` or the host has them. The same name in both lists is an error.
+    #[serde(default)]
+    pub leave_out: Vec<String>,
+    /// The load budget and the masks of the platform's default selection, when `sources` is left out.
     #[serde(default)]
     pub collection: CollectionSection,
     /// Secrets and personal data replaced in each record a source reads, before it is sent.
@@ -171,7 +177,7 @@ pub struct AgentConfig {
     /// What the agent measures about the host, its services and itself, and sends over OTLP, to `metrics.otlp` or over an OTLP sink's connection. Off until `enabled` is true or `otlp` is set.
     #[serde(default)]
     pub metrics: MetricsSection,
-    /// Checks of this host's settings, sent as records. Off until `tls.enabled` or `site` turns one on.
+    /// Checks of this host's settings, sent as records. Off until `tls-check` in `profiles` or `site` turns one on.
     #[serde(default)]
     pub checks: ChecksSection,
     /// A daily count of the files on this host that hold tokens. Off by default.
@@ -525,7 +531,7 @@ pub struct ChecksSection {
     /// Seconds between scans. Each sends a summary. A check's own record goes at start, once a day and when its result changes. From 300 to 86400.
     #[schemars(range(min = MIN_CHECKS_INTERVAL_SECS, max = MAX_CHECKS_INTERVAL_SECS))]
     pub interval_secs: u64,
-    /// The TLS settings of the OS and its services, compared with a reporting profile.
+    /// What `tls-check` in `profiles` compares the TLS settings of the OS and its services with.
     pub tls: TlsChecksSection,
     /// The site's own checks, each with an `id` that starts with `site.`, a `title`, what to `read` and what to `want`, as in `compliance/schema/checks.schema.json`. A mistake in one stops them all and is reported. The config still loads.
     #[schemars(with = "Vec<serde_json::Map<String, serde_json::Value>>")]
@@ -586,7 +592,8 @@ pub struct SecretsSection {
 #[derive(Debug, Clone, Deserialize, Serialize, JsonSchema)]
 #[serde(default, deny_unknown_fields)]
 pub struct TlsChecksSection {
-    /// Checks TLS versions, cipher suites, key exchange groups, signature algorithms and certificate keys.
+    /// Whether `profiles` names `tls-check`.
+    #[serde(skip)]
     pub enabled: bool,
     /// What the settings are compared with: `cnsa2`, `cnsa2-strict` or a whole profile, as in `compliance/schema/profile.schema.json`. It never changes what the agent's own connections accept. A mistake in it stops the TLS checks and is reported. The config still loads.
     #[schemars(with = "ReportingProfileSchema")]
@@ -865,6 +872,12 @@ pub struct DiscoverSection {
     /// Service definition files, absolute paths or globs, read beside `services.d/*.yaml` in
     /// the config's folder. Each is held to the config's trust check.
     pub definitions: Vec<String>,
+    /// The ids `profiles` turns on, beside `services`.
+    #[serde(skip)]
+    pub by_profile: BTreeSet<String>,
+    /// The ids `leave_out` turns off, whatever turns them on.
+    #[serde(skip)]
+    pub left_out: BTreeSet<String>,
 }
 
 impl Default for DiscoverSection {
@@ -876,6 +889,8 @@ impl Default for DiscoverSection {
             rescan_secs: 300,
             overrides: BTreeMap::new(),
             definitions: Vec::new(),
+            by_profile: BTreeSet::new(),
+            left_out: BTreeSet::new(),
         }
     }
 }
@@ -884,13 +899,14 @@ impl DiscoverSection {
     /// Whether discovery looks for `id`.
     #[must_use]
     pub fn selects(&self, id: &str) -> bool {
-        match &self.services {
+        let is_named = match &self.services {
             ServiceSelection::Keyword(SelectionKeyword::None) => false,
             ServiceSelection::Keyword(SelectionKeyword::All) => {
                 !self.exclude.iter().any(|e| e == id)
             }
             ServiceSelection::List(ids) => ids.iter().any(|i| i == id),
-        }
+        };
+        (is_named || self.by_profile.contains(id)) && !self.left_out.contains(id)
     }
 
     /// Whether `services` names `id` itself, as opposed to `all`.
@@ -907,11 +923,12 @@ impl DiscoverSection {
 
     /// Whether any service is selected.
     #[must_use]
-    pub const fn is_on(&self) -> bool {
-        !matches!(
+    pub fn is_on(&self) -> bool {
+        let is_named = !matches!(
             self.services,
             ServiceSelection::Keyword(SelectionKeyword::None)
-        )
+        );
+        is_named || !self.by_profile.is_empty()
     }
 }
 
@@ -919,19 +936,21 @@ impl DiscoverSection {
 #[derive(Debug, Clone, Default, Deserialize, Serialize, JsonSchema)]
 #[serde(default, deny_unknown_fields)]
 pub struct CollectionSection {
-    /// `auto` starts at `medium`. `low`, `medium` or `high` pins that level.
-    pub level: LevelSetting,
-    /// A load budget that steps an `auto` level down and back up. Off unless set.
+    /// The config's `profiles`.
+    #[serde(skip)]
+    profiles: Vec<String>,
+    /// The config's `leave_out`.
+    #[serde(skip)]
+    leave_out: Vec<String>,
+    /// A load budget that steps the level down and back up while `profiles` names none. Off unless set.
     pub budget: BudgetSection,
-    /// Overlays to add to, or remove from, the ones this host's roles pick.
-    pub overlays: OverlaysSection,
     /// `true` turns off the Windows credential masks. By default the Windows selection masks
     /// passwords and tokens in process command lines (Security 4688, Sysmon 1), PowerShell script
     /// blocks and pipeline output (4104, 4103), and Windows PowerShell's 400, 403, 600 and 800,
     /// in the event's fields and its message text alike, whatever `scrub.mode` says. The scrub
     /// still masks the credentials it finds.
     pub keep_credentials: bool,
-    /// The level the budget stepped to, which detection uses in place of `level`'s start.
+    /// The level the budget stepped to, which detection uses in place of the one it starts at.
     #[serde(skip)]
     stepped: Option<Level>,
 }
@@ -940,12 +959,22 @@ pub struct CollectionSection {
 #[derive(Debug, Clone, Default, Deserialize, Serialize, JsonSchema)]
 #[serde(default, deny_unknown_fields)]
 pub struct BudgetSection {
-    /// Events per second the default selection may send, over 5 minutes. Over it for 10 minutes, an `auto` level steps down one level, never below `low`. It steps back up after an hour under half of it, never above `medium`. A pinned level never steps, and the heartbeat reports the volume. At least 1. Left out, nothing steps.
+    /// Events per second the default selection may send, over 5 minutes. Over it for 10 minutes, the level steps down one, never below `low`. It steps back up after an hour under half of it, never above `medium`. A level `profiles` names never steps, and the heartbeat reports the volume. At least 1. Left out, nothing steps.
     #[schemars(range(min = 1))]
     pub eps: Option<u64>,
 }
 
 impl CollectionSection {
+    /// The section with the config's `profiles` and `leave_out`.
+    #[must_use]
+    pub fn naming(self, profiles: &[String], leave_out: &[String]) -> Self {
+        Self {
+            profiles: profiles.to_vec(),
+            leave_out: leave_out.to_vec(),
+            ..self
+        }
+    }
+
     /// This section with `level` in force, as the budget stepped it.
     #[must_use]
     pub fn at(&self, level: Level) -> Self {
@@ -958,64 +987,99 @@ impl CollectionSection {
     /// The level detection collects at.
     #[must_use]
     pub fn current(&self) -> Level {
-        self.stepped.unwrap_or_else(|| self.level.start())
+        let start = self.named_level().unwrap_or(Level::START);
+        self.stepped.unwrap_or(start)
     }
 
     /// Why detection collects at [`Self::current`], for the logs and `validate --explain`.
     #[must_use]
-    pub const fn why(&self) -> &'static str {
-        match (self.stepped, self.level) {
+    pub fn why(&self) -> &'static str {
+        match (self.stepped, self.named_level()) {
             (Some(_), _) => "stepped by collection.budget",
-            (None, LevelSetting::Auto) => "auto starts at medium",
-            (None, _) => "pinned by collection.level",
+            (None, None) => "profiles names no level",
+            (None, Some(_)) => "named in profiles",
         }
     }
 
-    /// The overlays that apply on a host with `roles`, each with why it is on.
+    /// The highest level `profiles` names.
     #[must_use]
-    pub fn overlays(&self, roles: &BTreeSet<Role>) -> Vec<(Overlay, &'static str)> {
-        let detected = roles
+    pub fn named_level(&self) -> Option<Level> {
+        self.profiles
             .iter()
-            .map(|&role| (Overlay::for_role(role), role.describe()));
-        let added = self
-            .overlays
-            .add
+            .filter_map(|n| profiles::level(n))
+            .max()
+    }
+
+    /// The services and overlays in force on `os`, each with why: the ones named, and the ones
+    /// `detected`, less those left out.
+    #[must_use]
+    pub fn in_force(
+        &self,
+        os: &str,
+        detected: &BTreeMap<&'static str, &'static str>,
+    ) -> BTreeMap<&'static str, String> {
+        let mut on: BTreeMap<&'static str, String> = detected
             .iter()
-            .map(|&o| (o, "added by collection.overlays.add"));
-        let mut on: Vec<(Overlay, &'static str)> = Vec::new();
-        for (overlay, why) in detected.chain(added) {
-            if !self.overlays.remove.contains(&overlay) && !on.iter().any(|(o, _)| *o == overlay) {
-                on.push((overlay, why));
-            }
-        }
+            .map(|(&id, &why)| (id, why.to_owned()))
+            .collect();
+        on.extend(self.named(os));
+        let left_out = self.left_out(os);
+        on.retain(|id, _| !left_out.contains(id));
         on
     }
-}
 
-/// `auto`, or a pinned level.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize, Serialize, JsonSchema)]
-#[serde(rename_all = "snake_case")]
-pub enum LevelSetting {
-    /// Starts at `medium`.
-    #[default]
-    Auto,
-    /// Always `low`.
-    Low,
-    /// Always `medium`.
-    Medium,
-    /// Always `high`.
-    High,
-}
+    /// What `profiles` turns on under `os`, each with the name that did.
+    fn named(&self, os: &str) -> impl Iterator<Item = (&'static str, String)> {
+        // Sorted, so that of two names for one service the same one is told in any order.
+        let names: BTreeSet<&String> = self.profiles.iter().collect();
+        names.into_iter().flat_map(move |name| {
+            let found = profiles::stands_for(name, os).into_iter();
+            found.map(move |id| (id, format!("`{name}` in profiles")))
+        })
+    }
 
-impl LevelSetting {
-    /// The level collection starts at.
+    /// The services and overlays `leave_out` turns off under `os`.
+    fn left_out(&self, os: &str) -> BTreeSet<&'static str> {
+        let names = self.leave_out.iter();
+        names
+            .flat_map(|name| profiles::stands_for(name, os))
+            .collect()
+    }
+
+    /// The names in `profiles` the agent has nothing for under `os`, where the default selection
+    /// has something for each of `selected`.
     #[must_use]
-    pub const fn start(self) -> Level {
-        match self {
-            Self::Low => Level::Low,
-            Self::Auto | Self::Medium => Level::Medium,
-            Self::High => Level::High,
+    pub fn idle(&self, os: &str, selected: &[&str]) -> Vec<&str> {
+        let does_something = |id: &str| {
+            id == profiles::TLS_CHECK
+                || selected.contains(&id)
+                || !profiles::catalogue(id, os).is_empty()
+        };
+        let names: BTreeSet<&str> = self.profiles.iter().map(String::as_str).collect();
+        let idle = names.into_iter().filter(|name| {
+            let mut found = profiles::stands_for(name, os).into_iter();
+            profiles::level(name).is_none() && !found.any(does_something)
+        });
+        idle.collect()
+    }
+
+    /// The first name that can't be used, as its key and what is wrong with it.
+    fn fault(&self) -> Option<(String, String)> {
+        for (key, names) in [("profiles", &self.profiles), ("leave_out", &self.leave_out)] {
+            for (i, name) in names.iter().enumerate() {
+                let why = if !profiles::is_known(name) {
+                    "is no level, overlay or service: docs/profiles.md lists them"
+                } else if key == "leave_out" && profiles::level(name).is_some() {
+                    "is a level, and a level is left out by naming a lower one in `profiles`"
+                } else if key == "leave_out" && self.profiles.contains(name) {
+                    "is in `profiles` too"
+                } else {
+                    continue;
+                };
+                return Some((format!("{key}[{i}]"), format!("`{name}` {why}")));
+            }
         }
+        None
     }
 }
 
@@ -1031,6 +1095,9 @@ pub enum Level {
 }
 
 impl Level {
+    /// Where collection starts with no level named, and the highest the budget steps to.
+    pub const START: Self = Self::Medium;
+
     /// The level below, if any.
     #[must_use]
     pub const fn lower(self) -> Option<Self> {
@@ -1060,52 +1127,6 @@ impl fmt::Display for Level {
             Self::High => "high",
         })
     }
-}
-
-/// Extra rules for a host role, on top of the level.
-#[derive(
-    Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Deserialize, Serialize, JsonSchema,
-)]
-#[serde(rename_all = "kebab-case")]
-pub enum Overlay {
-    /// Domain controllers.
-    Dc,
-    /// Web servers.
-    Webserver,
-    /// SQL Server hosts.
-    Sql,
-}
-
-impl Overlay {
-    /// The overlay a detected role turns on.
-    #[must_use]
-    pub const fn for_role(role: Role) -> Self {
-        match role {
-            Role::DomainController => Self::Dc,
-            Role::Iis => Self::Webserver,
-            Role::SqlServer => Self::Sql,
-        }
-    }
-}
-
-impl fmt::Display for Overlay {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(match self {
-            Self::Dc => "dc",
-            Self::Webserver => "webserver",
-            Self::Sql => "sql",
-        })
-    }
-}
-
-/// Overlays named in the config.
-#[derive(Debug, Clone, Default, Deserialize, Serialize, JsonSchema)]
-#[serde(default, deny_unknown_fields)]
-pub struct OverlaysSection {
-    /// Overlays to turn on whatever the host's roles.
-    pub add: Vec<Overlay>,
-    /// Overlays to leave off, even where a role picks them.
-    pub remove: Vec<Overlay>,
 }
 
 /// Which catalogue services discovery looks for.
@@ -1816,9 +1837,12 @@ impl HyperiAuditStream {
 pub struct UnifiedLogSection {
     /// Unique among sources.
     pub name: String,
-    /// A `log` predicate picking the records read. Left out, the predicate the macOS endpoint integration uses: sshd, sudo, su, login and loginwindow, the authorization and directory services, screen sharing, syspolicyd and `XProtect`, system extensions, installers and software update, the MDM client, TCC, the kernel, managed client and securityd.
+    /// A `log` predicate picking the records read. Left out, the agent's own: sign-ins by SSH and at the console, refused passwords and privacy requests, sudo, installs, what Gatekeeper and `XProtect` stopped, and at `high` every privacy request and what an MDM does.
     #[serde(default)]
     pub predicate: Option<String>,
+    /// The level the agent's own predicate is for, [`Level::START`] where none is set.
+    #[serde(skip)]
+    pub level: Option<Level>,
     /// Where the log is read from when no position is stored.
     #[serde(default)]
     pub start: StartSection,
@@ -3025,10 +3049,24 @@ impl AgentConfig {
 
     /// Reads the catalogue and the secrets the config names, and checks what parsing cannot.
     fn check_whole(&mut self, file: &str, path: &Path) -> Result<(), ConfigError> {
+        self.apply_profiles(std::env::consts::OS);
         self.catalogue = Catalogue::load(path, &self.discover.definitions)?;
         self.validate(file)?;
         self.warnings = self.find_warnings();
         self.resolve_secrets(file)
+    }
+
+    /// Turns on and off what `profiles` names outside the default selection: discovered services
+    /// and the TLS check.
+    fn apply_profiles(&mut self, os: &str) {
+        let collection = std::mem::take(&mut self.collection);
+        self.collection = collection.naming(&self.profiles, &self.leave_out);
+        let definitions = |id: &&'static str| profiles::catalogue(id, os).iter().cloned();
+        let on = self.collection.in_force(os, &BTreeMap::new());
+        let left_out = self.collection.left_out(os);
+        self.discover.by_profile = on.keys().flat_map(definitions).collect();
+        self.discover.left_out = left_out.iter().flat_map(definitions).collect();
+        self.checks.tls.enabled = on.contains_key(profiles::TLS_CHECK);
     }
 
     /// With no config file, the config from policy and the environment alone, or `None` when
@@ -3061,6 +3099,8 @@ impl AgentConfig {
             log: section(&cascade, "log", &file)?.unwrap_or_default(),
             sources: section(&cascade, "sources", &file)?,
             discover: section(&cascade, "discover", &file)?.unwrap_or_default(),
+            profiles: section(&cascade, "profiles", &file)?.unwrap_or_default(),
+            leave_out: section(&cascade, "leave_out", &file)?.unwrap_or_default(),
             collection: section(&cascade, "collection", &file)?.unwrap_or_default(),
             scrub: section(&cascade, "scrub", &file)?.unwrap_or_default(),
             attack_labels: section(&cascade, "attack_labels", &file)?.unwrap_or_default(),
@@ -3197,12 +3237,8 @@ impl AgentConfig {
         if let Some(eps) = self.collection.budget.eps {
             check.at_least("collection.budget.eps", eps, 1)?;
         }
-        let overlays = &self.collection.overlays;
-        if let Some(both) = overlays.add.iter().find(|o| overlays.remove.contains(o)) {
-            return Err(check.invalid(
-                "collection.overlays",
-                format!("`{both}` is in both `add` and `remove`"),
-            ));
+        if let Some((key, why)) = self.collection.fault() {
+            return Err(check.invalid(key, why));
         }
         check.filters(
             "filters",
@@ -5256,9 +5292,8 @@ sink:
                 .any(|f| f == "event.event_data.TargetLogonId")
         );
         assert_eq!(
-            config.collection.level.start(),
-            Level::Medium,
-            "auto starts at medium"
+            (config.collection.current(), config.collection.why()),
+            (Level::Medium, "profiles names no level"),
         );
         assert_eq!(
             config.collection.budget.eps, None,
@@ -5652,19 +5687,23 @@ sink:
                 "`none`, `all` or a list of service ids",
             ),
             (
-                &GOOD.replace("state_dir:", "collection: { level: hihg }\nstate_dir:"),
-                "unknown variant, expected one of auto, low",
+                &GOOD.replace("state_dir:", "profiles: [web, hihg]\nstate_dir:"),
+                "profiles[1]: `hihg` is no level, overlay or service",
             ),
             (
-                &GOOD.replace("state_dir:", "collection: { overlays: { add: [dcc] } }\nstate_dir:"),
-                "unknown variant, expected one of dc",
+                &GOOD.replace("state_dir:", "leave_out: [dcc]\nstate_dir:"),
+                "leave_out[0]: `dcc` is no level, overlay or service",
+            ),
+            (
+                &GOOD.replace("state_dir:", "leave_out: [high]\nstate_dir:"),
+                "leave_out[0]: `high` is a level",
             ),
             (
                 &GOOD.replace(
                     "state_dir:",
-                    "collection: { overlays: { add: [sql], remove: [sql] } }\nstate_dir:",
+                    "profiles: [web, dns]\nleave_out: [dns]\nstate_dir:",
                 ),
-                "collection.overlays: `sql` is in both `add` and `remove`",
+                "leave_out[0]: `dns` is in `profiles` too",
             ),
             (
                 &GOOD.replace("state_dir:", "collection: { budget: { eps: 0 } }\nstate_dir:"),
@@ -6572,16 +6611,16 @@ sink:
         // config, TLS checks on, site checks, what the warning says
         let cases = [
             ("", false, 0, None),
-            ("checks: { tls: { enabled: true } }\n", true, 0, None),
+            ("profiles: [tls-check]\n", true, 0, None),
             (
-                "checks: { tls: { enabled: true, profile: { schema: 1, name: web, version: '1', extends: cnsa2, groups: x25519 } } }\n",
+                "profiles: [tls-check]\nchecks: { tls: { profile: { schema: 1, name: web, version: '1', extends: cnsa2, groups: x25519 } } }\n",
                 true,
                 0,
                 None,
             ),
             (&format!("checks: {{ site: [{site}] }}\n"), false, 1, None),
             (
-                "checks: { tls: { enabled: true, profile: cnsa3 } }\n",
+                "profiles: [tls-check]\nchecks: { tls: { profile: cnsa3 } }\n",
                 true,
                 0,
                 Some(
@@ -6589,7 +6628,7 @@ sink:
                 ),
             ),
             (
-                "checks: { tls: { enabled: true, profile: { schema: 1, name: web, version: '1', groups: x2519 } } }\n",
+                "profiles: [tls-check]\nchecks: { tls: { profile: { schema: 1, name: web, version: '1', groups: x2519 } } }\n",
                 true,
                 0,
                 Some(

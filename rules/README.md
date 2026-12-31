@@ -7,6 +7,7 @@ One shared set of rules for hyperi-agent and the Linux, Windows and macOS endpoi
 | `collect/windows.json`, `collect/macos.json` | Events to pick up, as Event Log queries and `log` predicates |
 | `noise/windows.json`, `noise/macos.json` | Events to leave out of that selection |
 | `labels/windows.json`, `labels/linux.json` | Events that get a technique |
+| `profiles/` | The levels, overlays, services and goals all four share |
 | `samples/` | Records each drop is tested on |
 | `schema.json`, `fields.json` | The form of a rule, and the fields a rule may test |
 | `workflow/shared-files.yml` | The workflow an integration copies |
@@ -19,7 +20,9 @@ The labels of the macOS endpoint integration's audit keys are in its own repo. `
 Each file is `{"format": 1, "rules": [...]}`, a rule to a line. The schema refuses an action or a key it doesn't know.
 
 - An `id` is for life and no two rules share one. A `query_id` is the Id of a Windows Query element, for life too. New ones start at 75.
-- `collect` is the level a rule is picked up from (`low`, `medium`, `high`), or the role whose hosts pick it up at every level (`dc`, `webserver`, `sql`).
+- `collect` lists the profiles that pick a rule up: a level, which every level above it holds, an overlay or a service.
+- `without` picks a rule up only where nothing better shows the event: `sysmon` on Windows, and on macOS `audit`, the endpoint integration's audit stream.
+- `goals` on a label names what the event helps to show, from `profiles/goals.json`.
 - `suppress` inside a `collect` is part of what it picks up, and no setting turns it off.
 - `drop: noise` is what `noise_filter` leaves out. Its `rev` goes up when what it matches changes.
 - `label` lists techniques, or none for a key that is known and has none. `literal` marks a key another tool matches whole, so no integration puts an id in front of it.
@@ -28,6 +31,17 @@ Each file is `{"format": 1, "rules": [...]}`, a rule to a line. The schema refus
 A label needs a match no other event of its source meets, so it starts at the front of a message, or names the provider where any program can write to the channel.
 
 `uv run scripts/rules.py` checks all of it, and lists retired techniques and drops on a labelled event. `uv run scripts/wef_lists.py` writes the agent's Windows query lists, which are committed.
+
+## Profiles
+
+`profiles/labels.json` has the levels and overlays, `services.json` the services, and `goals.json` what each profile is there to show, with the level or overlay on each OS. `standards.json` has the controls a goal answers to. `uv run scripts/profiles.py` checks them against each other and against MITRE's table, and writes [the reference page](../docs/reference/profiles.md).
+
+Profiles add up, and a product built from these files has to prove it:
+
+- A host's profiles are a set. The same names in another order, or twice, collect the same events.
+- Every event a profile collects by itself is collected beside any other, once.
+- Where a rule stops at its first match, as auditd's do, the build puts the narrower rule first and no profile's rule hides another's. A mute belongs to one profile and names what it hides.
+- Its test runs each profile alone, each pair and all together, in several orders.
 
 ## What a drop needs
 

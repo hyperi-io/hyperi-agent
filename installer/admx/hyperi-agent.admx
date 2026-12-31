@@ -18,6 +18,9 @@
     <category name="SinkTls" displayName="$(string.Category_SinkTls)">
       <parentCategory ref="HyperIAgent" />
     </category>
+    <category name="Profiles" displayName="$(string.Category_Profiles)">
+      <parentCategory ref="HyperIAgent" />
+    </category>
     <category name="Discovery" displayName="$(string.Category_Discovery)">
       <parentCategory ref="HyperIAgent" />
     </category>
@@ -181,6 +184,20 @@
       <supportedOn ref="SUPPORTED_HyperIAgent" />
       <elements>
         <text id="SinkTlsException" valueName="exception" required="true" maxLength="4096" />
+      </elements>
+    </policy>
+    <policy name="Profiles" class="Machine" displayName="$(string.Profiles)" explainText="$(string.Profiles_Help)" key="Software\Policies\HyperI\Agent" presentation="$(presentation.Profiles)">
+      <parentCategory ref="Profiles" />
+      <supportedOn ref="SUPPORTED_HyperIAgent" />
+      <elements>
+        <multiText id="Profiles" valueName="profiles" required="true" />
+      </elements>
+    </policy>
+    <policy name="LeaveOut" class="Machine" displayName="$(string.LeaveOut)" explainText="$(string.LeaveOut_Help)" key="Software\Policies\HyperI\Agent" presentation="$(presentation.LeaveOut)">
+      <parentCategory ref="Profiles" />
+      <supportedOn ref="SUPPORTED_HyperIAgent" />
+      <elements>
+        <multiText id="LeaveOut" valueName="leave_out" required="true" />
       </elements>
     </policy>
     <policy name="DiscoverServices" class="Machine" displayName="$(string.DiscoverServices)" explainText="$(string.DiscoverServices_Help)" key="Software\Policies\HyperI\Agent\discover" presentation="$(presentation.DiscoverServices)">
@@ -384,12 +401,6 @@
       <elements>
         <text id="ScrubHashKeyFile" valueName="hash_key_file" required="true" maxLength="4096" />
       </elements>
-    </policy>
-    <policy name="ChecksTlsEnabled" class="Machine" displayName="$(string.ChecksTlsEnabled)" explainText="$(string.ChecksTlsEnabled_Help)" key="Software\Policies\HyperI\Agent\checks\tls" valueName="enabled">
-      <parentCategory ref="Checks" />
-      <supportedOn ref="SUPPORTED_HyperIAgent" />
-      <enabledValue><string>true</string></enabledValue>
-      <disabledValue><string>false</string></disabledValue>
     </policy>
     <policy name="ChecksTlsProfile" class="Machine" displayName="$(string.ChecksTlsProfile)" explainText="$(string.ChecksTlsProfile_Help)" key="Software\Policies\HyperI\Agent\checks\tls" presentation="$(presentation.ChecksTlsProfile)">
       <parentCategory ref="Checks" />

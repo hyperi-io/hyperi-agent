@@ -19,19 +19,11 @@
     <Select Path="Security">*[System[(EventID=4616)]]</Select>
   </Query>
   <Query Id="13" Path="System">
-    <!-- win-event-log-service: Event log service events. -->
+    <!-- win-event-log-service: Event log service events, a log being cleared among them (104). -->
     <Select Path="System">*[System[Provider[@Name='Microsoft-Windows-Eventlog']]]</Select>
   </Query>
-  <Query Id="16" Path="Security">
-    <!-- win-security-log-cleared: Security Log cleared events (1102), EventLog Service shutdown (1100). -->
-    <Select Path="Security">*[System[(EventID=1102 or EventID = 1100)]]</Select>
-  </Query>
-  <Query Id="17" Path="System">
-    <!-- win-log-cleared: Other Log cleared events (104). -->
-    <Select Path="System">*[System[(EventID=104)]]</Select>
-  </Query>
   <Query Id="23" Path="Security">
-    <!-- win-security-event-log-service: Event log service events specific to Security channel. -->
+    <!-- win-security-event-log-service: Event log service events specific to Security channel: the log cleared (1102), the service stopped (1100). -->
     <Select Path="Security">*[System[Provider[@Name='Microsoft-Windows-Eventlog']]]</Select>
   </Query>
   <Query Id="25" Path="Security">
@@ -54,10 +46,18 @@
     <!-- win-accounts-changed: New User Account Created(4720), User Account Enabled (4722), User Account Disabled (4725), User Account Deleted (4726). -->
     <Select Path="Security">*[System[(EventID=4720 or EventID=4722 or EventID=4725 or EventID=4726)]]</Select>
   </Query>
+  <Query Id="35" Path="Microsoft-Windows-Sysmon/Operational">
+    <!-- win-sysmon: Every Sysmon event. -->
+    <Select Path="Microsoft-Windows-Sysmon/Operational">*</Select>
+  </Query>
   <Query Id="37" Path="Microsoft-Windows-Windows Defender/Operational">
     <!-- win-defender-detections: Windows Defender detections (1006 to 1009 and 1116 to 1119). -->
     <Select Path="Microsoft-Windows-Windows Defender/Operational">*[System[( (EventID &gt;= 1006 and EventID &lt;= 1009) )]]</Select>
     <Select Path="Microsoft-Windows-Windows Defender/Operational">*[System[( (EventID &gt;= 1116 and EventID &lt;= 1119) )]]</Select>
+  </Query>
+  <Query Id="38" Path="Security">
+    <!-- win-failed-logons: An account failed to log on, at the console too (4625). -->
+    <Select Path="Security">*[System[(EventID=4625)]]</Select>
   </Query>
   <Query Id="42" Path="Security">
     <!-- win-certificate-service: CA stop/Start events CA Service Started (4880), CA Service Stopped (4881), CA DB row(s) deleted (4896), CA Template loaded (4898). -->
@@ -78,6 +78,18 @@
   <Query Id="59" Path="Security">
     <!-- win-audit-policy-changed: Audit policy changed (4719). -->
     <Select Path="Security">*[System[(EventID=4719)]]</Select>
+  </Query>
+  <Query Id="61" Path="Microsoft-Windows-TerminalServices-LocalSessionManager/Operational">
+    <!-- win-rdp-sessions: RDP sessions: logon (21), shell start (22), logoff (23), disconnect (24), reconnect (25). -->
+    <Select Path="Microsoft-Windows-TerminalServices-LocalSessionManager/Operational">*[System[(EventID=21 or EventID=22 or EventID=23 or EventID=24 or EventID=25)]]</Select>
+  </Query>
+  <Query Id="62" Path="Microsoft-Windows-TerminalServices-RemoteConnectionManager/Operational">
+    <!-- win-rdp-authenticated: RDP user authentication succeeded (1149), with the source address. -->
+    <Select Path="Microsoft-Windows-TerminalServices-RemoteConnectionManager/Operational">*[System[(EventID=1149)]]</Select>
+  </Query>
+  <Query Id="66" Path="Security">
+    <!-- win-certificate-service-changed: Certificate Services changes: pending request denied (4868), certificate revoked (4870), CA permissions (4882), audit filter (4885), certificate manager settings (4890), CA property (4892), role separation (4897), certificate template (4899) or its permissions (4900). Query 42 has database rows deleted (4896). -->
+    <Select Path="Security">*[System[(EventID=4868 or EventID=4870 or EventID=4882 or EventID=4885 or EventID=4890 or EventID=4892 or EventID=4897 or EventID=4899 or EventID=4900)]]</Select>
   </Query>
   <Query Id="75" Path="Security">
     <!-- win-account-credentials-changed: Accounts: password reset (4724), SID history added (4765) or refused (4766), permissions of an administrator account set (4780), account renamed (4781). -->
@@ -119,6 +131,14 @@
     <!-- win-firewall-settings-changed: Firewall setting changed, such as a profile turned off: 2002 and 2003, and 2082 and 2083 on newer Windows. -->
     <Select Path="Microsoft-Windows-Windows Firewall With Advanced Security/Firewall">*[System[(EventID=2002 or EventID=2003 or EventID=2082 or EventID=2083)]]</Select>
   </Query>
+  <Query Id="88" Path="Security">
+    <!-- win-firewall-service: Firewall service stopped (5025), its policy unreadable (5027, 5028), or its service or driver failed (5029, 5030, 5035, 5037). -->
+    <Select Path="Security">*[System[(EventID=5025 or EventID=5027 or EventID=5028 or EventID=5029 or EventID=5030 or EventID=5035 or EventID=5037)]]</Select>
+  </Query>
+  <Query Id="97" Path="Security">
+    <!-- win-rdp-refused: Remote Desktop refused to an account with no right to it (4825). -->
+    <Select Path="Security">*[System[(EventID=4825)]]</Select>
+  </Query>
   <Query Id="98" Path="System">
     <!-- win-filter-driver-unloaded: File system driver unloaded (1), such as Sysmon's or an antivirus's, which stops it recording with its service still running. -->
     <Select Path="System">*[System[Provider[@Name='Microsoft-Windows-FilterManager'] and (EventID=1)]]</Select>
@@ -128,7 +148,30 @@
     <Select Path="Microsoft-Windows-WMI-Activity/Operational">*[System[(EventID=5861)]]</Select>
   </Query>
   <Query Id="100" Path="Microsoft-Windows-PowerShell/Operational">
-    <!-- win-powershell-warning: Script block PowerShell itself finds suspicious (4104 at the warning level), written with script block logging off too. -->
-    <Select Path="Microsoft-Windows-PowerShell/Operational">*[System[(EventID=4104) and (Level=3)]]</Select>
+    <!-- win-powershell-warning: First part of a script block PowerShell itself finds suspicious (4104 at the warning level), written with script block logging off too. -->
+    <Select Path="Microsoft-Windows-PowerShell/Operational">*[System[(EventID=4104) and (Level=3)]] and *[EventData[Data[@Name="MessageNumber"]="1"]]</Select>
+  </Query>
+  <Query Id="101" Path="Security">
+    <!-- win-account-locked-out: Account locked out (4740). -->
+    <Select Path="Security">*[System[(EventID=4740)]]</Select>
+  </Query>
+  <Query Id="102" Path="Security">
+    <!-- win-task-updated: Scheduled task updated (4702). -->
+    <Select Path="Security">*[System[(EventID=4702)]]</Select>
+  </Query>
+  <Query Id="104" Path="Microsoft-Windows-Windows Defender/Operational">
+    <!-- win-defender-blocked: Defender blocked by an attack surface rule (1121), a protected folder (1123) or network protection (1126). -->
+    <Select Path="Microsoft-Windows-Windows Defender/Operational">*[System[(EventID=1121 or EventID=1123 or EventID=1126)]]</Select>
+  </Query>
+  <Query Id="106" Path="Microsoft-Windows-CodeIntegrity/Operational">
+    <!-- win-app-control-blocked: App Control or the driver blocklist blocked a file (3077), a kernel file has no valid signature (3004). -->
+    <Select Path="Microsoft-Windows-CodeIntegrity/Operational">*[System[(EventID=3004 or EventID=3077)]]</Select>
+  </Query>
+  <Query Id="109" Path="Microsoft-Windows-AppLocker/EXE and DLL">
+    <!-- win-applocker-blocked: AppLocker or App Control blocked a program (8004), a script or installer (8007, 8029, 8036, 8040) or a packaged app (8022, 8025). -->
+    <Select Path="Microsoft-Windows-AppLocker/EXE and DLL">*[System[(EventID=8004)]]</Select>
+    <Select Path="Microsoft-Windows-AppLocker/MSI and Script">*[System[(EventID=8007 or EventID=8029 or EventID=8036 or EventID=8040)]]</Select>
+    <Select Path="Microsoft-Windows-AppLocker/Packaged app-Execution">*[System[(EventID=8022)]]</Select>
+    <Select Path="Microsoft-Windows-AppLocker/Packaged app-Deployment">*[System[(EventID=8025)]]</Select>
   </Query>
 </QueryList>

@@ -310,6 +310,9 @@ pub async fn dispatch(args: Args) -> Result<()> {
                 for (key, from) in AgentConfig::key_sources(&setup.path)? {
                     say(format_args!("config: {key} from {from}\n"))?;
                 }
+                for line in idle_profiles(platform.as_ref(), &setup.config) {
+                    say(format_args!("profiles: {line}\n"))?;
+                }
                 for (section, reason) in &setup.chosen {
                     say(format_args!(
                         "{} ({}): {reason}\n",
@@ -568,6 +571,9 @@ impl Setup {
             Read::File(file) => config.origin.file.is_some().then(|| file.to_owned()),
             Read::Kept { policy, .. } => Some(policy.to_owned()),
         };
+        for line in idle_profiles(platform, &config) {
+            tracing::info!("{line}");
+        }
         let state_dir = config.state_dir.clone().unwrap_or(defaults.state);
         let facts = platform.host();
         let host = Host {
@@ -758,6 +764,18 @@ impl Setup {
             source.leaving_journals_to(self.unit_journals.clone(), filter),
         )))
     }
+}
+
+/// A line for each name in `profiles` the agent has nothing for on this OS.
+fn idle_profiles(platform: &dyn Platform, config: &AgentConfig) -> Vec<String> {
+    let os = std::env::consts::OS;
+    let selected = match config.sources {
+        None => platform.profiles(),
+        Some(_) => &[],
+    };
+    let idle = config.collection.idle(os, selected).into_iter();
+    idle.map(|name| format!("`{name}` in profiles adds nothing to the agent on {os}"))
+        .collect()
 }
 
 /// Sets up scalo's global cascade from policy and the environment. A config load sets it up

@@ -229,6 +229,8 @@ struct KeyRule {
     label: Vec<String>,
     /// For the products that write an id in front of a key.
     literal: Option<bool>,
+    #[serde(rename = "goals")]
+    _goals: Option<Vec<String>>,
     #[serde(rename = "why")]
     _why: Option<String>,
 }
