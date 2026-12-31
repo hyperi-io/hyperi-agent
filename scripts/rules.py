@@ -77,6 +77,8 @@ SOURCES = {
 
 # The audit subcategory that writes each event of Windows' Security log.
 AUDIT = "rules/windows-audit.json"
+# The log's own service writes these whatever the audit policy.
+ALWAYS_WRITTEN = {"Microsoft-Windows-Eventlog"}
 SPAN = re.compile(r"EventID\s*>=\s*(\d+)\s+and\s+EventID\s*<=\s*(\d+)")
 
 # Every file something reads. A rule in any other would be checked and never run.
@@ -462,27 +464,33 @@ def audit_faults(rules: Iterable[Rule], table: Rule) -> Iterator[str]:
     A provider's name stands for its events where the query has no event id.
     """
     paths = [
-        part["xpath"]
+        (rule["id"], part["xpath"])
         for rule in rules
         if isinstance(rule.get("select"), list)
         for part in rule["select"]
-        if part["channel"] == "Security"
+        if part["channel"].lower() == "security"
     ]
-    text = " ".join(paths)
+    text = " ".join(path for _, path in paths)
     selected = {int(one) for one in re.findall(r"EventID\s*=\s*(\d+)", text)}
     for low, high in SPAN.findall(text):
         selected |= set(range(int(low), int(high) + 1))
     rows = table["subcategories"]
-    listed = {event for row in rows for event in row["events"]}
-    for name in twice(row["name"] for row in rows):
-        yield f"{AUDIT}: {name} has two rows"
+    listed = {event for row in rows for event in row["success"] + row["failure"]}
+    for key in ("name", "id"):
+        for value in twice(row[key] for row in rows):
+            yield f"{AUDIT}: {value} has two rows"
     for event in sorted(selected - listed):
         yield f"{AUDIT}: no subcategory has event {event}, which a query selects"
     for event in sorted(listed - selected):
         yield f"{AUDIT}: no query selects event {event}"
-    for name in (name for row in rows for name in row.get("providers", ())):
+    names = {name for row in rows for name in row.get("providers", ())}
+    for name in sorted(names):
         if f"@Name='{name}'" not in text:
             yield f"{AUDIT}: no query selects {name}"
+    for rule, path in paths:
+        named = set(re.findall(r"@Name='([^']+)'", path))
+        if "EventID" not in path and not (named and named <= names | ALWAYS_WRITTEN):
+            yield f"{AUDIT}: no subcategory has what {rule} selects without an event id"
 
 
 def faults(files: Files, extra: Files | None = None) -> list[str]:
@@ -497,6 +505,8 @@ def faults(files: Files, extra: Files | None = None) -> list[str]:
     form = [
         f for name, file in checked.items() for f in form_faults(name, file, schema)
     ]
+    if AUDIT not in files and "rules/collect/windows.json" in files:
+        return [f"{AUDIT}: missing, and rules/collect/windows.json needs it"]
     if AUDIT in files:
         shape = {"$ref": "#/$defs/windowsAudit", "$defs": schema["$defs"]}
         form += schema_faults(AUDIT, files[AUDIT], shape)

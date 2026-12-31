@@ -15,6 +15,7 @@
 
 use std::sync::LazyLock;
 
+use agent_core::config::SourceSection;
 use serde_json::{Map, Value};
 
 /// A switch under `HKLM\SOFTWARE`: a missing value reads as off.
@@ -46,7 +47,7 @@ struct Table {
     subcategories: Vec<Subcategory>,
 }
 
-/// A subcategory and what is needed of it.
+/// A subcategory and the events it writes.
 #[derive(Debug, serde::Deserialize)]
 struct Subcategory {
     name: String,
@@ -56,29 +57,115 @@ struct Subcategory {
         allow(dead_code, reason = "only Windows reads the policy")
     )]
     id: String,
-    success: bool,
-    failure: bool,
-    events: Vec<u16>,
-    /// Providers whose events are selected without an id.
+    /// Events written with success auditing on.
+    success: Vec<u16>,
+    /// Events written with failure auditing on. One with either outcome is in both.
+    failure: Vec<u16>,
+    /// Providers whose events are selected without an id, with either outcome.
     #[serde(default)]
     providers: Vec<String>,
 }
 
 impl Subcategory {
-    /// What a policy without the outcomes needed costs, where `setting` has not got them all.
-    fn lack(&self, setting: Setting) -> Option<String> {
-        let is_whole = (setting.success || !self.success) && (setting.failure || !self.failure);
-        if is_whole {
-            return None;
+    /// The events in `wanted` that `setting` keeps Windows from writing.
+    fn lost(&self, setting: Setting, wanted: &Wanted) -> Option<String> {
+        let lists = [
+            (&self.success, setting.success, "successful"),
+            (&self.failure, setting.failure, "failed"),
+        ];
+        let is_kept = |id: &u16| lists.iter().any(|(ids, on, _)| *on && ids.contains(id));
+        let mut lost: Vec<String> = Vec::new();
+        for (ids, _, outcome) in lists.iter().filter(|(_, on, _)| !on) {
+            for id in ids.iter().filter(|id| wanted.has(u32::from(**id))) {
+                let name = if is_kept(id) {
+                    format!("{outcome} {id}")
+                } else {
+                    id.to_string()
+                };
+                if !lost.contains(&name) {
+                    lost.push(name);
+                }
+            }
+            let providers = self.providers.iter().filter(|name| wanted.names(name));
+            lost.extend(providers.map(|name| format!("{outcome} {name}")));
         }
-        let needed = match (self.success, self.failure) {
-            (true, true) => "both",
-            (true, false) => "success",
-            _ => "failure",
-        };
-        let events = self.events.iter().map(u16::to_string);
-        let events: Vec<String> = events.chain(self.providers.iter().cloned()).collect();
-        Some(format!("needs {needed} for {}", events.join(", ")))
+        (!lost.is_empty()).then(|| format!("no {}", lost.join(", ")))
+    }
+}
+
+/// What the Security queries in force select.
+#[derive(Debug, Default)]
+pub struct Wanted {
+    /// A query takes the whole log, or one can't be read.
+    everything: bool,
+    ids: Vec<std::ops::RangeInclusive<u32>>,
+    /// The queries that name a provider and no event id.
+    by_provider: String,
+}
+
+impl Wanted {
+    /// What the Event Log sources among `chosen` select.
+    #[must_use]
+    pub fn of(chosen: &[&SourceSection]) -> Self {
+        let mut wanted = Self::default();
+        for section in chosen {
+            let SourceSection::WindowsEventLog(log) = section else {
+                continue;
+            };
+            let list = log.query_list_text.clone().or_else(|| {
+                let path = log.query_list.as_ref()?;
+                Some(std::fs::read_to_string(path).unwrap_or_default())
+            });
+            let selects = match (list, &log.channel) {
+                (Some(list), _) => crate::query::selects(&list, "Security"),
+                (None, Some(name)) if name.eq_ignore_ascii_case("Security") => {
+                    Some(vec![log.query.clone().unwrap_or_default()])
+                }
+                _ => continue,
+            };
+            match selects {
+                Some(selects) => selects.iter().for_each(|xpath| wanted.add(xpath)),
+                None => wanted.everything = true,
+            }
+        }
+        wanted
+    }
+
+    fn add(&mut self, xpath: &str) {
+        let mut low = 0;
+        let before = self.ids.len();
+        for test in xpath.split("EventID").skip(1) {
+            let Some(at) = test.find(|c: char| c.is_ascii_digit()) else {
+                continue;
+            };
+            let (sign, number) = test.split_at(at);
+            let end = number.find(|c: char| !c.is_ascii_digit());
+            let Ok(id) = number[..end.unwrap_or(number.len())].parse() else {
+                continue;
+            };
+            match sign.trim() {
+                "=" => self.ids.push(id..=id),
+                ">=" => low = id,
+                "<=" => self.ids.push(std::mem::take(&mut low)..=id),
+                _ => self.everything = true,
+            }
+        }
+        if self.ids.len() > before {
+            return;
+        }
+        if xpath.contains("@Name") {
+            self.by_provider.push_str(xpath);
+        } else {
+            self.everything = true;
+        }
+    }
+
+    fn has(&self, id: u32) -> bool {
+        self.everything || self.ids.iter().any(|ids| ids.contains(&id))
+    }
+
+    fn names(&self, provider: &str) -> bool {
+        self.everything || self.by_provider.contains(&format!("'{provider}'"))
     }
 }
 
@@ -148,9 +235,10 @@ pub fn report(dword: impl Fn(&str, &str) -> Option<u32>) -> Value {
 }
 
 /// The `validate --explain` lines. `policy` holds one setting per subcategory, in the order of
-/// the table.
+/// the table, and each line names the events in `wanted` that a setting costs.
 pub fn explain_lines(
     policy: &Result<Vec<Setting>, PolicyError>,
+    wanted: &Wanted,
     dword: impl Fn(&str, &str) -> Option<u32>,
 ) -> Vec<String> {
     let mut lines: Vec<String> = policy.as_ref().map_or_else(
@@ -158,13 +246,13 @@ pub fn explain_lines(
         |settings| {
             let rows = TABLE.subcategories.iter().zip(settings);
             rows.map(|(row, s)| {
-                let lack = row.lack(*s).map(|lack| format!(", {lack}"));
+                let lost = row.lost(*s, wanted).map(|lost| format!(", so {lost}"));
                 format!(
                     "audit: {}: success {}, failure {}{}",
                     row.name,
                     on_off(s.success),
                     on_off(s.failure),
-                    lack.unwrap_or_default()
+                    lost.unwrap_or_default()
                 )
             })
             .collect()
@@ -194,11 +282,15 @@ pub fn heartbeat() -> Value {
     report(registry_dword)
 }
 
-/// The lines `validate --explain` prints about the audit policy.
+/// The lines `validate --explain` prints about the audit policy, for the sources `chosen`.
 #[cfg(windows)]
 #[must_use]
-pub fn explain() -> Vec<String> {
-    explain_lines(&policy(), registry_dword)
+pub fn explain(chosen: &[&SourceSection]) -> Vec<String> {
+    let is_read = |section: &&SourceSection| matches!(section, SourceSection::WindowsEventLog(_));
+    if !chosen.iter().any(is_read) {
+        return Vec::new();
+    }
+    explain_lines(&policy(), &Wanted::of(chosen), registry_dword)
 }
 
 /// The settings of the table's subcategories.
@@ -365,44 +457,69 @@ mod tests {
         }
     }
 
+    /// What an Event Log source with this channel or query list selects.
+    fn wanted(channel: Option<&str>, list: Option<&str>) -> Wanted {
+        let log =
+            serde_json::json!({ "type": "windows_event_log", "name": "w", "channel": channel });
+        let mut section: SourceSection = serde_json::from_value(log).unwrap();
+        if let SourceSection::WindowsEventLog(log) = &mut section {
+            log.query_list_text = list.map(str::to_owned);
+        }
+        Wanted::of(&[&section])
+    }
+
     #[test]
-    fn explain_prints_each_subcategory_what_it_lacks_and_both_switches() {
+    fn explain_prints_each_subcategory_the_events_it_costs_and_both_switches() {
         let rows = &TABLE.subcategories;
         assert!(rows.iter().all(|row| guid(&row.id).is_some()) && !rows.is_empty());
         assert_eq!(guid("922B"), Some(0x0CCE922B_69AE_11D9_BED3_505054503030));
-        // 0 is unchanged and 4 is none: both audit nothing.
-        // (subcategory, bits, its line)
+        let list = "<QueryList><Query Id=\"0\">\
+            <Select Path=\"Security\">*[System[(EventID=4688 or EventID=4768 or \
+            (EventID &gt;= 4624 and EventID &lt;= 4625) or EventID=4771)]]</Select>\
+            <Select Path=\"Security\">*[System[Provider[@Name='AD FS Auditing']]]</Select>\
+            <Select Path=\"System\">*</Select></Query></QueryList>";
+        let some = wanted(None, Some(list));
+        let all = wanted(Some("security"), None);
+        let kerberos = "Kerberos Authentication Service";
+        // (what is read, subcategory, bits, its line), where 4 is none and 0 is unchanged
         let table = [
+            (&some, "Logon", 1, "success on, failure off, so no 4625"),
+            (&some, "Logon", 2, "success off, failure on, so no 4624"),
             (
+                &all,
                 "Logon",
-                1,
-                "success on, failure off, needs both for 4624, 4625, 4648",
+                2,
+                "success off, failure on, so no 4624, 4648",
             ),
-            ("Logon", 3, "success on, failure on"),
+            (&some, "Logon", 3, "success on, failure on"),
             (
-                "Account Lockout",
+                &some,
+                kerberos,
                 1,
-                "success on, failure off, needs failure for 4625",
+                "success on, failure off, so no failed 4768, 4771",
             ),
-            ("Account Lockout", 2, "success off, failure on"),
             (
-                "Process Creation",
+                &some,
+                kerberos,
                 0,
-                "success off, failure off, needs success for 4688",
+                "success off, failure off, so no 4768, 4771",
             ),
-            ("Process Creation", 1, "success on, failure off"),
+            (&some, "Account Lockout", 2, "success off, failure on"),
+            (&some, "Process Creation", 1, "success on, failure off"),
+            (&some, "Registry", 4, "success off, failure off"),
             (
+                &some,
                 "Application Generated",
-                4,
-                "success off, failure off, needs both for 33205, AD FS Auditing",
+                1,
+                "success on, failure off, so no failed AD FS Auditing",
             ),
         ];
-        for (name, bits, want) in table {
+        for (read, name, bits, want) in table {
             let settings = vec![Setting::from_bits(bits); rows.len()];
-            let lines = explain_lines(&Ok(settings), registry(&[(CMD.0, CMD.1, 1)]));
+            let lines = explain_lines(&Ok(settings), read, registry(&[(CMD.0, CMD.1, 1)]));
             assert!(
                 lines.contains(&format!("audit: {name}: {want}")),
-                "{lines:#?}"
+                "{want}: {lines:#?}"
             );
             assert_eq!(
                 lines[rows.len()..],
@@ -428,7 +545,7 @@ mod tests {
             ),
         ] {
             assert_eq!(
-                explain_lines(&Err(policy), registry(&[])),
+                explain_lines(&Err(policy), &Wanted::default(), registry(&[])),
                 [
                     wanted,
                     "audit: command lines in 4688: off",

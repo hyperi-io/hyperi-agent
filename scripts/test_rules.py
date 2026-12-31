@@ -470,7 +470,9 @@ def test_each_security_event_has_one_audit_subcategory() -> None:
     assert table(lambda row: None) == []
     # (the change to the first row, what the check says of it)
     edits: tuple[tuple[Callable[[dict], object], str], ...] = (
-        (lambda row: row.update(events=[1]), "no query selects event 1"),
+        (lambda row: row.update(success=[1]), "no query selects event 1"),
+        (lambda row: row.update(success=[70000]), "subcategories/0/success/0"),
+        (lambda row: row.update(id="9215"), "9215 has two rows"),
         (lambda row: row.update(name="Logon"), "Logon has two rows"),
         (lambda row: row.update(providers=["Nobody"]), "no query selects Nobody"),
         (lambda row: row.update(id="0CCE"), ""),
@@ -482,11 +484,20 @@ def test_each_security_event_has_one_audit_subcategory() -> None:
     files = with_collect()
     rule = files["rules/collect/windows.json"]["rules"][-1]
     span = "*[System[(EventID >= 9000 and EventID <= 9001)]]"
-    rule["select"] = [{"channel": "Security", "xpath": span}]
+    # (what a query selects, what the check says of it)
+    for xpath, told in (
+        (span, ["event 9000, which a query", "event 9001, which a query"]),
+        ("*[System[Provider[@Name='Nobody']]]", [f"what {rule['id']} selects"]),
+        ("*", [f"what {rule['id']} selects"]),
+    ):
+        rule["select"] = [{"channel": "security", "xpath": xpath}]
+        found = rules.faults(files)
+        assert len(found) == len(told), found
+        for one, part in zip(found, told, strict=True):
+            assert f"no subcategory has {part}" in one, found
+    del files["rules/windows-audit.json"]
     assert rules.faults(files) == [
-        "rules/windows-audit.json: no subcategory has event "
-        f"{event}, which a query selects"
-        for event in (9000, 9001)
+        "rules/windows-audit.json: missing, and rules/collect/windows.json needs it"
     ]
 
 

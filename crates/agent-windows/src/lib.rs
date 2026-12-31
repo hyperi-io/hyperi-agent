@@ -168,8 +168,8 @@ impl Platform for WindowsPlatform {
     }
 
     #[cfg(windows)]
-    fn explain_audit(&self) -> Vec<String> {
-        audit::explain()
+    fn explain_audit(&self, chosen: &[&SourceSection]) -> Vec<String> {
+        audit::explain(chosen)
     }
 
     #[cfg(windows)]

@@ -194,9 +194,14 @@ pub trait Platform: Send + Sync {
         None
     }
 
-    /// The audit settings `validate --explain` prints, one line each.
-    fn explain_audit(&self) -> Vec<String> {
+    /// The audit settings `validate --explain` prints for the sources `chosen`, one line each.
+    fn explain_audit(&self, _chosen: &[&SourceSection]) -> Vec<String> {
         Vec::new()
+    }
+
+    /// What the host's audit setup can lose of the sources `chosen`, for the log at start.
+    fn audit_gap(&self, _chosen: &[&SourceSection]) -> Option<String> {
+        None
     }
 
     /// The gateway and the change signals location routes prove against.
