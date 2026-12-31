@@ -42,7 +42,7 @@
     {"name": "outputs=hyperi-agent", "now": "`forward=false`"}
   ],
   "words": [
-    {"say": "ATT&CK labels", "not": ["MITRE tags", "MITRE labels", "ATT&CK tags"]},
+    {"say": "ATT&CK labels", "not": ["MITRE tag", "MITRE label", "ATT&CK tag"]},
     {"say": "TLS check", "not": ["TLS compliance", "CNSA check"]},
     {"say": "noise filter", "not": ["junk filter"]},
     {"say": "profile", "not": ["use case profile", "use-case profile"]}

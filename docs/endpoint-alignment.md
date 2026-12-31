@@ -48,7 +48,7 @@ hyperi-agent and the endpoint integrations for Linux, Windows and macOS grew up 
 
 | Say | Not |
 |---|---|
-| ATT&CK labels | MITRE tags, MITRE labels, ATT&CK tags |
+| ATT&CK labels | MITRE tag, MITRE label, ATT&CK tag |
 | TLS check | TLS compliance, CNSA check |
 | noise filter | junk filter |
 | profile | use case profile, use-case profile |

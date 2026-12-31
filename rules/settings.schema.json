@@ -106,7 +106,10 @@
             "type": "object",
             "additionalProperties": false,
             "required": ["name", "why"],
-            "properties": {"name": {"$ref": "#/$defs/name"}, "why": {"$ref": "#/$defs/text"}}
+            "properties": {
+              "name": {"description": "A dot stands before a key of the agent's config that is inside another.", "$ref": "#/$defs/text", "pattern": "^[a-z][a-z0-9_]*([.][a-z][a-z0-9_]*)*$(?!\\n)"},
+              "why": {"$ref": "#/$defs/text"}
+            }
           }
         },
         "history": {
