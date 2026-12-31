@@ -216,14 +216,19 @@ printf '%s\n' '#!/bin/sh' \
 	'fi' \
 	'exec /bin/launchctl "$@"' >"${slow}/launchctl"
 chmod +x "${slow}/launchctl"
-env PATH="${slow}:${PATH}" sh "${installer}" --uninstall
+mkdir -p "${support}/state/spool"
+echo "not sent" >"${support}/state/spool/0.q"
+env PATH="${slow}:${PATH}" sh "${installer}" --uninstall >"${work}/removal" 2>&1 || fail "the removal failed: $(cat "${work}/removal")"
+grep -q '1 file(s) in .* may hold records' "${work}/removal" || fail "the removal doesn't name the unsent records: $(cat "${work}/removal")"
 launchctl print "system/${label}" >/dev/null 2>&1 && fail "the removal left the daemon loaded"
 no_agent || fail "the removal left the binary"
 [ ! -e "${plist}" ] || fail "the removal left the plist"
-[ ! -e "${support}/doc" ] || fail "the removal left the licence files"
+[ "$(find "${support}" -type f)" = "${support}/state/spool/0.q" ] || fail "the removal kept other than the unsent records: $(find "${support}")"
 [ -z "$(ls /Library/Logs/HyperI 2>/dev/null)" ] || fail "the removal left the logs"
 pgrep -x hyperi-agent >/dev/null && fail "the removal left the agent running"
-[ -f "${config}" ] || fail "the removal took the site config"
-echo "ok: the removal stopped the agent and kept the config"
+sh "${installer}" --uninstall --purge || fail "the purge failed"
+[ ! -e "${support}" ] || fail "the purge left $(find "${support}")"
+sh "${installer}" --uninstall --purge || fail "a second purge failed"
+echo "ok: the removal stopped the agent and left the unsent records alone, and a purge took those"
 
 rm -rf "${work}" "${log}" "$(dirname "${out}")"

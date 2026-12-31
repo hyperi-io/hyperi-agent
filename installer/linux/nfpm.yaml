@@ -70,6 +70,7 @@ overrides:
   deb:
     scripts:
       preinstall: installer/linux/preinstall.sh
+      postremove: installer/linux/postremove.sh
   rpm:
     scripts:
       preinstall: installer/linux/preinstall.sh

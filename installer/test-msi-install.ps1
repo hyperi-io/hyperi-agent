@@ -8,20 +8,7 @@
 #
 # test-msi.ps1 runs it, with its own helpers and settings in scope.
 
-# The site's config, placed before the install as a deployment tool would.
-New-Item -ItemType Directory -Force $Data | Out-Null
-@"
-sink:
-  type: file
-  path: '$Out'
-metrics:
-  interval_secs: 10
-  otlp:
-    endpoint: http://127.0.0.1:4318
-    protocol: http
-"@ | Set-Content -Encoding utf8 (Join-Path $Data 'agent.yaml')
-# A deployment tool runs as SYSTEM or an administrator, so its file is not a user's.
-& icacls.exe (Join-Path $Data 'agent.yaml') /setowner '*S-1-5-32-544' | Out-Null
+Write-SiteConfig
 
 # A stand-in for a collector, which keeps the metrics it is sent.
 $Sent = Join-Path $env:TEMP 'hyperi-agent-metrics.bin'
@@ -228,11 +215,26 @@ Check ((Get-FileHash (Join-Path $Data 'agent.yaml')).Hash -eq $configHash) 'the 
 $taskAfter = [bool](Get-ScheduledTask -TaskPath '\HyperI\' -TaskName 'Agent update' -ErrorAction SilentlyContinue)
 Check ($taskAfter -eq $taskBefore) "the rolled-back upgrade left the update task as it was (before: $taskBefore, after: $taskAfter)"
 
+# A full uninstall leaves the records that may not have been sent, and nothing else.
+Stop-Service $Service
+$spool = Join-Path $Data 'state\spool'
+New-Item -ItemType Directory -Force $spool | Out-Null
+[IO.File]::WriteAllText((Join-Path $spool '0.q'), 'not sent')
+[IO.File]::WriteAllText((Join-Path $spool '1.q'), '')
+# The agent's account can write to the state folder, so a link there isn't followed.
+$outside = Join-Path $env:SystemDrive 'hyperi-agent-outside'
+New-Item -ItemType Directory -Force $outside | Out-Null
+[IO.File]::WriteAllText((Join-Path $outside 'keep.txt'), 'keep')
+New-Item -ItemType Junction -Path (Join-Path $spool 'link') -Value $outside | Out-Null
 Msiexec 'x' $First 'uninstall.log'
 Check (-not (Get-Service $Service -ErrorAction SilentlyContinue)) 'the uninstall removed the service'
 Check (-not (Test-Path $Bin)) 'the uninstall removed the binary'
-Check (-not (Test-Path (Join-Path $Data 'hyperi-wef-*.xml'))) 'the uninstall removed what it installed'
-Check (Test-Path (Join-Path $Data 'agent.yaml')) 'the uninstall left the site config'
+$left = @(Get-ChildItem $Data -Recurse -Force -File | ForEach-Object { $_.FullName })
+Check (($left -join '|') -eq (Join-Path $spool '0.q')) "the uninstall left the unsent records alone (found $($left -join ', '))"
+Check (Test-Path (Join-Path $outside 'keep.txt')) 'the uninstall followed no link'
+Remove-Item -LiteralPath (Join-Path $outside 'keep.txt')
+Remove-Item -LiteralPath $outside
+Check (Select-String -Path 'uninstall.log' -SimpleMatch -Pattern "1 file(s) may hold records that weren't sent" -Quiet) 'and its log names them'
 Check ((ReaderGroupsJoined) -eq 0) 'the uninstall left both groups'
 foreach ($name in $Channels) {
     $now = ChannelAccess $name
@@ -243,6 +245,9 @@ foreach ($name in $ShippedOff) {
     Check ($on -eq $OriginalOn[$name]) "the uninstall left $name as it was (was $($OriginalOn[$name]), now $on)"
 }
 Check (-not (Test-Path 'HKLM:\SOFTWARE\HyperI')) 'the uninstall removed its record of the channels it changed'
+Msiexec 'i' $First 'install-to-purge.log'
+Msiexec 'x' $First 'purge.log' @('PURGE=1')
+Check-NoTrace 'a purge'
 
 # A drive with less than the 200 MB of headroom the state folder needs refuses the install and
 # says how much it wants. STATEFOLDER puts the state folder on a 100 MB drive made for the test.

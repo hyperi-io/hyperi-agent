@@ -11,7 +11,7 @@
 # ENDPOINT and TOKENFILE write a config when there is none, and the service ships with it. The
 # intake is a listener on loopback, which the agent accepts over plain http.
 $Config = Join-Path $Data 'agent.yaml'
-Remove-Item -LiteralPath $Config
+New-Item -ItemType Directory -Force $Data | Out-Null
 # What a user could leave there before the first install, and the agent refuses.
 [IO.File]::WriteAllText($Config, 'sink: {}')
 & icacls.exe $Config /setowner '*S-1-5-32-545' | Out-Null
@@ -79,11 +79,10 @@ WaitFor { (Get-Service $Service).Status -eq 'Running' } 60 'the service runs aft
 Check ((IisEntries) -eq 3) "an upgrade without IISACCESS keeps the access (found $(IisEntries) of 3)"
 Msiexec 'x' $Second 'uninstall-endpoint.log'
 Check ((IisEntries) -eq 0) "the uninstall takes the access back (found $(IisEntries))"
-Check (Test-Path $Config) 'the uninstall left the written config'
+Check (-not (Test-Path $Data)) 'the uninstall removed the written config and its folder'
 
 # ENDPOINT alone writes a config with no credentials, which the agent's own check accepts. The
 # update task goes in beside the agent in one install.
-Remove-Item -LiteralPath $Config
 Msiexec 'i' $First 'install-endpoint-only.log' @('ADDLOCAL=Agent,UpdateTask', "UPDATEKEY=$modulus", "ENDPOINT=$intake")
 Check ([bool](Get-ScheduledTask -TaskPath '\HyperI\' -TaskName 'Agent update' -ErrorAction SilentlyContinue)) 'one install registers the update task with the agent'
 Check ((IisEntries) -eq 0) 'an install without IISACCESS gives no access to IIS'
@@ -99,7 +98,6 @@ Check (-not (Get-ScheduledTask -TaskPath '\HyperI\' -TaskName 'Agent update' -Er
 $listener.Stop()
 
 # An endpoint the agent would refuse fails the install and leaves no config behind.
-Remove-Item -LiteralPath $Config
 $p = Invoke-Bounded msiexec.exe @('/i', "`"$First`"", '/qn', '/l*v', 'install-bad-endpoint.log', 'ADDLOCAL=Agent,UpdateTask', "UPDATEKEY=$modulus", 'IISACCESS=1', 'ENDPOINT=http://intake.example/ingest') 600 'msiexec /i (install-bad-endpoint.log)'
 Check ($p.ExitCode -eq 1603) "a plain http ENDPOINT fails the install (exit $($p.ExitCode))"
 Check (-not (Test-Path $Config)) 'the failed install wrote no config'

@@ -7,7 +7,8 @@
 # Copyright: (c) 2026 HYPERI PTY LIMITED
 
 # POSIX sh, as Alpine has no bash. Usage: curl -fsSLO <base>/install.sh && sudo sh install.sh
-# `sudo sh install.sh --uninstall` removes the agent on macOS, or a tarball install on Linux, and keeps its config and state.
+# `sudo sh install.sh --uninstall` removes the agent, its config and its state, however it was installed.
+# Records that may not have been sent stay and are named. `--uninstall --purge` removes them too.
 # HYPERI_AGENT_URL replaces the tarball base. A local folder there installs the packages in it
 # without a signature check, as the package tests do. HYPERI_AGENT_REPO replaces the package repo base.
 set -eu
@@ -152,16 +153,80 @@ tarball() {
 	sh "${work}/postinstall.sh" "${kind}"
 }
 
-# True when a package manager put the agent here. A Fedora host can have dpkg as a tool too, so each is asked.
-packaged() {
-	dpkg -S /usr/bin/hyperi-agent >/dev/null 2>&1 ||
-		rpm -qf /usr/bin/hyperi-agent >/dev/null 2>&1 ||
-		apk info -e hyperi-agent >/dev/null 2>&1
+# The files in state folder $1 whose records may not have been sent: the disk queue, and what a receiver turned down.
+unsent() {
+	[ ! -d "$1" ] || find "$1" -type f -size +0c \( -path "$1/spool/*.q" -o -name 'rejects.ndjson*' \)
 }
 
-# Removes a tarball install, as preremove.sh and the package manager do a package.
-tarball_uninstall() {
-	if packaged; then die "remove the hyperi-agent package with the package manager"; fi
+# Removes state folder $1. Unsent records stay, for root alone, unless `--purge` was given.
+remove_state() {
+	kept=""
+	${purge} || kept=$(unsent "$1")
+	if [ -z "${kept}" ]; then
+		# A link goes and what it leads to stays.
+		if [ -L "$1" ]; then echo "$1 was a link, so what it led to stays: $(readlink "$1")"; fi
+		rm -rf "$1"
+		return
+	fi
+	find "$1" ! -type d \( ! -type f -o -size 0 -o ! \( -path "$1/spool/*.q" -o -name 'rejects.ndjson*' \) \) -exec rm -f {} +
+	find "$1" -depth -type d -exec rmdir {} + 2>/dev/null || true
+	chown -hR 0:0 "$1"
+	chmod 0700 "$1"
+	echo "$(echo "${kept}" | wc -l | tr -d ' ') file(s) in $1 may hold records that weren't sent, so they stay. --uninstall --purge removes them."
+}
+
+# Names a folder the config $1 moved the state to, as that is the site's own.
+name_moved_state() {
+	moved=$(sed -n 's/^state_dir: *//p' "$1" 2>/dev/null || true)
+	[ -z "${moved}" ] || echo "The config's state_dir, ${moved}, stays."
+}
+
+# Removes the user and group postinstall.sh made. The comment is the one it gives, so a user the site made stays.
+remove_user() {
+	[ "$(getent passwd hyperi-agent | cut -d: -f5)" = "HyperI Agent" ] || return 0
+	if command -v userdel >/dev/null; then userdel hyperi-agent; else deluser hyperi-agent; fi ||
+		echo "install.sh: couldn't remove the user hyperi-agent" >&2
+	getent group hyperi-agent >/dev/null || return 0
+	if command -v groupdel >/dev/null; then groupdel hyperi-agent; else delgroup hyperi-agent; fi ||
+		echo "install.sh: couldn't remove the group hyperi-agent" >&2
+}
+
+# Removes the repo entry, its key and what was downloaded from it. A key another entry uses stays.
+remove_repo() {
+	rm -f /etc/apt/sources.list.d/hyperi-agent.list /etc/yum.repos.d/hyperi-agent.repo /etc/zypp/repos.d/hyperi-agent.repo
+	rm -rf /var/lib/apt/lists/downloads.hyperi.io_hyperi-agent_* /var/cache/dnf/hyperi-agent* \
+		/var/cache/libdnf5/hyperi-agent* /var/cache/zypp/*/hyperi-agent
+	if [ -f /etc/apk/repositories ]; then sed -i "\\|^${repo}/apk/|d" /etc/apk/repositories; fi
+	rm -f /etc/apk/keys/hyperi-agent.rsa.pub /etc/pki/rpm-gpg/RPM-GPG-KEY-hyperi-agent
+	! grep -rqs -e hyperi-packages.asc -e downloads.hyperi.io /etc/apt/sources.list /etc/apt/sources.list.d \
+		/etc/yum.repos.d /etc/zypp/repos.d || return 0
+	rm -f /etc/apt/keyrings/hyperi-packages.asc
+	if command -v rpm >/dev/null; then
+		rpm -qa 'gpg-pubkey-*39c05336-*' | while read -r one; do rpm -e "${one}" || true; done
+	fi
+}
+
+# Removes the package, where a package manager put the agent here. A Fedora host can have dpkg as
+# a tool too, so each is asked.
+remove_package() {
+	if dpkg -s hyperi-agent >/dev/null 2>&1; then
+		# A purge takes the whole state folder, so with unsent records dpkg keeps the package's name.
+		if ${purge} || [ -z "$(unsent /var/lib/hyperi-agent)" ]; then
+			dpkg --purge hyperi-agent
+		else
+			dpkg --remove hyperi-agent
+		fi
+	elif rpm -q hyperi-agent >/dev/null 2>&1; then
+		rpm -e hyperi-agent
+	elif apk info -e hyperi-agent >/dev/null 2>&1; then
+		apk del -q hyperi-agent
+	else
+		return 1
+	fi
+}
+
+# Removes the files of a tarball install, as preremove.sh and the package manager do a package's.
+remove_tarball() {
 	if [ -d /run/systemd/system ]; then
 		systemctl disable --now hyperi-agent.service || true
 	elif command -v rc-update >/dev/null; then
@@ -175,7 +240,16 @@ tarball_uninstall() {
 	rm -f /usr/bin/hyperi-agent /usr/lib/systemd/system/hyperi-agent.service /etc/init.d/hyperi-agent
 	remove_licences "${licences}"
 	if [ -d /run/systemd/system ]; then systemctl daemon-reload; fi
-	echo "hyperi-agent is removed. /etc/hyperi-agent keeps its config and /var/lib/hyperi-agent its state."
+}
+
+linux_uninstall() {
+	name_moved_state /etc/hyperi-agent/agent.yaml
+	remove_package || { [ ! -e /usr/bin/hyperi-agent ] || remove_tarball; }
+	remove_repo
+	rm -rf /etc/hyperi-agent /var/log/hyperi-agent
+	remove_state /var/lib/hyperi-agent
+	remove_user
+	echo "hyperi-agent is removed."
 }
 
 # The apk repo's signing key, carried for the same reason.
@@ -288,9 +362,11 @@ macos() {
 		rm -f "${plist}" "${program}" "${command_link}"
 		# Through a link, it would delete what the link leads to.
 		[ -L "${logs}" ] || rm -f "${logs}"/agent.log* "${logs}/agent-launchd.log"
-		remove_licences "${support}/doc"
-		rmdir "${program%/*}" "${logs}" 2>/dev/null || true
-		echo "hyperi-agent is removed. ${support} keeps its config and state."
+		name_moved_state "${support}/agent.yaml"
+		[ ! -d "${support}" ] || find "${support}" -mindepth 1 -maxdepth 1 ! -name state -exec rm -rf {} +
+		remove_state "${support}/state"
+		rmdir "${support}" "${support%/*}" "${logs}" 2>/dev/null || true
+		echo "hyperi-agent is removed."
 		return
 	fi
 	# Asks the hardware, as Rosetta reports an Intel shell on Apple silicon.
@@ -327,10 +403,12 @@ main() {
 # The files installed are for every user to read, whatever the caller's umask.
 umask 022
 action=install
-case "${1:-}" in
+purge=false
+case "$*" in
 '') ;;
 --uninstall) action=uninstall ;;
-*) die "usage: install.sh [--uninstall]" ;;
+'--uninstall --purge') action=uninstall purge=true ;;
+*) die "usage: install.sh [--uninstall [--purge]]" ;;
 esac
 
 [ "$(id -u)" -eq 0 ] || die "run it as root"
@@ -344,7 +422,7 @@ if [ "${os}" = macos ]; then
 	exit 0
 fi
 if [ "${action}" = uninstall ]; then
-	tarball_uninstall
+	linux_uninstall
 	exit 0
 fi
 

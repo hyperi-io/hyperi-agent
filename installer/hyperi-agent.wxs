@@ -68,8 +68,8 @@
     <ui:WixUI Id="WixUI_Minimal" />
 
     <!-- The config is the site's, placed by its deployment tool, or written once from ENDPOINT
-         and TOKENFILE when there is none. The MSI never replaces or removes it, and starts the
-         service when it is there or when Group Policy sets the sink. -->
+         and TOKENFILE when there is none. The MSI never replaces it, removes it on a full uninstall
+         alone, and starts the service when it is there or when Group Policy sets the sink. -->
     <Property Id="ENDPOINT" Secure="yes" />
     <Property Id="TOKENFILE" Secure="yes" />
     <Property Id="CONFIGPRESENT">
@@ -149,6 +149,10 @@
 
       <Component Id="IisAccessScript" Directory="INSTALLFOLDER">
         <File Id="IisAccessScript" Source="installer\Set-IisAccess.ps1" KeyPath="yes" />
+      </Component>
+
+      <Component Id="RemoveDataScript" Directory="INSTALLFOLDER">
+        <File Id="RemoveDataScript" Source="installer\Remove-AgentData.ps1" KeyPath="yes" />
       </Component>
 
       <Component Id="WriteConfigScript" Directory="INSTALLFOLDER">
@@ -246,6 +250,9 @@
          administrators alone. The entries stay through upgrades, and a full uninstall removes them. -->
     <Property Id="IISACCESS" Secure="yes" />
 
+    <!-- 1 on a full uninstall removes the records that may not have been sent too. -->
+    <Property Id="PURGE" Secure="yes" />
+
     <!-- A standard user can start a repair of an installed product, which runs elevated and takes
          the Secure properties from them. So a repair takes no site value, and any other change to
          an installed product takes one only from an administrator or SYSTEM. AdminUser and
@@ -324,6 +331,12 @@
     <CustomAction Id="RevokeIisAccess" BinaryRef="Wix4UtilCA_$(sys.BUILDARCHSHORT)"
                   DllEntry="WixQuietExec" Execute="deferred" Return="ignore" Impersonate="no" />
 
+    <!-- A backslash at the end of a value would escape its closing quote, so each folder goes with a dot. -->
+    <SetProperty Id="RemoveAgentData" Sequence="execute" Before="RemoveAgentData"
+                 Value="&quot;[System64Folder]WindowsPowerShell\v1.0\powershell.exe&quot; -NoProfile -NonInteractive -ExecutionPolicy Bypass -File &quot;[INSTALLFOLDER]Remove-AgentData.ps1&quot; -Data &quot;[DATAFOLDER].&quot; -State &quot;[STATEFOLDER].&quot; -Sid $(ServiceSid) -Purge &quot;[PURGE] &quot;" />
+    <CustomAction Id="RemoveAgentData" BinaryRef="Wix4UtilCA_$(sys.BUILDARCHSHORT)"
+                  DllEntry="WixQuietExec" Execute="deferred" Return="ignore" Impersonate="no" />
+
     <!-- A failed write fails the install, rather than leave a service with no config. -->
     <SetProperty Id="WriteAgentConfig" Sequence="execute" Before="WriteAgentConfig"
                  Value="&quot;[System64Folder]WindowsPowerShell\v1.0\powershell.exe&quot; -NoProfile -NonInteractive -ExecutionPolicy Bypass -File &quot;[INSTALLFOLDER]Write-AgentConfig.ps1&quot; -Path &quot;[DATAFOLDER]agent.yaml&quot; -Endpoint &quot;[ENDPOINT]&quot; -TokenFile &quot;[TOKENFILE]&quot;" />
@@ -386,6 +399,8 @@
       <Custom Action="RevokeIisAccess" Before="RevokeChannelAccess"
               Condition="REMOVE~=&quot;ALL&quot; AND NOT UPGRADINGPRODUCTCODE" />
       <Custom Action="RevokeChannelAccess" Before="RemoveFiles"
+              Condition="REMOVE~=&quot;ALL&quot; AND NOT UPGRADINGPRODUCTCODE" />
+      <Custom Action="RemoveAgentData" After="DeleteServices"
               Condition="REMOVE~=&quot;ALL&quot; AND NOT UPGRADINGPRODUCTCODE" />
       <Custom Action="WriteAgentConfig" Before="StartServices"
               Condition="ENDPOINT AND NOT REMOVE AND (NOT CONFIGPRESENT OR ($(FirstInstall)))" />
