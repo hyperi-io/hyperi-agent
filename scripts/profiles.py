@@ -201,8 +201,9 @@ def rule_faults(files: rules.Files) -> Iterator[str]:
             for name in where:
                 if name not in known:
                     yield f"{rule['id']}: {name} is no profile with anything on {os}"
-                elif known_overlays.get(name, {}).get("kind", "service") != "service":
-                    yield f"{rule['id']}: {name} picks up no event, as it stands for no service"
+                kind = known_overlays.get(name, {}).get("kind", "service")
+                if kind not in ("service", "machine"):
+                    yield f"{rule['id']}: {name} picks up no event, as it is no kind of machine or service"
             if len(set(where) & set(rules.LEVELS)) > 1:
                 yield f"{rule['id']}: a level holds those below it, so it names one"
             if "without" in rule and set(where) - set(rules.LEVELS):

@@ -788,6 +788,11 @@ mod tests {
                 "284e91cda05410389effa41492f3a3a8",
             ),
             (
+                "developer",
+                include_str!("../assets/hyperi-wef-developer.xml"),
+                "7ef2d7fefa3d151aaa6a234cb3b53848",
+            ),
+            (
                 "dns-server",
                 include_str!("../assets/hyperi-wef-dns-server.xml"),
                 "bfeccb5677c678b0b52ac4f947885dcd",

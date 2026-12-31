@@ -151,8 +151,11 @@ impl Platform for LinuxPlatform {
         }
     }
 
-    fn audit_gap(&self, chosen: &[&SourceSection]) -> Option<String> {
-        audit_gap(chosen, &std::fs::read_to_string("/proc/cmdline").ok()?)
+    fn audit_gaps(&self, chosen: &[&SourceSection]) -> Vec<String> {
+        let read = std::fs::read_to_string("/proc/cmdline").ok();
+        read.and_then(|line| audit_gap(chosen, &line))
+            .into_iter()
+            .collect()
     }
 
     fn detect_sources(&self, _host: &HostFacts, collection: &CollectionSection) -> Vec<Detected> {

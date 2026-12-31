@@ -111,6 +111,15 @@ icacls "$env:SystemDrive\inetpub\logs\LogFiles" /grant "${agent}:(OI)(CI)(RX)" /
 
 `validate --explain` runs with your rights, not the service's. Look for a log the service can't open in `agent.log`.
 
+## Auditing a server role
+
+Some Windows roles write their security events only once their own auditing is on. The agent warns at start and in `validate --explain` where one it reads is off. Run `validate --explain` as an administrator, as the service can't read SQL Server's setting.
+
+- AD CS: `certutil -setreg CA\AuditFilter 127`, then restart CertSvc. The Certification Services audit subcategory has to be on too.
+- SQL Server: set login auditing to failed logins or to both in the server's properties, then restart it.
+- IIS: the MSI turns the configuration log on. Where IIS came later, run `wevtutil sl Microsoft-IIS-Configuration/Operational /e:true`.
+- AD FS keeps the setting in its own database, so the agent can't check it. Run `Set-AdfsProperties -LogLevel ((Get-AdfsProperties).LogLevel + 'SuccessAudits', 'FailureAudits')` and turn on the Application Generated audit subcategory.
+
 ## SQL Server
 
 SQL Server opens its startup settings in the registry and its log folder to administrators and its own accounts, so the agent finds neither. Failed logins and setting changes are in the Application log, which it reads without this, and so are the records of an audit set to write there. To read each instance's `ERRORLOG` as well, put `mssql` in `discover.services` and give the agent's account read access from an administrator's PowerShell. It opens the log's whole folder, so check first that a log you moved shares its folder with nothing else:

@@ -11,6 +11,7 @@
     {"name": "Credential Validation", "id": "923F", "success": [4776], "failure": [4776]},
     {"name": "Directory Service Access", "id": "923B", "success": [4662], "failure": [4662]},
     {"name": "Directory Service Changes", "id": "923C", "success": [5136, 5137, 5138, 5139, 5141], "failure": []},
+    {"name": "File System", "id": "921D", "success": [4663], "failure": []},
     {"name": "File Share", "id": "9224", "success": [5140, 5142, 5143, 5144], "failure": [5140]},
     {"name": "Kerberos Authentication Service", "id": "9242", "success": [4768], "failure": [4768, 4771]},
     {"name": "Kerberos Service Ticket Operations", "id": "9240", "success": [4769], "failure": [4769]},

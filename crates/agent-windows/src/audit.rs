@@ -106,7 +106,7 @@ impl Subcategory {
     }
 }
 
-/// What the Security queries in force select.
+/// What the queries in force select of one log.
 #[derive(Debug, Default)]
 pub struct Wanted {
     /// A query takes the whole log, or one can't be read.
@@ -120,9 +120,9 @@ pub struct Wanted {
 const AUDITING: &str = "Microsoft-Windows-Security-Auditing";
 
 impl Wanted {
-    /// What the Event Log sources among `chosen` select.
+    /// What the Event Log sources among `chosen` select of `channel`.
     #[must_use]
-    pub fn of(chosen: &[&SourceSection]) -> Self {
+    pub fn of(chosen: &[&SourceSection], channel: &str) -> Self {
         let mut wanted = Self::default();
         for section in chosen {
             let SourceSection::WindowsEventLog(log) = section else {
@@ -134,8 +134,8 @@ impl Wanted {
                 Some(read.unwrap_or_default())
             });
             let selects = match (list, &log.channel) {
-                (Some(list), _) => crate::query::selects(&list, "Security"),
-                (None, Some(name)) if name.eq_ignore_ascii_case("Security") => {
+                (Some(list), _) => crate::query::selects(&list, channel),
+                (None, Some(name)) if name.eq_ignore_ascii_case(channel) => {
                     Some(vec![log.query.clone().unwrap_or_default()])
                 }
                 _ => continue,
@@ -200,7 +200,9 @@ impl Wanted {
         self.providers.extend(named.into_iter().map(str::to_owned));
     }
 
-    fn has(&self, id: u32) -> bool {
+    /// Whether one of them selects the event `id`.
+    #[must_use]
+    pub fn has(&self, id: u32) -> bool {
         self.everything || self.ids.iter().any(|ids| ids.contains(&id))
     }
 
@@ -336,7 +338,7 @@ pub fn explain(chosen: &[&SourceSection]) -> Vec<String> {
     if !chosen.iter().any(is_read) {
         return Vec::new();
     }
-    explain_lines(&policy(), &Wanted::of(chosen), registry_dword)
+    explain_lines(&policy(), &Wanted::of(chosen, "Security"), registry_dword)
 }
 
 /// The settings of the table's subcategories.
@@ -511,7 +513,7 @@ mod tests {
         if let SourceSection::WindowsEventLog(log) = &mut section {
             log.query_list_text = list.map(str::to_owned);
         }
-        Wanted::of(&[&section])
+        Wanted::of(&[&section], "Security")
     }
 
     #[test]

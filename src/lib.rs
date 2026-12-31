@@ -325,7 +325,7 @@ pub async fn dispatch(args: Args) -> Result<()> {
                 for line in platform.explain_audit(&chosen) {
                     say(format_args!("{line}\n"))?;
                 }
-                if let Some(gap) = platform.audit_gap(&chosen) {
+                for gap in platform.audit_gaps(&chosen) {
                     say(format_args!("audit: {gap}\n"))?;
                 }
             }
@@ -1048,7 +1048,7 @@ fn build(
     let setup = Setup::load_reading(platform.as_ref(), path.to_owned(), read)?;
     let scrubbers = setup.scrubbers(stats, Some(&setup.state_dir))?;
     let filtering = setup.filtering(platform.as_ref(), stats, scrubbers);
-    if let Some(gap) = platform.audit_gap(&setup.sections()) {
+    for gap in platform.audit_gaps(&setup.sections()) {
         tracing::warn!("{gap}");
     }
     let mut sources = setup.sources(platform, &filtering)?;
