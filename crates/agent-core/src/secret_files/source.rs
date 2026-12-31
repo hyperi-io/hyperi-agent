@@ -215,7 +215,7 @@ impl Source for SecretsSource {
             loop {
                 tokio::select! {
                     () = ctx.shutdown.cancelled() => return Ok(()),
-                    () = tokio::time::sleep(wait.min(NAP)) => {}
+                    () = tokio::time::sleep(if is_first { wait } else { wait.min(NAP) }) => {}
                 }
                 // The clock may be wrong until some time after a boot, so it isn't asked before.
                 let by_clock = me.wait(&held);

@@ -820,6 +820,8 @@ fn list_secrets(
     root: Option<PathBuf>,
     config: Option<&Path>,
 ) -> Result<()> {
+    use agent_core::config::ConfigError;
+
     let root = root.unwrap_or_else(|| "/".into());
     let root = root
         .canonicalize()
@@ -830,12 +832,13 @@ fn list_secrets(
         match (AgentConfig::load(config.unwrap_or(&default)), config) {
             (Ok(config), _) => config.secrets.folders,
             (Err(e), Some(_)) => return Err(e.into()),
+            (Err(ConfigError::Untrusted(_)), None) if is_missing(&default) => Vec::new(),
             // Such as a credential file that belongs to the agent's own account.
-            (Err(e), None) if !is_missing(&default) => {
-                eprintln!("without the folders in `secrets.folders`: {e}");
+            (Err(e), None) => {
+                let told = "without the folders in `secrets.folders`";
+                let _ = writeln!(io::stderr(), "{told}: {e}");
                 Vec::new()
             }
-            (Err(_), None) => Vec::new(),
         }
     } else {
         Vec::new()

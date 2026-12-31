@@ -143,7 +143,7 @@ pub fn has_say(fd: BorrowedFd<'_>, right: Right) -> bool {
     any_entry(acl, |one| !one.is_for_below && one.mask & right != 0).unwrap_or(true)
 }
 
-/// Whether `is_one` takes an entry in the ACL of `path`, whoever it names.
+/// Whether `is_one` takes an entry in the ACL of `path` that has a say on it, whoever it names.
 /// One that can't be read counts.
 fn has_entry(path: &Path, is_one: impl Fn(&Entry) -> bool) -> io::Result<bool> {
     let text = CString::new(path.as_os_str().as_bytes())?;
@@ -151,7 +151,7 @@ fn has_entry(path: &Path, is_one: impl Fn(&Entry) -> bool) -> io::Result<bool> {
         "text ends in NUL and outlives the call",
         acl_get_file(text.as_ptr(), EXTENDED)
     );
-    any_entry(acl, is_one)
+    any_entry(acl, |one| !one.is_for_below && is_one(one))
 }
 
 /// Whether `is_one` takes an entry in `acl`, which the call before this one gave, and frees it.
@@ -210,6 +210,11 @@ mod tests {
             (dir.path(), "everyone deny delete", false),
             (dir.path(), "nobody allow add_file", true),
             (dir.path(), "nobody allow delete_child", true),
+            (
+                dir.path(),
+                "nobody allow add_file,file_inherit,directory_inherit,only_inherit",
+                false,
+            ),
         ] {
             let chmod = |args: &[&str]| {
                 let status = Command::new("/bin/chmod").args(args).arg(at).status();

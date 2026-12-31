@@ -50,7 +50,7 @@ The first count goes 2 minutes after the agent starts, then one a day, with the 
 - `unknown` counts files where an access list may let another account in.
 - `homes` counts the homes and folders looked through in whole, in part and not at all, and `homes_left` says why not in whole. `sudo hyperi-agent secrets list` names them.
 - `passed_over` counts the files and folders left out, by reason.
-- `status` is `done`, or `partial` when the time ran out first, and the next count starts with the homes it didn't get to. With `untrusted`, `busy` or `failed` nothing was counted, and the agent's log says why. A Windows host says `unsupported`.
+- `status` is `done`, or `partial` when it stopped before the end, mostly as the time ran out. The next count starts with the homes it didn't get to. With `untrusted`, `busy` or `failed` nothing was counted, and the agent's log says why. A Windows host says `unsupported`.
 
 It lists up to 500 rows of counts, and `counts_omitted` is how many more there were.
 
@@ -62,7 +62,7 @@ On the host itself, as root:
 sudo hyperi-agent secrets list
 ```
 
-It looks again and prints each file's path, its owner, who can read it and the rule, then each home it didn't look through. Nothing is sent. `--root /mnt/image` reads the homes on another machine's disk, which is the way to look at one that has been broken into. It has no time limit, so a home on a disk that doesn't answer holds it.
+It looks again and prints each file's path, its owner, who can read it and the rule, then each home it didn't look through. Nothing is sent. `--root /mnt/image` reads the homes on another machine's disk, which is the way to look at one that has been broken into. Each home gets up to 5 minutes, and one on a disk that doesn't answer holds it.
 
 ## What it looks at
 
@@ -88,7 +88,7 @@ Names ending `.example`, `.sample`, `.template` or `.dist` are left out. So are 
 - Google API keys and JWTs aren't counted, as public ones look the same.
 - It doesn't say whether a token was committed to git. [gitleaks](https://github.com/gitleaks/gitleaks) before a commit and in CI does that.
 - A home's project files get 20 seconds and 20,000 names, and the whole count 5 minutes.
-- In a home it never opens a link, a file with a second hard link or a file somebody else owns. A home that is itself a link is read when root made the link in a folder only root can change.
+- In a home it never opens a link, a file with a second hard link or a file somebody else owns. A home that is itself a link is read when root made the link and nobody else can replace it.
 - Another disk inside a home is passed over, a btrfs subvolume included.
 - Browsers' stores, keychains, password managers and AI agents' chat logs are never opened.
 

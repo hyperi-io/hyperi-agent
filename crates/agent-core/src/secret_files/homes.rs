@@ -16,7 +16,7 @@ use std::fs::File;
 use std::io::Read as _;
 use std::path::{Component, Path, PathBuf};
 
-use rustix::fs::{FileType, Mode, OFlags, Stat, fstat, openat};
+use rustix::fs::{AtFlags, FileType, Mode, OFlags, Stat, fstat, openat, statat};
 use rustix::io::Errno;
 
 use super::is_system;
@@ -76,11 +76,15 @@ impl Homes {
         let listed = me.people.read(system, &mut me.passed);
         let mut seen = BTreeSet::new();
         for (place, is_shared) in me.places(system, &listed, folders) {
-            // A service's home is often `/` or a system folder.
-            if is_system(&place) || !seen.insert(place.clone()) {
+            let is_left = !is_shared && is_too_high(&place);
+            // A service's home is often `/`, a system folder or one the site has named itself.
+            if is_system(&place)
+                || is_left && folders.contains(&place)
+                || !seen.insert(place.clone())
+            {
                 continue;
             }
-            if !is_shared && is_too_high(&place) {
+            if is_left {
                 me.passed.push((place, "right_under_root"));
             } else if place.to_str().is_none() {
                 me.passed.push((place, "odd_name"));
@@ -206,17 +210,23 @@ fn text(system: &System, name: &str) -> Result<String, &'static str> {
     let Some((etc, _)) = system.follow(Path::new("/etc"))? else {
         return Ok(String::new());
     };
-    let flags = OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::NONBLOCK | OFlags::CLOEXEC;
-    let file = match openat(&etc.end.fd, name, flags, Mode::empty()) {
-        Ok(file) => file,
-        Err(Errno::NOENT) => return Ok(String::new()),
-        Err(Errno::LOOP) => return Err("link"),
-        Err(_) => return Err("unread"),
-    };
-    let stat = fstat(&file).map_err(|_| "unread")?;
-    if FileType::from_raw_mode(stat.st_mode) != FileType::RegularFile {
-        return Err("unread");
+    if !system.is_local(&Path::new("/etc").join(name)) {
+        return Err("not_a_local_disk");
     }
+    let is_file = |stat: Stat| match FileType::from_raw_mode(stat.st_mode) {
+        FileType::RegularFile => Ok(()),
+        FileType::Symlink => Err("link"),
+        _ => Err("unread"),
+    };
+    // Opening a device can set it off, so the type comes first.
+    match statat(&etc.end.fd, name, AtFlags::SYMLINK_NOFOLLOW) {
+        Ok(stat) => is_file(stat)?,
+        Err(Errno::NOENT) => return Ok(String::new()),
+        Err(_) => return Err("unread"),
+    }
+    let flags = OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::NONBLOCK | OFlags::CLOEXEC;
+    let file = openat(&etc.end.fd, name, flags, Mode::empty()).map_err(|_| "unread")?;
+    is_file(fstat(&file).map_err(|_| "unread")?)?;
     let mut bytes = Vec::new();
     let read = File::from(file).take(MOST_READ).read_to_end(&mut bytes);
     read.map_err(|_| "unread")?;
@@ -315,6 +325,26 @@ mod tests {
         // The name of a folder is never given out as an account's.
         let names = [1001, 2002, 9].map(|uid| found.people.name(uid));
         assert_eq!(names, ["ann", "2002", "9"]);
+
+        // One the site names is looked through, though an account has it as its home.
+        let with_srv = Homes::find(&system, &["/srv".into()]);
+        assert!(with_srv.passed.iter().all(|(place, _)| place != "/srv"));
+        let is_named = |home: &Home| home.place == Path::new("/srv") && home.is_shared;
+        assert!(with_srv.all.iter().any(is_named));
+
+        // A link or a folder in the place of a file isn't opened.
+        let groups = system.root.join("etc/group");
+        std::fs::remove_file(&groups).unwrap();
+        for (is_link, want) in [(true, "link"), (false, "unread")] {
+            if is_link {
+                std::os::unix::fs::symlink("passwd", &groups).unwrap();
+            } else {
+                std::fs::remove_file(&groups).unwrap();
+                std::fs::create_dir(&groups).unwrap();
+            }
+            let lost = Homes::find(&system, &[]).passed;
+            assert!(lost.contains(&("/etc/group".into(), want)), "{lost:?}");
+        }
 
         // A link in another system leads nowhere on this one.
         let etc = system.root.join("etc");
