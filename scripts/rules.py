@@ -646,7 +646,7 @@ def report(old: Files, new: Files) -> tuple[str, list[str]]:
 
 def change_faults(old: Files, new: Files, cut: Iterable[str], body: str) -> list[str]:
     """Return each cut collection the text gives no reason for, and each `rev` left behind."""
-    given = set(re.findall(r"^\W*collect ([a-z0-9-]+): *\S", body, re.MULTILINE))
+    given = set(re.findall(r"^\W*collect ([a-z0-9-]+)(?::| -) *\S", body, re.MULTILINE))
     found = [
         f"{one}: it collects less, so the pull request needs `collect {one}: <reason>`"
         for one in cut

@@ -31,8 +31,8 @@ use std::sync::Arc;
 
 use agent_core::checks::facts::{Fact, FactRequest};
 use agent_core::config::{
-    CollectionSection, HyperiAuditSection, HyperiAuditStream, Level, SourceSection, StartSection,
-    UnifiedLogSection,
+    CollectionSection, FilterActionSection, FilterSection, HyperiAuditSection, HyperiAuditStream,
+    Level, SourceSection, StartSection, UnifiedLogSection,
 };
 use agent_core::platform::{
     BuildError, DefaultPaths, Detected, HostFacts, Platform, UnsupportedSource, host_name,
@@ -50,6 +50,21 @@ const OWN_PROCESS: &str = "hyperi-agent";
 
 /// Where the macOS endpoint integration's installer puts its labels, beside its audit rules.
 const LABELS_FILE: &str = "/Library/Application Support/HyperI/audit/labels.json";
+
+/// A refused sudo's command from the name of an Apple tool that takes a password as an argument,
+/// some of them, such as `dscl`, with no flag before it.
+const PASSWORD_TOOL: &str = r#"(COMMAND=(?:[^\r\n]*[\s/"'])?(?:bputil|diskutil|dscl|dsconfigad|dseditgroup|dsenableroot|dsimport|networksetup|pwpolicy|security|sysadminctl))\s[^\r\n]*"#;
+
+/// The mask that leaves out what follows a [`PASSWORD_TOOL`]'s name.
+fn password_tools() -> FilterSection {
+    FilterSection {
+        action: FilterActionSection::Mask,
+        field: Some("event.message".to_owned()),
+        pattern: Some(PASSWORD_TOOL.to_owned()),
+        replace: Some("${1} [CREDENTIAL_FIELD_REDACTED]".to_owned()),
+        ..FilterSection::drop(r#"event.process == "sudo""#)
+    }
+}
 
 /// Whether an event is one of the agent's own unified log records: the name and root, as any user
 /// can name a program `hyperi-agent`.
@@ -155,7 +170,12 @@ impl Platform for MacosPlatform {
 
     fn detect_sources(&self, _host: &HostFacts, collection: &CollectionSection) -> Vec<Detected> {
         let installed = Path::new(STATE_DIR).join(INSTALLED);
-        default_sources(&installed, collection.current(), collection.why())
+        let filters = if collection.keep_credentials {
+            Vec::new()
+        } else {
+            vec![password_tools()]
+        };
+        default_sources(&installed, collection.current(), collection.why(), filters)
     }
 
     /// The integration's own level picks what is in its spool.
@@ -184,8 +204,13 @@ impl Platform for MacosPlatform {
 }
 
 /// Both streams of the macOS endpoint integration's spool where `installed` shows it is installed,
-/// else the unified log at `level`.
-fn default_sources(installed: &Path, level: Level, why: &str) -> Vec<Detected> {
+/// else the unified log at `level`, through `filters`.
+fn default_sources(
+    installed: &Path,
+    level: Level,
+    why: &str,
+    filters: Vec<FilterSection>,
+) -> Vec<Detected> {
     let found = match std::fs::metadata(installed) {
         Ok(_) => format!("{} exists", installed.display()),
         // Its state folder is root's alone, so another account can't look inside.
@@ -201,7 +226,7 @@ fn default_sources(installed: &Path, level: Level, why: &str) -> Vec<Detected> {
                     predicate: None,
                     level: Some(level),
                     start: StartSection::default(),
-                    filters: Vec::new(),
+                    filters,
                 }),
                 reason: format!(
                     "the macOS endpoint integration isn't installed ({} is absent), so the \
@@ -262,7 +287,61 @@ const fn platform_uuid() -> Option<String> {
 
 #[cfg(test)]
 mod detect_tests {
+    use agent_core::filter::RecordFilter;
+    use agent_core::record::Record;
+
     use super::*;
+
+    #[test]
+    fn a_refused_sudo_keeps_no_argument_of_a_tool_that_takes_a_password() {
+        let filter = RecordFilter::new(&[password_tools()], false, Arc::new(|| {}))
+            .unwrap()
+            .unwrap();
+        let line = |command: &str| {
+            format!("bob : user NOT in sudoers ; TTY=ttys001 ; USER=root ; COMMAND={command}")
+        };
+        let cut = "[CREDENTIAL_FIELD_REDACTED]";
+        for (process, command, want) in [
+            (
+                "sudo",
+                "/usr/bin/dscl . -passwd /Users/a hunter2",
+                format!("/usr/bin/dscl {cut}"),
+            ),
+            (
+                "sudo",
+                "security unlock-keychain -p x",
+                format!("security {cut}"),
+            ),
+            (
+                "sudo",
+                "/bin/sh -c 'sysadminctl -addUser a -password x'",
+                format!("/bin/sh -c 'sysadminctl {cut}"),
+            ),
+            (
+                "sudo",
+                "/bin/cat /etc/security/audit_control",
+                "/bin/cat /etc/security/audit_control".into(),
+            ),
+            ("sudo", "/usr/bin/dscl", "/usr/bin/dscl".into()),
+            (
+                "login",
+                "/usr/bin/dscl . -passwd",
+                "/usr/bin/dscl . -passwd".into(),
+            ),
+        ] {
+            let mut record: Record = serde_json::from_value(serde_json::json!({
+                "id": "1",
+                "collected": "2026-11-23T00:00:00Z",
+                "host": {"name": "h", "os": "macos"},
+                "agent": {"version": "0", "id": "a"},
+                "source": {"type": "unified_log", "name": "syslog"},
+                "event": {"process": process, "message": line(command)},
+            }))
+            .unwrap();
+            filter.apply(&mut record);
+            assert_eq!(record.event["message"], line(&want), "{process} {command}");
+        }
+    }
 
     #[test]
     fn the_spool_is_read_where_the_integration_is_installed_and_the_unified_log_where_not() {
@@ -274,12 +353,13 @@ mod detect_tests {
                 .map(|d| (d.section.name().to_owned(), d.section.kind()))
                 .collect()
         };
-        let found = default_sources(&installed, Level::High, "test");
+        let found = default_sources(&installed, Level::High, "test", vec![password_tools()]);
         assert_eq!(picked(&found), [("syslog".to_owned(), "unified_log")]);
         let SourceSection::UnifiedLog(log) = &found[0].section else {
             panic!("not the unified log")
         };
         assert_eq!(log.level, Some(Level::High));
+        assert_eq!(log.filters, [password_tools()]);
         assert!(
             found[0]
                 .reason
@@ -289,7 +369,7 @@ mod detect_tests {
         );
 
         std::fs::write(&installed, "2629e73\n").unwrap();
-        let found = default_sources(&installed, Level::High, "test");
+        let found = default_sources(&installed, Level::High, "test", Vec::new());
         assert_eq!(
             picked(&found),
             [

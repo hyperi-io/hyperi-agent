@@ -469,6 +469,7 @@ def test_the_report_puts_lost_collection_first_and_asks_why() -> None:
         ("collect test-collect:", False),
         ("collect test-other: a reason", False),
         ("Text.\n- collect test-collect: it moved", True),
+        ("Text.\n- collect test-collect - it moved", True),
     ):
         assert (rules.change_faults(FILES, FILES, cut, body) == []) == passes, body
 

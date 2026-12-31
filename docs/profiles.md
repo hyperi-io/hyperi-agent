@@ -7,7 +7,7 @@ profiles: [high, web, tls-check]
 leave_out: [rras]
 ```
 
-With neither set, the agent starts at `medium` and adds the services it finds on Windows. The names are in [the reference](reference/profiles.md).
+With neither set, the agent starts at `medium` and adds the services it finds on Windows. The names are in [the reference](reference/profiles.md). Name `file-server` where an image build or `dism` put the role in, as Windows notes that only once Server Manager or `Get-WindowsFeature` has run.
 
 ## Three kinds
 

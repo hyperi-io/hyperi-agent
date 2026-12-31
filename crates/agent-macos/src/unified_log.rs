@@ -1226,12 +1226,7 @@ mod tests {
             [Level::Low, Level::Medium, Level::High].map(|level| default_predicate(level).unwrap());
         assert_eq!(low, medium);
         assert!(high.starts_with(&low) || high.len() > low.len());
-        for rule in [
-            "\"sshd\"",
-            "\"sudo\", \"su\"",
-            "Installed",
-            "AUTHREQ_RESULT",
-        ] {
+        for rule in ["\"sshd\"", "COMMAND=", "sessionDidLogin", "AUTHREQ_RESULT"] {
             assert!(low.contains(rule), "{rule}");
         }
         assert!(high.contains("AUTHREQ_CTX") && !low.contains("AUTHREQ_CTX"));
@@ -2434,6 +2429,7 @@ mod on_macos {
         let section = UnifiedLogSection {
             name: "syslog".into(),
             predicate: Some(format!("eventMessage CONTAINS \"{tag}\"")),
+            level: None,
             start: StartSection::Now,
             filters: Vec::new(),
         };

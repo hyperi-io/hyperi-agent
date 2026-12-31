@@ -14,7 +14,7 @@ Adds, or removes, read access for the agent's service account on the channels it
 Event Log Readers cannot.
 
 .DESCRIPTION
-CAPI2/Operational, SMBClient/Operational and IIS-Configuration/Operational grant read to
+CAPI2/Operational, SMBClient/Operational, SMBServer/Audit and IIS-Configuration/Operational grant read to
 Administrators alone on a default host.
 A domain controller has no local Event Log Readers group, so Security is added there. -Grant
 appends one read entry for the account to each channel's access string, keeping the original in
@@ -43,7 +43,7 @@ $Enabled = 'HKLM:\SOFTWARE\HyperI\Agent\ChannelEnabled'
 $ShippedOff = @('Microsoft-Windows-CAPI2/Operational', 'Microsoft-Windows-DriverFrameworks-UserMode/Operational', 'Microsoft-Windows-LSA/Operational', 'Microsoft-Windows-TaskScheduler/Operational')
 
 function Channels {
-    $names = @('Microsoft-Windows-CAPI2/Operational', 'Microsoft-Windows-SMBClient/Operational', 'Microsoft-IIS-Configuration/Operational')
+    $names = @('Microsoft-Windows-CAPI2/Operational', 'Microsoft-Windows-SMBClient/Operational', 'Microsoft-Windows-SMBServer/Audit', 'Microsoft-IIS-Configuration/Operational')
     if (-not (Get-LocalGroup -SID 'S-1-5-32-573' -ErrorAction SilentlyContinue)) {
         $names += 'Security'
     }

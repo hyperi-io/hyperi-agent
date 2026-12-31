@@ -299,7 +299,7 @@
     <CustomAction Id="LeaveReaderGroups" BinaryRef="Wix4UtilCA_$(sys.BUILDARCHSHORT)"
                   DllEntry="WixQuietExec" Execute="deferred" Return="ignore" Impersonate="no" />
 
-    <!-- CAPI2, SMBClient, IIS-Configuration and, on a domain controller, Security deny Event Log
+    <!-- CAPI2, SMBClient, SMBServer, IIS-Configuration and, on a domain controller, Security deny Event Log
          Readers. The script adds the account's read entry and keeps each original, which a full
          uninstall puts back. It also enables CAPI2, DriverFrameworks-UserMode, LSA and
          TaskScheduler Operational, which Windows ships off, and a full uninstall disables the

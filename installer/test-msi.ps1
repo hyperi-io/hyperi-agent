@@ -99,7 +99,7 @@ function RuleFor([string] $path, [string] $sid) {
     }
 }
 
-$Channels = @('Microsoft-Windows-CAPI2/Operational', 'Microsoft-Windows-SMBClient/Operational')
+$Channels = @('Microsoft-Windows-CAPI2/Operational', 'Microsoft-Windows-SMBClient/Operational', 'Microsoft-Windows-SMBServer/Audit')
 $ChannelEntry = "(A;;0x1;;;$ServiceSid)"
 function ChannelAccess([string] $name) { (Get-WinEvent -ListLog $name).SecurityDescriptor }
 # Windows ships these off, and the install turns them on as the edge-integration-windows WEF GPO does.

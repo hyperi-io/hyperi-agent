@@ -39,7 +39,7 @@ Set the integration's `outputs` to `hyperi-agent` in its config file, the `io.hy
 
 ## macOS without the integration
 
-The `syslog` source runs `log stream`. Every level reads SSH and console sign-ins, sudo, account changes, installs, screen locks, passwords and privacy requests that were turned down, and what Gatekeeper or XProtect stopped. `high` adds every privacy request and what an MDM does. The predicates are in [the event rules](../rules/README.md). Each record has `time`, `host` and `key`, and the integration's other fields where the log has them: `process`, `pid`, `uid`, `subsystem`, `category`, `level` and `message`.
+The `syslog` source runs `log stream`. Every level reads SSH and console sign-ins, account changes, screen locks, what Gatekeeper or XProtect stopped, and any sudo, password or privacy request that was turned down. An allowed sudo's command and an install aren't in that log. `high` adds every privacy request and what an MDM does. The predicates are in [the event rules](../rules/README.md). Each record has `time`, `host` and `key`, and the integration's other fields where the log has them: `process`, `pid`, `uid`, `subsystem`, `category`, `level` and `message`.
 
 After a restart `log show` reads from a second before the last record stored and skips what was sent. The 50 ms before that record can go out twice, or 30 seconds in a boot's first 3 minutes. macOS keeps sshd's sign-in lines in memory alone, so one from while the agent was stopped can be lost. A `lossEvent` sends a gap record ahead of it. When the live stream reports one, or more than 8 MB of it waits to be sent, the agent reads on through `log show` from the last record sent. A `unified_log` source's `predicate` replaces the default.
 
@@ -55,11 +55,11 @@ Each level reads `ForwardedEvents`, so a Windows Event Collector sends what othe
 
 Once you change what a list selects, the agent sends the [known noise](filters.md#known-noise) of all of them. A list that is gone, that the Event Log rejects or that others can change is replaced by the built-in one, with a warning.
 
-The lists are written from [rules/collect/windows.json](../rules/README.md), which edge-integration-windows builds its WEF subscriptions from too. Windows ships CAPI2, DriverFrameworks-UserMode, LSA and TaskScheduler Operational off, and that repo's WEF client GPO turns the first three on. The MSI enables all four. A full uninstall disables those it enabled.
+The lists are written from [rules/collect/windows.json](../rules/README.md), which edge-integration-windows builds its WEF subscriptions from too. Windows ships CAPI2, DriverFrameworks-UserMode, LSA and TaskScheduler Operational off. The MSI enables all four. A full uninstall disables those it enabled.
 
 Where the agent runs, keep edge-integration-windows' audit policy GPO and Sysmon but keep its WEF client GPO off so each record arrives once. Put those hosts in a group with a Deny "Apply group policy" entry on the WEF client GPO, in GPMC under Delegation, Advanced.
 
-CAPI2/Operational, SMBClient/Operational and IIS-Configuration/Operational grant read to Administrators alone, and a domain controller has no local Event Log Readers group for Security. So the MSI adds a read entry for the agent's own account to each, and puts the original back on uninstall. IIS-Configuration/Operational is off on a fresh IIS host, so its config change events arrive only once a site turns it on with `wevtutil sl Microsoft-IIS-Configuration/Operational /e:true`.
+CAPI2/Operational, SMBClient/Operational, SMBServer/Audit and IIS-Configuration/Operational grant read to Administrators alone, and a domain controller has no local Event Log Readers group for Security. So the MSI adds a read entry for the agent's own account to each, and puts the original back on uninstall. IIS-Configuration/Operational is off on a fresh IIS host until a site turns it on with `wevtutil sl Microsoft-IIS-Configuration/Operational /e:true`.
 
 ## The load budget
 
