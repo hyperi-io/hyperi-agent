@@ -1,0 +1,12 @@
+hyperi-agent
+Copyright 2026 HYPERI PTY LIMITED
+
+Third-party components
+
+mitre-attack, LicenseRef-MITRE-ATTACK, modified
+  Files: attack/attack.json
+  Licence: LICENSES/mitre-attack-LicenseRef-MITRE-ATTACK.txt
+
+microsoft-sample-subscriptions, MIT, modified
+  Files: rules/collect/windows.json, crates/agent-windows/assets
+  Licence: LICENSES/microsoft-sample-subscriptions-MIT.txt
