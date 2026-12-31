@@ -63,6 +63,12 @@
     "agent_log": "hyperi.log"
   },
   "services": {
+    "389-ds": {
+      "access": "389-ds.access",
+      "audit": "389-ds.audit",
+      "errors": "389-ds.errors",
+      "security": "389-ds.security"
+    },
     "bind": {
       "journal": "bind.journal",
       "log": "bind.log"
@@ -129,6 +135,10 @@
     "flannel": {
       "pods": "flannel.pods"
     },
+    "freeradius": {
+      "journal": "freeradius.journal",
+      "log": "freeradius.log"
+    },
     "haproxy": {
       "journal": "haproxy.journal"
     },
@@ -154,6 +164,11 @@
     "keepalived": {
       "journal": "keepalived.journal"
     },
+    "krb5-kdc": {
+      "journal": "krb5-kdc.journal",
+      "kadmin": "krb5-kdc.kadmin",
+      "kdc": "krb5-kdc.kdc"
+    },
     "kube-control-plane": {
       "apiserver": "kubernetes.apiserver",
       "audit": "kubernetes.audit",
@@ -165,6 +180,11 @@
     },
     "kubelet": {
       "journal": "kubelet.journal"
+    },
+    "lighttpd": {
+      "access": "lighttpd.access",
+      "error": "lighttpd.error",
+      "journal": "lighttpd.journal"
     },
     "mssql": {
       "errorlog": "mssql.errorlog"
@@ -183,6 +203,9 @@
     "nps": {
       "accounting": "nps.accounting"
     },
+    "openvpn": {
+      "log": "openvpn.log"
+    },
     "php-fpm": {
       "error": "php-fpm.error",
       "journal": "php-fpm.journal",
@@ -198,6 +221,13 @@
       "journal": "postgresql.journal",
       "jsonlog": "postgresql.jsonlog",
       "stderr": "postgresql.stderr"
+    },
+    "proftpd": {
+      "controls": "proftpd.controls",
+      "extended": "proftpd.extended",
+      "journal": "proftpd.journal",
+      "log": "proftpd.log",
+      "xferlog": "proftpd.xferlog"
     },
     "rancher": {
       "pods": "rancher.pods"

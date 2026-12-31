@@ -1,0 +1,29 @@
+# Project:   hyperi-agent
+# File:      catalogue/linux/openvpn.yaml
+# Purpose:   OpenVPN: the files each instance's log or log-append names
+#
+# License:   Apache-2.0 - HYPERI PTY LIMITED
+# Copyright: (c) 2026 HYPERI PTY LIMITED
+#
+# With neither set an instance logs to the journal under its own unit, which the system source
+# reads.
+
+id: openvpn
+name: OpenVPN
+os: linux
+copies:
+  glob:
+    - { pattern: "/etc/openvpn/*.conf", instance: "{1}" }
+    - { pattern: "/etc/openvpn/*/*.conf", instance: "{1}-{2}" }
+config:
+  - file: "{copy}"
+format: keyvalue
+logs:
+  - part: log
+    each: { setting: log, word: 1, relative_to: "{config_dir}" }
+    rules: &file
+      - { match: "/*", file: "{value}" }
+      - { skip: "is not an absolute path" }
+  - part: log
+    each: { setting: log-append, word: 1, relative_to: "{config_dir}" }
+    rules: *file

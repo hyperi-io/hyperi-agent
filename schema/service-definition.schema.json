@@ -148,6 +148,11 @@
           "const": "json"
         },
         {
+          "description": "LDIF: `name: value` lines, where one that starts with a space carries on the line above. A\nvalue in base64 (`name:: value`) is not read. Read by `setting`.",
+          "type": "string",
+          "const": "ldif"
+        },
+        {
           "description": "A YAML mapping, read as `json` is, then each `.yaml` and `.yml` file in `<config>.d` by\nname. A key there replaces an earlier one, and `key+` adds to it. Read by `setting`.",
           "type": "string",
           "const": "yaml"
@@ -322,22 +327,7 @@
           "type": "object",
           "properties": {
             "glob": {
-              "type": "object",
-              "properties": {
-                "instance": {
-                  "description": "The copy's name: `{1}`, `{2}` are what the first and second wildcard folder matched.",
-                  "type": "string"
-                },
-                "pattern": {
-                  "description": "An absolute glob.",
-                  "type": "string"
-                }
-              },
-              "additionalProperties": false,
-              "required": [
-                "pattern",
-                "instance"
-              ]
+              "$ref": "#/$defs/Globs"
             }
           },
           "additionalProperties": false,
@@ -358,6 +348,25 @@
             "registry_values"
           ]
         }
+      ]
+    },
+    "CopyGlob": {
+      "description": "A glob that lists copies, and what it names each.",
+      "type": "object",
+      "properties": {
+        "instance": {
+          "description": "The copy's name: `{1}`, `{2}` are what the first and second wildcard folder matched.",
+          "type": "string"
+        },
+        "pattern": {
+          "description": "An absolute glob.",
+          "type": "string"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "pattern",
+        "instance"
       ]
     },
     "CsvSection": {
@@ -736,6 +745,22 @@
           "required": [
             "windows-dns-debug"
           ]
+        }
+      ]
+    },
+    "Globs": {
+      "description": "One glob, or several.",
+      "anyOf": [
+        {
+          "description": "One.",
+          "$ref": "#/$defs/CopyGlob"
+        },
+        {
+          "description": "Several.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/CopyGlob"
+          }
         }
       ]
     },
@@ -1243,7 +1268,7 @@
           ]
         },
         "setting": {
-          "description": "A `keyvalue`, `ini`, `apache`, `xml`, `json` or `yaml` setting.",
+          "description": "A `keyvalue`, `ini`, `apache`, `xml`, `json`, `ldif` or `yaml` setting.",
           "type": [
             "string",
             "null"

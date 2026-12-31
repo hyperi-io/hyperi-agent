@@ -52,7 +52,7 @@ What the agent reads of each. `events` is an Event Log list in the default colle
 
 | Service | Overlays | Linux | Windows |
 |---|---|---|---|
-| `389-ds` | directory | - | - |
+| `389-ds` | directory | logs | - |
 | `ad-cs` | directory | - | logs |
 | `ad-ds` | directory | - | events |
 | `ad-fs` | directory | - | events, logs |
@@ -86,7 +86,7 @@ What the agent reads of each. `events` is an Event Log list in the default colle
 | `file-server` | file | - | events |
 | `flannel` | container | container logs | - |
 | `freeipa` | directory | - | - |
-| `freeradius` | directory | - | - |
+| `freeradius` | directory | logs | - |
 | `gitea` | automation | - | - |
 | `github-runner` | build | - | - |
 | `gitlab` | automation | - | - |
@@ -105,11 +105,12 @@ What the agent reads of each. `events` is an Event Log list in the default colle
 | `keepalived` | proxy | logs | - |
 | `keycloak` | directory | - | - |
 | `knot` | dns | - | - |
-| `krb5-kdc` | directory | - | - |
+| `krb5-kdc` | directory | logs | - |
 | `kube-control-plane` | container | logs, container logs | - |
 | `kube-proxy` | container | container logs | - |
 | `kubelet` | container | logs | - |
 | `libvirt` | hypervisor | - | - |
+| `lighttpd` | web | logs | - |
 | `minio` | file | - | - |
 | `mongodb` | database | - | - |
 | `mssql` | database | - | events, logs |
@@ -122,14 +123,14 @@ What the agent reads of each. `events` is an Event Log list in the default colle
 | `nsd` | dns | - | - |
 | `openbao` | secrets | - | - |
 | `openldap` | directory | logs | - |
-| `openvpn` | vpn | - | - |
+| `openvpn` | vpn | logs | - |
 | `oracle` | database | - | - |
 | `php-fpm` | web | logs | - |
 | `podman` | container | - | - |
 | `postfix` | mail | logs | - |
 | `postgresql` | database | logs | - |
 | `powerdns` | dns | - | - |
-| `proftpd` | file | - | - |
+| `proftpd` | file | logs | - |
 | `proxmox-backup` | backup | - | - |
 | `proxmox-ve` | hypervisor | - | - |
 | `puppet` | automation | - | - |

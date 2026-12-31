@@ -1,0 +1,45 @@
+# Project:   hyperi-agent
+# File:      catalogue/linux/krb5-kdc.yaml
+# Purpose:   MIT Kerberos: the KDC and kadmind logs that krb5.conf's [logging] names
+#
+# License:   Apache-2.0 - HYPERI PTY LIMITED
+# Copyright: (c) 2026 HYPERI PTY LIMITED
+#
+# A daemon [logging] gives no target logs to syslog. [logging] in kdc.conf or in an included
+# file is not read.
+
+id: krb5-kdc
+name: MIT Kerberos
+os: linux
+installed:
+  - unit: krb5-kdc.service
+  - unit: krb5kdc.service
+  - unit: krb5-admin-server.service
+  - unit: kadmin.service
+config:
+  - optional_file: /etc/krb5.conf
+format: ini
+logs:
+  - part: kdc
+    each: { setting: kdc, section: logging, strip_prefix: ["FILE:", "FILE="] }
+    rules: &targets
+      - { match: "/*", file: "{value}" }
+      - { match: ["SYSLOG*", STDERR], journal: true }
+      - { skip: "is not a file" }
+  - part: kdc
+    when: [{ setting: kdc, section: logging, is: unset }]
+    each: { setting: default, section: logging, strip_prefix: ["FILE:", "FILE="] }
+    rules: *targets
+  - part: kadmin
+    each: { setting: admin_server, section: logging, strip_prefix: ["FILE:", "FILE="] }
+    rules: *targets
+  - part: kadmin
+    when: [{ setting: admin_server, section: logging, is: unset }]
+    each: { setting: default, section: logging, strip_prefix: ["FILE:", "FILE="] }
+    rules: *targets
+  - part: journal
+    when: [{ setting: default, section: logging, is: unset }]
+    when_any:
+      - { setting: kdc, section: logging, is: unset }
+      - { setting: admin_server, section: logging, is: unset }
+    journal: true

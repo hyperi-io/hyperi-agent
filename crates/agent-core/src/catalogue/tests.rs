@@ -418,6 +418,19 @@ logs: [{ part: p, file: /v/p.log }]";
         .file("/etc/pg/a/2/pg.conf", "")
         .file("/etc/pg/a-2/1/pg.conf", "");
     check("one name", run(&one_name, &alike), Ok(numbered));
+    let two = glob.replace(
+        "{ glob: { pattern: '/etc/pg/*/*/pg.conf', instance: '{1}-{2}' } }",
+        "{ glob: [{ pattern: '/etc/pg/*.conf', instance: '{1}' }, \
+         { pattern: '/etc/pg/*/*/pg.conf', instance: '{1}-{2}' }] }",
+    );
+    let flat = host.clone().file("/etc/pg/old.conf", "");
+    let all: &[&str] = &["old.conf/main /etc/pg/*.log", both[0], both[1]];
+    check("two globs", run(&two, &flat), Ok(all));
+    check(
+        "two globs, no copy",
+        run(&two, &Mem::default()),
+        Err(&["no file matches /etc/pg/*.conf or /etc/pg/*/*/pg.conf"]),
+    );
     let absent: &[&str] = &[r"HKLM\R\inst-b is absent", "discover.overrides.t.config"];
     check("one key absent", run(values, &host), Err(absent));
     check(
@@ -534,8 +547,12 @@ fn each_format_is_read_with_its_includes_and_a_selector_picks_from_it() {
             "\u{feff}{\"log\": [\"/v/j.log\", {\"x\": 1}, \"/v/l.log\"], \"other\": \"/v/no.log\"}",
         )
         .file("/c/list.json", "[\"/v/j.log\"]")
+        .file(
+            "/c/d.ldif",
+            "# log: /v/no.log\ndn: cn=config\nlog: /v/a-na\n me.log\nlog:: L3Yvbm8ubG9n\nlog: /v/b.log\n",
+        )
         .file("/c/bad.json", "{");
-    let cases: [(&str, &str, &str, Want<'_>); 8] = [
+    let cases: [(&str, &str, &str, Want<'_>); 9] = [
         (
             "nginx",
             "/c/nginx.conf",
@@ -571,6 +588,12 @@ fn each_format_is_read_with_its_includes_and_a_selector_picks_from_it() {
             "/c/d.json",
             "{ setting: log }",
             Ok(&["-/p /v/j.log,/v/l.log"]),
+        ),
+        (
+            "ldif",
+            "/c/d.ldif",
+            "{ setting: log }",
+            Ok(&["-/p /v/a-name.log,/v/b.log"]),
         ),
         (
             "json",

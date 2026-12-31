@@ -149,15 +149,41 @@ pub enum InstallCheck {
 #[serde(rename_all = "snake_case", deny_unknown_fields)]
 pub enum Copies {
     /// Each path a glob matches is a copy, and `{copy}` is that path.
-    Glob {
-        /// An absolute glob.
-        pattern: String,
-        /// The copy's name: `{1}`, `{2}` are what the first and second wildcard folder matched.
-        instance: String,
-    },
+    Glob(Globs),
     /// Each string value of a registry key is a copy: its name names the copy, and `{copy}` is
     /// its data.
     RegistryValues(String),
+}
+
+/// One glob, or several.
+#[derive(Debug, Clone, Deserialize, Serialize, JsonSchema)]
+#[serde(untagged)]
+pub enum Globs {
+    /// One.
+    One(CopyGlob),
+    /// Several.
+    Many(Vec<CopyGlob>),
+}
+
+impl Globs {
+    /// Each glob.
+    #[must_use]
+    pub fn all(&self) -> &[CopyGlob] {
+        match self {
+            Self::One(one) => std::slice::from_ref(one),
+            Self::Many(many) => many,
+        }
+    }
+}
+
+/// A glob that lists copies, and what it names each.
+#[derive(Debug, Clone, Deserialize, Serialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct CopyGlob {
+    /// An absolute glob.
+    pub pattern: String,
+    /// The copy's name: `{1}`, `{2}` are what the first and second wildcard folder matched.
+    pub instance: String,
 }
 
 /// A step 2 lookup. Only `{copy}` is filled in: in a path, a unit name, a registry key and the
@@ -239,6 +265,9 @@ pub enum ConfigFormat {
     /// A JSON object: each string, number or boolean in it, at any depth, is a setting named
     /// by the nearest key above it. Read by `setting`.
     Json,
+    /// LDIF: `name: value` lines, where one that starts with a space carries on the line above. A
+    /// value in base64 (`name:: value`) is not read. Read by `setting`.
+    Ldif,
     /// A YAML mapping, read as `json` is, then each `.yaml` and `.yml` file in `<config>.d` by
     /// name. A key there replaces an earlier one, and `key+` adds to it. Read by `setting`.
     Yaml,
@@ -262,7 +291,7 @@ pub struct Lookup {
     /// With `directive`: the blocks it must sit in, outermost first.
     #[serde(default)]
     pub parents: Vec<String>,
-    /// A `keyvalue`, `ini`, `apache`, `xml`, `json` or `yaml` setting.
+    /// A `keyvalue`, `ini`, `apache`, `xml`, `json`, `ldif` or `yaml` setting.
     pub setting: Option<String>,
     /// With `setting`: the `ini` section it must sit in, or the sections it may.
     pub section: Option<OneOrMany>,

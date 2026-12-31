@@ -1,0 +1,40 @@
+# Project:   hyperi-agent
+# File:      catalogue/linux/proftpd.yaml
+# Purpose:   ProFTPD: the system, transfer, extended and controls logs its config names
+#
+# License:   Apache-2.0 - HYPERI PTY LIMITED
+# Copyright: (c) 2026 HYPERI PTY LIMITED
+#
+# With no SystemLog the server logs to syslog, and with no TransferLog it writes
+# /var/log/xferlog.
+
+id: proftpd
+name: ProFTPD
+os: linux
+installed:
+  - unit: proftpd.service
+  - file: /etc/proftpd/proftpd.conf
+  - file: /etc/proftpd.conf
+config:
+  - file: /etc/proftpd/proftpd.conf
+  - file: /etc/proftpd.conf
+format: apache
+logs:
+  - part: log
+    each: { setting: SystemLog, word: 1 }
+    rules: &targets
+      - { match: [NONE, none], skip: true }
+      - { match: "/*", file: "{value}" }
+      - { skip: "is not an absolute path" }
+  - part: journal
+    when: [{ setting: SystemLog, is: unset }]
+    journal: true
+  - part: xferlog
+    each: { setting: TransferLog, word: 1, default: /var/log/xferlog }
+    rules: *targets
+  - part: extended
+    each: { setting: ExtendedLog, word: 1 }
+    rules: *targets
+  - part: controls
+    each: { setting: ControlsLog, word: 1 }
+    rules: *targets

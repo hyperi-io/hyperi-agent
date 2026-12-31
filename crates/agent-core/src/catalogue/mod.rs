@@ -116,6 +116,30 @@ const BUILT_IN: &[(&str, &str)] = &[
         include_str!("../../../../catalogue/linux/vsftpd.yaml"),
     ),
     (
+        "catalogue/linux/freeradius.yaml",
+        include_str!("../../../../catalogue/linux/freeradius.yaml"),
+    ),
+    (
+        "catalogue/linux/389-ds.yaml",
+        include_str!("../../../../catalogue/linux/389-ds.yaml"),
+    ),
+    (
+        "catalogue/linux/krb5-kdc.yaml",
+        include_str!("../../../../catalogue/linux/krb5-kdc.yaml"),
+    ),
+    (
+        "catalogue/linux/proftpd.yaml",
+        include_str!("../../../../catalogue/linux/proftpd.yaml"),
+    ),
+    (
+        "catalogue/linux/lighttpd.yaml",
+        include_str!("../../../../catalogue/linux/lighttpd.yaml"),
+    ),
+    (
+        "catalogue/linux/openvpn.yaml",
+        include_str!("../../../../catalogue/linux/openvpn.yaml"),
+    ),
+    (
         "catalogue/linux/kubelet.yaml",
         include_str!("../../../../catalogue/linux/kubelet.yaml"),
     ),
@@ -689,14 +713,14 @@ fn check(def: &Definition) -> Result<(), (String, String)> {
         }
         if !matches!(
             def.format,
-            ConfigFormat::None | ConfigFormat::Xml | ConfigFormat::Json
+            ConfigFormat::None | ConfigFormat::Xml | ConfigFormat::Json | ConfigFormat::Ldif
         ) {
             return Err((
                 "format".into(),
-                "follows includes by paths that start at `/`, which a Windows path does not: use `xml`, `json` or `none`".into(),
+                "follows includes by paths that start at `/`, which a Windows path does not: use `xml`, `json`, `ldif` or `none`".into(),
             ));
         }
-        if matches!(def.copies, Some(Copies::Glob { .. })) {
+        if matches!(def.copies, Some(Copies::Glob(_))) {
             return Err((
                 "copies".into(),
                 "`glob` lists paths from `/`, which a Windows path does not: use `registry_values`"
@@ -865,6 +889,7 @@ fn check_lookup(
             | ConfigFormat::Apache
             | ConfigFormat::Xml
             | ConfigFormat::Json
+            | ConfigFormat::Ldif
             | ConfigFormat::Yaml,
             _,
         )
@@ -886,7 +911,7 @@ fn check_lookup(
         (Selector::Directive(..), ..) => return Err("`directive` reads `format: nginx`".into()),
         (Selector::Setting(..), ..) => {
             return Err(
-                "`setting` reads `format: keyvalue`, `ini`, `apache`, `xml`, `json` or `yaml`"
+                "`setting` reads `format: keyvalue`, `ini`, `apache`, `xml`, `json`, `ldif` or `yaml`"
                     .into(),
             );
         }

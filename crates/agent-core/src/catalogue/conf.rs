@@ -651,6 +651,29 @@ pub fn json_settings(text: &str) -> Result<Vec<Setting>, String> {
     tree_settings(&value).ok_or_else(|| "is not a JSON object".to_owned())
 }
 
+/// The settings of an LDIF file. A value in base64 is left out.
+#[must_use]
+pub fn ldif_settings(text: &str) -> Vec<Setting> {
+    let mut lines: Vec<String> = Vec::new();
+    for line in text.trim_start_matches('\u{feff}').lines() {
+        match (line.strip_prefix(' '), lines.last_mut()) {
+            (Some(rest), Some(last)) => last.push_str(rest),
+            _ => lines.push(line.to_owned()),
+        }
+    }
+    lines
+        .iter()
+        .filter(|line| !line.starts_with('#'))
+        .filter_map(|line| line.split_once(':'))
+        .filter(|(_, value)| !value.starts_with(':'))
+        .map(|(name, value)| Setting {
+            section: String::new(),
+            name: name.to_owned(),
+            value: value.trim().to_owned(),
+        })
+        .collect()
+}
+
 /// The settings of a YAML mapping, read as [`json_settings`] reads a JSON object.
 ///
 /// # Errors

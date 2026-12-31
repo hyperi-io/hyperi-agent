@@ -57,7 +57,7 @@ logs:
 ```
 
 - `config`: the first lookup that resolves wins. `unit_arg` reads a flag from the unit's `ExecStart`, and `unit_env` a variable its `Environment` sets. `file` takes a fixed path, and `optional_file` one the service may not have, which then holds nothing so each value takes its default. On Windows `registry` reads a path from a registry value, and `registry_key` names the key that `registry` selectors read.
-- `format` picks the parser: `keyvalue` (`name = value` lines), `ini` (`[section]` files), `nginx` (block configs), `apache` (httpd's directives and includes), `xml`, `json` or `yaml`. `none` parses nothing.
+- `format` picks the parser: `keyvalue` (`name = value` lines), `ini` (`[section]` files), `nginx` (block configs), `apache` (httpd's directives and includes), `xml`, `json`, `ldif` or `yaml`. `none` parses nothing.
 - `each` reads every value of a setting, and `rules` map each value to a file, the journal, or a skip with a reason. The first matching rule wins, and a rule with no `match` catches the rest. A rule's `extension` is added to a file name that has no `.`.
 - A `host` value reads the host's name: `name` whole, or `short` up to its first `.`, as MySQL names its default logs.
 

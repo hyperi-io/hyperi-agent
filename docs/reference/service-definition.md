@@ -59,7 +59,9 @@ its `value` attribute, its own text or its `Value` child's text. An element with
 is not a setting. Read by `setting`. Must be: `"xml"`.
     - <a id="-defs/ConfigFormat/oneOf/6"></a>*string*: A JSON object: each string, number or boolean in it, at any depth, is a setting named
 by the nearest key above it. Read by `setting`. Must be: `"json"`.
-    - <a id="-defs/ConfigFormat/oneOf/7"></a>*string*: A YAML mapping, read as `json` is, then each `.yaml` and `.yml` file in `<config>.d` by
+    - <a id="-defs/ConfigFormat/oneOf/7"></a>*string*: LDIF: `name: value` lines, where one that starts with a space carries on the line above. A
+value in base64 (`name:: value`) is not read. Read by `setting`. Must be: `"ldif"`.
+    - <a id="-defs/ConfigFormat/oneOf/8"></a>*string*: A YAML mapping, read as `json` is, then each `.yaml` and `.yml` file in `<config>.d` by
 name. A key there replaces an earlier one, and `key+` adds to it. Read by `setting`. Must be: `"yaml"`.
 - <a id="-defs/ConfigLookup"></a>**`ConfigLookup`**: A step 2 lookup. Only `{copy}` is filled in: in a path, a unit name, a registry key and the
 `file` of `unit_arg`.
@@ -94,12 +96,13 @@ does is removed. Default: `[]`.
 - <a id="-defs/Copies"></a>**`Copies`**: Where the copies of a service are listed.
   - **One of**
     - <a id="-defs/Copies/oneOf/0"></a>**`glob`** *object*: Each path a glob matches is a copy, and `{copy}` is that path. Cannot contain additional properties.
-      - <a id="-defs/Copies/oneOf/0/properties/glob"></a>**`glob`** *(object, required)*: Cannot contain additional properties.
-        - <a id="-defs/Copies/oneOf/0/properties/glob/properties/instance"></a>**`instance`** *(string, required)*: The copy's name: `{1}`, `{2}` are what the first and second wildcard folder matched.
-        - <a id="-defs/Copies/oneOf/0/properties/glob/properties/pattern"></a>**`pattern`** *(string, required)*: An absolute glob.
+      - <a id="-defs/Copies/oneOf/0/properties/glob"></a>**`glob`** *(required)*: Refer to *[#/$defs/Globs](#-defs/Globs)*.
     - <a id="-defs/Copies/oneOf/1"></a>**`registry_values`** *object*: Each string value of a registry key is a copy: its name names the copy, and `{copy}` is
 its data. Cannot contain additional properties.
       - <a id="-defs/Copies/oneOf/1/properties/registry_values"></a>**`registry_values`** *(string, required)*
+- <a id="-defs/CopyGlob"></a>**`CopyGlob`** *(object)*: A glob that lists copies, and what it names each. Cannot contain additional properties.
+  - <a id="-defs/CopyGlob/properties/instance"></a>**`instance`** *(string, required)*: The copy's name: `{1}`, `{2}` are what the first and second wildcard folder matched.
+  - <a id="-defs/CopyGlob/properties/pattern"></a>**`pattern`** *(string, required)*: An absolute glob.
 - <a id="-defs/CsvSection"></a>**`CsvSection`** *(object)*: CSV settings. Cannot contain additional properties.
   - <a id="-defs/CsvSection/properties/columns"></a>**`columns`** *(array)*: The field names, in place of a header line. Needed when `header` is `false`, and not
 allowed when it is `true`. Default: `[]`.
@@ -192,6 +195,11 @@ fields under `event` (`dns.question.name`, `dns.question.type`, `dns.response_co
 is the line's, host-local. A line that is not a `PACKET` line is dropped, and one that
 is but does not parse keeps its message with `event.parse_error`. Cannot contain additional properties.
       - <a id="-defs/FormatSection/oneOf/5/properties/windows-dns-debug"></a>**`windows-dns-debug`** *(required)*: Refer to *[#/$defs/DnsDebugSection](#-defs/DnsDebugSection)*.
+- <a id="-defs/Globs"></a>**`Globs`**: One glob, or several.
+  - **Any of**
+    - <a id="-defs/Globs/anyOf/0"></a>: One. Refer to *[#/$defs/CopyGlob](#-defs/CopyGlob)*.
+    - <a id="-defs/Globs/anyOf/1"></a>*array*: Several.
+      - <a id="-defs/Globs/anyOf/1/items"></a>**Items**: Refer to *[#/$defs/CopyGlob](#-defs/CopyGlob)*.
 - <a id="-defs/HostName"></a>**`HostName`**: How much of the host's name a `host` lookup reads.
   - **One of**
     - <a id="-defs/HostName/oneOf/0"></a>*string*: The whole name. Must be: `"name"`.
@@ -334,7 +342,7 @@ value that starts with a `strip_prefix` is kept too. Default: `[]`.
     - **Any of**
       - <a id="-defs/Lookup/properties/section/anyOf/0"></a>: Refer to *[#/$defs/OneOrMany](#-defs/OneOrMany)*.
       - <a id="-defs/Lookup/properties/section/anyOf/1"></a>*null*
-  - <a id="-defs/Lookup/properties/setting"></a>**`setting`** *(string or null)*: A `keyvalue`, `ini`, `apache`, `xml`, `json` or `yaml` setting.
+  - <a id="-defs/Lookup/properties/setting"></a>**`setting`** *(string or null)*: A `keyvalue`, `ini`, `apache`, `xml`, `json`, `ldif` or `yaml` setting.
   - <a id="-defs/Lookup/properties/strip_prefix"></a>**`strip_prefix`** *(array)*: Prefixes the value may start with, the first that does is removed. Default: `[]`.
     - <a id="-defs/Lookup/properties/strip_prefix/items"></a>**Items** *(string)*
   - <a id="-defs/Lookup/properties/unit_arg"></a>**`unit_arg`**: Each argument a flag has in the start command of the service's systemd units.

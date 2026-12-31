@@ -15,12 +15,12 @@ use std::sync::Arc;
 use super::Handler;
 use super::conf::{
     Apache, Includes, Item, Passed, Reader, Setting, Unset, dir_of, documented_default, fold,
-    has_extension, json_settings, name_value, natural_key, resolve, substitute, walk_blocks, words,
-    xml_settings, yaml_settings,
+    has_extension, json_settings, ldif_settings, name_value, natural_key, resolve, substitute,
+    walk_blocks, words, xml_settings, yaml_settings,
 };
 use super::definition::{
-    ConfigFormat, ConfigLookup, Copies, Definition, EventLog, HostName, InstallCheck, Is, Log,
-    Lookup, OneOrMany, Os, Selector, Skip, UnitFlag, Variables,
+    ConfigFormat, ConfigLookup, Copies, CopyGlob, Definition, EventLog, HostName, InstallCheck, Is,
+    Log, Lookup, OneOrMany, Os, Selector, Skip, UnitFlag, Variables,
 };
 use super::found::{Found, dollar_variable, glob_pattern, percent_variable, whole_segment};
 use super::probe::{OwnedBy, Probe};
@@ -138,32 +138,11 @@ impl DefinedService {
     /// [`Self::copies`] under the names the definition gives them.
     fn listed(&self, copies: &Copies) -> Vec<(String, String, String)> {
         match copies {
-            Copies::Glob { pattern, instance } => {
-                let wild: Vec<usize> = Path::new(pattern)
-                    .components()
-                    .enumerate()
-                    .filter(|(_, part)| {
-                        part.as_os_str().to_string_lossy().contains(['*', '?', '['])
-                    })
-                    .map(|(at, _)| at)
-                    .collect();
-                super::conf::expand(self.probe.as_ref(), Path::new(pattern))
-                    .into_iter()
-                    .map(|path| {
-                        let parts: Vec<String> = path
-                            .components()
-                            .map(|part| part.as_os_str().to_string_lossy().into_owned())
-                            .collect();
-                        let mut name = instance.clone();
-                        for (n, at) in wild.iter().enumerate() {
-                            let got = parts.get(*at).map_or_default(String::as_str);
-                            name = name.replace(&format!("{{{}}}", n + 1), got);
-                        }
-                        let shown = path.display().to_string();
-                        (name, shown.clone(), format!("{shown} exists"))
-                    })
-                    .collect()
-            }
+            Copies::Glob(globs) => globs
+                .all()
+                .iter()
+                .flat_map(|glob| self.globbed(glob))
+                .collect(),
             Copies::RegistryValues(key) => self
                 .probe
                 .string_values(key)
@@ -176,6 +155,32 @@ impl DefinedService {
                 })
                 .collect(),
         }
+    }
+
+    /// The copies one glob lists: each one's name, its path and how it was found.
+    fn globbed(&self, glob: &CopyGlob) -> Vec<(String, String, String)> {
+        let wild: Vec<usize> = Path::new(&glob.pattern)
+            .components()
+            .enumerate()
+            .filter(|(_, part)| part.as_os_str().to_string_lossy().contains(['*', '?', '[']))
+            .map(|(at, _)| at)
+            .collect();
+        super::conf::expand(self.probe.as_ref(), Path::new(&glob.pattern))
+            .into_iter()
+            .map(|path| {
+                let parts: Vec<String> = path
+                    .components()
+                    .map(|part| part.as_os_str().to_string_lossy().into_owned())
+                    .collect();
+                let mut name = glob.instance.clone();
+                for (n, at) in wild.iter().enumerate() {
+                    let got = parts.get(*at).map_or_default(String::as_str);
+                    name = name.replace(&format!("{{{}}}", n + 1), got);
+                }
+                let shown = path.display().to_string();
+                (name, shown.clone(), format!("{shown} exists"))
+            })
+            .collect()
     }
 
     /// What `{copy}` is for `installed`.
@@ -504,10 +509,18 @@ impl Service for DefinedService {
         let found = self.copies(copies);
         if found.is_empty() {
             let (unseen, none) = match copies {
-                Copies::Glob { pattern, .. } => (
-                    super::conf::unlisted(self.probe.as_ref(), Path::new(pattern)),
-                    format!("no file matches {pattern}"),
-                ),
+                Copies::Glob(globs) => {
+                    let patterns: Vec<&str> = globs
+                        .all()
+                        .iter()
+                        .map(|glob| glob.pattern.as_str())
+                        .collect();
+                    let unlisted = patterns.iter().find_map(|pattern| {
+                        super::conf::unlisted(self.probe.as_ref(), Path::new(pattern))
+                    });
+                    let none = format!("no file matches {}", patterns.join(" or "));
+                    (unlisted, none)
+                }
                 Copies::RegistryValues(key) => (
                     self.probe.unread_key(key),
                     format!("HKLM\\{key} lists no copy"),
@@ -877,7 +890,10 @@ impl Scope<'_> {
                 reader.passed.refused.extend(apache.refused);
                 settings
             }
-            format @ (ConfigFormat::Xml | ConfigFormat::Json | ConfigFormat::Yaml) => {
+            format @ (ConfigFormat::Xml
+            | ConfigFormat::Json
+            | ConfigFormat::Ldif
+            | ConfigFormat::Yaml) => {
                 if !probe.exists(self.config) {
                     let own = self.config.to_string_lossy();
                     let copy = self.copy.as_deref();
@@ -910,6 +926,7 @@ impl Scope<'_> {
                 let parsed = match format {
                     ConfigFormat::Xml => xml_settings(&text),
                     ConfigFormat::Json => json_settings(&text),
+                    ConfigFormat::Ldif => Ok(ldif_settings(&text)),
                     _ => yaml_settings(&text, &self.config.display().to_string()),
                 };
                 match parsed {

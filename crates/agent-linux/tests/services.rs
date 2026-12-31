@@ -65,6 +65,16 @@ const EXIM_DEBIAN: &str = include_str!("fixtures/exim-debian.conf");
 const EXIM_RHEL: &str = include_str!("fixtures/exim-rhel.conf");
 const VSFTPD_DEBIAN: &str = include_str!("fixtures/vsftpd-debian.conf");
 const VSFTPD_RHEL: &str = include_str!("fixtures/vsftpd-rhel.conf");
+const RADIUS_DEBIAN: &str = include_str!("fixtures/radiusd-debian.conf");
+const RADIUS_RHEL: &str = include_str!("fixtures/radiusd-rhel.conf");
+const DSE_LDIF: &str = include_str!("fixtures/389-dse.ldif");
+const KRB5_DEBIAN: &str = include_str!("fixtures/krb5-debian.conf");
+const KRB5_RHEL: &str = include_str!("fixtures/krb5-rhel.conf");
+const PROFTPD_DEBIAN: &str = include_str!("fixtures/proftpd-debian.conf");
+const PROFTPD_RHEL: &str = include_str!("fixtures/proftpd-rhel.conf");
+const LIGHTTPD_DEBIAN: &str = include_str!("fixtures/lighttpd-debian.conf");
+const LIGHTTPD_RHEL: &str = include_str!("fixtures/lighttpd-rhel.conf");
+const OPENVPN: &str = include_str!("fixtures/openvpn-server.conf");
 
 const UNIT_DIR: &str = "/usr/lib/systemd/system";
 
@@ -274,7 +284,7 @@ const NO_FILE: &str = "an include matches no file";
 const NO_HOST_NAME: &str = "slow log not read: base: host is not set";
 
 /// Every Linux built-in, in catalogue order.
-const LINUX_IDS: [&str; 39] = [
+const LINUX_IDS: [&str; 45] = [
     "nginx",
     "httpd",
     "postgresql",
@@ -292,6 +302,12 @@ const LINUX_IDS: [&str; 39] = [
     "valkey",
     "exim",
     "vsftpd",
+    "freeradius",
+    "389-ds",
+    "krb5-kdc",
+    "proftpd",
+    "lighttpd",
+    "openvpn",
     "kubelet",
     "containerd",
     "crio",
@@ -952,7 +968,7 @@ fn docker_reads_its_containers_under_the_data_root_daemon_json_names() {
 #[test]
 fn a_service_is_not_installed_without_its_unit_or_config_and_the_reason_names_both() {
     let kubernetes: &[&str] = &["kubelet.service", "k3s.service", "rke2-agent.service"];
-    let rows: [(&str, &[&str]); 39] = [
+    let rows: [(&str, &[&str]); 45] = [
         ("nginx", &["nginx.service", "/etc/nginx/nginx.conf"]),
         ("httpd", &["apache2.service", "/etc/httpd/conf/httpd.conf"]),
         ("postgresql", &["/etc/postgresql", "postgresql*.service"]),
@@ -970,6 +986,18 @@ fn a_service_is_not_installed_without_its_unit_or_config_and_the_reason_names_bo
         ("valkey", &["valkey.service", "/etc/valkey/valkey.conf"]),
         ("exim", &["exim4.service", "/etc/exim/exim.conf"]),
         ("vsftpd", &["vsftpd.service", "/etc/vsftpd.conf"]),
+        (
+            "freeradius",
+            &["radiusd.service", "/etc/raddb/radiusd.conf"],
+        ),
+        ("389-ds", &["/etc/dirsrv/slapd-*/dse.ldif"]),
+        ("krb5-kdc", &["krb5-kdc.service", "krb5kdc.service"]),
+        ("proftpd", &["proftpd.service", "/etc/proftpd.conf"]),
+        (
+            "lighttpd",
+            &["lighttpd.service", "/etc/lighttpd/lighttpd.conf"],
+        ),
+        ("openvpn", &["/etc/openvpn/*.conf", "/etc/openvpn/*/*.conf"]),
         ("kubelet", &["kubelet.service"]),
         ("containerd", &["containerd.service"]),
         ("crio", &["crio.service"]),
@@ -993,11 +1021,12 @@ fn a_service_is_not_installed_without_its_unit_or_config_and_the_reason_names_bo
         ("falco-pods", kubernetes),
         ("tetragon", &["tetragon.service", "tetragon.log"]),
     ];
-    // PHP's command line alone is not PHP-FPM.
+    // PHP's command line alone is not PHP-FPM, nor is a Kerberos client's config a KDC.
     let empty = Fs::default()
         .file("/etc/php.ini", "")
         .file("/etc/php.d/20-curl.ini", "")
         .file("/etc/php/8.4/cli/php.ini", "")
+        .file("/etc/krb5.conf", KRB5_RHEL)
         .host();
     let listed: Vec<&str> = rows.iter().map(|(id, _)| *id).collect();
     let mut sorted = listed.clone();
@@ -1013,6 +1042,18 @@ fn a_service_is_not_installed_without_its_unit_or_config_and_the_reason_names_bo
             assert!(why.contains(needle), "{id}: `{needle}` not in: {why}");
         }
     }
+}
+
+#[test]
+fn openvpns_sample_config_names_no_log_to_read() {
+    let host = Fs::default()
+        .file("/etc/openvpn/server/server.conf", OPENVPN)
+        .host();
+    let openvpn = svc(&host, "openvpn");
+    let copies = openvpn.installed().unwrap();
+    let config = openvpn.config_of(&copies[0]).unwrap();
+    let why = openvpn.logs_from(&copies[0], &config).unwrap_err().why;
+    assert!(why.contains("log"), "{why}");
 }
 
 #[test]
@@ -2871,6 +2912,32 @@ fn a_packaged_config_gives_the_packaged_log_and_a_moved_one_is_found() {
     let ftp = |path: &str, conf: String| with("vsftpd.service", path, &conf);
     let ftp_debian = |extra| ftp("/etc/vsftpd.conf", format!("{VSFTPD_DEBIAN}{extra}"));
     let ftp_rhel = |extra| ftp("/etc/vsftpd/vsftpd.conf", format!("{VSFTPD_RHEL}{extra}"));
+    let radius_debian = |conf: &str| {
+        with(
+            "freeradius.service",
+            "/etc/freeradius/3.0/radiusd.conf",
+            conf,
+        )
+    };
+    let radius_rhel = |conf: &str| with("radiusd.service", "/etc/raddb/radiusd.conf", conf);
+    let dse = |conf: &str| Fs::default().file("/etc/dirsrv/slapd-probe/dse.ldif", conf);
+    let ds_log = |part, leaf: &str| file(part, &format!("/var/log/dirsrv/slapd-probe/{leaf}"));
+    let ds_stock = || {
+        vec![
+            ds_log("access", "access"),
+            ds_log("security", "security"),
+            ds_log("errors", "errors"),
+        ]
+    };
+    let kdc = |conf: &str| with("krb5kdc.service", "/etc/krb5.conf", conf);
+    let proftpd = |path: &str, conf: &str| with("proftpd.service", path, conf);
+    let proftpd_debian = |conf: &str| proftpd("/etc/proftpd/proftpd.conf", conf);
+    let lighttpd = |conf: &str| with("lighttpd.service", "/etc/lighttpd/lighttpd.conf", conf);
+    let lighttpd_rhel =
+        |conf: &str| lighttpd(conf).file("/etc/lighttpd/conf.d/access_log.conf", "");
+    // RHEL's includes are built from a variable, so none is followed.
+    let unfollowed: &[&str] = &[NO_FILE, NO_FILE];
+    let vpn = |conf: &str| Fs::default().file("/etc/openvpn/server/server.conf", conf);
 
     let rows: Vec<Read> = vec![
         (
@@ -3054,6 +3121,184 @@ fn a_packaged_config_gives_the_packaged_log_and_a_moved_one_is_found() {
             "vsftpd",
             ftp_debian("syslog_enable=YES\n"),
             vec![journal("vsftpd.service")],
+            &[],
+        ),
+        (
+            "Debian's config",
+            "freeradius",
+            radius_debian(RADIUS_DEBIAN),
+            vec![file("log", "/var/log/freeradius/radius.log")],
+            &[],
+        ),
+        (
+            "RHEL's config, whose log folder names another setting",
+            "freeradius",
+            radius_rhel(RADIUS_RHEL),
+            vec![file("log", "/var/log/radius/radius.log")],
+            &[],
+        ),
+        (
+            "a moved log folder",
+            "freeradius",
+            radius_rhel(&RADIUS_RHEL.replace("${localstatedir}/log/radius", "/srv/radius")),
+            vec![file("log", "/srv/radius/radius.log")],
+            &[],
+        ),
+        (
+            "sent to syslog",
+            "freeradius",
+            radius_debian(&RADIUS_DEBIAN.replace("destination = files", "destination = syslog")),
+            vec![journal("freeradius.service")],
+            &[],
+        ),
+        (
+            "a new instance's config",
+            "389-ds",
+            dse(DSE_LDIF),
+            ds_stock(),
+            &[],
+        ),
+        (
+            "a moved log, with the audit log on",
+            "389-ds",
+            dse(&format!(
+                "{}nsslapd-auditlog-logging-enabled: on\n",
+                DSE_LDIF.replace("/var/log/dirsrv/slapd-probe/errors", "/srv/ds/errors")
+            )),
+            vec![
+                ds_log("access", "access"),
+                ds_log("security", "security"),
+                file("errors", "/srv/ds/errors"),
+                ds_log("audit", "audit"),
+            ],
+            &[],
+        ),
+        (
+            "an instance whose name is long enough to fold a line",
+            "389-ds",
+            dse(
+                "nsslapd-errorlog: /var/log/dirsrv/slapd-IDM-CORP-EXAMPLE-COM-AU-SITE-ONE/er\n rors\n",
+            ),
+            vec![file(
+                "errors",
+                "/var/log/dirsrv/slapd-IDM-CORP-EXAMPLE-COM-AU-SITE-ONE/errors",
+            )],
+            &[],
+        ),
+        (
+            "Debian's config, which has no [logging]",
+            "krb5-kdc",
+            kdc(KRB5_DEBIAN),
+            vec![journal("krb5kdc.service")],
+            &[],
+        ),
+        (
+            "RHEL's config",
+            "krb5-kdc",
+            kdc(KRB5_RHEL),
+            vec![
+                file("kdc", "/var/log/krb5kdc.log"),
+                file("kadmin", "/var/log/kadmind.log"),
+            ],
+            &[],
+        ),
+        (
+            "one moved log, and the other daemon on the default",
+            "krb5-kdc",
+            kdc("[logging]\n default = FILE=/srv/k/all.log\n kdc = FILE:/srv/k/kdc.log\n"),
+            vec![
+                file("kadmin", "/srv/k/all.log"),
+                file("kdc", "/srv/k/kdc.log"),
+            ],
+            &[],
+        ),
+        (
+            "Debian's config",
+            "proftpd",
+            proftpd_debian(PROFTPD_DEBIAN),
+            vec![
+                file("xferlog", "/var/log/proftpd/xferlog"),
+                file("log", "/var/log/proftpd/proftpd.log"),
+                file("controls", "/var/log/proftpd/controls.log"),
+            ],
+            &[NO_FILE, NO_FILE],
+        ),
+        (
+            "RHEL's config, which names no SystemLog or TransferLog",
+            "proftpd",
+            proftpd("/etc/proftpd.conf", PROFTPD_RHEL),
+            vec![
+                file("controls", "/var/log/proftpd/controls.log"),
+                journal("proftpd.service"),
+                file("xferlog", "/var/log/xferlog"),
+            ],
+            &[NO_FILE, NO_FILE],
+        ),
+        (
+            "a moved log, and no transfer log",
+            "proftpd",
+            proftpd_debian("SystemLog /srv/ftp/p.log\nTransferLog NONE\n"),
+            vec![file("log", "/srv/ftp/p.log")],
+            &[],
+        ),
+        (
+            "Debian's config",
+            "lighttpd",
+            lighttpd(LIGHTTPD_DEBIAN),
+            vec![file("error", "/var/log/lighttpd/error.log")],
+            &[NO_FILE],
+        ),
+        (
+            "Debian's access log, enabled and moved",
+            "lighttpd",
+            lighttpd(LIGHTTPD_DEBIAN).file(
+                "/etc/lighttpd/conf-enabled/10-accesslog.conf",
+                "accesslog.filename = \"/srv/l/access.log\"\n",
+            ),
+            vec![
+                file("error", "/var/log/lighttpd/error.log"),
+                file("access", "/srv/l/access.log"),
+            ],
+            &[],
+        ),
+        (
+            "RHEL's config",
+            "lighttpd",
+            lighttpd_rhel(LIGHTTPD_RHEL),
+            vec![
+                file("error", "/var/log/lighttpd/error.log"),
+                file("access", "/var/log/lighttpd/access.log"),
+            ],
+            unfollowed,
+        ),
+        (
+            "a moved log folder",
+            "lighttpd",
+            lighttpd_rhel(&LIGHTTPD_RHEL.replace("\"/var/log/lighttpd\"", "\"/srv/light\"")),
+            vec![
+                file("error", "/srv/light/error.log"),
+                file("access", "/srv/light/access.log"),
+            ],
+            unfollowed,
+        ),
+        (
+            "a moved log of each kind",
+            "openvpn",
+            vpn(&format!("{OPENVPN}log /srv/vpn/a.log\nlog-append b.log\n")),
+            vec![(
+                "log",
+                strings(&["/srv/vpn/a.log", "/etc/openvpn/server/b.log"]),
+            )],
+            &[],
+        ),
+        (
+            "a config straight in Debian's folder",
+            "openvpn",
+            Fs::default().file(
+                "/etc/openvpn/office.conf",
+                "log-append /var/log/office.log\n",
+            ),
+            vec![file("log", "/var/log/office.log")],
             &[],
         ),
     ];
