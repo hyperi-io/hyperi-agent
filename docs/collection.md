@@ -20,7 +20,7 @@ A log that is a pipe or has a second hard link counts as missing, but the agent 
 
 From the journal, `system` leaves out the auth facilities (which `auth` reads), the agent's lines and audit records where auditd's log can be read.
 
-On a host edge-integration-linux set up, set its `hyperi_audit_forward: false` so its rsyslog forwarder stops and each record reaches the receiver once. auditd keeps its rules.
+On a host edge-integration-linux set up, set its `hyperi_forward: false` so its rsyslog forwarder stops and each record reaches the receiver once. auditd keeps its rules.
 
 ## macOS
 

@@ -7,6 +7,53 @@ hyperi-agent and the endpoint integrations for Linux, Windows and macOS grew up 
 - [Profiles](profiles.md): the levels, overlays and services, and what each is there to show.
 - Event rules: what to collect, the known noise to leave out and the [ATT&CK labels](attack-labels.md).
 - The [TLS check](checks.md): the profiles it compares with and the record it sends.
+- Settings and words: each thing has one name, in code, config and docs.
+
+## Settings and words
+
+`leave_out` is `hyperi_leave_out` in Ansible, `-LeaveOut` in PowerShell and `--leave-out` in a shell. A setting for one Ansible role has the role's name in front, such as `hyperi_agent_profiles`. A switch is `true` or `false`. CI in each repo fails on another name, type or default and on an old name.
+
+<!-- settings: written by scripts/settings.py -->
+<details>
+<summary>Every shared setting</summary>
+
+| Setting | Default | What it does | OS |
+|---|---|---|---|
+| `profiles` | `[]` | A level, overlays and services, which add up | all |
+| `leave_out` | `[]` | Overlays and services to leave off | all |
+| `receiver_address` | empty | Where records go | all |
+| `attack_labels` | `false` | Adds ATT&CK labels | all |
+| `noise_filter` | `true` | Leaves known noise out | Windows, macOS |
+| `noise_filter_except` | `[]` | Ids of known noise to send all the same | Windows, macOS |
+| `tls_check_profile` | `cnsa2` | What `tls-check` compares with | all |
+| `containers` | `false` | Collects from inside containers too | Linux, Windows |
+| `forward` | `true` | `false` where hyperi-agent on the host sends in its place | all |
+| `receiver_transport` | `tcp` | How an integration sends to the receiver | Linux, macOS |
+| `receiver_url` | empty | The receiver's address for `https` | Linux, macOS |
+| `receiver_auth_file` | empty | The file with the `https` auth header | Linux, macOS |
+| `receiver_body` | empty | The format of an `https` body | Linux, macOS |
+| `receiver_port_audit` | `12201` | The port for audit records | Linux, macOS |
+| `receiver_port_syslog` | `12205` | The port for system logs | Linux, macOS |
+| `receiver_tls_ca_file` | empty | The CA the receiver's certificate comes from | Linux, macOS |
+| `receiver_tls_client_cert_file` | empty | The host's certificate, for a receiver that asks for one | Linux |
+| `receiver_tls_client_key_file` | empty | The key of that certificate | Linux |
+| `receiver_tls_server_name` | empty | The name the certificate has to have. Empty, the address | Linux |
+| `receiver_tls_verify` | `true` | `false` encrypts and checks no certificate | Linux |
+| `state` | `present` | `absent` takes the product off the host | all |
+| `uninstall` | `false` | What `state: absent` is in a script | all |
+| `purge` | `false` | Takes the unsent records off as well | all |
+| `arrival_check` | empty | A task file run last, to check that events arrived | all |
+
+</details>
+
+| Say | Not |
+|---|---|
+| ATT&CK labels | MITRE tags, MITRE labels, ATT&CK tags |
+| TLS check | TLS compliance, CNSA check |
+| noise filter | junk filter |
+| profile | use case profile, use-case profile |
+
+<!-- /settings -->
 
 ## How it stays that way
 

@@ -82,6 +82,9 @@ READ = {
         f"rules/profiles/{name}.json"
         for name in ("schema", "labels", "services", "goals", "standards")
     ),
+    # scripts/settings.py reads these.
+    "rules/settings.json",
+    "rules/settings.schema.json",
     "rules/schema.json",
     "rules/fields.json",
     *(
