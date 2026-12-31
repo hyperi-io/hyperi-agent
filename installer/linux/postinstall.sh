@@ -22,6 +22,11 @@ if ! getent passwd "${user}" >/dev/null; then
 		adduser -S -D -H -h /var/lib/hyperi-agent -s /sbin/nologin -G "${user}" -g "HyperI Agent" "${user}"
 	fi
 fi
+# An uninstall leaves unsent records as root's, and systemd before 235 and OpenRC give the folder alone back.
+state=/var/lib/hyperi-agent
+if [ -d "${state}" ] && [ ! -L "${state}" ] && [ "$(stat -c %u "${state}")" = 0 ]; then
+	chown -hR "${user}:${user}" "${state}"
+fi
 # Members read the whole journal.
 if getent group systemd-journal >/dev/null; then
 	if command -v usermod >/dev/null; then

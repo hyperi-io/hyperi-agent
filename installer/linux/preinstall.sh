@@ -39,6 +39,7 @@ case "${free_kb}" in
 esac
 free_mb=$((free_kb / 1024))
 if [ "${free_mb}" -lt "${min_mb}" ]; then
+	rm -f /run/hyperi-agent.reinstall
 	echo "hyperi-agent: ${dir} has ${free_mb} MB free, and the agent needs ${min_mb} MB for its state. Free some space and install again." >&2
 	exit 1
 fi

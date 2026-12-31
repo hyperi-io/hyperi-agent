@@ -24,8 +24,9 @@ channel the host does not have is passed over.
 
 -Grant also enables DriverFrameworks-UserMode, LSA and TaskScheduler Operational, which
 Windows ships off. The edge-integration-windows WEF client GPO turns the first two on.
--Revoke disables only the ones -Grant enabled. -Grant puts back, in the same way, a channel an
-earlier version changed and this one leaves alone.
+-Revoke disables only the ones -Grant enabled. -Tidy puts back, in the same way, a channel an
+earlier version changed and this one leaves alone. The MSI runs it once an upgrade can't fail, as the
+earlier version still reads that channel if it comes back.
 
 .PARAMETER Sid
 The service account's SID.
@@ -34,6 +35,7 @@ The service account's SID.
 param(
     [Parameter(Mandatory)] [string] $Sid,
     [switch] $Grant,
+    [switch] $Tidy,
     [switch] $Revoke
 )
 
@@ -115,15 +117,17 @@ function TurnOff([string[]] $except) {
     }
 }
 
-if ($Grant -eq $Revoke) { throw 'give one of -Grant or -Revoke' }
+if (@($Grant, $Tidy, $Revoke | Where-Object { $_ }).Count -ne 1) { throw 'give one of -Grant, -Tidy or -Revoke' }
+
+if ($Tidy) {
+    RestoreAccess (Channels)
+    TurnOff $ShippedOff
+}
 
 if ($Grant) {
     # New-Item -Force on a registry key that exists empties it, which would lose the originals.
     if (-not (Test-Path $Saved)) { New-Item -Path $Saved -Force | Out-Null }
-    $channels = Channels
-    RestoreAccess $channels
-    TurnOff $ShippedOff
-    ForEachChannel $channels {
+    ForEachChannel (Channels) {
         param($name)
         $log = Log $name
         if (-not $log) { return }

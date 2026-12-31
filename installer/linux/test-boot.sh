@@ -10,7 +10,7 @@
 set -eu
 
 if command -v apk >/dev/null; then
-	apk add -q openrc coreutils curl gnupg gpgv openssl
+	apk add -q openrc coreutils diffutils curl gnupg gpgv openssl
 	mkdir -p /run/openrc
 	touch /run/openrc/softlevel
 	openrc -q default || true
@@ -30,12 +30,12 @@ elif command -v zypper >/dev/null; then
 	# By default zypp waits 3 minutes on a mirror that stops sending, 5 times a file, which outlasts the test.
 	printf '[main]\ndownload.connect_timeout = 20\ndownload.transfer_timeout = 20\ndownload.min_download_speed = 1024\n' >>/etc/zypp/zypp.conf
 	zypper -n -q refresh || zypper -n -q refresh || zypper -n -q refresh
-	zypper -n -q install --no-recommends systemd procps curl gpg2 openssl tar gzip shadow util-linux >/dev/null
+	zypper -n -q install --no-recommends systemd procps diffutils findutils curl gpg2 openssl tar gzip shadow util-linux >/dev/null
 elif command -v dnf >/dev/null; then
 	# Amazon's images hold cut-down builds of curl and gnupg2, which the full ones replace.
-	dnf install -y -q --allowerasing systemd procps-ng curl gnupg2 openssl tar gzip shadow-utils util-linux >/dev/null
+	dnf install -y -q --allowerasing systemd procps-ng diffutils findutils curl gnupg2 openssl tar gzip shadow-utils util-linux >/dev/null
 else
-	yum install -y -q systemd procps-ng curl gnupg2 openssl tar gzip shadow-utils util-linux >/dev/null
+	yum install -y -q systemd procps-ng diffutils findutils curl gnupg2 openssl tar gzip shadow-utils util-linux >/dev/null
 fi
 if [ "$(systemctl --version | sed -n '1s/^systemd \([0-9]*\).*/\1/p')" -lt 230 ]; then
 	# It knows no cgroup v2, so it gets a v1 hierarchy with no controllers. The kernel makes one

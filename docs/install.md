@@ -64,7 +64,7 @@ curl -fsSLO https://downloads.hyperi.io/hyperi-agent/linux/latest/install.sh
 sudo sh install.sh
 ```
 
-The package starts the service when the config is there at install, else start it once you place one. `install.sh` then waits up to a minute for the first records to be delivered and says whether they were. It exits 1 when the service should be up and isn't. Each build is a static binary needing no system libraries. [Supported distros](supported-distros.md) lists where CI tests it.
+The package starts the service when the config is there at install, else start it once you place one. `install.sh` then waits up to a minute for the first records to be delivered and says whether they were, though not on Alpine, where syslog has its log. It exits 1 when the service should be up and isn't. Each build is a static binary needing no system libraries. [Supported distros](supported-distros.md) lists where CI tests it.
 
 - Where no package fits, or rpm is older than 4.16 (RHEL 7 and 8, Amazon Linux 2, SLES 15), `install.sh` installs the tarball after checking it against the release's signed `SHA384SUMS`.
 - Upgrade with the distro's package manager, or run `install.sh` again. Both keep the config and state. An upgrade restarts a running service and leaves one you stopped, disabled or masked as it is.
@@ -91,18 +91,19 @@ On a Mac with the macOS endpoint integration, the agent reads the integration's 
 
 ## Uninstall
 
-An uninstall leaves the host as it was before the install. The program, service, account, config, state, logs and repo entry go, and each setting the install changed goes back to its old value.
+An uninstall leaves the host as it was before the install. The program, service, account, config, state, log files and repo entry go, and each setting the install changed goes back to its old value. What the agent logged to the journal, syslog or Event Log stays there.
 
 | Installed with | Uninstall | Unsent records too |
 |---|---|---|
-| The MSI | `msiexec /x <the MSI> /qn /norestart` | Add `PURGE=1` |
+| The MSI | `msiexec /x <the MSI> /qn /norestart /l*v remove.log` | Add `PURGE=1` |
 | `install.sh`, a package or the tarball | `sudo sh install.sh --uninstall` | Add `--purge` |
 
-Files that may hold records the agent hasn't sent stay in the state folder, readable by an administrator alone: the disk queue and `rejects.ndjson`. The uninstall names them. Uninstalling twice changes nothing the second time.
+Files in the agent's folders that may hold the only copy of a record stay, for an administrator alone. Those are the disk queue, `rejects.ndjson` and a `file` sink's `.ndjson` output, or on Linux anything in `/var/log/hyperi-agent`. The uninstall names them, on Windows in the `/l*v` log. A reinstall sends the queue.
 
-- On Windows, Add or Remove Programs does the same.
-- `apt remove`, `dnf remove` and `apk del` keep the config, state and account, so a reinstall resumes where it stopped. `apt purge` removes them all, unsent records too.
-- A `state_dir` the config sets and a profile an MDM or Group Policy put there are the site's, so they stay.
+- On Windows, Add or Remove Programs does the same. `msiexec` needs the MSI of the version installed. To remove records after an uninstall, delete `C:\ProgramData\HyperI\Agent`.
+- For a package, download [install.sh](https://downloads.hyperi.io/hyperi-agent/linux/latest/install.sh) first. When the package manager fails, it stops with everything else in place.
+- `apt remove`, `dnf remove` and `apk del` keep the config, state and account, so a reinstall resumes where it stopped. `apt purge` removes those, unsent records too, and leaves the repo entry.
+- A `state_dir` outside the agent's own folders stays, and so does a profile an MDM or Group Policy put there.
 - An upgrade or a downgrade keeps the config and state.
 
 ## Fleet installs

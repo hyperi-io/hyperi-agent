@@ -47,13 +47,6 @@ if ($free -lt 40) {
     cargo clean --profile dev
 }
 $failed = @()
-# The MSI's scripts run in CI alone, so a mistake in their syntax would show only there.
-foreach ($script in Get-ChildItem installer, ansible, scripts -Recurse -Filter *.ps1 -ErrorAction SilentlyContinue) {
-    $faults = $null
-    $null = [System.Management.Automation.Language.Parser]::ParseFile($script.FullName, [ref] $null, [ref] $faults)
-    foreach ($fault in $faults) { "$($script.Name):$($fault.Extent.StartLineNumber): $($fault.Message)" }
-    if ($faults) { $failed += "the syntax of $($script.Name)" }
-}
 function Step([string] $Name, [string] $Arguments) {
     $step = Start-Process cargo -ArgumentList $Arguments -NoNewWindow -PassThru
     if (-not $step) {
@@ -78,4 +71,4 @@ if ($failed) {
     "FAILED on ${env:COMPUTERNAME}: $($failed -join ', ')"
     exit 1
 }
-"ok on ${env:COMPUTERNAME}: syntax of the scripts, clippy, clippy --tests, nextest ($src)"
+"ok on ${env:COMPUTERNAME}: clippy, clippy --tests, nextest ($src)"

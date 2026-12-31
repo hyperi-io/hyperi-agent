@@ -13,8 +13,9 @@
 Removes what the agent and its site put under the data folder, bar records that may not have been sent.
 
 .DESCRIPTION
-The MSI runs it on a full uninstall, once the service is gone, and never on an upgrade. The disk
-queue's files and the records a receiver turned down stay, and the MSI log names them. A link is
+The MSI runs it on a full uninstall, once nothing can fail and bring the agent back, and never on an
+upgrade. Files that may hold the only copy of a record stay, for administrators alone: the disk
+queue, what a receiver turned down and a file sink's output. The MSI log names them. A link is
 removed and never followed, as the agent's own account can write to the state folder and this runs
 as SYSTEM.
 
@@ -42,11 +43,24 @@ $script:kept = @()
 
 function IsUnsent([IO.FileInfo] $file) {
     if ($Purge.Trim() -eq '1' -or $file.Length -eq 0) { return $false }
-    $isQueued = $file.Extension -eq '.q' -and $file.FullName.StartsWith("$State\spool\", 'OrdinalIgnoreCase')
-    $isQueued -or ($file.DirectoryName -eq $State -and $file.Name -like 'rejects.ndjson*')
+    $file.Extension -eq '.q' -or $file.Name -like '*.ndjson*'
 }
 
 function IsLink($item) { [bool]($item.Attributes -band [IO.FileAttributes]::ReparsePoint) }
+
+# The link that $folder is or is under, where there is one.
+function LinkAbove([IO.DirectoryInfo] $folder) {
+    for (; $folder; $folder = $folder.Parent) {
+        if ($folder.Exists -and (IsLink $folder)) { return $folder.FullName }
+    }
+}
+
+# Takes the service account's access away, from the files inside as well.
+function Close-Folder([string] $path) {
+    $access = [IO.Directory]::GetAccessControl($path)
+    $access.PurgeAccessRules((New-Object Security.Principal.SecurityIdentifier $Sid))
+    [IO.Directory]::SetAccessControl($path, $access)
+}
 
 function Clear-Folder([IO.DirectoryInfo] $folder) {
     foreach ($item in $folder.GetFileSystemInfos()) {
@@ -68,15 +82,27 @@ function Clear-Folder([IO.DirectoryInfo] $folder) {
     }
 }
 
-foreach ($path in @($State, $Data) | Select-Object -Unique) {
+$folders = @($Data)
+if (-not $State.StartsWith("$Data\", 'OrdinalIgnoreCase')) { $folders += $State }
+foreach ($path in $folders) {
     $folder = New-Object IO.DirectoryInfo $path
-    if ($folder.Exists -and -not (IsLink $folder)) { Clear-Folder $folder }
+    if (-not $folder.Exists) { continue }
+    $link = LinkAbove $folder
+    if ($link) {
+        Write-Host "$path stays, as $link is a link"
+    } else {
+        Clear-Folder $folder
+    }
 }
 foreach ($path in $State, $Data, (Split-Path $Data)) {
     # Not empty when something is kept, or another HyperI product is here.
     try { [IO.Directory]::Delete($path) } catch { Write-Verbose $_.Exception.Message }
 }
 if ($script:kept.Count) {
+    foreach ($path in $State, $Data) {
+        if (-not [IO.Directory]::Exists($path) -or (LinkAbove $path)) { continue }
+        try { Close-Folder $path } catch { Write-Host "$path still lets the service account in: $($_.Exception.Message)" }
+    }
     Write-Host "$($script:kept.Count) file(s) may hold records that weren't sent, so they stay: $($script:kept -join ', ')"
 }
 try {

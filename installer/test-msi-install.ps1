@@ -156,10 +156,13 @@ Check ((ReaderGroupsJoined) -eq 1) 'the account is in one group before the upgra
 # What an earlier version left: a channel it read and turned on, which this one leaves alone.
 $gone = 'Microsoft-Windows-CAPI2/Operational'
 $goneAccess = ChannelAccess $gone
-& wevtutil.exe sl $gone /e:true "/ca:$goneAccess$ChannelEntry"
-New-ItemProperty -Path 'HKLM:\SOFTWARE\HyperI\Agent\ChannelAccess' -Name $gone -Value $goneAccess -PropertyType String | Out-Null
-New-ItemProperty -Path 'HKLM:\SOFTWARE\HyperI\Agent\ChannelEnabled' -Name $gone -Value 1 -PropertyType DWord | Out-Null
-Check ((ChannelOn $gone) -and (ChannelAccess $gone).Contains($ChannelEntry)) "$gone is as an earlier version left it"
+function Add-GoneChannel {
+    & wevtutil.exe sl $gone /e:true "/ca:$goneAccess$ChannelEntry"
+    New-ItemProperty -Path 'HKLM:\SOFTWARE\HyperI\Agent\ChannelAccess' -Name $gone -Value $goneAccess -PropertyType String | Out-Null
+    New-ItemProperty -Path 'HKLM:\SOFTWARE\HyperI\Agent\ChannelEnabled' -Name $gone -Value 1 -PropertyType DWord | Out-Null
+    Check ((ChannelOn $gone) -and (ChannelAccess $gone).Contains($ChannelEntry)) "$gone is as an earlier version left it"
+}
+Add-GoneChannel
 Msiexec 'i' $Second 'upgrade.log'
 Check (-not (ChannelOn $gone)) "the upgrade turned $gone off"
 Check ((ChannelAccess $gone) -eq $goneAccess) "the upgrade restored the access on $gone (was $goneAccess, now $(ChannelAccess $gone))"
@@ -197,6 +200,7 @@ Check (Test-Path (Join-Path $Data 'agent.yaml')) 'the downgrade kept the config'
 # fails that write.
 $ConfigKeep = Join-Path $env:SystemDrive 'hyperi-agent-config.keep'
 Copy-Item -LiteralPath (Join-Path $Data 'agent.yaml') $ConfigKeep
+Add-GoneChannel
 Remove-Item -LiteralPath (Join-Path $Data 'agent.yaml')
 $p = Invoke-Bounded msiexec.exe @('/i', "`"$Second`"", '/qn', '/l*v', 'upgrade-fails.log', 'ENDPOINT=http://intake.example/ingest') 600 'msiexec /i (upgrade-fails.log)'
 Check ($p.ExitCode -eq 1603) "an upgrade that fails part way exits 1603 (exit $($p.ExitCode))"
@@ -206,6 +210,7 @@ Check ((Get-CimInstance Win32_Service -Filter "Name='$Service'").StartName -eq $
 Check ((ReaderGroupsJoined) -eq 2) 'the failed upgrade left the account in both groups'
 Check (Test-Path $Cursors) 'the failed upgrade left the state'
 Check (-not (Test-Path (Join-Path $Data 'agent.yaml'))) 'the failed upgrade wrote no config'
+Check ((ChannelOn $gone) -and (ChannelAccess $gone).Contains($ChannelEntry)) "the failed upgrade left $gone, which the installed version reads"
 Copy-Item -LiteralPath $ConfigKeep (Join-Path $Data 'agent.yaml')
 Remove-Item -LiteralPath $ConfigKeep
 Start-Service $Service -ErrorAction SilentlyContinue
@@ -236,15 +241,19 @@ $outside = Join-Path $env:SystemDrive 'hyperi-agent-outside'
 New-Item -ItemType Directory -Force $outside | Out-Null
 [IO.File]::WriteAllText((Join-Path $outside 'keep.txt'), 'keep')
 New-Item -ItemType Junction -Path (Join-Path $spool 'link') -Value $outside | Out-Null
+$kept = @((Join-Path $Data 'state\site\spool\0.q'), (Join-Path $spool '0.q'))
+New-Item -ItemType Directory -Force (Split-Path $kept[0]) | Out-Null
+[IO.File]::WriteAllText($kept[0], 'not sent')
 Msiexec 'x' $First 'uninstall.log'
 Check (-not (Get-Service $Service -ErrorAction SilentlyContinue)) 'the uninstall removed the service'
 Check (-not (Test-Path $Bin)) 'the uninstall removed the binary'
 $left = @(Get-ChildItem $Data -Recurse -Force -File | ForEach-Object { $_.FullName })
-Check (($left -join '|') -eq (Join-Path $spool '0.q')) "the uninstall left the unsent records alone (found $($left -join ', '))"
+Check ((($left | Sort-Object) -join '|') -eq ($kept -join '|')) "the uninstall left the unsent records alone (found $($left -join ', '))"
+Check (-not (RuleFor $kept[0] $ServiceSid)) 'the account has no access to what stayed'
 Check (Test-Path (Join-Path $outside 'keep.txt')) 'the uninstall followed no link'
 Remove-Item -LiteralPath (Join-Path $outside 'keep.txt')
 Remove-Item -LiteralPath $outside
-Check (Select-String -Path 'uninstall.log' -SimpleMatch -Pattern "1 file(s) may hold records that weren't sent" -Quiet) 'and its log names them'
+Check (Select-String -Path 'uninstall.log' -SimpleMatch -Pattern "2 file(s) may hold records that weren't sent" -Quiet) 'and its log names them'
 Check ((ReaderGroupsJoined) -eq 0) 'the uninstall left both groups'
 foreach ($name in $Channels) {
     $now = ChannelAccess $name
@@ -254,6 +263,7 @@ foreach ($name in $ShippedOff) {
     $on = ChannelOn $name
     Check ($on -eq $OriginalOn[$name]) "the uninstall left $name as it was (was $($OriginalOn[$name]), now $on)"
 }
+Check (-not (ChannelOn $gone) -and (ChannelAccess $gone) -eq $goneAccess) "the uninstall put $gone back"
 Check (-not (Test-Path 'HKLM:\SOFTWARE\HyperI')) 'the uninstall removed its record of the channels it changed'
 Msiexec 'i' $First 'install-to-purge.log'
 Msiexec 'x' $First 'purge.log' @('PURGE=1')

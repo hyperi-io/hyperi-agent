@@ -8,7 +8,7 @@
 
 # POSIX sh, as Alpine has no bash. Usage: curl -fsSLO <base>/install.sh && sudo sh install.sh
 # `sudo sh install.sh --uninstall` removes the agent, its config and its state, however it was installed.
-# Records that may not have been sent stay and are named. `--uninstall --purge` removes them too.
+# Files that may hold the only copy of a record stay and are named. `--uninstall --purge` removes them too.
 # HYPERI_AGENT_URL replaces the tarball base. A local folder there installs the packages in it
 # without a signature check, as the package tests do. HYPERI_AGENT_REPO replaces the package repo base.
 set -eu
@@ -153,32 +153,38 @@ tarball() {
 	sh "${work}/postinstall.sh" "${kind}"
 }
 
-# The files in state folder $1 whose records may not have been sent: the disk queue, and what a receiver turned down.
-unsent() {
-	[ ! -d "$1" ] || find "$1" -type f -size +0c \( -path "$1/spool/*.q" -o -name 'rejects.ndjson*' \)
+# The files in folder $1 that may hold the only copy of a record: the disk queue, what a receiver
+# turned down and a file sink's output. Those are *.q and names like $2, *.ndjson* by default.
+records() {
+	[ ! -d "$1" ] || find "$1" -type f -size +0c \( -name '*.q' -o -name "${2:-*.ndjson*}" \)
 }
 
-# Removes state folder $1. Unsent records stay, for root alone, unless `--purge` was given.
-remove_state() {
+# Removes folder $1. Files that may hold the only copy of a record stay, for root alone, unless
+# `--purge` was given. $2 is as for `records`.
+remove_folder() {
 	kept=""
-	${purge} || kept=$(unsent "$1")
+	${purge} || kept=$(records "$@")
 	if [ -z "${kept}" ]; then
 		# A link goes and what it leads to stays.
 		if [ -L "$1" ]; then echo "$1 was a link, so what it led to stays: $(readlink "$1")"; fi
-		rm -rf "$1"
+		rm -rf "$1" 2>/dev/null || echo "install.sh: couldn't remove $1, which may be a mount" >&2
 		return
 	fi
-	find "$1" ! -type d \( ! -type f -o -size 0 -o ! \( -path "$1/spool/*.q" -o -name 'rejects.ndjson*' \) \) -exec rm -f {} +
+	find "$1" ! -type d \( ! -type f -o -size 0 -o ! \( -name '*.q' -o -name "${2:-*.ndjson*}" \) \) -exec rm -f {} +
 	find "$1" -depth -type d -exec rmdir {} + 2>/dev/null || true
 	chown -hR 0:0 "$1"
 	chmod 0700 "$1"
-	echo "$(echo "${kept}" | wc -l | tr -d ' ') file(s) in $1 may hold records that weren't sent, so they stay. --uninstall --purge removes them."
+	echo "These may hold records that weren't sent, so they stay. --uninstall --purge removes them:"
+	echo "${kept}"
 }
 
-# Names a folder the config $1 moved the state to, as that is the site's own.
+# Names a folder outside $2 that the config $1 moved the state to, as that is the site's own.
 name_moved_state() {
-	moved=$(sed -n 's/^state_dir: *//p' "$1" 2>/dev/null || true)
-	[ -z "${moved}" ] || echo "The config's state_dir, ${moved}, stays."
+	moved=$(sed -n "s/^state_dir: *[\"']\{0,1\}\([^\"'#]*[^\"'# ]\).*/\1/p" "$1" 2>/dev/null || true)
+	case "${moved}" in
+	'' | "$2" | "$2"/*) ;;
+	*) echo "The config's state_dir, ${moved}, stays." ;;
+	esac
 }
 
 # Removes the user and group postinstall.sh made. The comment is the one it gives, so a user the site made stays.
@@ -196,8 +202,10 @@ remove_repo() {
 	rm -f /etc/apt/sources.list.d/hyperi-agent.list /etc/yum.repos.d/hyperi-agent.repo /etc/zypp/repos.d/hyperi-agent.repo
 	rm -rf /var/lib/apt/lists/downloads.hyperi.io_hyperi-agent_* /var/cache/dnf/hyperi-agent* \
 		/var/cache/libdnf5/hyperi-agent* /var/cache/zypp/*/hyperi-agent
+	rm -f /var/cache/apt/archives/hyperi-agent_*.deb /etc/pki/rpm-gpg/RPM-GPG-KEY-hyperi-agent
 	if [ -f /etc/apk/repositories ]; then sed -i "\\|^${repo}/apk/|d" /etc/apk/repositories; fi
-	rm -f /etc/apk/keys/hyperi-agent.rsa.pub /etc/pki/rpm-gpg/RPM-GPG-KEY-hyperi-agent
+	# apk can't read the repo of a mirror's entry without the key.
+	grep -qs "/apk/${channel}\$" /etc/apk/repositories || rm -f /etc/apk/keys/hyperi-agent.rsa.pub
 	! grep -rqs -e hyperi-packages.asc -e downloads.hyperi.io /etc/apt/sources.list /etc/apt/sources.list.d \
 		/etc/yum.repos.d /etc/zypp/repos.d || return 0
 	rm -f /etc/apt/keyrings/hyperi-packages.asc
@@ -206,23 +214,24 @@ remove_repo() {
 	fi
 }
 
-# Removes the package, where a package manager put the agent here. A Fedora host can have dpkg as
-# a tool too, so each is asked.
-remove_package() {
+# Removes the package, where a package manager put the agent here, and otherwise the tarball's files.
+# A Fedora host can have dpkg as a tool too, so each is asked. Nothing else goes until this has.
+remove_program() {
+	refused="the package manager couldn't remove hyperi-agent, so its config and state are as they were"
 	if dpkg -s hyperi-agent >/dev/null 2>&1; then
-		# A purge takes the whole state folder, so with unsent records dpkg keeps the package's name.
-		if ${purge} || [ -z "$(unsent /var/lib/hyperi-agent)" ]; then
-			dpkg --purge hyperi-agent
-		else
-			dpkg --remove hyperi-agent
+		dpkg --remove hyperi-agent || die "${refused}"
+		# A purge takes both folders whole, so with records in them dpkg keeps the package's name.
+		if ${purge} || [ -z "$(records /var/lib/hyperi-agent && records /var/log/hyperi-agent '*')" ]; then
+			dpkg --purge hyperi-agent || die "${refused}"
 		fi
 	elif rpm -q hyperi-agent >/dev/null 2>&1; then
-		rpm -e hyperi-agent
+		rpm -e hyperi-agent || die "${refused}"
 	elif apk info -e hyperi-agent >/dev/null 2>&1; then
-		apk del -q hyperi-agent
-	else
-		return 1
+		apk del -q hyperi-agent || die "${refused}"
+	elif [ -e /usr/bin/hyperi-agent ]; then
+		remove_tarball
 	fi
+	rmdir /usr/share/licenses/hyperi-agent 2>/dev/null || true
 }
 
 # Removes the files of a tarball install, as preremove.sh and the package manager do a package's.
@@ -243,11 +252,14 @@ remove_tarball() {
 }
 
 linux_uninstall() {
-	name_moved_state /etc/hyperi-agent/agent.yaml
-	remove_package || { [ ! -e /usr/bin/hyperi-agent ] || remove_tarball; }
+	command -v find >/dev/null || die "needs find to uninstall"
+	name_moved_state /etc/hyperi-agent/agent.yaml /var/lib/hyperi-agent
+	remove_program
 	remove_repo
-	rm -rf /etc/hyperi-agent /var/log/hyperi-agent
-	remove_state /var/lib/hyperi-agent
+	rm -rf /etc/hyperi-agent
+	remove_folder /var/lib/hyperi-agent
+	# The agent's own log is in the journal or the syslog, so all that is here is a file sink's.
+	remove_folder /var/log/hyperi-agent '*'
 	remove_user
 	echo "hyperi-agent is removed."
 }
@@ -320,23 +332,40 @@ service_stays() {
 	service_running && sleep 3 && service_running
 }
 
-# The agent's log lines since the install began, or all of them on macOS. None under OpenRC, as each
-# syslog daemon has its own file.
+# The agent's log lines since the install began. None under OpenRC, as each syslog daemon has its own file.
 agent_log() {
 	if [ "${os}" = macos ]; then
-		cat "${logs}/agent.log" 2>/dev/null || true
+		# A log rotated since is smaller than it was.
+		[ "$(wc -c 2>/dev/null <"${logs}/agent.log" || echo 0)" -ge "${logged}" ] || logged=0
+		tail -c "+$((logged + 1))" "${logs}/agent.log" 2>/dev/null || true
 	elif [ -d /run/systemd/system ]; then
 		journalctl -u hyperi-agent --since "${began}" --output=cat --no-pager --quiet 2>/dev/null || true
 	fi
 }
 
-# Whether the agent has delivered since it last started: yes, no, or quiet for a log with no start in it.
+# Whether the agent has delivered since it last started: yes, no, or quiet for a log with no start in
+# it. launchd counts it as running before it logs one.
 delivered() {
-	agent_log | awk '
-		BEGIN { said = "quiet" }
-		/agent starting/ { said = "no" }
-		/the first records since the start are delivered/ { said = "yes" }
-		END { print said }'
+	case "$(agent_log | grep -e 'agent starting' -e 'the first records since the start are delivered' | tail -n 1)" in
+	*'are delivered'*) echo yes ;;
+	'') if [ "${os}" = macos ]; then echo no; else echo quiet; fi ;;
+	*) echo no ;;
+	esac
+}
+
+# Whether the service should be up once the install ends: not in an image build, which has no init,
+# and not where the site has stopped or masked it. One that fails to start isn't stopped.
+should_run() {
+	if [ "${os}" = macos ]; then
+		return 0
+	elif [ -d /run/systemd/system ]; then
+		[ "$(systemctl is-enabled hyperi-agent 2>/dev/null)" != masked ] || return 1
+		[ ! -e /usr/bin/hyperi-agent ] || [ "$(systemctl is-active hyperi-agent)" != inactive ]
+	elif [ -d /run/openrc ]; then
+		[ ! -e /usr/bin/hyperi-agent ] || rc-service hyperi-agent status >/dev/null 2>&1
+	else
+		return 1
+	fi
 }
 
 # Ends the install with what's left to do: the config, when there is none. With one, or a macOS
@@ -357,21 +386,22 @@ finish() {
 		n=$((n + 1))
 		sleep 1
 	done
-	if ! service_stays; then
+	n=0 up=true
+	while ${up} && [ "${n}" -lt 20 ]; do
+		n=$((n + 1))
+		service_stays || up=false
+		[ "$(delivered)" = no ] || break
+	done
+	if ! ${up}; then
 		echo "$1 is installed, but the service isn't running. Look in $3."
-		! ${should_run} || exit 1
+		! ${expected} || exit 1
 		return
 	fi
-	n=0
-	while [ "$(delivered)" = no ] && [ "${n}" -lt 30 ]; do
-		n=$((n + 1))
-		sleep 2
-	done
 	case "$(delivered)" in
 	yes) echo "$1 is installed and running, and its first records are delivered." ;;
 	no)
 		echo "$1 is installed and running, but it delivered nothing in a minute. Look in $3."
-		agent_log | grep -E 'WARN|ERROR' | tail -n 1
+		agent_log | grep -e WARN -e ERROR | tail -n 1
 		;;
 	*) echo "$1 is installed and running." ;;
 	esac
@@ -391,14 +421,17 @@ macos_stop() {
 
 macos() {
 	if [ "${action}" = uninstall ]; then
+		for folder in "${support}" "${support%/*}"; do
+			[ ! -L "${folder}" ] || die "${folder} is a link, and an uninstall would delete what it leads to"
+		done
 		macos_stop
 		rm -f "${plist}" "${program}" "${command_link}"
 		# Through a link, it would delete what the link leads to.
 		[ -L "${logs}" ] || rm -f "${logs}"/agent.log* "${logs}/agent-launchd.log"
-		name_moved_state "${support}/agent.yaml"
-		[ ! -d "${support}" ] || find "${support}" -mindepth 1 -maxdepth 1 ! -name state -exec rm -rf {} +
-		remove_state "${support}/state"
-		rmdir "${support}" "${support%/*}" "${logs}" 2>/dev/null || true
+		name_moved_state "${support}/agent.yaml" "${support}"
+		remove_folder "${support}"
+		rmdir "${support%/*}" 2>/dev/null || true
+		rmdir "${logs}" 2>/dev/null || true
 		echo "hyperi-agent is removed."
 		return
 	fi
@@ -419,6 +452,7 @@ macos() {
 	macos_stop
 	ln -sfn "${program}" "${command_link}" || echo "install.sh: no link at ${command_link}, so run ${program}" >&2
 	install -o root -g wheel -m 0644 "${work}/${label}.plist" "${plist}"
+	logged=$(wc -c 2>/dev/null <"${logs}/agent.log" || echo 0)
 	launchctl bootstrap system "${plist}"
 	finish "$("${program}" --version)" "${support}/agent.yaml" "${logs}/agent.log"
 }
@@ -453,7 +487,8 @@ case "${base}" in /*) local_pkgs=true ;; esac
 work=$(mktemp -d)
 trap 'rm -rf "${work}"' EXIT
 began=$(date '+%Y-%m-%d %H:%M:%S')
-should_run=true
+expected=false
+if should_run; then expected=true; fi
 
 if [ "${os}" = macos ]; then
 	macos
@@ -469,10 +504,6 @@ x86_64 | amd64) deb_arch=amd64 arch=x86_64 ;;
 aarch64 | arm64) deb_arch=arm64 arch=aarch64 ;;
 *) die "no build for $(uname -m)" ;;
 esac
-
-# An upgrade leaves a stopped service stopped, and an image build has no init to start one.
-if [ -e /usr/bin/hyperi-agent ] && ! service_running; then should_run=false; fi
-if [ ! -d /run/systemd/system ] && [ ! -d /run/openrc ]; then should_run=false; fi
 
 distro=""
 if [ -r /etc/os-release ]; then

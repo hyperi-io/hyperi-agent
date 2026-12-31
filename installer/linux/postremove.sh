@@ -11,7 +11,8 @@ set -eu
 
 [ "${1:-}" = purge ] || exit 0
 
-rm -rf /etc/hyperi-agent /var/lib/hyperi-agent /var/log/hyperi-agent
+# One that is a mount is emptied and stays.
+rm -rf /etc/hyperi-agent /var/lib/hyperi-agent /var/log/hyperi-agent || true
 # The comment is the one postinstall.sh gives, so a user the site made stays.
 if [ "$(getent passwd hyperi-agent | cut -d: -f5)" = "HyperI Agent" ]; then
 	userdel hyperi-agent || true

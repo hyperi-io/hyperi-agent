@@ -151,7 +151,10 @@ echo "ok: launchd runs the program from a folder only root can write"
 
 # A reinstall from a local folder skips the check, and replaces the running agent.
 starts=$(grep -c 'agent starting' /Library/Logs/HyperI/agent.log)
-env HYPERI_AGENT_URL="${pkgs}" sh "${installer}"
+env HYPERI_AGENT_URL="${pkgs}" sh "${installer}" >"${work}/install.out" 2>&1 || fail "the reinstall failed: $(cat "${work}/install.out")"
+delivered=$(grep -e 'agent starting' -e 'the first records since the start are delivered' /Library/Logs/HyperI/agent.log | tail -n 1)
+grep -q 'its first records are delivered' "${work}/install.out" || fail "the reinstall does not say the agent delivered: $(cat "${work}/install.out")"
+case "${delivered}" in *'are delivered'*) ;; *) fail "the reinstall took the last run's delivery as its own" ;; esac
 wait_for "p=\$(agent_pid); [ -n \"\$p\" ] && [ \"\$p\" != ${first} ]" "a reinstall restarts the daemon"
 # The reload below needs the new agent's start line, which it logs once its SIGHUP watch runs.
 wait_for "[ \$(grep -c 'agent starting' /Library/Logs/HyperI/agent.log) -gt ${starts} ]" "the reinstalled agent has started"
@@ -221,12 +224,17 @@ printf '%s\n' '#!/bin/sh' \
 chmod +x "${slow}/launchctl"
 mkdir -p "${support}/state/spool"
 echo "not sent" >"${support}/state/spool/0.q"
+: >"${support}/state/spool/1.q"
+echo "not sent" >"${support}/state/rejects.ndjson.1"
 env PATH="${slow}:${PATH}" sh "${installer}" --uninstall >"${work}/removal" 2>&1 || fail "the removal failed: $(cat "${work}/removal")"
-grep -q '1 file(s) in .* may hold records' "${work}/removal" || fail "the removal doesn't name the unsent records: $(cat "${work}/removal")"
+for file in rejects.ndjson.1 spool/0.q; do
+	grep -qxF "${support}/state/${file}" "${work}/removal" || fail "the removal doesn't name ${file}: $(cat "${work}/removal")"
+done
+[ "$(stat -f '%u %Lp' "${support}")" = "0 700" ] || fail "what the removal kept isn't root's alone"
 launchctl print "system/${label}" >/dev/null 2>&1 && fail "the removal left the daemon loaded"
 no_agent || fail "the removal left the binary"
 [ ! -e "${plist}" ] || fail "the removal left the plist"
-[ "$(find "${support}" -type f)" = "${support}/state/spool/0.q" ] || fail "the removal kept other than the unsent records: $(find "${support}")"
+[ "$(find "${support}" -type f | sort | tr '\n' '|')" = "${support}/state/rejects.ndjson.1|${support}/state/spool/0.q|" ] || fail "the removal kept other than the unsent records: $(find "${support}")"
 [ -z "$(ls /Library/Logs/HyperI 2>/dev/null)" ] || fail "the removal left the logs"
 pgrep -x hyperi-agent >/dev/null && fail "the removal left the agent running"
 sh "${installer}" --uninstall --purge || fail "the purge failed"
