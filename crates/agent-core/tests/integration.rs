@@ -44,6 +44,9 @@ mod pipeline;
 mod receiver;
 #[path = "integration/route.rs"]
 mod route;
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+#[path = "integration/secret_files.rs"]
+mod secret_files;
 #[path = "integration/source_stats.rs"]
 mod source_stats;
 #[path = "integration/syslog_sink.rs"]

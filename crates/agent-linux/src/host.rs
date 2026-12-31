@@ -162,6 +162,12 @@ pub fn mounts() -> Vec<Mount> {
     }
 }
 
+/// The mounted filesystems as this process has them.
+pub fn own_mounts() -> Vec<Mount> {
+    let own = text("/proc/self/mountinfo");
+    parse_mounts(&own, &own, false)
+}
+
 /// The file, or nothing where it can't be read, which leaves out what it would have given. A mount
 /// point can hold any bytes, and one that isn't UTF-8 costs itself alone.
 fn text(path: &str) -> String {

@@ -45,6 +45,15 @@ macOS doesn't compare the opened path, so a watched folder's fixed part there sh
 
 Every source is [scrubbed](filters.md#scrubbing) for credentials and personal data by default. On Windows the default selection also masks passwords and tokens in process command lines and PowerShell script blocks before a record leaves the source. It masks both the event's fields and its rendered `message`, and [filters](filters.md#masks-on-the-windows-default) lists what it matches. `collection.keep_credentials: true` turns those masks off and leaves the scrub on.
 
+## Files in people's homes
+
+With `secrets.scan` on, the agent reads files that their owners can change, as an account that can read everything. [Counting tokens in files](secret-files.md) lists them.
+
+- Each folder and file is opened from the one above it, never through a link, and has to be on the same disk and owned by the home's owner. In `secrets.folders` a file can be anybody's.
+- On Linux a file is looked at through a handle that can't act on a device before it's opened. macOS has no such handle, so a file swapped for a device in that moment is opened, seen for what it is and closed.
+- It runs only while an administrator alone can change the config and the program.
+- `hyperi-agent secrets list` prints paths. Its output is a list of where the tokens are, so don't leave it in a ticket.
+
 ## Service metrics
 
 With `metrics.services` on, the agent asks the services on its host for their own figures. A loopback port belongs to whoever took it first, so any account on the host can answer in a stopped service's place. The figures are therefore as trustworthy as the least trusted account on the host, and the agent adds no password or token to what it asks. Keep them out of a `scrape` URL too.

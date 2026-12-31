@@ -135,6 +135,16 @@ pub enum BuildError {
     },
 }
 
+/// What an account needs to get further.
+#[cfg(unix)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Right {
+    /// To read a file.
+    Read,
+    /// To pass a folder.
+    Search,
+}
+
 /// Everything OS-shaped the core needs.
 pub trait Platform: Send + Sync {
     /// Facts about this host.
@@ -240,6 +250,11 @@ pub trait Platform: Send + Sync {
         Vec::new()
     }
 
+    /// Where filesystems are mounted as this process has them, in a container too.
+    fn own_mounts(&self) -> Vec<Mount> {
+        self.mounts()
+    }
+
     /// The name set on the host, which a finding's id starts with. `name` is the one the agent
     /// goes by, and here it is that name.
     fn device_name(&self, name: &str) -> String {
@@ -275,6 +290,19 @@ pub trait Platform: Send + Sync {
     /// Why not, and the part of the path that failed.
     fn check_admin_only(&self, path: &Path) -> Result<(), Untrusted> {
         secret::check_admin_only(path)
+    }
+
+    /// Whether an access list has a say in who has that right to what `fd` holds.
+    #[cfg(target_os = "linux")]
+    fn has_access_list(&self, fd: std::os::fd::BorrowedFd<'_>, _: Right) -> bool {
+        crate::catalogue::holds_acl(fd)
+    }
+
+    /// Whether an access list has a say in who has that right to what `fd` holds. Only the OS's
+    /// own platform can tell.
+    #[cfg(all(unix, not(target_os = "linux")))]
+    fn has_access_list(&self, _fd: std::os::fd::BorrowedFd<'_>, _: Right) -> bool {
+        false
     }
 
     /// The room on the filesystem at `path`, which can wait for good on a dead one.

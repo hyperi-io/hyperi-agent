@@ -115,6 +115,8 @@ pub struct SourceNames {
     pub agent_status: Interned<Dataset>,
     /// The agent's check records.
     pub agent_checks: Interned<Dataset>,
+    /// The agent's daily count of files that hold tokens.
+    pub agent_secrets: Interned<Dataset>,
     /// The agent's own log.
     pub agent_log: Interned<Dataset>,
 }
