@@ -46,9 +46,9 @@ Say a profile allows TLS 1.2 and 1.3, one nginx server has 1.3 alone and another
 A profile goes in the config in place of the name. It comes from the file, [Group Policy or Jamf](managed-config.md) like any other key.
 
 ```yaml
+profiles: [tls-check]
 checks:
   tls:
-    enabled: true
     profile:
       schema: 1
       name: site-web

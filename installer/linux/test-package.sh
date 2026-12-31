@@ -61,7 +61,7 @@ mkdir -p /etc/hyperi-agent
 log=/var/log/hyperi-agent-test.log
 echo "only root reads this" >"${log}"
 chmod 0600 "${log}"
-printf 'sources:\n  - type: file\n    name: test\n    paths: [%s]\n    start: oldest\nsink:\n  type: file\n  path: %s\npipeline:\n  heartbeat_secs: 1\nchecks:\n  tls:\n    enabled: true\n' "${log}" "${out}" >/etc/hyperi-agent/agent.yaml
+printf 'sources:\n  - type: file\n    name: test\n    paths: [%s]\n    start: oldest\nsink:\n  type: file\n  path: %s\npipeline:\n  heartbeat_secs: 1\nprofiles: [tls-check]\n' "${log}" "${out}" >/etc/hyperi-agent/agent.yaml
 # As a tool running under umask 000 leaves them, which the install tightens.
 chmod 0777 /etc/hyperi-agent
 chmod 0666 /etc/hyperi-agent/agent.yaml
