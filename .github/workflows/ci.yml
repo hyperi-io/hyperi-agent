@@ -401,6 +401,9 @@ jobs:
           uv run scripts/test_settings.py
           uv run scripts/settings.py --check
 
+      - name: Test the checker of the arrival test
+        run: uv run scripts/test_arrived.py
+
       - name: Test the lab's helper
         run: sh tests/macos-lab/test-helper.sh
 

@@ -58,7 +58,13 @@ def told(
         subprocess.run(["git", "-C", str(repo), *args], check=True, env=env)  # noqa: S607
     flag = {"kind": "shell-list", "path": "names.sh", "variable": "SETTINGS"}
     (repo / "names.sh").write_text('SETTINGS="profiles"\n', encoding="utf-8")
-    every = {"format": 1, "surfaces": [surface or flag], "own": OWN, "history": []}
+    every = {
+        "format": 1,
+        "os": ["linux", "windows", "macos"],
+        "surfaces": [surface or flag],
+        "own": OWN,
+        "history": [],
+    }
     return settings.faults(repo, {**every, **own}, FILES)
 
 
@@ -84,6 +90,7 @@ def param(text: str) -> dict[str, str]:
     [
         (spec("hyperi_leave_out", type="raw", default=[]), SPECS, None),
         (spec("hyperi_test_profiles", type="raw", default=[]), SPECS, None),
+        (spec("hyperi_leave_out", type="raw", default=""), SPECS, 'defaults to ""'),
         (spec("hyperi_test_spool_max_mb", type="int", default=9), SPECS, None),
         (spec("hyperi_test_level"), SPECS, "hyperi_test_level is in neither"),
         (spec("hyperi_test_leave_out", type="raw"), SPECS, "is hyperi_leave_out in"),
@@ -160,6 +167,17 @@ def param(text: str) -> dict[str, str]:
         (param("[switch]$Forward"), PS1, "defaults to false"),
         (param("[bool]$Forward"), PS1, "defaults to false"),
         (param("[Parameter(Mandatory)][bool]$Forward"), PS1, None),
+        (param("[Parameter(Mandatory = $true)][bool]$Forward"), PS1, None),
+        (
+            param("[Parameter(HelpMessage = 'mandatory')][bool]$Forward"),
+            PS1,
+            "defaults to false",
+        ),
+        (
+            param("[Parameter(Mandatory = $false)][bool]$Forward"),
+            PS1,
+            "defaults to false",
+        ),
         (param("[ValidateSet('True','False')][string]$Purge = 'False'"), PS1, None),
         (param("[Alias('Level')][switch]$Purge"), PS1, "-Level is in neither"),
         (param("[switch]$leave_out"), PS1, "has an underscore"),
@@ -253,6 +271,12 @@ def test_an_old_name_is_told_however_a_file_spells_it(tmp_path: Path) -> None:
     }
     (found,) = told(tmp_path, files, None)
     assert found == f"a.yml: {KEY}: it's `profiles` now"
+    # An alias can stand for the mapping it is in.
+    text = f"x: &x\n  y: *x\n  {outer}: {{{inner}: high}}\n"
+    (found,) = told(tmp_path, {"a.yml": text}, None)
+    assert found == f"a.yml: {KEY}: it's `profiles` now"
+    deep = f"{outer} {inner}: {'[' * 5000}"
+    assert told(tmp_path, {"a.yml": deep}, None) == []
     (tmp_path / "a.yml").write_text(f"# {VARIABLE}", encoding="utf-16")
     (found,) = told(tmp_path, {}, None)
     assert found.startswith(f"a.yml:1: {VARIABLE}")

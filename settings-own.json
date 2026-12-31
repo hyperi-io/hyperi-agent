@@ -1,5 +1,6 @@
 {
   "format": 1,
+  "os": ["linux", "windows", "macos"],
   "surfaces": [
     {"kind": "agent-schema", "path": "schema/agent-config.schema.json"},
     {"kind": "shell-flags", "path": "installer/linux/install.sh"}

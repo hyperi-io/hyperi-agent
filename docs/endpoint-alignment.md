@@ -29,9 +29,9 @@ hyperi-agent and the endpoint integrations for Linux, Windows and macOS grew up 
 | `containers` | `false` | Collects from inside containers too | Linux, Windows |
 | `forward` | `true` | `false` where hyperi-agent on the host sends in its place | all |
 | `receiver_transport` | `tcp` | How an integration sends to the receiver | Linux, macOS |
-| `receiver_url` | empty | The receiver's address for `https` | Linux, macOS |
-| `receiver_auth_file` | empty | The file with the `https` auth header | Linux, macOS |
-| `receiver_body` | empty | The format of an `https` body | Linux, macOS |
+| `receiver_url` | empty | The receiver's address for `https` | macOS |
+| `receiver_auth_file` | empty | The file with the `https` auth header | macOS |
+| `receiver_body` | empty | The format of an `https` body | macOS |
 | `receiver_port_audit` | `12201` | The port for audit records | Linux, macOS |
 | `receiver_port_syslog` | `12205` | The port for system logs | Linux, macOS |
 | `receiver_tls_ca_file` | empty | The CA the receiver's certificate comes from | Linux, macOS |

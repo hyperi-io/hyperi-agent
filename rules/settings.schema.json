@@ -77,7 +77,7 @@
     "own": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["format", "surfaces", "own", "history"],
+      "required": ["format", "os", "surfaces", "own", "history"],
       "properties": {
         "format": {"type": "integer", "const": 1},
         "os": {"$ref": "#/$defs/os"},

@@ -49,10 +49,11 @@ LINUX = [
 ]
 
 
-def check(sent: list[str], *, lines: int = 2, outage: bool = False) -> list[str]:
+def check(sent: list[str], *, first: int = 1, outage: bool = False) -> list[str]:
     """Return what is wrong with records from a Linux host with our audit rules."""
     picked = arrived.cases(arrived.CASES, "linux", "low", ["audit"])
-    return arrived.faults("\n".join(sent), picked, MARK, lines=lines, outage=outage)
+    text = "\n".join(sent)
+    return arrived.faults(text, picked, MARK, lines=2, first=first, outage=outage)
 
 
 def windows(log: str, number: int, text: str) -> str:
@@ -81,7 +82,7 @@ def windows(log: str, number: int, text: str) -> str:
                 "service-installed",
             },
         ),
-        ("macos", "high", [], {"account-added"}),
+        ("macos", "high", [], set()),
         ("macos", "low", ["integration"], {"account-added", "startup-entry-added"}),
     ],
 )
@@ -118,6 +119,25 @@ def test_a_plan_makes_every_event_and_undoes_it(os: str) -> None:
         (LINUX[:-1], ["1 of 2 lines did not arrive, the first is 2"]),
         ([*LINUX, LINES[0]], ["1 lines arrived more than once, one is 1"]),
         ([*LINUX, CRON[0]], ["1 audit records arrived more than once"]),
+        # The receiver's own time in front doesn't make it another record.
+        (
+            [*LINUX, f"<13>Dec 31 21:00:00 web1 {CRON[0]}"],
+            ["1 audit records arrived more than once"],
+        ),
+        # Taking the file off again isn't the event.
+        (
+            [one.replace("=CREATE", "=DELETE") for one in LINUX],
+            ["startup-entry-added: did not", "sudo-rule-added: did not"],
+        ),
+        # Another run's marker that starts or ends with this one.
+        (
+            [one.replace(MARK, f"{MARK}2") for one in LINUX],
+            ["did not arrive"] * 4 + ["2 of 2 lines did not arrive"],
+        ),
+        (
+            [one.replace(MARK, f"x{MARK}") for one in LINUX],
+            ["did not arrive"] * 4 + ["2 of 2 lines did not arrive"],
+        ),
         (
             [one.replace(MARK, "mark0002") for one in LINUX],
             ["did not arrive"] * 4 + ["2 of 2 lines did not arrive"],
@@ -137,6 +157,45 @@ def test_an_outage_excuses_a_repeat_and_not_a_loss() -> None:
     assert check(LINUX[:-1], outage=True) == [
         "1 of 2 lines did not arrive, the first is 2"
     ]
+
+
+@pytest.mark.parametrize("name", ["account-added", "startup-entry-added"])
+def test_on_a_mac_taking_it_away_is_not_the_event(name: str) -> None:
+    on = arrived.cases(arrived.CASES, "macos", "low", ["integration"])[name]
+    for command, shown in (("do", True), ("undo", False)):
+        args = on[command].replace("{marker}", MARK).split()
+        record = arrived.records(json.dumps({"event": {"args": args}}))
+        assert arrived.shows(record, on, MARK) is shown, command
+
+
+def test_an_audit_record_in_fields_that_came_twice_is_told() -> None:
+    record = {"id": "audit(1798686000.123:44)", "type": "PATH", "name": f"/etc/{MARK}"}
+    said = ["1 audit records arrived more than once"]
+    assert check([*LINUX, *[json.dumps(record)] * 2]) == said
+
+
+def test_a_line_before_the_first_asked_for_may_be_lost() -> None:
+    late = LINUX[:-2] + LINUX[-1:]
+    assert check(late) == ["1 of 2 lines did not arrive, the first is 1"]
+    assert check(late, first=2) == []
+
+
+def test_the_start_of_the_program_that_wrote_a_line_is_not_the_line() -> None:
+    line = arrived.numbered(MARK, 1)
+    started = windows("Security", 4688, f"eventcreate /D {line}")
+    written = windows("Application", 900, line)
+    no_id = json.dumps({"channel": "Security", "message": line})
+    picked = arrived.cases(arrived.CASES, "windows", "low", [])
+    for sent, lost in (
+        ([started], 1),
+        ([no_id], 1),
+        ([written], 0),
+        ([started, written], 0),
+    ):
+        wrong = arrived.faults(
+            "\n".join(sent), picked, MARK, lines=1, first=1, outage=False
+        )
+        assert sum("lines did not" in one for one in wrong) == lost, wrong
 
 
 @pytest.mark.parametrize(
@@ -163,22 +222,49 @@ def test_each_case_is_at_its_goals_level() -> None:
                 assert on["by"] in levels[case["goal"]][os]["by"], (case["id"], os)
 
 
+# The Python of RHEL 9, which a throwaway host can have.
+OLD = ["uv", "run", "--no-project", "--python", "3.9", "python"]
+
+
 @pytest.mark.parametrize(
-    ("sent", "code", "says"),
-    [(LINUX, 0, "4 events and 2 lines arrived"), ([], 1, "did not arrive")],
+    ("python", "sent", "code", "says"),
+    [
+        ([sys.executable], LINUX, 0, "4 events and 2 lines arrived"),
+        ([sys.executable], [], 1, "did not arrive"),
+        (OLD, LINUX, 0, "4 events and 2 lines arrived"),
+    ],
 )
 def test_the_command_ends_with_what_it_found(
-    tmp_path: Path, sent: list[str], code: int, says: str
+    tmp_path: Path, python: list[str], sent: list[str], code: int, says: str
 ) -> None:
     took = tmp_path / "arrived.ndjson"
     took.write_text("\n".join(sent), encoding="utf-8", newline="\n")
-    command = [sys.executable, str(ARRIVAL / "arrived.py"), "check", "--os", "linux"]
+    command = [*python, str(ARRIVAL / "arrived.py"), "check", "--os", "linux"]
     command += ["--marker", MARK, "--have", "audit", "--lines", "2", str(took)]
     ran = subprocess.run(  # noqa: S603
         command, capture_output=True, text=True, encoding="utf-8", errors="replace"
     )
     assert ran.returncode == code
     assert says in ran.stdout + ran.stderr
+
+
+@pytest.mark.parametrize(
+    "option",
+    [
+        ("--lines", "100000"),
+        ("--lines", "-1"),
+        ("--first", "0"),
+        ("--first", "3"),
+        ("--marker", "Mark0001"),
+    ],
+)
+def test_the_command_refuses_a_number_or_marker_it_cannot_use(
+    monkeypatch: pytest.MonkeyPatch, option: tuple[str, str]
+) -> None:
+    asked = ["arrived.py", "plan", "--os", "linux", "--marker", MARK, "--lines", "2"]
+    monkeypatch.setattr(sys, "argv", [*asked, *option])
+    with pytest.raises(SystemExit, match="2"):
+        arrived.main()
 
 
 if __name__ == "__main__":
