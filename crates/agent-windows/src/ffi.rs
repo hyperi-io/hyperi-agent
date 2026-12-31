@@ -24,15 +24,37 @@ use windows_sys::Win32::Foundation::{
 };
 use windows_sys::Win32::System::EventLog::{
     EVT_CHANNEL_CONFIG_PROPERTY_ID, EVT_HANDLE, EVT_VARIANT, EvtChannelConfigEnabled,
-    EvtChannelConfigType, EvtChannelTypeAnalytic, EvtChannelTypeDebug, EvtClose, EvtCreateBookmark,
-    EvtFormatMessage, EvtFormatMessageXml, EvtGetChannelConfigProperty, EvtNext,
-    EvtOpenChannelConfig, EvtOpenPublisherMetadata, EvtQuery, EvtQueryChannelPath,
-    EvtQueryReverseDirection, EvtRender, EvtRenderBookmark, EvtRenderEventXml, EvtSubscribe,
-    EvtSubscribeStartAfterBookmark, EvtSubscribeStartAtOldestRecord, EvtSubscribeStrict,
-    EvtUpdateBookmark,
+    EvtChannelConfigType, EvtChannelLoggingConfigMaxSize, EvtChannelTypeAnalytic,
+    EvtChannelTypeDebug, EvtClose, EvtCreateBookmark, EvtFormatMessage, EvtFormatMessageXml,
+    EvtGetChannelConfigProperty, EvtGetLogInfo, EvtLogFileSize, EvtLogOldestRecordNumber, EvtNext,
+    EvtOpenChannelConfig, EvtOpenChannelPath, EvtOpenLog, EvtOpenPublisherMetadata, EvtQuery,
+    EvtQueryChannelPath, EvtQueryReverseDirection, EvtRender, EvtRenderBookmark, EvtRenderEventXml,
+    EvtSubscribe, EvtSubscribeStartAfterBookmark, EvtSubscribeStartAtOldestRecord,
+    EvtSubscribeStrict, EvtUpdateBookmark,
 };
 use windows_sys::Win32::System::Registry::RegQueryInfoKeyW;
 use windows_sys::Win32::System::Threading::{CreateEventW, ResetEvent, WaitForMultipleObjects};
+
+/// Opens an `unsafe` block, with the reason it is sound and a test of that where one is cheap.
+macro_rules! trust_me {
+    ($why:literal, $code:expr $(,)?) => {
+        trust_me!($why, true, $code)
+    };
+    ($why:literal, $check:expr, $code:expr $(,)?) => {{
+        const { assert!(!$why.is_empty(), "trust_me! needs a reason") };
+        debug_assert!($check, "you said to trust you: {}", $why);
+        #[allow(
+            unsafe_code,
+            reason = "the one place this module opens an `unsafe` block"
+        )]
+        // SAFETY: the caller's reason.
+        let trusted = unsafe { $code };
+        trusted
+    }};
+    ($($code:tt)*) => {
+        compile_error!("says who? trust_me!(\"the reason\", a test of it, the code)")
+    };
+}
 
 /// The key with one key a channel.
 const CHANNELS: &str = r"SOFTWARE\Microsoft\Windows\CurrentVersion\WINEVT\Channels";
@@ -294,6 +316,66 @@ pub fn is_off(channel: &str) -> Result<bool, Code> {
     Ok(on == 0)
 }
 
+/// The most bytes `channel` takes before Windows writes over its oldest events.
+///
+/// # Errors
+///
+/// Returns the Win32 error for a channel the host lacks or the agent may not look at.
+pub fn max_size(channel: &str) -> Result<u64, Code> {
+    let value = channel_config(channel, EvtChannelLoggingConfigMaxSize)?;
+    Ok(trust_me!(
+        "the maximum size property is returned as an EvtVarTypeUInt64",
+        value.Anonymous.UInt64Val
+    ))
+}
+
+/// What `channel`'s log file holds.
+#[derive(Debug, Clone, Copy)]
+pub struct LogFile {
+    /// The number of its oldest event, from 1 since the log was last cleared. An event's own record
+    /// number goes on counting through a clear.
+    pub oldest: u64,
+    /// The size of the file in bytes.
+    pub bytes: u64,
+}
+
+/// Looks at the log file of `channel`.
+///
+/// # Errors
+///
+/// Returns the Win32 error for a channel the host lacks or the agent may not read.
+pub fn log_file(channel: &str) -> Result<LogFile, Code> {
+    let path = wide(channel);
+    let log = owned(trust_me!(
+        "path is NUL-terminated and outlives the call, and session 0 is the local host",
+        path.last() == Some(&0),
+        EvtOpenLog(0, path.as_ptr(), EvtOpenChannelPath)
+    ))?;
+    let number = |property| {
+        let mut value: EVT_VARIANT = trust_me!(
+            "EVT_VARIANT is plain data, for which all zeroes is a valid value",
+            std::mem::zeroed()
+        );
+        let size = u32::try_from(std::mem::size_of::<EVT_VARIANT>()).unwrap_or(u32::MAX);
+        let mut used = 0u32;
+        let ok = trust_me!(
+            "value is a writable EVT_VARIANT of `size` bytes and log is an open handle",
+            EvtGetLogInfo(log.0, property, size, &raw mut value, &raw mut used)
+        );
+        if ok == 0 {
+            return Err(Code::last());
+        }
+        Ok(trust_me!(
+            "both properties asked for are returned as an EvtVarTypeUInt64",
+            value.Anonymous.UInt64Val
+        ))
+    };
+    Ok(LogFile {
+        oldest: number(EvtLogOldestRecordNumber)?,
+        bytes: number(EvtLogFileSize)?,
+    })
+}
+
 /// When `channel` was last registered or its settings changed, as the time its registry key was
 /// written. `None` for one the host lacks and for the classic logs, which have no such key.
 #[must_use]
@@ -344,7 +426,10 @@ pub fn unsubscribable(channel: &str) -> Result<Option<&'static str>, Code> {
 }
 
 /// Up to `max` of the oldest events a structured query returns from this host's logs, as XML.
-#[cfg(test)]
+///
+/// # Errors
+///
+/// Returns the Win32 error from the query or a read.
 pub fn oldest(query: &str, max: usize) -> Result<Vec<String>, Code> {
     let query = wide(query);
     #[allow(unsafe_code)]

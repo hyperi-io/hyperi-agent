@@ -32,4 +32,4 @@ With neither set, the agent starts at `medium`. On Windows it also reads the Eve
 - `tls-check` turns on the [TLS check](checks.md).
 - A name with nothing for this OS is fine, and `validate --explain` lists it. One inventory group can then hold hosts of several OSes.
 
-`developer`, `connections`, `dns-lookups` and `compliance` add nothing to the agent. They are for the endpoint integrations, which set the host's audit rules.
+`developer`, `connections`, `dns-lookups` and `compliance` are for the endpoint integrations, which set the host's audit rules. The agent adds one thing to them: with `developer` on Windows it reads opened files that have an audit entry (4663).

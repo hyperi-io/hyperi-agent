@@ -16,7 +16,7 @@ Each has all of the one before it.
 
 ## Overlays
 
-The OSes where the agent or an endpoint integration uses the name. `developer`, `connections`, `dns-lookups` and `compliance` add nothing to the agent.
+The OSes where the agent or an endpoint integration uses the name. `connections`, `dns-lookups` and `compliance` add nothing to the agent. `developer` adds one Event Log list to it on Windows.
 
 | Overlay | For | OS |
 |---|---|---|

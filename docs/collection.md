@@ -53,11 +53,11 @@ Each level reads `ForwardedEvents`, so a Windows Event Collector sends what othe
 
 Once you change what a list selects, the agent sends the [known noise](filters.md#known-noise) of all of them. A list that is gone, that the Event Log rejects or that others can change is replaced by the built-in one, with a warning.
 
-The lists are written from the [event rules](../rules/README.md), which edge-integration-windows builds its WEF subscriptions from too. The MSI enables DriverFrameworks-UserMode, LSA and TaskScheduler Operational, which Windows ships off. A full uninstall disables those it enabled.
+The lists are written from the [event rules](../rules/README.md), which edge-integration-windows builds its WEF subscriptions from too.
 
 Where the agent runs, keep edge-integration-windows' audit policy GPO and Sysmon but keep its WEF client GPO off, or each event is collected twice. Put those hosts in a group with a Deny "Apply group policy" entry.
 
-SMBClient/Operational, SMBServer/Audit and IIS-Configuration/Operational grant read to Administrators alone, and a domain controller has no local Event Log Readers group for Security. So the MSI adds a read entry for the agent's account to each and takes it off on uninstall. IIS-Configuration/Operational is off until a site turns it on with `wevtutil sl Microsoft-IIS-Configuration/Operational /e:true`.
+The MSI turns on the logs Windows ships off. Some server roles need more: [what Windows has to log](windows-logs.md).
 
 ## The load budget
 

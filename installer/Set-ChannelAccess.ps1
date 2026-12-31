@@ -22,8 +22,8 @@ the registry the first time. -Revoke puts the original back when the string is s
 -Grant wrote, and otherwise removes only the agent's entry, keeping a site's later change. A
 channel the host does not have is passed over.
 
--Grant also enables DriverFrameworks-UserMode, LSA and TaskScheduler Operational, which
-Windows ships off. The edge-integration-windows WEF client GPO turns the first two on.
+-Grant also enables DriverFrameworks-UserMode, LSA, TaskScheduler and IIS-Configuration
+Operational, which Windows ships off. The edge-integration-windows WEF client GPO turns the first two on.
 -Revoke disables only the ones -Grant enabled. -Tidy puts back, in the same way, a channel an
 earlier version changed and this one leaves alone. The MSI runs it once an upgrade can't fail, as the
 earlier version still reads that channel if it comes back.
@@ -43,7 +43,7 @@ $ErrorActionPreference = 'Stop'
 $Saved = 'HKLM:\SOFTWARE\HyperI\Agent\ChannelAccess'
 $Entry = "(A;;0x1;;;$Sid)"
 $Enabled = 'HKLM:\SOFTWARE\HyperI\Agent\ChannelEnabled'
-$ShippedOff = @('Microsoft-Windows-DriverFrameworks-UserMode/Operational', 'Microsoft-Windows-LSA/Operational', 'Microsoft-Windows-TaskScheduler/Operational')
+$ShippedOff = @('Microsoft-Windows-DriverFrameworks-UserMode/Operational', 'Microsoft-Windows-LSA/Operational', 'Microsoft-Windows-TaskScheduler/Operational', 'Microsoft-IIS-Configuration/Operational')
 
 function Channels {
     $names = @('Microsoft-Windows-SMBClient/Operational', 'Microsoft-Windows-SMBServer/Audit', 'Microsoft-IIS-Configuration/Operational')

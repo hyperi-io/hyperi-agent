@@ -96,6 +96,70 @@ impl Host {
     }
 }
 
+/// What each role on `host` is set not to write, for a source that reads `query` of `channel`.
+fn role_gaps(host: &Host, (channel, query): (&str, &str)) -> Vec<String> {
+    let source =
+        json!({ "type": "windows_event_log", "name": "w", "channel": channel, "query": query });
+    let section: SourceSection = serde_json::from_value(source).unwrap();
+    agent_windows::roles::gaps(host, &[&section])
+}
+
+#[test]
+fn a_role_set_not_to_write_what_is_read_of_it_is_named() {
+    const CA: &str = r"SYSTEM\CurrentControlSet\Services\CertSvc\Configuration";
+    const LOG: &str = r"SOFTWARE\Microsoft\Windows\CurrentVersion\WINEVT\Channels\Microsoft-IIS-Configuration/Operational";
+    let issued = ("Security", "*[System[(EventID=4886 or EventID=4887)]]");
+    let logins = ("Application", "*[System[(EventID=18456)]]");
+    let payroll = ("Application", "*[System[Provider[@Name='MSSQL$PAYROLL']]]");
+    let default = ("Application", "*[System[Provider[@Name='MSSQLSERVER']]]");
+    let settings = (
+        "Application",
+        "*[System[Provider[@Name='MSSQL$PAYROLL'] and (EventID=15457)]]",
+    );
+    let changes = ("Microsoft-IIS-Configuration/Operational", "*");
+    let named = || Host::new().text(CA, "Active", "Site CA");
+    let ca = || named().key(&format!(r"{CA}\Site CA"));
+    let filter = |value| ca().number(&format!(r"{CA}\Site CA"), "AuditFilter", value);
+    let sql = || {
+        let instances = format!(r"{SQL}\Instance Names\SQL");
+        Host::new().text(&instances, "PAYROLL", "MSSQL16.PAYROLL")
+    };
+    let server = format!(r"{SQL}\MSSQL16.PAYROLL\MSSQLServer");
+    let level = |value| sql().number(&server, "AuditLevel", value);
+    // (the host, what is read, what is said of it)
+    for (host, read, want) in [
+        (ca(), issued, Some("writes none of its audit events")),
+        (named(), issued, None),
+        (filter(0), issued, Some("writes none of its audit events")),
+        (filter(4), issued, Some("some (AuditFilter is 4)")),
+        (filter(127), issued, None),
+        (ca(), logins, None),
+        (Host::new(), issued, None),
+        (level(0), logins, Some("PAYROLL writes no failed login")),
+        (level(1), logins, Some("PAYROLL writes no failed login")),
+        (level(1), payroll, Some("PAYROLL writes no failed login")),
+        (level(1), default, None),
+        (level(1), settings, None),
+        (level(2), logins, None),
+        (level(3), logins, None),
+        (sql(), logins, None),
+        (
+            Host::new().key(LOG),
+            changes,
+            Some("configuration log is off"),
+        ),
+        (Host::new().number(LOG, "Enabled", 1), changes, None),
+        (Host::new(), changes, None),
+    ] {
+        let got = role_gaps(&host, read);
+        assert_eq!(got.len(), usize::from(want.is_some()), "{want:?}: {got:?}");
+        assert!(
+            want.is_none_or(|want| got[0].contains(want)),
+            "{want:?}: {got:?}"
+        );
+    }
+}
+
 /// Why the host has none of `service`, which has to be certain.
 fn not_there(service: &Arc<dyn Service>) -> String {
     let none = service.installed().unwrap_err();

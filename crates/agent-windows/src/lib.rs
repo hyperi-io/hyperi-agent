@@ -27,6 +27,8 @@ mod ffi;
 pub mod file_identity;
 #[doc(hidden)]
 pub mod fuzz;
+#[cfg(any(windows, test))]
+mod held;
 #[cfg(windows)]
 pub mod host;
 #[cfg(windows)]
@@ -40,6 +42,7 @@ pub mod pdh;
 #[cfg(windows)]
 pub mod priority;
 pub mod query;
+pub mod roles;
 #[cfg(any(windows, test))]
 mod schannel;
 #[cfg(windows)]
@@ -173,6 +176,13 @@ impl Platform for WindowsPlatform {
     }
 
     #[cfg(windows)]
+    fn audit_gaps(&self, chosen: &[&SourceSection]) -> Vec<String> {
+        let mut gaps = roles::gaps(&services::RegistryMachine, chosen);
+        gaps.extend(held::gaps(chosen));
+        gaps
+    }
+
+    #[cfg(windows)]
     fn net(&self) -> Arc<dyn agent_core::route::Net> {
         Arc::new(net::WindowsNet)
     }
@@ -235,10 +245,14 @@ impl Platform for WindowsPlatform {
 /// Active Directory, which the product type tells.
 const AD_DS: &str = "ad-ds";
 
-/// Each service with an Event Log list, by its name in `rules/profiles/services.json`.
-const LISTED: [&str; 10] = [
+/// The one profile here that is no service: a machine somebody writes software on.
+const DEVELOPER: &str = "developer";
+
+/// Each profile with an Event Log list of its own, by its name in `rules/profiles`.
+const LISTED: [&str; 11] = [
     AD_DS,
     "ad-fs",
+    DEVELOPER,
     "dns-server",
     "file-server",
     "iis",
@@ -375,7 +389,7 @@ pub(crate) fn read_query_list(path: &Path) -> Result<String, String> {
 }
 
 /// The query lists the MSI installs, by name.
-const SHIPPED: [(&str, &str); 16] = [
+const SHIPPED: [(&str, &str); 17] = [
     (
         "hyperi-wef-low.xml",
         include_str!("../assets/hyperi-wef-low.xml"),
@@ -407,6 +421,10 @@ const SHIPPED: [(&str, &str); 16] = [
     (
         "hyperi-wef-ad-fs.xml",
         include_str!("../assets/hyperi-wef-ad-fs.xml"),
+    ),
+    (
+        "hyperi-wef-developer.xml",
+        include_str!("../assets/hyperi-wef-developer.xml"),
     ),
     (
         "hyperi-wef-dns-server.xml",
@@ -693,7 +711,8 @@ mod tests {
         for id in LISTED {
             assert!(profiles::stands_for(id, "windows").contains(id), "{id}");
             let is_found = id == AD_DS || MARKS.iter().any(|m| m.service == id);
-            assert_ne!(is_found, profiles::is_by_name_only(id), "{id}");
+            let is_named = id == DEVELOPER || profiles::is_by_name_only(id);
+            assert_ne!(is_found, is_named, "{id}");
             let name = format!("hyperi-wef-{id}.xml");
             assert!(SHIPPED.iter().any(|(one, _)| *one == name), "{id}");
         }

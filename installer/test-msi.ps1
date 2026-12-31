@@ -104,6 +104,8 @@ $ChannelEntry = "(A;;0x1;;;$ServiceSid)"
 function ChannelAccess([string] $name) { (Get-WinEvent -ListLog $name).SecurityDescriptor }
 # Windows ships these off, and the install turns them on as the edge-integration-windows WEF GPO does.
 $ShippedOff = @('Microsoft-Windows-DriverFrameworks-UserMode/Operational', 'Microsoft-Windows-LSA/Operational', 'Microsoft-Windows-TaskScheduler/Operational')
+# IIS brings this one.
+if (Get-WinEvent -ListLog 'Microsoft-IIS-Configuration/Operational' -ErrorAction SilentlyContinue) { $ShippedOff += 'Microsoft-IIS-Configuration/Operational' }
 function ChannelOn([string] $name) { (Get-WinEvent -ListLog $name).IsEnabled }
 # Read once, before the first install, so each stage compares with the host as it was.
 $BaselineFile = Join-Path $env:TEMP 'hyperi-agent-channels.xml'

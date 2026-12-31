@@ -46,6 +46,29 @@
         <false/>
       </dict>
     </dict>
+    <dict>
+      <key>PayloadType</key>
+      <string>com.apple.servicemanagement</string>
+      <key>PayloadIdentifier</key>
+      <string>io.hyperi.agent.example.login-items</string>
+      <key>PayloadUUID</key>
+      <string>C4E07B92-1D5A-4E36-8F7B-60A2D93B5E18</string>
+      <key>PayloadVersion</key>
+      <integer>1</integer>
+      <key>PayloadDisplayName</key>
+      <string>HyperI Agent in Login Items</string>
+      <key>Rules</key>
+      <array>
+        <dict>
+          <key>RuleType</key>
+          <string>Label</string>
+          <key>RuleValue</key>
+          <string>io.hyperi.agent</string>
+          <key>Comment</key>
+          <string>Keeps a user from switching the agent off</string>
+        </dict>
+      </array>
+    </dict>
   </array>
   <key>PayloadDisplayName</key>
   <string>HyperI Agent (example)</string>

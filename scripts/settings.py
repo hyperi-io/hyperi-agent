@@ -381,7 +381,7 @@ def text_faults(repo: Path, names: Iterable[str], shared: Row) -> Iterator[str]:
     dotted = [name for name in now if re.fullmatch(r"\w+(\.\w+)+", name)]
     # A longer dotted name can end in one of these, and a template has a variable after a dot.
     keys, others = finder(dotted, r"[\w.-]"), finder(now.keys() - set(dotted))
-    # One word or more, as `TLS checks` is as wrong as `TLS check`.
+    # One word or more, as `CNSA checks` is as wrong as `CNSA check`.
     other = finder(words, plural="s?", flags=re.IGNORECASE | re.ASCII)
     for name in names:
         text = read_text(repo / name)

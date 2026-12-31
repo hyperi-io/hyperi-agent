@@ -201,6 +201,9 @@
       <Component Id="ListAdFsFile" Directory="DATAFOLDER">
         <File Id="ListAdFs" Source="crates\agent-windows\assets\hyperi-wef-ad-fs.xml" KeyPath="yes" />
       </Component>
+      <Component Id="ListDeveloperFile" Directory="DATAFOLDER">
+        <File Id="ListDeveloper" Source="crates\agent-windows\assets\hyperi-wef-developer.xml" KeyPath="yes" />
+      </Component>
       <Component Id="ListDnsServerFile" Directory="DATAFOLDER">
         <File Id="ListDnsServer" Source="crates\agent-windows\assets\hyperi-wef-dns-server.xml" KeyPath="yes" />
       </Component>
@@ -310,7 +313,7 @@
     <!-- SMBClient, SMBServer, IIS-Configuration and, on a domain controller, Security deny Event Log
          Readers. The script adds the account's read entry and keeps each original, which a full
          uninstall puts back. It also enables DriverFrameworks-UserMode, LSA and
-         TaskScheduler Operational, which Windows ships off, and a full uninstall disables the
+         TaskScheduler and IIS-Configuration Operational, which Windows ships off, and a full uninstall disables the
          ones it enabled. A failure leaves the agent warning at start for that channel, not a
          failed install. -->
     <SetProperty Id="GrantChannelAccess" Sequence="execute" Before="GrantChannelAccess"

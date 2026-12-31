@@ -52,7 +52,7 @@ def query(rule: Rule) -> list[str]:
 
 
 def picked(rules: Sequence[Rule], services: Sequence[Rule]) -> dict[str, list[Rule]]:
-    """Return the rules of each list: one a level, and one a service that adds to it."""
+    """Return the rules of each list: one a level, and one a service or overlay that adds to it."""
     found = {}
     for at, level in enumerate(LEVELS):
         held = [r for r in rules if set(LEVELS[: at + 1]) & set(r["collect"])]
@@ -61,10 +61,15 @@ def picked(rules: Sequence[Rule], services: Sequence[Rule]) -> dict[str, list[Ru
         # A stand-in for Sysmon can be a query the level has with it.
         spare = [r for r in held if "without" in r and r["select"] not in has]
         found[f"no-sysmon-{level}"] = spare
+    # An overlay that stands for no service has a list of its own.
+    alone = {name for rule in rules for name in rule["collect"]} - set(LEVELS)
     for service in services:
         mine = {service["id"], *service["overlays"]}
         if "windows" in service["on"]:
             found[service["id"]] = [r for r in rules if mine & set(r["collect"])]
+            alone -= mine
+    for name in sorted(alone):
+        found[name] = [r for r in rules if name in r["collect"]]
     return {name: held for name, held in found.items() if held}
 
 

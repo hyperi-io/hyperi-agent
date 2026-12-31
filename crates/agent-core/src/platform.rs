@@ -199,9 +199,10 @@ pub trait Platform: Send + Sync {
         Vec::new()
     }
 
-    /// What the host's audit setup can lose of the sources `chosen`, for the log at start.
-    fn audit_gap(&self, _chosen: &[&SourceSection]) -> Option<String> {
-        None
+    /// What the host's audit setup loses of the sources `chosen`, for the log at start, one line
+    /// each.
+    fn audit_gaps(&self, _chosen: &[&SourceSection]) -> Vec<String> {
+        Vec::new()
     }
 
     /// The gateway and the change signals location routes prove against.
