@@ -1,0 +1,11 @@
+<!-- Written from rules/collect/windows.json by scripts/wef_lists.py. Don't edit it here. -->
+<QueryList>
+  <Query Id="65" Path="Microsoft-Windows-DNSServer/Audit">
+    <!-- win-dc-dns-server: DNS Server Audit: zones and records created, changed and deleted through the DNS server. -->
+    <Select Path="Microsoft-Windows-DNSServer/Audit">*</Select>
+  </Query>
+  <Query Id="93" Path="DNS Server">
+    <!-- win-dc-dns-plugins: DNS server plug-in loaded (770) or not (150, 771). -->
+    <Select Path="DNS Server">*[System[(EventID=150 or EventID=770 or EventID=771)]]</Select>
+  </Query>
+</QueryList>

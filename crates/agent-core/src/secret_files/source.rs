@@ -1,16 +1,16 @@
 // Project:   hyperi-agent
 // File:      crates/agent-core/src/secret_files/source.rs
-// Purpose:   Has a child process count the tokens in files once a day
+// Purpose:   Has a child process count the files that hold tokens once a day
 // Language:  Rust
 //
 // License:   Apache-2.0
 // Copyright: (c) 2026 HYPERI PTY LIMITED
 
-//! Has a child process count the tokens in files once a day, and sends what it found.
+//! Has a child process count the files that hold tokens once a day, and sends what it found.
 //!
 //! The program is checked first, as the child reads every home on the host.
 
-use std::io::{Error, ErrorKind};
+use std::io::{self, Error, ErrorKind};
 use std::path::PathBuf;
 use std::process::Stdio;
 use std::sync::{Arc, Mutex, PoisonError};
@@ -20,7 +20,8 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use time::OffsetDateTime;
 use tokio::io::{AsyncBufReadExt as _, AsyncReadExt as _, AsyncWriteExt as _, BufReader};
-use tokio::process::{Child, Command};
+use tokio::process::{Child, ChildStdin, ChildStdout, Command};
+use tokio::runtime::Handle;
 use tokio::task::JoinHandle;
 
 use super::{HELPER, Order, Request, Status, Summary};
@@ -36,6 +37,8 @@ const STREAM: &str = "secrets:files";
 
 /// How long a child has to go once it is killed.
 const REAP_LIMIT: Duration = Duration::from_secs(3);
+/// The time between two looks at one that takes longer.
+const REAP_NAP: Duration = Duration::from_secs(1);
 /// The most of a child's answer that is read.
 const MOST_ANSWER: u64 = 64 * 1024 * 1024;
 /// The longest sleep, so a host that was suspended isn't a day late.
@@ -53,8 +56,17 @@ impl Drop for Running {
             return;
         };
         let _ = child.start_kill();
-        if !matches!(child.try_wait(), Ok(Some(_))) {
-            *STUCK.lock().unwrap_or_else(PoisonError::into_inner) = Some(child);
+        if matches!(child.try_wait(), Ok(Some(_))) {
+            return;
+        }
+        *STUCK.lock().unwrap_or_else(PoisonError::into_inner) = Some(child);
+        // A config with no `secrets` may be next, and then no count asks after it.
+        if let Ok(runtime) = Handle::try_current() {
+            runtime.spawn(async {
+                while is_stuck() {
+                    tokio::time::sleep(REAP_NAP).await;
+                }
+            });
         }
     }
 }
@@ -115,13 +127,6 @@ impl SecretsSource {
         }
     }
 
-    /// How long until the next count. A clock that went back makes it due.
-    fn wait(&self, held: &Held) -> Duration {
-        let since = OffsetDateTime::now_utc().unix_timestamp() - held.at;
-        let since = u64::try_from(since).map_or(Duration::MAX, Duration::from_secs);
-        self.settings.every.saturating_sub(since)
-    }
-
     /// The program, where an administrator alone can change it and the config.
     fn trusted(&self) -> Option<PathBuf> {
         let Settings {
@@ -142,7 +147,7 @@ impl SecretsSource {
         Some(program)
     }
 
-    /// Does one count.
+    /// Returns the record of one count, or of why there was none.
     async fn count(&self, held: &mut Held) -> Value {
         let mut summary = Summary::default();
         if !cfg!(any(target_os = "linux", target_os = "macos")) {
@@ -218,7 +223,8 @@ impl Source for SecretsSource {
                     () = tokio::time::sleep(if is_first { wait } else { wait.min(NAP) }) => {}
                 }
                 // The clock may be wrong until some time after a boot, so it isn't asked before.
-                let by_clock = me.wait(&held);
+                let now = OffsetDateTime::now_utc().unix_timestamp();
+                let by_clock = wait_from(held.at, now, me.settings.every);
                 wait = if std::mem::take(&mut is_first) {
                     by_clock
                 } else {
@@ -251,6 +257,13 @@ impl Source for SecretsSource {
     }
 }
 
+/// How long after `now` a count is due, `every` after the one at `at`. A clock that went back makes
+/// it due.
+fn wait_from(at: i64, now: i64, every: Duration) -> Duration {
+    let since = u64::try_from(now.saturating_sub(at));
+    every.saturating_sub(since.map_or(Duration::MAX, Duration::from_secs))
+}
+
 /// Whether a child that was killed is still there.
 fn is_stuck() -> bool {
     let mut stuck = STUCK.lock().unwrap_or_else(PoisonError::into_inner);
@@ -271,7 +284,7 @@ async fn ask(
     request: &Request,
     limit: Duration,
     summary: &mut Summary,
-) -> std::io::Result<()> {
+) -> io::Result<()> {
     if is_stuck() {
         let why = "an earlier count is still running";
         return Err(Error::new(ErrorKind::ResourceBusy, why));
@@ -288,37 +301,24 @@ async fn ask(
     let Some(child) = running.0.as_mut() else {
         return Ok(());
     };
-    let (Some(mut input), Some(output)) = (child.stdin.take(), child.stdout.take()) else {
+    let (Some(input), Some(output)) = (child.stdin.take(), child.stdout.take()) else {
         return Err(ErrorKind::BrokenPipe.into());
     };
     let request = serde_json::to_vec(request)?;
-    let mut output = BufReader::new(output.take(MOST_ANSWER));
-    let reading = async {
-        // One that died has said what it could, which is read all the same.
-        let _ = input.write_all(&request).await;
-        drop(input);
-        let mut line = Vec::new();
-        while matches!(output.read_until(b'\n', &mut line).await, Ok(1..)) {
-            let Ok(told) = serde_json::from_slice(&line) else {
-                break;
-            };
-            summary.add(told);
-            line.clear();
-        }
-    };
-    // What came before the time was up still counts.
-    let has_ended = tokio::time::timeout(limit, reading).await.is_ok();
-    if !has_ended {
+    // What came before it failed still counts.
+    let talk = tokio::time::timeout(limit, talk(input, output, &request, summary)).await;
+    let talk = talk.unwrap_or_else(|_| Err(Error::other("its time ran out")));
+    if talk.is_err() {
         let _ = child.start_kill();
     }
     let ended = tokio::time::timeout(REAP_LIMIT, child.wait()).await;
     if summary.is_finished {
         return Ok(());
     }
-    let how = match ended {
-        _ if !has_ended => "its time ran out".to_owned(),
-        Ok(Ok(status)) => status.to_string(),
-        _ => "it closed its output and went on".to_owned(),
+    let how = match (talk, ended) {
+        (Err(error), _) => error.to_string(),
+        (Ok(()), Ok(Ok(status))) => status.to_string(),
+        (Ok(()), _) => "it closed its output and went on".to_owned(),
     };
     if summary.homes.is_empty() {
         return Err(Error::other(how));
@@ -327,39 +327,130 @@ async fn ask(
     Ok(())
 }
 
+/// Sends `request` to a child, and adds each line of its answer to `summary`.
+async fn talk(
+    mut input: ChildStdin,
+    output: ChildStdout,
+    request: &[u8],
+    summary: &mut Summary,
+) -> io::Result<()> {
+    // One that died has said what it could, which is read all the same.
+    let _ = input.write_all(request).await;
+    drop(input);
+    let mut output = BufReader::new(output.take(MOST_ANSWER));
+    let mut line = Vec::new();
+    let mut number = 0_u64;
+    while output.read_until(b'\n', &mut line).await? > 0 {
+        number += 1;
+        let told = serde_json::from_slice(&line).map_err(|e| {
+            // The error's own text can quote the line.
+            let (column, kind) = (e.column(), e.classify());
+            let why = format!("line {number} of its answer is wrong at column {column}: {kind:?}");
+            Error::new(ErrorKind::InvalidData, why)
+        })?;
+        summary.add(told);
+        line.clear();
+    }
+    Ok(())
+}
+
 #[cfg(all(test, unix))]
 mod tests {
     use std::os::unix::fs::PermissionsExt as _;
 
+    use std::path::Path;
+
+    use super::super::{Stage, Told};
     use super::*;
+
+    const TICK: Duration = Duration::from_millis(10);
+
+    /// Waits until `is_so`, and not for ever.
+    async fn until(mut is_so: impl FnMut() -> bool) {
+        let waiting = async {
+            while !is_so() {
+                tokio::time::sleep(TICK).await;
+            }
+        };
+        let limit = Duration::from_secs(20);
+        tokio::time::timeout(limit, waiting).await.unwrap();
+    }
+
+    fn script(path: &Path, text: &str) {
+        std::fs::write(path, format!("#!/bin/sh\n{text}\nexec sleep 60\n")).unwrap();
+        std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+
+    #[test]
+    fn a_count_is_due_whatever_the_clock_did() {
+        let day = Duration::from_hours(24);
+        for (at, now, want) in [
+            (0, 0, day),
+            (100, 3700, Duration::from_hours(23)),
+            (0, i64::MAX, Duration::ZERO),
+            (1, 0, Duration::ZERO),
+            (i64::MIN, i64::MAX, Duration::ZERO),
+            (i64::MAX, i64::MIN, Duration::ZERO),
+        ] {
+            assert_eq!(wait_from(at, now, day), want, "{at} {now}");
+        }
+    }
+
+    #[tokio::test]
+    async fn a_child_that_makes_no_sense_ends_at_once_and_what_it_said_before_counts() {
+        let dir = tempfile::tempdir().unwrap();
+        let program = dir.path().join("odd");
+        script(&program, "cat \"$0.txt\"");
+        let request = Request::default();
+        let homes = serde_json::to_string(&Told::Homes(vec!["/home/ann".into()])).unwrap();
+        let open = serde_json::to_string(&Told::Started(0, Stage::Open)).unwrap();
+        let odd = r#"{"started": "hunter2"}"#;
+        for (lines, homes, want) in [
+            (
+                vec![odd],
+                0,
+                Some("line 1 of its answer is wrong at column"),
+            ),
+            (vec![&*homes, &*open, "hunter2"], 1, None),
+        ] {
+            let answer = dir.path().join("odd.txt");
+            std::fs::write(answer, format!("{}\n", lines.join("\n"))).unwrap();
+            let mut summary = Summary::default();
+            let limit = Duration::from_hours(1);
+            let asked = ask(program.clone(), &request, limit, &mut summary);
+            let asked = tokio::time::timeout(Duration::from_secs(20), asked).await;
+            let error = asked.unwrap().err().map(|error| error.to_string());
+            assert_eq!(summary.homes.len(), homes);
+            assert_eq!(error.is_some(), want.is_some(), "{error:?}");
+            let error = error.unwrap_or_default();
+            assert!(error.starts_with(want.unwrap_or_default()), "{error}");
+            assert!(!error.contains("hunter2"), "{error}");
+            assert!(!is_stuck());
+        }
+    }
 
     #[tokio::test]
     async fn a_count_that_is_dropped_takes_its_child_along_and_none_joins_one_that_stays() {
         let dir = tempfile::tempdir().unwrap();
         let program = dir.path().join("hung");
-        std::fs::write(&program, "#!/bin/sh\necho $$ > \"$0.pid\"\nexec sleep 60\n").unwrap();
-        std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
+        script(&program, "echo $$ > \"$0.pid\"");
         let mut summary = Summary::default();
-        let request = Request {
-            folders: Vec::new(),
-            order: Order::default(),
-        };
+        let request = Request::default();
         let limit = Duration::from_hours(1);
         let mut counting = Box::pin(ask(program.clone(), &request, limit, &mut summary));
-        let nap = Duration::from_millis(10);
-        let pid = loop {
-            assert!(tokio::time::timeout(nap, &mut counting).await.is_err());
+        let mut pid = None;
+        for _ in 0..2000 {
+            assert!(tokio::time::timeout(TICK, &mut counting).await.is_err());
             let text = std::fs::read_to_string(dir.path().join("hung.pid")).unwrap_or_default();
-            if let Some(pid) = text.strip_suffix('\n') {
-                break pid.parse().unwrap();
+            pid = text.strip_suffix('\n').map(|pid| pid.parse().unwrap());
+            if pid.is_some() {
+                break;
             }
-        };
-        drop(counting);
-        while is_stuck() {
-            tokio::time::sleep(nap).await;
         }
-        let pid = rustix::process::Pid::from_raw(pid).unwrap();
-        rustix::process::test_kill_process(pid).unwrap_err();
+        let pid = rustix::process::Pid::from_raw(pid.unwrap()).unwrap();
+        drop(counting);
+        // Nothing here asks after the child, so what reaps it is the count's own doing.
+        until(|| rustix::process::test_kill_process(pid).is_err()).await;
 
         // Another one doesn't join it while it is there.
         let still = Command::new("sleep").arg("60").spawn().unwrap();
@@ -374,8 +465,6 @@ mod tests {
             .unwrap()
             .start_kill()
             .unwrap();
-        while is_stuck() {
-            tokio::time::sleep(nap).await;
-        }
+        until(|| !is_stuck()).await;
     }
 }

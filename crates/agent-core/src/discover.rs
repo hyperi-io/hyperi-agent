@@ -21,7 +21,7 @@ use serde::{Deserialize, Serialize};
 use tokio::task::JoinHandle;
 use tokio_util::sync::CancellationToken;
 
-use crate::catalogue::{Catalogue, Origin};
+use crate::catalogue::{Catalogue, Entry, Origin};
 use crate::config::{
     DiscoverSection, FileSection, FilterActionSection, FilterSection, JournaldSection,
     SourceSection,
@@ -289,15 +289,28 @@ pub fn discover(
         defined: Vec::new(),
     };
     let here: HashSet<&str> = services.iter().map(|s| s.id()).collect();
+    let is_ours = |entry: &Entry| entry.os == std::env::consts::OS;
+    let mut told = HashSet::new();
     for entry in catalogue.entries() {
-        if section.lists(&entry.id) && !here.contains(entry.id.as_str()) {
+        // One id can have a definition for each OS.
+        let is_other_ones = !is_ours(entry)
+            && (catalogue.entries().iter()).any(|other| other.id == entry.id && is_ours(other));
+        let is_elsewhere = section.lists(&entry.id) && !here.contains(entry.id.as_str());
+        if is_elsewhere && told.insert(&entry.id) {
+            let oses: Vec<&str> = (catalogue.entries().iter())
+                .filter(|other| other.id == entry.id)
+                .map(|other| other.os.as_str())
+                .collect();
             report.skipped.push(format!(
                 "{}: {} runs on {}, not on this host",
-                entry.id, entry.name, entry.os
+                entry.id,
+                entry.name,
+                oses.join(" and ")
             ));
         }
         if let Origin::Site(path) = &entry.origin
             && section.selects(&entry.id)
+            && !is_other_ones
         {
             let replaces = entry
                 .replaces
@@ -350,9 +363,12 @@ impl Names {
     /// Those an earlier run stored, but for a name the config lists by now.
     fn stored(cursors: &Cursors, taken: &HashSet<String>) -> Self {
         let stored = cursors.get(&StreamId(NAMES.to_owned()));
-        let mut names: Self = stored
-            .and_then(|Cursor(names)| serde_json::from_slice(names).ok())
-            .unwrap_or_default();
+        let mut names: Self = stored.map_or_else(Self::default, |Cursor(names)| {
+            serde_json::from_slice(names).unwrap_or_else(|error| {
+                tracing::warn!(%error, "the stored names of the discovered sources can't be read, so a numbered one may change");
+                Self::default()
+            })
+        });
         names.0.retain(|had| !taken.contains(&had.name));
         names
     }
@@ -575,6 +591,9 @@ fn find(
             Ok(logs) => {
                 look.skipped
                     .push(format!("{base}: {} names no log", config.display()));
+                if !containers && !logs.refused_in_containers.is_empty() {
+                    look.left_out.push(left_out(&base));
+                }
                 let nested = logs.refused_in_containers.iter().filter(|_| containers);
                 let refused = logs.refused.iter().chain(nested);
                 look.skipped

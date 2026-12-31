@@ -26,7 +26,7 @@ use tokio::task::{JoinHandle, JoinSet};
 use tokio::time::Instant;
 use tokio_util::sync::CancellationToken;
 
-use crate::config::{CollectionSection, Level, LevelSetting};
+use crate::config::{CollectionSection, Level};
 use crate::cursor::{Cursor, Cursors, StoredCursors, StreamId};
 use crate::pipeline::Backoff;
 use crate::record::Record;
@@ -45,8 +45,6 @@ pub const STEP_UP_AFTER: Duration = Duration::from_hours(1);
 /// The share of the budget the rate must stay under to step up. Stepping up can double the
 /// rate, so it waits until the higher level would fit.
 pub const HEADROOM_PERCENT: u64 = 50;
-/// The highest level the budget steps up to: the level `auto` starts at.
-const CEILING: Level = LevelSetting::Auto.start();
 /// Streams the heartbeat lists, busiest first.
 const TOP_STREAMS: usize = 10;
 /// Envelopes buffered between the default selection's sources and the pipeline.
@@ -98,13 +96,13 @@ pub struct Steps {
 }
 
 impl Steps {
-    /// Steps for `setting` under `budget` events per second. No budget, or a [`Selection::Fixed`]
-    /// selection, never steps.
+    /// Steps under `budget` events per second, from `named`, which pins it, or from
+    /// [`Level::START`]. No budget, or a [`Selection::Fixed`] selection, never steps.
     #[must_use]
-    pub const fn new(setting: LevelSetting, budget: Option<u64>, selection: Selection) -> Self {
+    pub fn new(named: Option<Level>, budget: Option<u64>, selection: Selection) -> Self {
         Self {
-            level: setting.start(),
-            pinned: !matches!(setting, LevelSetting::Auto),
+            level: named.unwrap_or(Level::START),
+            pinned: named.is_some(),
             selection,
             budget,
             over_since: None,
@@ -156,7 +154,7 @@ impl Steps {
         self.told = false;
         self.told_lowest = false;
         let roomy = eps.saturating_mul(100) < budget.saturating_mul(HEADROOM_PERCENT);
-        if !roomy || self.level >= CEILING {
+        if !roomy || self.level >= Level::START {
             self.headroom_since = None;
             return None;
         }
@@ -282,7 +280,7 @@ impl LevelControl {
     /// start level.
     #[must_use]
     pub fn new(collection: &CollectionSection, selection: Selection) -> Arc<Self> {
-        let steps = Steps::new(collection.level, collection.budget.eps, selection);
+        let steps = Steps::new(collection.named_level(), collection.budget.eps, selection);
         if selection == Selection::Fixed && collection.budget.eps.is_some() {
             tracing::warn!(
                 "collection.budget cannot step the level here: this platform detects the same sources at every level, so the heartbeat only reports the volume"
@@ -871,10 +869,10 @@ mod tests {
         assert_eq!((meter.snapshot().len(), cursors.len()), (0, 0));
     }
 
-    /// A name, the setting and the platform's selection, the budget, the rates, and the level and change after each.
+    /// A name, the level named and the platform's selection, the budget, the rates, and the level and change after each.
     type Case = (
         &'static str,
-        (LevelSetting, Selection),
+        (Option<Level>, Selection),
         Option<u64>,
         Vec<(Duration, u64)>,
         Vec<(Level, Option<Change>)>,
@@ -882,11 +880,11 @@ mod tests {
 
     /// Rates measured one after another, each `after` the one before.
     fn run(
-        (setting, selection): (LevelSetting, Selection),
+        (named, selection): (Option<Level>, Selection),
         budget: Option<u64>,
         rates: &[(Duration, u64)],
     ) -> Vec<(Level, Option<Change>)> {
-        let mut steps = Steps::new(setting, budget, selection);
+        let mut steps = Steps::new(named, budget, selection);
         let mut now = Instant::now();
         rates
             .iter()
@@ -908,7 +906,7 @@ mod tests {
         let cases: [Case; 9] = [
             (
                 "over past the hold steps down, warning first",
-                (LevelSetting::Auto, Selection::ByLevel),
+                (None, Selection::ByLevel),
                 Some(1000),
                 vec![(MIN, over), (9 * MIN, over), (MIN, over)],
                 vec![
@@ -925,7 +923,7 @@ mod tests {
             ),
             (
                 "never below low",
-                (LevelSetting::Auto, Selection::ByLevel),
+                (None, Selection::ByLevel),
                 Some(1000),
                 vec![
                     (MIN, over),
@@ -948,7 +946,7 @@ mod tests {
             ),
             (
                 "dipping under restarts the hold",
-                (LevelSetting::Auto, Selection::ByLevel),
+                (None, Selection::ByLevel),
                 Some(1000),
                 vec![(MIN, over), (8 * MIN, under), (MIN, over), (8 * MIN, over)],
                 vec![
@@ -960,7 +958,7 @@ mod tests {
             ),
             (
                 "an hour of headroom steps back up, to medium and no higher",
-                (LevelSetting::Auto, Selection::ByLevel),
+                (None, Selection::ByLevel),
                 Some(1000),
                 vec![
                     (MIN, over),
@@ -991,7 +989,7 @@ mod tests {
             ),
             (
                 "under budget but over half is not headroom",
-                (LevelSetting::Auto, Selection::ByLevel),
+                (None, Selection::ByLevel),
                 Some(1000),
                 vec![
                     (MIN, over),
@@ -1014,7 +1012,7 @@ mod tests {
             ),
             (
                 "a pinned level never steps",
-                (LevelSetting::High, Selection::ByLevel),
+                (Some(High), Selection::ByLevel),
                 Some(1000),
                 vec![
                     (MIN, over),
@@ -1026,21 +1024,21 @@ mod tests {
             ),
             (
                 "pinned low never steps up",
-                (LevelSetting::Low, Selection::ByLevel),
+                (Some(Low), Selection::ByLevel),
                 Some(1000),
                 vec![(MIN, roomy), (120 * MIN, roomy)],
                 vec![(Low, None), (Low, None)],
             ),
             (
                 "no budget never steps",
-                (LevelSetting::Auto, Selection::ByLevel),
+                (None, Selection::ByLevel),
                 None,
                 vec![(MIN, over), (60 * MIN, over)],
                 vec![(Medium, None), (Medium, None)],
             ),
             (
                 "a platform that detects the same sources at every level never steps",
-                (LevelSetting::Auto, Selection::Fixed),
+                (None, Selection::Fixed),
                 Some(1000),
                 vec![
                     (MIN, over),
@@ -1056,8 +1054,8 @@ mod tests {
                 ],
             ),
         ];
-        for (name, setting, budget, rates, want) in cases {
-            assert_eq!(run(setting, budget, &rates), want, "{name}");
+        for (name, named, budget, rates, want) in cases {
+            assert_eq!(run(named, budget, &rates), want, "{name}");
         }
     }
 

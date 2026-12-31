@@ -5,7 +5,7 @@
 # License:   Apache-2.0 - HYPERI PTY LIMITED
 # Copyright: (c) 2026 HYPERI PTY LIMITED
 #
-# etcd run as a static pod is read by kube-control-plane.yaml.
+# etcd run as a static pod is read by etcd-pods.yaml.
 
 id: etcd
 name: etcd

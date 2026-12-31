@@ -1,6 +1,6 @@
 # /// script
 # requires-python = ">=3.15"
-# dependencies = ["pytest==9.2.0", "jsonschema>=4.26.0,<5"]
+# dependencies = ["pytest==9.2.0", "jsonschema==4.26.0"]
 # [tool.uv]
 # exclude-newer = "7 days"
 # ///
@@ -79,7 +79,7 @@ PATH, WORDS = MACOS["match"]
 COLLECT = {
     "id": "test-collect",
     "query_id": 9999,
-    "collect": "medium",
+    "collect": ["medium"],
     "urgent": True,
     "needs": [{"subcategory": "Logon", "success": True, "failure": True}],
     "select": [{"channel": "Test/Operational", "xpath": "*"}],
@@ -132,7 +132,10 @@ def test_the_rules_here_are_whole_and_the_query_lists_are_theirs() -> None:
     """The files here pass, and so do the made-up drops the other tests break."""
     assert rules.faults(FILES) == []
     assert rules.faults(with_drops()) == []
-    written = wef_lists.lists(FILES["rules/collect/windows.json"]["rules"])
+    written = wef_lists.lists(
+        FILES["rules/collect/windows.json"]["rules"],
+        FILES["rules/profiles/services.json"]["services"],
+    )
     committed = wef_lists.ASSETS.glob("*.xml")
     assert written == {p.name: p.read_text(encoding="utf-8") for p in committed}
 
@@ -344,6 +347,7 @@ def test_a_file_the_agent_would_refuse_or_never_read_fails() -> None:
         (fields, FILES[fields] | {"windows-event": {"X": other}}, "a test of itself"),
         ("rules/noise/linux.json", {"format": 1, "rules": []}, "nothing reads"),
         ("rules/collect/extra.json", FILES[collect], "nothing reads"),
+        ("rules/profiles/extra.json", {}, "nothing reads"),
     ):
         found = rules.faults(FILES | {name: FILES.get(name, {}) | change})
         assert any(want in fault for fault in found), (name, change, found)
@@ -366,6 +370,23 @@ def test_a_missing_field_matches_no_line() -> None:
         (TAKEN | {"event_id": 5157}, False),
     ):
         assert rules.holds(WINDOWS, record, fields) == taken, record
+
+
+@pytest.mark.parametrize(
+    ("how", "taken"),
+    [
+        ("prefix", ["one two"]),
+        ("suffix", ["two one"]),
+        ("contains", ["one two", "two one", "two one two"]),
+    ],
+)
+def test_part_of_a_field_matches_where_it_should(how: str, taken: list[str]) -> None:
+    """Each comparison takes its own place in the text and no other."""
+    fields = FILES["rules/fields.json"]["windows-event"]
+    drop = {"match": [{"field": "ServiceName", how: "one"}]}
+    texts = ("one two", "two one", "two one two")
+    held = [text for text in texts if rules.holds(drop, {"ServiceName": text}, fields)]
+    assert held == taken
 
 
 @pytest.mark.parametrize(
@@ -428,6 +449,17 @@ def test_a_reason_that_would_end_an_xml_comment_fails() -> None:
         assert f"`--` in `{key}` ends an XML comment" in found
 
 
+@pytest.mark.parametrize("part", ["select", "suppress"])
+def test_a_query_with_too_many_ands_fails(part: str) -> None:
+    """Windows gives one no error and returns every event of its channel."""
+    for ands, is_told in ((7, False), (8, True)):
+        files = with_collect()
+        rule = files["rules/collect/windows.json"]["rules"][-1]
+        rule[part][0]["xpath"] = " and ".join(["*[a]"] * (ands + 1))
+        told = any("`and`s in one query" in one for one in rules.faults(files))
+        assert told == is_told, ands
+
+
 def test_the_report_puts_lost_collection_first_and_asks_why() -> None:
     """A removed, narrowed or raised query needs its reason, and a wider one doesn't."""
     extra = {"channel": "System", "xpath": "*[System[(EventID=1)]]"}
@@ -466,6 +498,7 @@ def test_the_report_puts_lost_collection_first_and_asks_why() -> None:
         ("collect test-collect:", False),
         ("collect test-other: a reason", False),
         ("Text.\n- collect test-collect: it moved", True),
+        ("Text.\n- collect test-collect - it moved", True),
     ):
         assert (rules.change_faults(FILES, FILES, cut, body) == []) == passes, body
 

@@ -1,0 +1,20 @@
+<!-- Written from rules/collect/windows.json by scripts/wef_lists.py. Don't edit it here. -->
+<QueryList>
+  <Query Id="21" Path="Security">
+    <!-- win-share-created-deleted: Network share created (5142), changed (5143) or deleted (5144). -->
+    <Select Path="Security">*[System[(EventID=5142 or EventID=5143 or EventID=5144)]]</Select>
+  </Query>
+  <Query Id="112" Path="Security">
+    <!-- win-admin-shares-opened: Share only administrators can open was opened (5140): ADMIN$ and drives C to F. -->
+    <Select Path="Security">*[System[(EventID=5140)]] and (*[EventData[Data[@Name="ShareName"]="\\*\ADMIN$"]] or *[EventData[Data[@Name="ShareName"]="\\*\C$"]] or *[EventData[Data[@Name="ShareName"]="\\*\D$"]] or *[EventData[Data[@Name="ShareName"]="\\*\E$"]] or *[EventData[Data[@Name="ShareName"]="\\*\F$"]])</Select>
+  </Query>
+  <Query Id="113" Path="Security">
+    <!-- win-shares-opened: Any other share opened (5140), bar IPC$, SYSVOL and NETLOGON. -->
+    <Select Path="Security">*[System[(EventID=5140)]]</Select>
+    <Suppress Path="Security">*[System[(EventID=5140)]] and *[EventData[Data[@Name="ShareName"]="\\*\ADMIN$" or Data[@Name="ShareName"]="\\*\C$" or Data[@Name="ShareName"]="\\*\D$" or Data[@Name="ShareName"]="\\*\E$" or Data[@Name="ShareName"]="\\*\F$" or Data[@Name="ShareName"]="\\*\IPC$" or Data[@Name="ShareName"]="\\*\SYSVOL" or Data[@Name="ShareName"]="\\*\NETLOGON" or Data[@Name="ShareName"]="\\*\NetLogon"]]</Suppress>
+  </Query>
+  <Query Id="114" Path="Microsoft-Windows-SMBServer/Audit">
+    <!-- win-smb-client-cannot-sign: An SMB client that can't sign (3021) or encrypt (3022), or an SMB 1 client with signing off (3027). Windows writes them once the server's audit settings for client signing and encryption are on. -->
+    <Select Path="Microsoft-Windows-SMBServer/Audit">*[System[(EventID=3021 or EventID=3022 or EventID=3027)]]</Select>
+  </Query>
+</QueryList>

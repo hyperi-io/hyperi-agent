@@ -1,0 +1,7 @@
+<!-- Written from rules/collect/windows.json by scripts/wef_lists.py. Don't edit it here. -->
+<QueryList>
+  <Query Id="67" Path="Security">
+    <!-- win-ad-fs: AD FS security audits: token issued and failed (1200/1201), credentials validated and failed (1202/1203), password changes and sign-outs. Needs AD FS success and failure audits on. -->
+    <Select Path="Security">*[System[Provider[@Name='AD FS Auditing']]]</Select>
+  </Query>
+</QueryList>

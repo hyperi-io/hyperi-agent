@@ -41,6 +41,13 @@
       "pattern": "^[A-Za-z0-9_.-]+$(?!\\n)",
       "maxLength": 64
     },
+    "collect": {
+      "description": "The level it is picked up from, and the overlays and services that pick it up at any level.",
+      "type": "array",
+      "minItems": 1,
+      "uniqueItems": true,
+      "items": {"$ref": "#/$defs/id"}
+    },
     "eventIds": {
       "type": "array",
       "minItems": 1,
@@ -84,6 +91,13 @@
       "uniqueItems": true,
       "items": {"type": "string", "pattern": "^T[0-9]{4}(\\.[0-9]{3})?$(?!\\n)"}
     },
+    "goals": {
+      "description": "The goals of rules/profiles/goals.json the event serves.",
+      "type": "array",
+      "minItems": 1,
+      "uniqueItems": true,
+      "items": {"$ref": "#/$defs/id"}
+    },
     "measured": {
       "description": "The share of a named selection the drop leaves out, as fractions of 1.",
       "type": "array",
@@ -107,7 +121,8 @@
       "properties": {
         "id": {"$ref": "#/$defs/id"},
         "query_id": {"description": "The Id of its Query element, for life. 74 belongs to the Windows endpoint integration.", "type": "integer", "minimum": 0, "not": {"const": 74}},
-        "collect": {"description": "The level it is picked up from, or the role whose hosts pick it up at every level.", "enum": ["low", "medium", "high", "dc", "webserver", "sql"]},
+        "collect": {"$ref": "#/$defs/collect"},
+        "without": {"description": "Picked up only where the host has no log of this.", "const": "sysmon"},
         "urgent": {"description": "Forwarded in the subscription with the shortest delay.", "const": true},
         "needs": {
           "description": "The audit policy the events need.",
@@ -160,7 +175,14 @@
       "required": ["id", "collect", "select", "why"],
       "properties": {
         "id": {"$ref": "#/$defs/id"},
-        "collect": {"const": "low"},
+        "collect": {
+          "description": "The level it is picked up from. No overlay or service picks one up on macOS.",
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 1,
+          "items": {"enum": ["low", "medium", "high"]}
+        },
+        "without": {"description": "Picked up only where the macOS endpoint integration's audit stream isn't there to show it.", "const": "audit"},
         "select": {"description": "A predicate `log` takes.", "$ref": "#/$defs/text"},
         "why": {"$ref": "#/$defs/text"},
         "ref": {"$ref": "#/$defs/text"}
@@ -212,6 +234,7 @@
         "provider": {"$ref": "#/$defs/text"},
         "provider_prefix": {"description": "The start of the provider, where the rest names an instance.", "$ref": "#/$defs/text"},
         "label": {"$ref": "#/$defs/label"},
+        "goals": {"$ref": "#/$defs/goals"},
         "why": {"$ref": "#/$defs/text"}
       },
       "not": {"required": ["provider", "provider_prefix"]}
@@ -226,6 +249,7 @@
         "programs": {"type": "array", "minItems": 1, "uniqueItems": true, "items": {"$ref": "#/$defs/text"}},
         "match": {"$ref": "#/$defs/match"},
         "label": {"$ref": "#/$defs/label"},
+        "goals": {"$ref": "#/$defs/goals"},
         "why": {"$ref": "#/$defs/text"}
       }
     },
@@ -238,6 +262,7 @@
         "source": {"enum": ["audit-key", "macos-key"]},
         "key": {"$ref": "#/$defs/key"},
         "label": {"$ref": "#/$defs/label"},
+        "goals": {"$ref": "#/$defs/goals"},
         "literal": {"description": "Another tool matches the key whole, so no writer puts an id in front of it.", "const": true},
         "why": {"$ref": "#/$defs/text"}
       }

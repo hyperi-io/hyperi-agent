@@ -47,10 +47,18 @@ discover:
 
     Msiexec 'i' $First 'install-docker.log'
     WaitFor { (Get-Service $Service).Status -eq 'Running' } 60 'the service runs with docker in discover.services'
-    # The daemon writes events as it starts, and the agent reads those after its own start alone.
-    Start-Sleep -Seconds 5
-    Start-Service docker
-    WaitFor { (Test-Path $Out) -and (Select-String -LiteralPath $Out -SimpleMatch -Pattern '"provider":"docker"' -Quiet) } 60 'it read an event of the Docker daemon'
+    # The daemon writes events as it starts, and the agent reads those from its own start on, which
+    # comes some time after the service says it runs.
+    for ($try = 1; $try -le 4; $try++) {
+        Start-Service docker
+        try {
+            WaitFor { (Test-Path $Out) -and (Select-String -LiteralPath $Out -SimpleMatch -Pattern '"provider":"docker"' -Quiet) } 20 'it read an event of the Docker daemon'
+            break
+        } catch {
+            if ($try -eq 4) { throw }
+            Stop-Docker
+        }
+    }
 
     # An image runs only on the Windows build it was made for.
     $build = [Environment]::OSVersion.Version.Build
@@ -72,7 +80,7 @@ discover:
     }
     # The agent reads a file once it holds 1,024 bytes.
     function StartTicking([string] $name, [string] $tick) {
-        $loop = "for /L %i in (1,1,600) do @echo $tick %i & ping -n 2 127.0.0.1 >nul"
+        $loop = "for /L %i in (1,1,600) do @(echo $tick %i & ping -n 2 127.0.0.1 >nul)"
         $id = @(Docker 'run', '-d', '--name', $name, $image, 'cmd', '/c', $loop)[-1]
         $log = "$moved\containers\$id\$id-json.log"
         WaitFor { (Test-Path -LiteralPath $log) -and (Get-Item -LiteralPath $log).Length -gt 2048 } 90 "$name has a log to read"

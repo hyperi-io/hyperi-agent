@@ -1,6 +1,6 @@
 # /// script
 # requires-python = ">=3.15"
-# dependencies = ["jsonschema>=4.26.0,<5"]
+# dependencies = ["jsonschema==4.26.0"]
 # [tool.uv]
 # exclude-newer = "7 days"
 # ///
@@ -54,6 +54,8 @@ HOLE = re.compile(
 WORDS = re.compile(r"[A-Za-z]{3,}")
 # The Event Log takes 21 comparisons on event data, or 23 event ids, in one XPath.
 MAX_COMPARISONS = 20
+# From the 8th `and` between tests it can return the whole channel, with no error.
+MAX_ANDS = 7
 # The most Suppress elements one Query takes, and the most Query elements one list does.
 MAX_QUERY_PARTS = 400
 # The Event Log takes 1,048,576 characters in a query, and macOS as many bytes on a command line.
@@ -75,6 +77,11 @@ SOURCES = {
 
 # Every file something reads. A rule in any other would be checked and never run.
 READ = {
+    # scripts/profiles.py reads these.
+    *(
+        f"rules/profiles/{name}.json"
+        for name in ("schema", "labels", "services", "goals", "standards")
+    ),
     "rules/schema.json",
     "rules/fields.json",
     *(
@@ -425,12 +432,21 @@ def form_faults(name: str, file: Any, schema: Rule) -> Iterator[str]:
             for key in ("why", "hides"):
                 if "--" in part.get(key, ""):
                     yield f"{name}: {rule['id']}: `--` in `{key}` ends an XML comment"
+        queries = [*rule.get("select", ()), *rule.get("suppress", ())]
+        if "query_id" in rule and any(
+            one["xpath"].count(" and ") > MAX_ANDS for one in queries
+        ):
+            yield (
+                f"{name}: {rule['id']}: more than {MAX_ANDS} `and`s in one query, "
+                "which can make Windows return the whole channel"
+            )
 
 
 def faults(files: Files, extra: Files | None = None) -> list[str]:
     """Return what is wrong with the rules, and with macOS labels files given by name."""
     schema, fields = files["rules/schema.json"], files["rules/fields.json"]
-    if unread := sorted(n for n in files if n.startswith("rules/") and n not in READ):
+    mine = (n for n in files if n.startswith("rules/"))
+    if unread := sorted(n for n in mine if n not in READ):
         return [f"{name}: nothing reads this file" for name in unread]
     folders = tuple(f"rules/{folder}/" for folder in FOLDERS)
     checked = {name: files[name] for name in files if name.startswith(folders)}
@@ -533,10 +549,29 @@ def collected(rule: Rule | None) -> list[str]:
     ]
 
 
-def hosts(rule: Rule) -> set[str]:
-    """Return the levels, or the role, that pick a rule up."""
+def hosts(rule: Rule) -> set[tuple[str, str]]:
+    """Return each profile that picks a rule up, and what its hosts are without."""
+    found = set()
+    for name in places(rule):
+        at = LEVELS.index(name) if name in LEVELS else None
+        found.update([name] if at is None else LEVELS[at:])
+    lacks = [rule["without"]] if "without" in rule else ["", "sysmon", "audit"]
+    return {(name, one) for name in found for one in lacks}
+
+
+def places(rule: Rule) -> list[str]:
+    """Return the level, overlays and services a rule names.
+
+    The revision a change is compared with can hold one name in place of a list.
+    """
     where = rule["collect"]
-    return set(LEVELS[LEVELS.index(where) :]) if where in LEVELS else {where}
+    return [where] if isinstance(where, str) else where
+
+
+def placed(rule: Rule) -> str:
+    """Return where a rule is picked up, in words."""
+    lacks = f" without {rule['without']}" if "without" in rule else ""
+    return " and ".join(places(rule)) + lacks
 
 
 def is_narrowed(old: Rule, new: Rule | None) -> bool:
@@ -587,7 +622,7 @@ def report(old: Files, new: Files) -> tuple[str, list[str]]:
         after = now.get(one)
         if is_narrowed(rule, after):
             ids.append(one)
-            where = f"{rule['collect']} to {after['collect']}" if after else "removed"
+            where = f"{placed(rule)} to {placed(after)}" if after else "removed"
             cut.append(f"- {code(one)} ({where}): {rule['why']}")
             cut += changes(collected(rule), collected(after))
     for one, rule in now.items():
@@ -597,7 +632,7 @@ def report(old: Files, new: Files) -> tuple[str, list[str]]:
             collected(rule),
         )
         if one not in ids and not same:
-            wider.append(f"- {code(one)} ({rule['collect']}): {rule['why']}")
+            wider.append(f"- {code(one)} ({placed(rule)}): {rule['why']}")
             wider += changes(collected(before), collected(rule))
     was, now = rules_of(old, "noise"), rules_of(new, "noise")
     for one, rule in now.items():
@@ -628,7 +663,7 @@ def report(old: Files, new: Files) -> tuple[str, list[str]]:
 
 def change_faults(old: Files, new: Files, cut: Iterable[str], body: str) -> list[str]:
     """Return each cut collection the text gives no reason for, and each `rev` left behind."""
-    given = set(re.findall(r"^\W*collect ([a-z0-9-]+): *\S", body, re.MULTILINE))
+    given = set(re.findall(r"^\W*collect ([a-z0-9-]+)(?::| -) *\S", body, re.MULTILINE))
     found = [
         f"{one}: it collects less, so the pull request needs `collect {one}: <reason>`"
         for one in cut

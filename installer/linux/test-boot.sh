@@ -27,7 +27,9 @@ if command -v apt-get >/dev/null; then
 	apt-get update -qq
 	DEBIAN_FRONTEND=noninteractive apt-get install -y -qq systemd procps curl gpg gpgv openssl ca-certificates >/dev/null
 elif command -v zypper >/dev/null; then
-	zypper -n -q refresh
+	# By default zypp waits 3 minutes on a mirror that stops sending, 5 times a file, which outlasts the test.
+	printf '[main]\ndownload.connect_timeout = 20\ndownload.transfer_timeout = 20\ndownload.min_download_speed = 1024\n' >>/etc/zypp/zypp.conf
+	zypper -n -q refresh || zypper -n -q refresh || zypper -n -q refresh
 	zypper -n -q install --no-recommends systemd procps curl gpg2 openssl tar gzip shadow util-linux >/dev/null
 elif command -v dnf >/dev/null; then
 	# Amazon's images hold cut-down builds of curl and gnupg2, which the full ones replace.

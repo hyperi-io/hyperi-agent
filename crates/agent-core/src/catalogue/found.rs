@@ -37,6 +37,8 @@ pub struct Found {
     passed: Vec<String>,
     passed_in_containers: Vec<String>,
     off: Vec<String>,
+    /// The config didn't parse, so what it says of any log isn't known.
+    pub(super) is_broken: bool,
 }
 
 impl Found {
@@ -198,7 +200,8 @@ impl Found {
             |log| !matches!(&log.section, SourceSection::File(file) if file.paths.is_empty()),
         );
         if self.logs.is_empty() {
-            let in_containers = !self.passed_in_containers.is_empty()
+            let in_containers = !self.is_broken
+                && !self.passed_in_containers.is_empty()
                 && self.passed.is_empty()
                 && refused.is_empty()
                 && notes.is_empty();
@@ -219,12 +222,16 @@ impl Found {
             });
         }
         let mut named = self.passed;
+        let mut in_containers = self.passed_in_containers;
+        if self.is_broken {
+            named.append(&mut in_containers);
+        }
         named.extend(refused);
         named.extend(notes);
         Ok(Logs {
             sources: self.logs,
             refused: named,
-            refused_in_containers: self.passed_in_containers,
+            refused_in_containers: in_containers,
         })
     }
 }

@@ -67,6 +67,7 @@ SECRETS_BY_FILE = (
 CATEGORIES = {
     "Sink": "Sink",
     "SinkTls": "Sink TLS",
+    "Profiles": "Profiles",
     "Discovery": "Service discovery",
     "Sources": "Sources",
     "Records": "Records",
@@ -168,6 +169,14 @@ CHOICES = (
         example='{name=esh-intake, reason="EdgeStream Hub intake, TLS 1.2 only", versions=tls12}',
     ),
     Choice(
+        "profiles",
+        "Profiles",
+        "Profiles",
+        "Names",
+        example="web",
+    ),
+    Choice("leave_out", "Profiles", "Profiles to leave out", "Names"),
+    Choice(
         "discover.services",
         "Discovery",
         "Services to discover",
@@ -198,7 +207,6 @@ CHOICES = (
         "metrics.enabled",
         "Metrics",
         "Send metrics",
-        note="Turns on host and agent metrics, sent to the collector URL below, else over the OTLP sink. A collector URL turns metrics on without this, and false turns them off even with one. Set to true with neither, the agent refuses the config.",
     ),
     Choice("metrics.host.enabled", "Metrics", "Measure the host"),
     Choice("metrics.interval_secs", "Metrics", "Metrics interval", "Seconds"),
@@ -262,7 +270,6 @@ CHOICES = (
         example="C:\\ProgramData\\HyperI\\Agent\\scrub.key",
         note="The file holds the key, so only the agent's service account may read it.",
     ),
-    Choice("checks.tls.enabled", "Checks", "Check TLS settings"),
     Choice(
         "checks.tls.profile",
         "Checks",

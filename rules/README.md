@@ -7,6 +7,7 @@ One shared set of rules for hyperi-agent and the Linux, Windows and macOS endpoi
 | `collect/windows.json`, `collect/macos.json` | Events to pick up, as Event Log queries and `log` predicates |
 | `noise/windows.json`, `noise/macos.json` | Events to leave out of that selection |
 | `labels/windows.json`, `labels/linux.json` | Events that get a technique |
+| `profiles/` | Levels, overlays, services, goals and standards |
 | `samples/` | Records each drop is tested on |
 | `schema.json`, `fields.json` | The form of a rule, and the fields a rule may test |
 | `workflow/shared-files.yml` | The workflow an integration copies |
@@ -16,18 +17,32 @@ The labels of the macOS endpoint integration's audit keys are in its own repo. `
 
 ## A rule
 
-Each file is `{"format": 1, "rules": [...]}`, a rule to a line. The schema refuses an action or a key it doesn't know.
+Each file is `{"format": 1, "rules": [...]}`, a rule to a line. The schema rejects an action or a key it doesn't know.
 
 - An `id` is for life and no two rules share one. A `query_id` is the Id of a Windows Query element, for life too. New ones start at 75.
-- `collect` is the level a rule is picked up from (`low`, `medium`, `high`), or the role whose hosts pick it up at every level (`dc`, `webserver`, `sql`).
+- `collect` lists the profiles that pick a rule up: at most one level (every level above has it too), and any services or overlays of services. A macOS rule takes one level and nothing else.
+- `without` goes with a level alone. It picks the rule up only where a better source is missing: `sysmon` on Windows and `audit` (the endpoint integration's audit stream) on macOS.
+- `goals` on a label lists what the event helps to show, by the ids in `profiles/goals.json`.
 - `suppress` inside a `collect` is part of what it picks up, and no setting turns it off.
+- A Windows query has at most 7 `and`s between its tests. Past a limit of its own Windows gives no error and returns the whole channel, so leave values out with a `suppress` whose tests are joined by `or`.
 - `drop: noise` is what `noise_filter` leaves out. Its `rev` goes up when what it matches changes.
 - `label` lists techniques, or none for a key that is known and has none. `literal` marks a key another tool matches whole, so no integration puts an id in front of it.
 - A `match` line compares one field by `equals`, `prefix`, `suffix` or `contains`, with one value or a list. Every line has to hold. With `not`, the field has something in it and none of the values.
 
 A label needs a match no other event of its source meets, so it starts at the front of a message, or names the provider where any program can write to the channel.
 
-`uv run scripts/rules.py` checks all of it, and lists retired techniques and drops on a labelled event. `uv run scripts/wef_lists.py` writes the agent's Windows query lists, which are committed.
+`uv run scripts/rules.py` checks the rules, and lists retired techniques and drops on a labelled event. With `--base <ref>` it also checks each `rev` and names what is no longer collected. `uv run scripts/profiles.py` checks `collect`, `without` and `goals`. `uv run scripts/wef_lists.py` writes the agent's Windows query lists, which are committed.
+
+## Profiles
+
+The levels and overlays are in `profiles/labels.json` and the services in `services.json`. Each goal in `goals.json` is something a profile is there to show. Its `on` names the levels, overlays and services that show it on each OS, and its `asks` the controls that want it. `standards.json` lists the standards those controls come from. `uv run scripts/profiles.py` checks them against each other and against MITRE's table and writes [the reference page](../docs/reference/profiles.md).
+
+Profiles add up. A product built from these files has to prove it:
+
+- A host's profiles are a set. The same names in another order, or twice, collect the same events.
+- At one level, every event a profile collects by itself is collected beside any other, once. Of two levels the higher counts.
+- Where a rule stops at its first match, as auditd's do, the narrower rule goes first and no profile's rule may hide another's. A rule that leaves events out belongs to one profile and names what it hides.
+- The product's own test takes each profile alone, each pair and all together, in several orders.
 
 ## What a drop needs
 
@@ -56,7 +71,7 @@ A copy is a folder, `shared/`, with the same paths inside and a pin beside them:
   "version": "v1.2.3",
   "commit": "<40 hex>",
   "hold": [],
-  "folders": ["compliance/cases"],
+  "folders": ["compliance/cases", "rules/profiles"],
   "files": { "rules/noise/windows.json": "<sha256>" }
 }
 ```

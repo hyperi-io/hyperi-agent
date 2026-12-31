@@ -21,31 +21,25 @@
       "default": false
     },
     "checks": {
-      "description": "Checks of this host's settings, sent as records. Off until `tls.enabled` or `site` turns one on.",
+      "description": "Checks of this host's settings, sent as records. Off until `tls-check` in `profiles` or `site` turns one on.",
       "$ref": "#/$defs/ChecksSection",
       "default": {
         "interval_secs": 3600,
         "site": [],
         "tls": {
-          "enabled": false,
           "live": false,
           "profile": "cnsa2"
         }
       }
     },
     "collection": {
-      "description": "How much the platform's default selection collects, when `sources` is left out.",
+      "description": "The load budget and the masks of the platform's default selection, when `sources` is left out.",
       "$ref": "#/$defs/CollectionSection",
       "default": {
         "budget": {
           "eps": null
         },
-        "keep_credentials": false,
-        "level": "auto",
-        "overlays": {
-          "add": [],
-          "remove": []
-        }
+        "keep_credentials": false
       }
     },
     "discover": {
@@ -66,6 +60,14 @@
       "default": [],
       "items": {
         "$ref": "#/$defs/FilterSection"
+      }
+    },
+    "leave_out": {
+      "description": "Overlays and services to turn off, whether `profiles` names them or the agent found them. A name in both lists is left out. It takes no level.",
+      "type": "array",
+      "default": [],
+      "items": {
+        "type": "string"
       }
     },
     "log": {
@@ -218,6 +220,14 @@
         "sink_failing_secs": 300
       }
     },
+    "profiles": {
+      "description": "What this host collects, by name and in any order: a level (`low`, `medium` or `high`), overlays such as `web` and `dns`, and services such as `nginx`. Every name is in `docs/reference/profiles.md` in the hyperi-agent repo. They add up. The highest level counts, and with none named it starts at `medium`. With `sources` set, a level and a service's Event Log list do nothing. The Linux, Windows and macOS endpoint integrations take the same names.",
+      "type": "array",
+      "default": [],
+      "items": {
+        "type": "string"
+      }
+    },
     "scrub": {
       "description": "Secrets and personal data replaced in each record a source reads, before it is sent.",
       "$ref": "#/$defs/ScrubSection",
@@ -258,7 +268,7 @@
       }
     },
     "secrets": {
-      "description": "A daily count of the files on this host that hold tokens. Off by default.",
+      "description": "A daily count of the files on this host that hold tokens, on Linux and macOS. Off by default.",
       "$ref": "#/$defs/SecretsSection",
       "default": {
         "folders": [],
@@ -490,7 +500,7 @@
       "type": "object",
       "properties": {
         "eps": {
-          "description": "Events per second the default selection may send, over 5 minutes. Over it for 10 minutes, an `auto` level steps down one level, never below `low`. It steps back up after an hour under half of it, never above `medium`. A pinned level never steps, and the heartbeat reports the volume. At least 1. Left out, nothing steps.",
+          "description": "Events per second the default selection may send, over 5 minutes. Over it for 10 minutes, the level steps down one, never below `low`. It steps back up after an hour under half of it, never above `medium`. A level `profiles` names never steps, nor does one on macOS. The heartbeat reports the volume either way. At least 1. Left out, nothing steps.",
           "type": [
             "integer",
             "null"
@@ -559,10 +569,9 @@
           }
         },
         "tls": {
-          "description": "The TLS settings of the OS and its services, compared with a reporting profile.",
+          "description": "What `tls-check` in `profiles` compares the TLS settings of the OS and its services with.",
           "$ref": "#/$defs/TlsChecksSection",
           "default": {
-            "enabled": false,
             "live": false,
             "profile": "cnsa2"
           }
@@ -571,33 +580,20 @@
       "additionalProperties": false
     },
     "CollectionSection": {
-      "description": "How much the platform's default selection collects.",
+      "description": "The load budget and the credential masks of the platform's default selection.",
       "type": "object",
       "properties": {
         "budget": {
-          "description": "A load budget that steps an `auto` level down and back up. Off unless set.",
+          "description": "A load budget that steps the level down and back up on Linux and Windows while `profiles` names none. Off unless set.",
           "$ref": "#/$defs/BudgetSection",
           "default": {
             "eps": null
           }
         },
         "keep_credentials": {
-          "description": "`true` turns off the Windows credential masks. By default the Windows selection masks\npasswords and tokens in process command lines (Security 4688, Sysmon 1), PowerShell script\nblocks and pipeline output (4104, 4103), and Windows PowerShell's 400, 403, 600 and 800,\nin the event's fields and its message text alike, whatever `scrub.mode` says. The scrub\nstill masks the credentials it finds.",
+          "description": "`true` turns off the default selection's own credential masks. On Windows they cover passwords and tokens in process command lines (Security 4688, Sysmon 1), PowerShell script blocks and pipeline output (4104, 4103) and Windows PowerShell's 400, 403, 600 and 800, in the event's fields and its message text alike. On a Mac without the macOS endpoint integration they cover the arguments of a denied `sudo` for a tool that takes a password. The masks run whatever `scrub.mode` says, and `scrub` goes on as it is set.",
           "type": "boolean",
           "default": false
-        },
-        "level": {
-          "description": "`auto` starts at `medium`. `low`, `medium` or `high` pins that level.",
-          "$ref": "#/$defs/LevelSetting",
-          "default": "auto"
-        },
-        "overlays": {
-          "description": "Overlays to add to, or remove from, the ones this host's roles pick.",
-          "$ref": "#/$defs/OverlaysSection",
-          "default": {
-            "add": [],
-            "remove": []
-          }
         }
       },
       "additionalProperties": false
@@ -647,7 +643,7 @@
       "type": "object",
       "properties": {
         "containers": {
-          "description": "With `all`: read the logs of Docker containers and Kubernetes pods too. A service that\n`services` names is read whole either way. On Linux it also adds the container to each\nrecord of auditd's log.",
+          "description": "With `all` or a service from `profiles`: also read the container logs the service's definition names, such as Docker's containers or Traefik's pods. A service that `services` names is read whole either way. On Linux it also adds the container to auditd's records where the agent can tell which it was.",
           "type": "boolean",
           "default": false
         },
@@ -660,7 +656,7 @@
           }
         },
         "exclude": {
-          "description": "With `all`: the ids to leave out. `metrics.services` leaves them out too.",
+          "description": "The ids to leave out of discovery, whatever turns them on. `metrics.services` leaves them out too. A Windows service's Event Log list stays on: `leave_out` turns off both.",
           "type": "array",
           "default": [],
           "items": {
@@ -1401,31 +1397,6 @@
       },
       "additionalProperties": false
     },
-    "LevelSetting": {
-      "description": "`auto`, or a pinned level.",
-      "oneOf": [
-        {
-          "description": "Starts at `medium`.",
-          "type": "string",
-          "const": "auto"
-        },
-        {
-          "description": "Always `low`.",
-          "type": "string",
-          "const": "low"
-        },
-        {
-          "description": "Always `medium`.",
-          "type": "string",
-          "const": "medium"
-        },
-        {
-          "description": "Always `high`.",
-          "type": "string",
-          "const": "high"
-        }
-      ]
-    },
     "LogLevel": {
       "description": "How severe a message must be to be logged.",
       "oneOf": [
@@ -1784,49 +1755,6 @@
         "endpoint"
       ]
     },
-    "Overlay": {
-      "description": "Extra rules for a host role, on top of the level.",
-      "oneOf": [
-        {
-          "description": "Domain controllers.",
-          "type": "string",
-          "const": "dc"
-        },
-        {
-          "description": "Web servers.",
-          "type": "string",
-          "const": "webserver"
-        },
-        {
-          "description": "SQL Server hosts.",
-          "type": "string",
-          "const": "sql"
-        }
-      ]
-    },
-    "OverlaysSection": {
-      "description": "Overlays named in the config.",
-      "type": "object",
-      "properties": {
-        "add": {
-          "description": "Overlays to turn on whatever the host's roles.",
-          "type": "array",
-          "default": [],
-          "items": {
-            "$ref": "#/$defs/Overlay"
-          }
-        },
-        "remove": {
-          "description": "Overlays to leave off, even where a role picks them.",
-          "type": "array",
-          "default": [],
-          "items": {
-            "$ref": "#/$defs/Overlay"
-          }
-        }
-      },
-      "additionalProperties": false
-    },
     "PipelineSection": {
       "description": "Batching and retry tuning.",
       "type": "object",
@@ -2159,7 +2087,7 @@
       "type": "object",
       "properties": {
         "folders": {
-          "description": "Folders of the site's own to look through beside the homes, such as `/projects`. Each is an absolute path, and never `/` or a system folder.",
+          "description": "Folders of the site's own to look through beside the homes, such as `/projects`. Each is an absolute path with no `..` in it. `/` and system folders are rejected.",
           "type": "array",
           "default": [],
           "items": {
@@ -2167,7 +2095,7 @@
           }
         },
         "scan": {
-          "description": "Once a day counts the login files, shell files and project files, such as `.env`, that hold a token, in each home on Linux and macOS. The record has counts by owner, sort of place and rule. No token, file name or path is sent. `hyperi-agent secrets list` prints the paths on the host itself.",
+          "description": "Once a day counts the files that hold a token in the homes on this host's disks: a tool's login file, a shell file or a project file such as `.env`. The record has counts by owner, sort of place and rule, and of the homes it skipped or didn't finish, by reason. No token, file name or path is sent. `hyperi-agent secrets list` looks again and prints the paths on the host itself.",
           "type": "boolean",
           "default": false
         }
@@ -3106,7 +3034,7 @@
               "type": "string"
             },
             "predicate": {
-              "description": "A `log` predicate picking the records read. Left out, the predicate the macOS endpoint integration uses: sshd, sudo, su, login and loginwindow, the authorization and directory services, screen sharing, syspolicyd and `XProtect`, system extensions, installers and software update, the MDM client, TCC, the kernel, managed client and securityd.",
+              "description": "A `log` predicate picking the records read. Left out, the agent's own at `medium`, whatever level `profiles` names: sign-ins, account changes, screen locks, system extensions, Gatekeeper's and `XProtect`'s findings, broken code signatures and any sudo, password or privacy request that was turned down.",
               "type": [
                 "string",
                 "null"
@@ -3227,18 +3155,13 @@
       "description": "The TLS settings of the OS and its services, compared with a reporting profile.",
       "type": "object",
       "properties": {
-        "enabled": {
-          "description": "Checks TLS versions, cipher suites, key exchange groups, signature algorithms and certificate keys.",
-          "type": "boolean",
-          "default": false
-        },
         "live": {
           "description": "Also asks each running nginx, Apache and PostgreSQL on Linux what it accepts. A test that can't run changes no result. PostgreSQL logs a line for each connection that gets as far as TLS and one for each TLS version it rejects.",
           "type": "boolean",
           "default": false
         },
         "profile": {
-          "description": "What the settings are compared with: `cnsa2`, `cnsa2-strict` or a whole profile, as in `compliance/schema/profile.schema.json`. It never changes what the agent's own connections accept. A mistake in it stops the TLS checks and is reported. The config still loads.",
+          "description": "What `tls-check` in `profiles` compares TLS versions, cipher suites, key exchange groups, signature algorithms and certificate keys with: `cnsa2`, `cnsa2-strict` or a whole profile, as in `compliance/schema/profile.schema.json`. It never changes what the agent's own connections accept. A mistake in it stops the TLS checks and is reported. The config still loads.",
           "$ref": "#/$defs/ReportingProfileSchema",
           "default": "cnsa2"
         }

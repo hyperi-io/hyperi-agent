@@ -6,25 +6,30 @@
 // License:   Apache-2.0
 // Copyright: (c) 2026 HYPERI PTY LIMITED
 
-use std::os::unix::fs::symlink;
+use std::os::unix::fs::{MetadataExt as _, PermissionsExt as _, symlink};
 
 use super::super::way::mount;
 use super::*;
 
 const PAT: &str = concat!("ghp_", "R2b9Kq7LmX4vT8zW1nY6pC3sD5fG0hJ2kQ9w");
 
-/// What a scan of `system` in `order` comes across, a line for each.
-fn scanned(system: &System, order: &Order, until: Option<Instant>) -> Vec<String> {
-    let scan = Scan {
+/// A scan of `system` with no end and no access lists.
+fn scan(system: &System) -> Scan<'_> {
+    Scan {
         system,
         finder: TokenFinder::new().unwrap(),
         grants: &|_, _| false,
         limits: Limits::default(),
-        until,
-    };
+        until: None,
+        most: MOST_HOMES,
+    }
+}
+
+/// What `scan` comes across in `folders` and the homes in `order`, a line for each.
+fn scanned(scan: Scan<'_>, folders: &[PathBuf], order: &Order) -> Vec<String> {
     let mut places = Vec::new();
     let mut lines = Vec::new();
-    let homes = Homes::find(system, &["/work".into()]);
+    let homes = Homes::find(scan.system, folders);
     scan.run(homes, order, &mut |seen| {
         lines.push(match seen {
             Seen::Homes(homes) => {
@@ -32,6 +37,7 @@ fn scanned(system: &System, order: &Order, until: Option<Instant>) -> Vec<String
                 return Ok(());
             }
             Seen::Omitted(home, why) => format!("omitted {} {why}", home.display()),
+            Seen::Unlisted(list, why) => format!("unlisted {} {why}", list.display()),
             Seen::Started(at, stage) => format!("{stage:?} {}", places[at]),
             Seen::Found(found, _) => format!("found {}", found.rule),
             Seen::Ended(left) if left.passed.is_empty() => return Ok(()),
@@ -77,8 +83,9 @@ fn every_login_file_is_read_before_any_project_and_a_home_that_hung_goes_last() 
         stuck: vec![format!("{base}/cat").into(), format!("{base}/abe").into()],
     };
     let far = format!("omitted {base}/far not_a_local_disk");
+    let folders = ["/work".into()];
     assert_eq!(
-        scanned(&system, &order, None),
+        scanned(scan(&system), &folders, &order),
         [
             &*far,
             &format!("Open {base}/ann"),
@@ -110,6 +117,194 @@ fn every_login_file_is_read_before_any_project_and_a_home_that_hung_goes_last() 
         ]
     );
     // Nothing is touched once the time is up.
-    let late = scanned(&system, &order, Some(Instant::now()));
-    assert_eq!(late, [&*far, "finished"]);
+    let mut late = scan(&system);
+    late.until = Some(Instant::now());
+    assert_eq!(scanned(late, &folders, &order), [&*far, "finished"]);
+
+    // With too many homes, those that hung are still among the ones it takes on.
+    let mut few = scan(&system);
+    few.most = 3;
+    let lines = scanned(few, &folders, &order);
+    let opened = lines.iter().filter(|line| line.starts_with("Open"));
+    let opened: Vec<_> = opened.map(String::as_str).collect();
+    let names = ["ann", "cat", "abe"].map(|name| format!("Open {base}/{name}"));
+    assert_eq!(opened, names);
+    let is_left = |line: &&String| line.ends_with(TOO_MANY);
+    assert_eq!(lines.iter().filter(is_left).count(), 5);
+}
+
+/// Two homes with a token in each, on a system whose `/etc/passwd` knows who runs the test.
+fn two_homes() -> (tempfile::TempDir, System) {
+    rustix::process::umask(rustix::fs::Mode::from_raw_mode(0o022));
+    let dir = tempfile::tempdir_in("/tmp").unwrap();
+    let root = dir.path().canonicalize().unwrap();
+    let is_mac = cfg!(target_os = "macos");
+    let below = root.join(if is_mac { "Users" } else { "home" });
+    for (file, mode) in [("ann/.npmrc", 0o644), ("bob/app/.env", 0o600)] {
+        let file = below.join(file);
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        std::fs::write(&file, format!("T={PAT}\n")).unwrap();
+        std::fs::set_permissions(&file, std::fs::Permissions::from_mode(mode)).unwrap();
+    }
+    let uid = root.metadata().unwrap().uid();
+    let other = if uid == 4242 { 4243 } else { 4242 };
+    let shell = "/usr/sbin/nologin";
+    let passwd = format!("me:x:{uid}:{uid}::/:{shell}\neve:x:{other}:{other}::/:{shell}\n");
+    std::fs::create_dir(root.join("etc")).unwrap();
+    std::fs::write(root.join("etc/passwd"), passwd).unwrap();
+    let mounts = Vec::new();
+    (dir, System { root, mounts })
+}
+
+#[test]
+fn each_answer_has_the_counts_of_its_own_home_and_stage() {
+    let (_dir, system) = two_homes();
+    let is_mac = cfg!(target_os = "macos");
+    let env = if is_mac { "Users" } else { "home" };
+    let env = system.root.join(env).join("bob/app/.env");
+    let listed = env.metadata().unwrap().ino();
+    let has_list = |fd: BorrowedFd<'_>, right| {
+        let is_it = |stat: rustix::fs::Stat| u128::from(stat.st_ino) == u128::from(listed);
+        right == Right::Read && rustix::fs::fstat(fd).is_ok_and(is_it)
+    };
+    let mut scan = scan(&system);
+    scan.grants = &has_list;
+    let mut counts = Counts::new();
+    let mut at = None;
+    let mut answers = Vec::new();
+    let homes = Homes::find(&system, &[]);
+    scan.run(homes, &Order::default(), &mut |seen| {
+        match told(seen, &mut counts) {
+            Some(Told::Started(home, stage)) => at = Some((home, stage)),
+            Some(Told::Ended { counts, .. }) => answers.push((at.unwrap(), counts)),
+            _ => {}
+        }
+        Ok(())
+    })
+    .unwrap();
+    let count = |place, others_can_read, unknown| Count {
+        owner: "me".into(),
+        place,
+        rule: "github-pat".into(),
+        files: 1,
+        others_can_read,
+        unknown,
+    };
+    assert_eq!(
+        answers,
+        [
+            ((0, Stage::Open), vec![]),
+            ((1, Stage::Open), vec![]),
+            ((0, Stage::Known), vec![count(Place::Login, 1, 0)]),
+            ((1, Stage::Known), vec![]),
+            ((0, Stage::Projects), vec![]),
+            ((1, Stage::Projects), vec![count(Place::Folder, 0, 1)]),
+        ]
+    );
+}
+
+#[test]
+fn a_count_that_ends_in_a_home_says_so_and_the_next_starts_with_another() {
+    let (_dir, system) = two_homes();
+    let homes = Homes::find(&system, &[]);
+    let second = homes.all[1].place.display().to_string();
+    let mut scan = scan(&system);
+    let until = Instant::now() + Duration::from_secs(2);
+    scan.until = Some(until);
+    let mut counts = Counts::new();
+    let mut summary = super::super::Summary::default();
+    scan.run(homes, &Order::default(), &mut |seen| {
+        if matches!(seen, Seen::Started(_, Stage::Known)) {
+            std::thread::sleep(until.saturating_duration_since(Instant::now()));
+        }
+        if let Some(told) = told(seen, &mut counts) {
+            summary.add(told);
+        }
+        Ok(())
+    })
+    .unwrap();
+    let mut order = Order::default();
+    summary.close(&mut order);
+    assert!(!summary.is_whole());
+    let covered = summary.homes[0].covered();
+    assert_eq!(covered, ("part", Some(OUT_OF_TIME)));
+    let next = scanned(self::scan(&system), &[], &order);
+    assert_eq!(next[0], format!("Open {second}"));
+}
+
+#[test]
+fn a_list_ends_at_the_first_line_that_is_not_written() {
+    let (_dir, system) = two_homes();
+    let homes = Homes::find(&system, &[]);
+    let mut found = 0;
+    let said = scan(&system).run(homes, &Order::default(), &mut |seen| {
+        if matches!(seen, Seen::Found(..)) {
+            found += 1;
+            return Err(io::ErrorKind::BrokenPipe.into());
+        }
+        Ok(())
+    });
+    assert_eq!(said.unwrap_err().kind(), io::ErrorKind::BrokenPipe);
+    assert_eq!(found, 1);
+}
+
+#[test]
+fn a_site_folder_in_or_at_a_home_takes_no_login_file_from_it() {
+    rustix::process::umask(rustix::fs::Mode::from_raw_mode(0o022));
+    let dir = tempfile::tempdir_in("/tmp").unwrap();
+    let root = dir.path().canonicalize().unwrap();
+    let base = if cfg!(target_os = "macos") {
+        "/Users"
+    } else {
+        "/home"
+    };
+    let below = root.join(&base[1..]);
+    for file in ["ann/.aws/credentials", "ann/.gemini/.env", "bob/.npmrc"] {
+        let file = below.join(file);
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        std::fs::write(file, format!("T={PAT}\n")).unwrap();
+    }
+    // A home by another name, which only the site gives.
+    symlink(format!("{base}/bob"), root.join("team")).unwrap();
+    std::fs::create_dir(root.join("etc")).unwrap();
+    symlink("group", root.join("etc/passwd")).unwrap();
+    let system = System {
+        root,
+        mounts: Vec::new(),
+    };
+    let folders = [
+        format!("{base}/ann/.aws"),
+        format!("{base}/ann/.gemini"),
+        "/team".to_owned(),
+    ];
+    let folders = folders.map(PathBuf::from);
+    let lines = scanned(scan(&system), &folders, &Order::default());
+    let lines: Vec<_> = (lines.iter())
+        .filter(|line| !line.starts_with("Open") && !line.starts_with("left"))
+        .collect();
+    assert_eq!(
+        lines,
+        [
+            "unlisted /etc/passwd link",
+            "absent",
+            "absent",
+            &format!("Known {base}/ann"),
+            "found aws-login",
+            "found github-pat",
+            &format!("Known {base}/bob"),
+            "found github-pat",
+            &format!("Projects {base}/ann"),
+            &format!("Projects {base}/bob"),
+            &format!("Projects {base}/ann/.aws"),
+            &format!("Projects {base}/ann/.gemini"),
+            "finished",
+        ]
+    );
+}
+
+#[test]
+fn a_path_is_printed_with_no_character_that_hides_part_of_it() {
+    let path = "/home/an\u{1b}[2Jn/\u{202e}vne.\u{2066}/it's \u{e9}";
+    let want = "/home/an\\u{1b}[2Jn/\\u{202e}vne.\\u{2066}/it\\'s \u{e9}";
+    assert_eq!(shown(path), want);
 }

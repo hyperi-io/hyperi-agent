@@ -1,0 +1,7 @@
+<!-- Written from rules/collect/windows.json by scripts/wef_lists.py. Don't edit it here. -->
+<QueryList>
+  <Query Id="40" Path="System">
+    <!-- win-remote-access: RADIUS authentication events User Assigned IP address (20274), User successfully authenticated (20250), User Disconnected (20275). -->
+    <Select Path="System">*[System[Provider[@Name='RemoteAccess'] and (EventID=20274 or EventID=20250 or EventID=20275)]]</Select>
+  </Query>
+</QueryList>

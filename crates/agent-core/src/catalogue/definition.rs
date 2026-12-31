@@ -26,7 +26,7 @@ use crate::config::{EncodingSection, FilterSection, FormatSection, MultilineSect
 #[serde(deny_unknown_fields)]
 pub struct Definition {
     /// Used in config and in source names: lower case letters, digits and `-`, with no `-` first.
-    /// Linux and Windows can each have a definition with one id.
+    /// A Linux and a Windows definition can share an id, as `docker` does.
     pub id: String,
     /// For people.
     pub name: String,

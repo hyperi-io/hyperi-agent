@@ -10,7 +10,7 @@
 //!
 //! Each OS crate implements [`Platform`]. The core never calls an OS API or names an OS path.
 
-use std::collections::BTreeSet;
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -39,31 +39,9 @@ pub struct HostFacts {
     pub fqdn: Option<String>,
     /// `windows`, `linux` or `macos`.
     pub os: String,
-    /// Roles that change what is collected by default.
-    pub roles: BTreeSet<Role>,
-}
-
-/// A host role detection keys on.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
-pub enum Role {
-    /// IIS is installed.
-    Iis,
-    /// A SQL Server instance is installed.
-    SqlServer,
-    /// An Active Directory domain controller.
-    DomainController,
-}
-
-impl Role {
-    /// Why an overlay keyed on this role is on.
-    #[must_use]
-    pub const fn describe(self) -> &'static str {
-        match self {
-            Self::Iis => "IIS is installed",
-            Self::SqlServer => "SQL Server is installed",
-            Self::DomainController => "this host is a domain controller",
-        }
-    }
+    /// Services found here that the default selection has more for, by their name in
+    /// `rules/profiles/services.json`, each with how it was found.
+    pub services: BTreeMap<&'static str, &'static str>,
 }
 
 /// Where things live on this OS when the config does not say.
@@ -156,6 +134,11 @@ pub trait Platform: Send + Sync {
 
     /// The sources this host should send when the config names none, at `collection`'s level.
     fn detect_sources(&self, host: &HostFacts, collection: &CollectionSection) -> Vec<Detected>;
+
+    /// The services and overlays [`Self::detect_sources`] has something for.
+    fn profiles(&self) -> &'static [&'static str] {
+        &[]
+    }
 
     /// Whether [`Self::detect_sources`] picks different sources at each collection level, so the
     /// load budget can step the level.

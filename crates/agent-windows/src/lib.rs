@@ -52,19 +52,19 @@ pub mod tap_pipe;
 #[cfg(windows)]
 mod trusted_key;
 
-use std::collections::BTreeSet;
+use std::collections::BTreeMap;
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use agent_core::catalogue::Catalogue;
 use agent_core::config::{
-    CollectionSection, ConfigError, FilterSection, Level, Overlay, SourceSection, StartSection,
+    CollectionSection, ConfigError, FilterSection, Level, SourceSection, StartSection,
     WindowsEventLogSection,
 };
 use agent_core::discover::Service;
 use agent_core::platform::{
-    BuildError, DefaultPaths, Detected, HostFacts, Platform, Role, UnsupportedSource, host_name,
+    BuildError, DefaultPaths, Detected, HostFacts, Platform, UnsupportedSource, host_name,
 };
 use agent_core::record::{AgentInfo, Host};
 use agent_core::rules::NoiseFilter;
@@ -82,7 +82,7 @@ impl Platform for WindowsPlatform {
             name: host_name(),
             fqdn: None,
             os: "windows".into(),
-            roles: roles(),
+            services: services_here(),
         }
     }
 
@@ -99,7 +99,7 @@ impl Platform for WindowsPlatform {
     fn detect_sources(&self, host: &HostFacts, collection: &CollectionSection) -> Vec<Detected> {
         let config = self.paths().config;
         let dir = config.parent().unwrap_or(&config);
-        let overlays = collection.overlays(&host.roles);
+        let on = collection.in_force("windows", &host.services);
         let filters = if collection.keep_credentials {
             Vec::new()
         } else {
@@ -109,11 +109,16 @@ impl Platform for WindowsPlatform {
             dir,
             collection.current(),
             collection.why(),
-            &overlays,
+            &on,
+            has_sysmon(),
             filters,
         )
         .into_iter()
         .collect()
+    }
+
+    fn profiles(&self) -> &'static [&'static str] {
+        &LISTED
     }
 
     fn levels_change_selection(&self) -> bool {
@@ -227,49 +232,118 @@ impl Platform for WindowsPlatform {
     }
 }
 
-/// Registry keys whose presence marks a role.
-#[cfg_attr(
-    not(windows),
-    allow(dead_code, reason = "only Windows reads the registry")
-)]
-const ROLE_KEYS: [(Role, &str); 2] = [
-    (Role::Iis, r"SOFTWARE\Microsoft\InetStp"),
-    (
-        Role::SqlServer,
-        r"SOFTWARE\Microsoft\Microsoft SQL Server\Instance Names\SQL",
-    ),
+/// Active Directory, which the product type tells.
+const AD_DS: &str = "ad-ds";
+
+/// Each service with an Event Log list, by its name in `rules/profiles/services.json`.
+const LISTED: [&str; 10] = [
+    AD_DS,
+    "ad-fs",
+    "dns-server",
+    "file-server",
+    "iis",
+    "mssql",
+    "nps",
+    "rd-gateway",
+    "rras",
+    "sshd",
 ];
 
-/// The roles from what the registry holds. A domain controller's product type is `LanmanNT`.
+/// A registry key under `HKEY_LOCAL_MACHINE` that shows a service is here.
+struct Mark {
+    service: &'static str,
+    key: &'static str,
+    /// The number that has to be there too, by its name, and what it may be.
+    value: Option<(&'static str, &'static [u32])>,
+}
+
+const fn mark(service: &'static str, key: &'static str) -> Mark {
+    Mark {
+        service,
+        key,
+        value: None,
+    }
+}
+
 #[cfg_attr(
     not(windows),
     allow(dead_code, reason = "only Windows reads the registry")
 )]
-fn roles_from(has_key: impl Fn(&str) -> bool, product: &str) -> BTreeSet<Role> {
-    let mut roles: BTreeSet<Role> = ROLE_KEYS
-        .iter()
-        .filter(|(_, path)| has_key(path))
-        .map(|(role, _)| *role)
-        .collect();
+const MARKS: [Mark; 7] = [
+    mark("ad-fs", r"SYSTEM\CurrentControlSet\Services\adfssrv"),
+    mark("dns-server", r"SYSTEM\CurrentControlSet\Services\DNS"),
+    Mark {
+        service: "file-server",
+        key: r"SOFTWARE\Microsoft\ServerManager\ServicingStorage\ServerComponentCache\FS-FileServer",
+        value: Some(("InstallState", &[1])),
+    },
+    mark("iis", r"SOFTWARE\Microsoft\InetStp"),
+    mark(
+        "mssql",
+        r"SOFTWARE\Microsoft\Microsoft SQL Server\Instance Names\SQL",
+    ),
+    mark("nps", r"SYSTEM\CurrentControlSet\Services\IAS"),
+    // Every Windows has this service, turned off until it is set up.
+    Mark {
+        service: "rras",
+        key: r"SYSTEM\CurrentControlSet\Services\RemoteAccess",
+        value: Some(("Start", &[2, 3])),
+    },
+];
+
+/// The services found by what the registry holds, each with how. A domain controller's product
+/// type is `LanmanNT`.
+#[cfg_attr(
+    not(windows),
+    allow(dead_code, reason = "only Windows reads the registry")
+)]
+fn services_from(
+    has_key: impl Fn(&str) -> bool,
+    number: impl Fn(&str, &str) -> Option<u32>,
+    product: &str,
+) -> BTreeMap<&'static str, &'static str> {
+    let is_here = |mark: &&Mark| match mark.value {
+        None => has_key(mark.key),
+        Some((name, wanted)) => number(mark.key, name).is_some_and(|n| wanted.contains(&n)),
+    };
+    let marked = MARKS.iter().filter(is_here).map(|mark| mark.service);
+    let mut found: BTreeMap<_, _> = marked.map(|id| (id, "found on this host")).collect();
     if product.eq_ignore_ascii_case("LanmanNT") {
-        roles.insert(Role::DomainController);
+        found.insert(AD_DS, "this host is a domain controller");
     }
-    roles
+    found
 }
 
 #[cfg(windows)]
-fn roles() -> BTreeSet<Role> {
+fn services_here() -> BTreeMap<&'static str, &'static str> {
     let hklm = windows_registry::LOCAL_MACHINE;
     let product = hklm
         .open(r"SYSTEM\CurrentControlSet\Control\ProductOptions")
         .and_then(|key| key.get_string("ProductType"))
         .unwrap_or_default();
-    roles_from(|path| hklm.open(path).is_ok(), &product)
+    services_from(
+        |path| hklm.open(path).is_ok(),
+        |path, name| hklm.open(path).and_then(|key| key.get_u32(name)).ok(),
+        &product,
+    )
 }
 
 #[cfg(not(windows))]
-const fn roles() -> BTreeSet<Role> {
-    BTreeSet::new()
+const fn services_here() -> BTreeMap<&'static str, &'static str> {
+    BTreeMap::new()
+}
+
+/// Whether the host has Sysmon's log, turned on.
+#[cfg(windows)]
+fn has_sysmon() -> bool {
+    windows_registry::LOCAL_MACHINE
+        .open(r"SOFTWARE\Microsoft\Windows\CurrentVersion\WINEVT\Channels\Microsoft-Windows-Sysmon/Operational")
+        .is_ok_and(|key| key.get_u32("Enabled").unwrap_or(1) != 0)
+}
+
+#[cfg(not(windows))]
+const fn has_sysmon() -> bool {
+    false
 }
 
 /// The id Windows gives the install, which a rename keeps.
@@ -301,7 +375,7 @@ pub(crate) fn read_query_list(path: &Path) -> Result<String, String> {
 }
 
 /// The query lists the MSI installs, by name.
-const SHIPPED: [(&str, &str); 6] = [
+const SHIPPED: [(&str, &str); 16] = [
     (
         "hyperi-wef-low.xml",
         include_str!("../assets/hyperi-wef-low.xml"),
@@ -315,16 +389,56 @@ const SHIPPED: [(&str, &str); 6] = [
         include_str!("../assets/hyperi-wef-high.xml"),
     ),
     (
-        "hyperi-wef-overlay-dc.xml",
-        include_str!("../assets/hyperi-wef-overlay-dc.xml"),
+        "hyperi-wef-no-sysmon-low.xml",
+        include_str!("../assets/hyperi-wef-no-sysmon-low.xml"),
     ),
     (
-        "hyperi-wef-overlay-webserver.xml",
-        include_str!("../assets/hyperi-wef-overlay-webserver.xml"),
+        "hyperi-wef-no-sysmon-medium.xml",
+        include_str!("../assets/hyperi-wef-no-sysmon-medium.xml"),
     ),
     (
-        "hyperi-wef-overlay-sql.xml",
-        include_str!("../assets/hyperi-wef-overlay-sql.xml"),
+        "hyperi-wef-no-sysmon-high.xml",
+        include_str!("../assets/hyperi-wef-no-sysmon-high.xml"),
+    ),
+    (
+        "hyperi-wef-ad-ds.xml",
+        include_str!("../assets/hyperi-wef-ad-ds.xml"),
+    ),
+    (
+        "hyperi-wef-ad-fs.xml",
+        include_str!("../assets/hyperi-wef-ad-fs.xml"),
+    ),
+    (
+        "hyperi-wef-dns-server.xml",
+        include_str!("../assets/hyperi-wef-dns-server.xml"),
+    ),
+    (
+        "hyperi-wef-file-server.xml",
+        include_str!("../assets/hyperi-wef-file-server.xml"),
+    ),
+    (
+        "hyperi-wef-iis.xml",
+        include_str!("../assets/hyperi-wef-iis.xml"),
+    ),
+    (
+        "hyperi-wef-mssql.xml",
+        include_str!("../assets/hyperi-wef-mssql.xml"),
+    ),
+    (
+        "hyperi-wef-nps.xml",
+        include_str!("../assets/hyperi-wef-nps.xml"),
+    ),
+    (
+        "hyperi-wef-rd-gateway.xml",
+        include_str!("../assets/hyperi-wef-rd-gateway.xml"),
+    ),
+    (
+        "hyperi-wef-rras.xml",
+        include_str!("../assets/hyperi-wef-rras.xml"),
+    ),
+    (
+        "hyperi-wef-sshd.xml",
+        include_str!("../assets/hyperi-wef-sshd.xml"),
     ),
 ];
 
@@ -384,9 +498,14 @@ fn choose_list(path: &Path, dir: &Path) -> Option<Chosen> {
             .map_err(|e| format!("{}: {e}", path.display()))
     });
     match read {
+        // As shipped, so a query another list has too is seen to be the same one.
+        Ok(text) if query::same(&text, built_in) => Some(Chosen {
+            text: built_in.to_owned(),
+            is_shipped: true,
+        }),
         Ok(text) => Some(Chosen {
-            is_shipped: query::same(&text, built_in),
             text,
+            is_shipped: false,
         }),
         Err(e) => {
             tracing::warn!(
@@ -424,25 +543,26 @@ const CORE_CHANNELS: [&str; 3] = ["Security", "System", "Application"];
 /// in the MSI's lists, which edge-integration-windows makes subscriptions from.
 const FORWARDED_LIST: &str = r#"<QueryList><Query Id="0" Path="ForwardedEvents"><Select Path="ForwardedEvents">*</Select></Query></QueryList>"#;
 
-/// The Event Log source over `level`'s selection plus each overlay's and the forwarded events,
-/// merged from the files the MSI installs in `dir`. A file that is gone or can't be used gives
-/// way to the list built in.
+/// The Event Log source over `level`'s selection, what stands in for Sysmon where the host has
+/// none, the list of each service in `on` and the forwarded events, merged from the files the MSI
+/// installs in `dir`. A file that is gone or can't be used gives way to the list built in.
 fn default_event_log(
     dir: &Path,
     level: Level,
     why: &str,
-    overlays: &[(Overlay, &str)],
+    on: &BTreeMap<&'static str, String>,
+    has_sysmon: bool,
     filters: Vec<FilterSection>,
 ) -> Option<Detected> {
-    let mut lists = vec![choose_list(
-        &dir.join(format!("hyperi-wef-{level}.xml")),
-        dir,
-    )?];
-    let mut on = Vec::new();
-    for &(overlay, reason) in overlays {
-        let path = dir.join(format!("hyperi-wef-overlay-{overlay}.xml"));
-        lists.push(choose_list(&path, dir)?);
-        on.push(format!("{overlay} ({reason})"));
+    let choose = |name: &str| choose_list(&dir.join(format!("hyperi-wef-{name}.xml")), dir);
+    let mut lists = vec![choose(&level.to_string())?];
+    if !has_sysmon {
+        lists.push(choose(&format!("no-sysmon-{level}"))?);
+    }
+    let mut services = Vec::new();
+    for (id, reason) in on.iter().filter(|(id, _)| LISTED.contains(id)) {
+        lists.push(choose(id)?);
+        services.push(format!("{id} ({reason})"));
     }
     let is_shipped = lists.iter().all(|list| list.is_shipped);
     let mut lists: Vec<&str> = lists.iter().map(|list| list.text.as_str()).collect();
@@ -467,12 +587,13 @@ fn default_event_log(
             return None;
         }
     };
-    let overlays = if on.is_empty() {
+    let services = if services.is_empty() {
         "none".to_owned()
     } else {
-        on.join(", ")
+        services.join(", ")
     };
-    tracing::info!(%level, why, %overlays, queries = count, "default Event Log selection");
+    let sysmon = if has_sysmon { "with" } else { "without" };
+    tracing::info!(%level, why, %services, has_sysmon, queries = count, "default Event Log selection");
     let optional = channels
         .into_iter()
         .map(|q| q.channel)
@@ -495,7 +616,7 @@ fn default_event_log(
             filters,
         }),
         reason: format!(
-            "level {level} ({why}), overlays {overlays}, {count} queries from {}",
+            "level {level} ({why}), {sysmon} Sysmon, services {services}, {count} queries from {}",
             dir.display()
         ),
     })
@@ -503,6 +624,10 @@ fn default_event_log(
 
 #[cfg(test)]
 mod tests {
+    use std::collections::BTreeSet;
+
+    use agent_core::profiles;
+
     use super::*;
 
     #[cfg(windows)]
@@ -532,22 +657,113 @@ mod tests {
         assert_eq!((values[0].len(), lacks), (1, None));
     }
 
+    /// The keys present with the number each holds, the product type and the services.
+    type Registry<'a> = (&'a [(&'a str, u32)], &'a str, &'a [&'a str]);
+
     #[test]
-    fn roles_come_from_the_registry_keys_a_role_leaves() {
-        let [(_, iis), (_, sql)] = ROLE_KEYS;
-        // (keys present, product type, roles)
-        let cases: [(&[&str], &str, &[Role]); 6] = [
+    fn a_service_is_found_by_what_it_leaves_in_the_registry() {
+        let key = |id: &str| MARKS.iter().find(|m| m.service == id).unwrap().key;
+        let (iis, sql, rras, files) = (key("iis"), key("mssql"), key("rras"), key("file-server"));
+        let cases: [Registry<'_>; 9] = [
             (&[], "ServerNT", &[]),
             (&[], "WinNT", &[]),
-            (&[], "LanmanNT", &[Role::DomainController]),
+            (&[], "LanmanNT", &["ad-ds"]),
             (&[], "", &[]),
-            (&[iis], "LanmanNT", &[Role::Iis, Role::DomainController]),
-            (&[iis, sql], "ServerNT", &[Role::Iis, Role::SqlServer]),
+            (&[(iis, 0)], "LanmanNT", &["ad-ds", "iis"]),
+            (&[(iis, 0), (sql, 0)], "ServerNT", &["iis", "mssql"]),
+            (&[(rras, 4), (files, 0)], "ServerNT", &[]),
+            (
+                &[(rras, 2), (files, 1)],
+                "ServerNT",
+                &["file-server", "rras"],
+            ),
+            (&[(rras, 3)], "ServerNT", &["rras"]),
         ];
         for (keys, product, want) in cases {
-            let got = roles_from(|path| keys.contains(&path), product);
-            let want: BTreeSet<Role> = want.iter().copied().collect();
+            let number = |path: &str| keys.iter().find(|(k, _)| *k == path).map(|(_, n)| *n);
+            let got = services_from(|p| number(p).is_some(), |p, _| number(p), product);
+            let got: Vec<&str> = got.into_keys().collect();
             assert_eq!(got, want, "{keys:?} {product}");
+        }
+    }
+
+    /// A list nobody can turn on, or a service with none, would be missed without a word.
+    #[test]
+    fn each_listed_service_is_known_detected_and_shipped() {
+        for id in LISTED {
+            assert!(profiles::stands_for(id, "windows").contains(id), "{id}");
+            let is_found = id == AD_DS || MARKS.iter().any(|m| m.service == id);
+            assert_ne!(is_found, profiles::is_by_name_only(id), "{id}");
+            let name = format!("hyperi-wef-{id}.xml");
+            assert!(SHIPPED.iter().any(|(one, _)| *one == name), "{id}");
+        }
+        assert_eq!(SHIPPED.len(), LISTED.len() + 6);
+        let assets = std::fs::read_dir(concat!(env!("CARGO_MANIFEST_DIR"), "/assets")).unwrap();
+        let paths = assets.map(|file| file.unwrap().path());
+        let lists = paths.filter(|path| path.extension().is_some_and(|end| end == "xml"));
+        let lists = lists.map(|path| path.file_name().unwrap().to_str().unwrap().to_owned());
+        let lists: BTreeSet<String> = lists.collect();
+        let shipped = SHIPPED.iter().map(|(name, _)| (*name).to_owned());
+        assert_eq!(shipped.collect::<BTreeSet<_>>(), lists);
+    }
+
+    /// What each query of `section` selects.
+    fn queries(section: &SourceSection) -> Vec<String> {
+        let SourceSection::WindowsEventLog(section) = section else {
+            panic!("not an Event Log source")
+        };
+        let text = section.query_list_text.as_deref().unwrap();
+        let queries = text
+            .split("</Query>")
+            .filter_map(|q| q.find("<Select").map(|at| &q[at..]));
+        queries.map(|q| q.trim_end().to_owned()).collect()
+    }
+
+    /// Profiles add up: in any order, whatever they share, each query is there once and none is
+    /// lost.
+    #[test]
+    fn profiles_add_up_in_any_order_with_each_query_once() {
+        let empty = std::env::temp_dir().join(format!("agent-windows-add-{}", std::process::id()));
+        let picked = |names: &[&str], has_sysmon: bool| -> Vec<String> {
+            let names: Vec<String> = names.iter().map(|&name| name.to_owned()).collect();
+            let collection = CollectionSection::default().naming(&names, &[]);
+            let on = collection.in_force("windows", &BTreeMap::new());
+            let level = collection.current();
+            let found = default_event_log(&empty, level, "test", &on, has_sysmon, Vec::new());
+            queries(&found.unwrap().section)
+        };
+        let set = |queries: Vec<String>| -> BTreeSet<String> {
+            let count = queries.len();
+            let set: BTreeSet<String> = queries.into_iter().collect();
+            assert_eq!(set.len(), count, "a query is there twice");
+            set
+        };
+        let adds = |name: &&str| {
+            let found = profiles::stands_for(name, "windows");
+            profiles::level(name).is_some() || LISTED.iter().any(|id| found.contains(id))
+        };
+        let names: Vec<&str> = profiles::names().filter(adds).collect();
+        assert!(names.len() > 15, "{names:?}");
+        for has_sysmon in [true, false] {
+            let alone: Vec<BTreeSet<String>> = names
+                .iter()
+                .map(|name| set(picked(&["low", name], has_sysmon)))
+                .collect();
+            for (i, one) in names.iter().enumerate() {
+                for (j, two) in names.iter().enumerate().skip(i + 1) {
+                    let both = set(picked(&["low", one, two], has_sysmon));
+                    let wanted: BTreeSet<String> = alone[i].union(&alone[j]).cloned().collect();
+                    assert_eq!(both, wanted, "{one} and {two}");
+                    let turned = set(picked(&[two, one, "low"], has_sysmon));
+                    assert_eq!(turned, wanted, "{two} and {one}");
+                }
+            }
+            let every: BTreeSet<String> = alone.into_iter().flatten().collect();
+            let mut order = names.clone();
+            for _ in 0..names.len() {
+                order.rotate_left(1);
+                assert_eq!(set(picked(&order, has_sysmon)), every, "{order:?}");
+            }
         }
     }
 
@@ -555,7 +771,7 @@ mod tests {
     fn a_shipped_list_is_known_however_its_path_is_written() {
         for (path, dir, wanted) in [
             ("/etc/agent/hyperi-wef-high.xml", "/etc/agent", true),
-            ("/ETC/Agent/Hyperi-WEF-overlay-dc.XML", "/etc/agent/", true),
+            ("/ETC/Agent/Hyperi-WEF-AD-ds.XML", "/etc/agent/", true),
             ("/etc/agent/hyperi-wef-site.xml", "/etc/agent", false),
             ("/srv/hyperi-wef-high.xml", "/etc/agent", false),
             ("C:/A/B/hyperi-wef-low.xml", r"C:\a\b", cfg!(windows)),
@@ -626,8 +842,8 @@ mod tests {
     struct Row {
         case: &'static str,
         level: Level,
-        /// The `collection` section, as JSON.
-        collection: &'static str,
+        profiles: &'static [&'static str],
+        leave_out: &'static [&'static str],
         dc: bool,
         change: Option<(&'static str, Change)>,
         /// The query count, a part of the reason and whether it is as shipped, or no source.
@@ -637,7 +853,7 @@ mod tests {
     const fn row(
         case: &'static str,
         level: Level,
-        collection: &'static str,
+        [profiles, leave_out]: [&'static [&'static str]; 2],
         dc: bool,
         change: Option<(&'static str, Change)>,
         wanted: Option<(usize, &'static str, bool)>,
@@ -645,7 +861,8 @@ mod tests {
         Row {
             case,
             level,
-            collection,
+            profiles,
+            leave_out,
             dc,
             change,
             wanted,
@@ -668,171 +885,172 @@ mod tests {
     }
 
     #[test]
-    fn the_default_selection_is_the_level_plus_the_overlays() {
+    fn the_default_selection_is_the_level_plus_the_services() {
         const LOW: &str = "hyperi-wef-low.xml";
-        const DC: &str = "hyperi-wef-overlay-dc.xml";
-        const ON_DC: &str = "dc (this host is a domain controller)";
+        const DC: &str = "hyperi-wef-ad-ds.xml";
+        const ON_DC: &str = "ad-ds (this host is a domain controller)";
         let rows = [
             row(
                 "low alone",
                 Level::Low,
-                "{}",
+                [&[], &[]],
                 false,
                 None,
-                Some((33, "overlays none", true)),
+                Some((43, "services none", true)),
             ),
             row(
                 "medium alone",
                 Level::Medium,
-                "{}",
+                [&[], &[]],
                 false,
                 None,
-                Some((71, "overlays none", true)),
+                Some((74, "services none", true)),
             ),
             row(
                 "high alone",
                 Level::High,
-                "{}",
+                [&[], &[]],
                 false,
                 None,
-                Some((84, "overlays none", true)),
+                Some((83, "with Sysmon, services none", true)),
             ),
             row(
                 "medium on a dc",
                 Level::Medium,
-                "{}",
+                [&[], &[]],
                 true,
                 None,
-                Some((82, "dc (this host is a domain controller)", true)),
+                Some((84, ON_DC, true)),
             ),
             row(
                 "low plus an added dc",
                 Level::Low,
-                r#"{"overlays":{"add":["dc"]}}"#,
+                [&["ad-ds"], &[]],
                 false,
                 None,
-                Some((44, "dc (added by collection.overlays.add)", true)),
+                Some((53, "ad-ds (`ad-ds` in profiles)", true)),
             ),
             row(
-                "high plus an added webserver",
+                "high plus an added overlay",
                 Level::High,
-                r#"{"overlays":{"add":["webserver"]}}"#,
+                [&["web"], &[]],
                 false,
                 None,
-                Some((88, "webserver (added by collection.overlays.add)", true)),
+                Some((87, "iis (`web` in profiles)", true)),
             ),
             row(
-                "medium plus an added sql",
+                "medium plus an added service",
                 Level::Medium,
-                r#"{"overlays":{"add":["sql"]}}"#,
+                [&["mssql"], &[]],
                 false,
                 None,
-                Some((73, "sql (added by collection.overlays.add)", true)),
+                Some((76, "mssql (`mssql` in profiles)", true)),
             ),
             row(
-                "a remove cancels the role",
+                "a service left out",
                 Level::Medium,
-                r#"{"overlays":{"remove":["dc"]}}"#,
+                [&[], &["directory"]],
                 true,
                 None,
-                Some((71, "overlays none", true)),
+                Some((74, "services none", true)),
             ),
             row(
-                "a broken overlay file",
+                "a broken service file",
                 Level::Medium,
-                "{}",
+                [&[], &[]],
                 true,
                 Some((DC, Change::Broken)),
-                Some((82, ON_DC, true)),
+                Some((84, ON_DC, true)),
             ),
             row(
-                "an overlay file with a prefix",
+                "a service file with a prefix",
                 Level::Medium,
-                "{}",
+                [&[], &[]],
                 true,
                 Some((DC, Change::Prefixed)),
-                Some((82, ON_DC, true)),
+                Some((84, ON_DC, true)),
             ),
             row(
-                "a missing overlay file",
+                "a missing service file",
                 Level::Medium,
-                "{}",
+                [&[], &[]],
                 true,
                 Some((DC, Change::Missing)),
-                Some((82, ON_DC, true)),
+                Some((84, ON_DC, true)),
             ),
             row(
-                "an edited overlay file",
+                "an edited service file",
                 Level::Medium,
-                "{}",
+                [&[], &[]],
                 true,
                 Some((DC, Change::Edited)),
-                Some((83, ON_DC, false)),
+                Some((85, ON_DC, false)),
             ),
             row(
                 "a broken level file",
                 Level::Low,
-                "{}",
+                [&[], &[]],
                 false,
                 Some((LOW, Change::Broken)),
-                Some((33, "overlays none", true)),
+                Some((43, "services none", true)),
             ),
             #[cfg(windows)]
             row(
                 "a level file with an XPath Windows refuses",
                 Level::Low,
-                "{}",
+                [&[], &[]],
                 false,
                 Some((LOW, Change::Refused)),
-                Some((33, "overlays none", true)),
+                Some((43, "services none", true)),
             ),
             row(
                 "a missing level file",
                 Level::Low,
-                "{}",
+                [&[], &[]],
                 false,
                 Some((LOW, Change::Missing)),
-                Some((33, "overlays none", true)),
+                Some((43, "services none", true)),
             ),
             row(
                 "an edited level file",
                 Level::Low,
-                "{}",
+                [&[], &[]],
                 false,
                 Some((LOW, Change::Edited)),
-                Some((34, "overlays none", false)),
+                Some((44, "services none", false)),
             ),
             row(
-                "a level file with other line endings",
-                Level::Low,
-                "{}",
+                "a level file with other line endings, and a service with queries it has too",
+                Level::Medium,
+                [&["file-server"], &[]],
                 false,
-                Some((LOW, Change::LineEndings)),
-                Some((33, "overlays none", true)),
+                Some(("hyperi-wef-medium.xml", Change::LineEndings)),
+                Some((76, "file-server (`file-server` in profiles)", true)),
             ),
             // The Windows binary alone sets the check there, and acl.rs tests it.
             #[cfg(unix)]
             row(
                 "a level file anyone can change",
                 Level::Low,
-                "{}",
+                [&[], &[]],
                 false,
                 Some((LOW, Change::Untrusted)),
-                Some((33, "overlays none", true)),
+                Some((43, "services none", true)),
             ),
         ];
         for r in rows {
             let case = r.case;
             let changes: Vec<_> = r.change.into_iter().collect();
             let dir = installed(case, &changes);
-            let collection: CollectionSection = serde_json::from_str(r.collection).unwrap();
-            let roles = if r.dc {
-                [Role::DomainController].into()
-            } else {
-                BTreeSet::new()
+            let names = |names: &[&str]| -> Vec<String> {
+                names.iter().map(|&name| name.to_owned()).collect()
             };
-            let overlays = collection.overlays(&roles);
-            let found = default_event_log(&dir, r.level, "test", &overlays, Vec::new());
+            let collection =
+                CollectionSection::default().naming(&names(r.profiles), &names(r.leave_out));
+            let product = if r.dc { "LanmanNT" } else { "" };
+            let on =
+                collection.in_force("windows", &services_from(|_| false, |_, _| None, product));
+            let found = default_event_log(&dir, r.level, "test", &on, true, Vec::new());
             if let Some((name, change)) = r.change {
                 let same = matches!(change, Change::LineEndings);
                 assert_eq!(
@@ -875,16 +1093,30 @@ mod tests {
     fn an_edited_list_that_selects_forwarded_events_decides_which_are_read() {
         let change = ("hyperi-wef-low.xml", Change::Forwarded);
         let dir = installed("forwarded", &[change]);
-        let found = default_event_log(&dir, Level::Low, "test", &[], Vec::new()).unwrap();
+        let found = default_event_log(&dir, Level::Low, "test", &BTreeMap::new(), true, Vec::new())
+            .unwrap();
         std::fs::remove_dir_all(&dir).unwrap();
-        assert!(found.reason.contains("33 queries"), "{}", found.reason);
+        assert!(found.reason.contains("43 queries"), "{}", found.reason);
     }
 
     #[test]
     fn a_host_with_no_list_files_reads_the_built_in_ones() {
         let empty =
             std::env::temp_dir().join(format!("agent-windows-empty-{}", std::process::id()));
-        let found = default_event_log(&empty, Level::Medium, "test", &[], Vec::new());
-        assert!(found.unwrap().reason.contains("71 queries"), "no files");
+        for (has_sysmon, wanted) in [(true, "with Sysmon"), (false, "without Sysmon")] {
+            let on = BTreeMap::new();
+            let found =
+                default_event_log(&empty, Level::Medium, "test", &on, has_sysmon, Vec::new());
+            let reason = found.unwrap().reason;
+            let count = if has_sysmon {
+                "74 queries"
+            } else {
+                "75 queries"
+            };
+            assert!(
+                reason.contains(wanted) && reason.contains(count),
+                "{reason}"
+            );
+        }
     }
 }

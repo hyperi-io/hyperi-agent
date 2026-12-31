@@ -229,6 +229,7 @@ struct KeyRule {
     label: Vec<String>,
     /// For the products that write an id in front of a key.
     literal: Option<bool>,
+    goals: Option<Vec<String>>,
     #[serde(rename = "why")]
     _why: Option<String>,
 }
@@ -457,6 +458,15 @@ impl Tables {
             }
             if rule.literal == Some(false) {
                 return Err(format!("`{}`: `literal` is true or left out", rule.id));
+            }
+            if let Some(goals) = &rule.goals {
+                let mut seen = BTreeSet::new();
+                if goals.is_empty() || !goals.iter().all(|id| is_rule_id(id) && seen.insert(id)) {
+                    return Err(format!(
+                        "`{}`: `goals` is empty, or has a bad or repeated id",
+                        rule.id
+                    ));
+                }
             }
             if rule.label.len() > MAX_IDS {
                 return Err(format!("`{}` has over {MAX_IDS} techniques", rule.id));

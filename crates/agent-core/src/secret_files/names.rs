@@ -70,7 +70,6 @@ pub(super) const KNOWN: &[Known] = &[
         "gcloud-login",
     ),
     login(".config/gcloud/credentials.db", "gcloud-login"),
-    login(".config/gh/hosts.yml", "github-login"),
     login(".config/git/credentials", "git-login"),
     login(".databrickscfg", "databricks-login"),
     login(".git-credentials", "git-login"),
@@ -83,6 +82,7 @@ pub(super) const KNOWN: &[Known] = &[
     settings(".aws/config"),
     settings(".claude.json"),
     settings(".claude/mcp.json"),
+    settings(".config/gh/hosts.yml"),
     settings(".copilot/config.json"),
     settings(".cursor/mcp.json"),
     settings(".docker/config.json"),
@@ -104,19 +104,29 @@ pub(super) const KNOWN: &[Known] = &[
 
 /// Whether projects keep logins in a file called `name`.
 pub(super) fn is_project_file(name: &str) -> bool {
-    let name = name.to_ascii_lowercase();
-    let is_sample = [".example", ".sample", ".template", ".dist"]
-        .iter()
-        .any(|end| name.ends_with(end));
-    let ends = |ends: &[&str]| ends.iter().any(|end| name.ends_with(end));
-    let starts = |start: &str| name.starts_with(start);
+    let starts = |start: &str| {
+        let part = name.get(..start.len());
+        part.is_some_and(|part| part.eq_ignore_ascii_case(start))
+    };
+    let has_end = |end: &&str| {
+        let at = name.len().checked_sub(end.len());
+        let part = at.and_then(|at| name.get(at..));
+        part.is_some_and(|part| part.eq_ignore_ascii_case(end))
+    };
+    let ends = |ends: &[&str]| ends.iter().any(has_end);
+    let is_sample = ends(&[".example", ".sample", ".template", ".dist"]);
     let is_compose = (starts("docker-compose") || starts("compose")) && ends(&[".yml", ".yaml"]);
     let is_settings = starts("appsettings.") && ends(&[".json"]);
     let is_secrets = starts("secrets.") && ends(&[".yml", ".yaml", ".toml", ".json"]);
-    let is_env = name == ".env" || starts(".env.");
-    let is_one = matches!(name.as_str(), "local.settings.json" | ".mcp.json");
+    let is_env = name.eq_ignore_ascii_case(".env") || starts(".env.");
+    let is_one = is_in(name, &["local.settings.json", ".mcp.json"]);
     !is_sample
         && (is_env || is_one || is_compose || is_settings || is_secrets || ends(&[".tfvars"]))
+}
+
+/// Whether `name` is one of `list`, in either case.
+fn is_in(name: &str, list: &[&str]) -> bool {
+    list.iter().any(|one| name.eq_ignore_ascii_case(one))
 }
 
 /// Whether the walk leaves out the folder `name`, `depth` folders below the home.
@@ -132,9 +142,8 @@ pub(super) fn is_skipped(name: &str, depth: usize) -> bool {
         "movies",
         "music",
     ];
-    let name = name.to_ascii_lowercase();
-    let is_private = cfg!(target_os = "macos") && depth == 0 && PRIVATE.contains(&name.as_str());
-    is_private || BUILT.contains(&name.as_str())
+    let is_private = cfg!(target_os = "macos") && depth == 0 && is_in(name, &PRIVATE);
+    is_private || is_in(name, &BUILT)
 }
 
 /// Takes padding or none, as the tools write either.
@@ -145,16 +154,17 @@ const LOOSE: GeneralPurpose = GeneralPurpose::new(
 
 /// Adds what Docker and npm keep as base64 to the `text` of the file `name`, decoded.
 pub(super) fn add_decoded(name: &[u8], text: &mut Vec<u8>) {
-    let (key, ends): (&str, &[char]) = match name {
-        b"config.json" => ("\"auth\"", &['"']),
-        b".npmrc" => ("_auth", &['\n', '\r', '"']),
+    // JSON may put the value on the next line, which in npm's file is another setting.
+    let (key, gap, ends): (&str, &[char], &[char]) = match name {
+        b"config.json" => ("\"auth\"", &[' ', '\t', '\n', '\r', ':', '"'], &['"']),
+        b".npmrc" => ("_auth", &[' ', '\t', '=', '"'], &['\n', '\r', '"']),
         _ => return,
     };
     let shown = String::from_utf8_lossy(text).into_owned();
     let mut rest = &*shown;
     // On from the end of each value, so no text is read twice.
     while let Some((_, after)) = rest.split_once(key) {
-        let value = after.trim_start_matches([' ', '\t', ':', '=', '"']);
+        let value = after.trim_start_matches(gap);
         let end = value.find(ends).unwrap_or(value.len());
         let (value, after) = value.split_at(end);
         rest = after;
@@ -176,18 +186,23 @@ pub(super) fn is_open_key(text: &[u8]) -> bool {
 /// Whether `block`, from the name in its first line on, is such a key.
 fn is_open_block(block: &str) -> bool {
     let mut parts = block.split("-----");
-    let (Some(kind), Some(body)) = (parts.next(), parts.next()) else {
+    let (Some(kind), Some(body), Some(end)) = (parts.next(), parts.next(), parts.next()) else {
+        return false;
+    };
+    if end.strip_prefix("END ") != Some(kind) {
+        return false;
+    }
+    // The headers of a locked key aren't base64.
+    let body: String = body.split_whitespace().collect();
+    let Ok(key) = LOOSE.decode(body) else {
         return false;
     };
     match kind {
-        "OPENSSH PRIVATE KEY" => {
-            let body: String = body.split_whitespace().collect();
-            LOOSE.decode(body).is_ok_and(|key| is_open_openssh(&key))
+        "OPENSSH PRIVATE KEY" => is_open_openssh(&key),
+        "RSA PRIVATE KEY" | "EC PRIVATE KEY" | "DSA PRIVATE KEY" | "PRIVATE KEY" => {
+            // Each is an ASN.1 sequence.
+            key.starts_with(&[0x30])
         }
-        "RSA PRIVATE KEY" | "EC PRIVATE KEY" | "DSA PRIVATE KEY" => {
-            !body.contains("Proc-Type: 4,ENCRYPTED")
-        }
-        "PRIVATE KEY" => true,
         _ => false,
     }
 }

@@ -8,6 +8,7 @@
 
 //! Reads the files, in the child process or for an administrator's list.
 
+use std::collections::btree_map::Entry;
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::{self, Read, Write};
 use std::os::fd::BorrowedFd;
@@ -17,7 +18,7 @@ use std::time::{Duration, Instant};
 use super::homes::{Home, Homes, People};
 use super::look::{Found, Limits, Looker, Part};
 use super::way::{System, Way};
-use super::{Count, Left, Order, Place, Readers, Request, Stage, TOO_MANY, Told};
+use super::{Count, Left, OUT_OF_TIME, Order, Place, Readers, Request, Stage, TOO_MANY, Told};
 use crate::platform::{Platform, Right};
 use crate::scrub::TokenFinder;
 
@@ -42,6 +43,8 @@ enum Seen<'a> {
     Homes(&'a [Home]),
     /// A home that isn't in the list, and why.
     Omitted(&'a Path, &'static str),
+    /// A list of accounts that isn't read whole, and why.
+    Unlisted(&'a Path, &'static str),
     Started(usize, Stage),
     Found(&'a Found, &'a People),
     Ended(Left),
@@ -61,6 +64,8 @@ struct Scan<'a> {
     grants: &'a dyn Fn(BorrowedFd<'_>, Right) -> bool,
     limits: Limits,
     until: Option<Instant>,
+    /// The most homes it takes on, where not that many held an earlier one.
+    most: usize,
 }
 
 /// The child process: reads one request from `input`, looks through each home, and writes a line
@@ -76,7 +81,7 @@ pub fn helper(
 ) -> io::Result<()> {
     let until = Instant::now() + LIMIT;
     // The lowest priority. One that is refused changes nothing else.
-    let _ = rustix::process::nice(19);
+    let _ = rustix::process::setpriority_process(None, 19);
     let mut text = Vec::new();
     input.take(MOST_REQUEST).read_to_end(&mut text)?;
     let Request { folders, order } = serde_json::from_slice(&text)?;
@@ -91,6 +96,7 @@ pub fn helper(
         grants: &|fd, right| platform.has_access_list(fd, right),
         limits: Limits::default(),
         until: Some(until),
+        most: MOST_HOMES,
     };
     let mut counts = Counts::new();
     scan.run(homes, &order, &mut |seen| {
@@ -112,6 +118,13 @@ fn told(seen: Seen<'_>, counts: &mut Counts) -> Option<Told> {
     Some(match seen {
         Seen::Homes(homes) => Told::Homes(homes.iter().map(|home| home.place.clone()).collect()),
         Seen::Omitted(_, why) => Told::Omitted(why.to_owned()),
+        Seen::Unlisted(_, why) => Told::Ended {
+            counts: Vec::new(),
+            left: Left {
+                passed: BTreeMap::from([(format!("accounts_{why}"), 1)]),
+                is_cut: false,
+            },
+        },
         Seen::Started(at, stage) => Told::Started(at, stage),
         Seen::Found(found, people) => {
             let row = (people.name(found.owner), found.place, found.rule);
@@ -147,34 +160,41 @@ fn turns(list: &[PathBuf]) -> BTreeMap<&Path, usize> {
 
 impl Scan<'_> {
     /// Looks through each of `homes` until the time is up. The ones a scan got through go after
-    /// those none has, and one that held a scan goes after all of them.
+    /// those none has, and one that held a scan goes after all of them and is never left out.
     fn run(mut self, homes: Homes, order: &Order, tell: Tell<'_>) -> io::Result<()> {
         let Homes {
             mut all,
             passed,
+            unlisted,
             mut people,
         } = homes;
         for (home, why) in &passed {
             tell(Seen::Omitted(home, why))?;
         }
+        for (list, why) in &unlisted {
+            tell(Seen::Unlisted(list, why))?;
+        }
         let (done, stuck) = (turns(&order.done), turns(&order.stuck));
         let turn = |list: &BTreeMap<_, _>, home: &Home| list.get(&*home.place).copied();
         all.sort_by_key(|home| (turn(&stuck, home), turn(&done, home)));
         let is_stuck = |home: &Home| stuck.contains_key(&*home.place);
-        for home in all.iter().skip(MOST_HOMES) {
+        let free = all.partition_point(|home| !is_stuck(home));
+        let split = free.min(self.most.saturating_sub(all.len() - free));
+        for home in all.drain(split..free) {
             tell(Seen::Omitted(&home.place, TOO_MANY))?;
         }
-        all.truncate(MOST_HOMES);
         tell(Seen::Homes(&all))?;
         let mounted = self.system.mounts.iter();
-        let mut closed: BTreeMap<PathBuf, &'static str> = mounted
+        let mut held: BTreeMap<PathBuf, &'static str> = mounted
             .map(|one| (PathBuf::from(&one.mountpoint), "other_disk"))
             .collect();
-        let mut seen = BTreeSet::new();
-        let split = all.partition_point(|home| !is_stuck(home));
+        let mut seen = BTreeMap::new();
         // One inside another home would hold that one's walk.
-        let held = all[split..].iter();
-        closed.extend(held.map(|home| (self.system.on_host(&home.place), "another_home")));
+        let last = all[split..].iter();
+        held.extend(last.map(|home| (self.system.on_host(&home.place), "another_home")));
+        // Another home's project files are its own, and its folder may still hold this one's logins.
+        let mut closed = held.clone();
+        let mut counted = BTreeSet::new();
         for group in [0..split, split..all.len()] {
             let mut ready = Vec::new();
             for at in group {
@@ -185,13 +205,20 @@ impl Scan<'_> {
                     }
                     continue;
                 };
-                if !seen.insert(way.id()) {
-                    tell(Seen::Absent(at))?;
-                    continue;
-                }
-                if !home.is_shared {
+                if home.has_logins {
                     people.add_owner(&home.place, &way.end.stat);
                 }
+                let (has_logins, is_shared) = (home.has_logins, home.is_shared);
+                match seen.entry(way.id()) {
+                    Entry::Vacant(new) => new.insert(at),
+                    Entry::Occupied(first) => {
+                        let first = &mut all[*first.get()];
+                        first.has_logins |= has_logins;
+                        first.is_shared |= is_shared;
+                        tell(Seen::Absent(at))?;
+                        continue;
+                    }
+                };
                 closed.insert(way.path, "another_home");
                 ready.push(at);
                 tell(Seen::Ended(Left::default()))?;
@@ -204,7 +231,7 @@ impl Scan<'_> {
                 let mut still = Vec::with_capacity(ready.len());
                 for at in ready {
                     let home = &all[at];
-                    if home.is_shared && part == Part::Known {
+                    if !home.has_logins && part == Part::Known {
                         still.push(at);
                         continue;
                     }
@@ -217,19 +244,26 @@ impl Scan<'_> {
                     let mut looker = Looker {
                         finder: &mut self.finder,
                         accounts: &people.accounts,
+                        listed: &people.listed,
                         grants: self.grants,
-                        closed: &closed,
+                        closed: match part {
+                            Part::Known => &held,
+                            Part::Projects => &closed,
+                        },
                         limits: self.limits,
+                        until: self.until,
+                        counted: &mut counted,
                     };
-                    let mut said = Ok(());
                     let left = looker.look(way, home.is_shared, part, &mut |found| {
-                        if said.is_ok() {
-                            said = tell(Seen::Found(&found, &people));
-                        }
-                    });
-                    said?;
+                        tell(Seen::Found(&found, &people))
+                    })?;
+                    let is_late = left.is_cut && self.is_late();
                     tell(Seen::Ended(left))?;
-                    still.push(at);
+                    if is_late {
+                        tell(Seen::Passed(at, OUT_OF_TIME))?;
+                    } else {
+                        still.push(at);
+                    }
                 }
                 ready = still;
             }
@@ -292,6 +326,7 @@ pub fn list(
         grants: &|fd, right| platform.has_access_list(fd, right),
         limits: LISTING,
         until: None,
+        most: usize::MAX,
     };
     let mut places: Vec<PathBuf> = Vec::new();
     let mut left: Vec<(PathBuf, String)> = Vec::new();
@@ -300,7 +335,9 @@ pub fn list(
     scan.run(homes, &Order::default(), &mut |seen| {
         match seen {
             Seen::Homes(homes) => places.extend(homes.iter().map(|home| home.place.clone())),
-            Seen::Omitted(home, why) => left.push((home.to_owned(), why.to_owned())),
+            Seen::Omitted(path, why) | Seen::Unlisted(path, why) => {
+                left.push((path.to_owned(), why.to_owned()));
+            }
             Seen::Started(at, _) => now = at,
             Seen::Found(found, people) => return say(&line(found, &people.name(found.owner))),
             Seen::Ended(Left { is_cut: true, .. }) => {
@@ -345,18 +382,10 @@ fn line(found: &Found, owner: &str) -> String {
     format!("{readers}\t{place}\t{owner}\t{rule}\t{path}")
 }
 
-/// `text` with its control characters escaped, as whoever owns a home picks the names a terminal
+/// `text` with what can't be seen in it escaped, as whoever owns a home picks the names a terminal
 /// shows.
 fn shown(text: &str) -> String {
-    let mut shown = String::with_capacity(text.len());
-    for c in text.chars() {
-        if c.is_control() {
-            shown.extend(c.escape_default());
-        } else {
-            shown.push(c);
-        }
-    }
-    shown
+    text.escape_debug().to_string()
 }
 
 #[cfg(test)]

@@ -8,7 +8,7 @@
 
 //! Source that reads the macOS unified log through Apple's `log` tool.
 //!
-//! `log stream --style ndjson --level default` follows the log, its predicate picking the
+//! `log stream --style ndjson` follows the log, its predicate picking the
 //! records, and each record becomes the event the macOS endpoint integration writes to its
 //! syslog spool, so a site gets the same fields with or without the integration. The stream's cursor is the
 //! time and id of the last record sent. After a restart `log show` reads from a second before that
@@ -22,8 +22,11 @@
 //! stream, and `log show` still holds them. So the stream is read into memory as it comes, and a
 //! loss it reports, or more of it than there is room for, ends it, and reading resumes as after a
 //! restart. `log stream` also leaves records out without a word for the first seconds after a boot,
-//! so a Mac fresh from one is read through `log show` alone. The agent's own records are dropped: its TLS checks log through securityd, which the
-//! default predicate reads.
+//! so a Mac fresh from one is read through `log show` alone. The agent's own records are dropped, as
+//! its TLS checks log through securityd, which a predicate can name.
+//!
+//! The agent's own predicate reads the info level too, as sshd logs a sign-in there. macOS keeps
+//! info in memory alone, so a sign-in while the agent is stopped can be gone when it starts.
 
 use std::cell::{Cell, RefCell};
 use std::collections::HashSet;
@@ -37,10 +40,11 @@ use std::time::{Duration, Instant};
 
 use agent_core::cert_health::monotonic_with_sleep;
 use agent_core::child::Running;
-use agent_core::config::{StartSection, UnifiedLogSection};
+use agent_core::config::{Level, StartSection, UnifiedLogSection};
 use agent_core::cursor::{Cursor, StreamId};
 use agent_core::lines::{Line, read_capped_line};
 use agent_core::platform::BuildError;
+use agent_core::profiles;
 use agent_core::record::{AgentInfo, Host, Record};
 use agent_core::rules::{self, Filed, Noise, NoiseFilter, Op};
 use agent_core::source::{Emitter, Halt, Source, SourceCtx, SourceError};
@@ -64,11 +68,26 @@ const COLLECT: &str = include_str!("../../../rules/collect/macos.json");
 /// The status `log` exits with where it refuses a predicate.
 const REFUSED: i32 = 64;
 
-/// The predicate of a source with none of its own: every record a rule of [`COLLECT`] picks up.
-/// macOS has one level.
-fn default_predicate() -> Result<String, String> {
+/// Whether `low` reads less than `medium`.
+pub fn steps_select_less() -> bool {
+    default_predicate(Level::Low) != default_predicate(Level::Medium)
+}
+
+/// The predicate of a source with none of its own: every record a rule of [`COLLECT`] picks up at
+/// `level`, those that stand in for the integration's audit stream included.
+fn default_predicate(level: Level) -> Result<String, String> {
     let rules: Vec<Value> = rules::parse(COLLECT)?;
-    let selects: Option<Vec<&str>> = rules.iter().map(|rule| rule["select"].as_str()).collect();
+    let is_picked = |rule: &&Value| {
+        let mut names = rule["collect"].as_array().into_iter().flatten();
+        names.any(|name| {
+            let from = name.as_str().and_then(profiles::level);
+            from.is_some_and(|from| from <= level)
+        })
+    };
+    let picked = rules.iter().filter(is_picked);
+    let selects: Option<Vec<String>> = picked
+        .map(|rule| Some(format!("({})", rule["select"].as_str()?)))
+        .collect();
     match selects {
         Some(selects) if !selects.is_empty() => Ok(selects.join(" OR ")),
         _ => Err("rules/collect/macos.json selects nothing".to_owned()),
@@ -205,6 +224,8 @@ pub struct UnifiedLogConfig {
     pub predicate: String,
     /// The same less the noise, where there is any to drop.
     pub filtered: Option<Filtered>,
+    /// Reads the info level too.
+    pub info: bool,
     /// Where a stream with no stored cursor starts.
     pub start: StartSection,
     /// Apple's `log` tool.
@@ -233,7 +254,8 @@ impl UnifiedLogConfig {
         let (predicate, filtered) = if let Some(own) = &section.predicate {
             (own.clone(), None)
         } else {
-            let predicate = default_predicate().map_err(|message| BuildError::Invalid {
+            let level = section.level.unwrap_or(Level::START);
+            let predicate = default_predicate(level).map_err(|message| BuildError::Invalid {
                 name: section.name.clone(),
                 message,
             })?;
@@ -244,6 +266,7 @@ impl UnifiedLogConfig {
             name: section.name.clone(),
             predicate,
             filtered,
+            info: section.predicate.is_none(),
             start: section.start,
             program: OsString::from("/usr/bin/log"),
             event_host: local_host_name(&host.name),
@@ -813,7 +836,7 @@ impl Run {
             "--style",
             "ndjson",
             "--level",
-            "default",
+            if self.config.info { "info" } else { "default" },
             "--predicate",
             self.predicate(),
         ]
@@ -833,6 +856,9 @@ impl Run {
         ]
         .map(str::to_owned)
         .to_vec();
+        if self.config.info {
+            args.push("--info".to_owned());
+        }
         if let Position::After(after, _) = from {
             args.extend([
                 "--start".to_owned(),
@@ -1197,8 +1223,19 @@ mod tests {
         ..BOOT
     };
 
-    /// What the agent's own predicate picks up. A change here changes what every Mac collects.
-    const DEFAULT_PREDICATE: &str = r#"process IN {"sshd", "sshd-session", "sudo", "su", "login", "loginwindow", "authd", "authorizationhost", "opendirectoryd", "screensharingd", "syspolicyd", "XProtect", "sysextd", "installer", "softwareupdated", "mdmclient", "tccd", "kernel"} OR subsystem BEGINSWITH "com.apple.ManagedClient" OR subsystem == "com.apple.securityd""#;
+    #[test]
+    fn the_agents_own_predicate_holds_the_level_below() {
+        let [low, medium, high] =
+            [Level::Low, Level::Medium, Level::High].map(|level| default_predicate(level).unwrap());
+        assert_eq!(low, medium);
+        assert!(!steps_select_less());
+        assert!(low.split(" OR (").all(|part| high.contains(part)) && high.len() > low.len());
+        for rule in ["\"sshd\"", "COMMAND=", "sessionDidLogin", "AUTHREQ_RESULT"] {
+            assert!(low.contains(rule), "{rule}");
+        }
+        assert!(high.contains("AUTHREQ_CTX") && !low.contains("AUTHREQ_CTX"));
+        assert!(high.contains("com.apple.ManagedClient"));
+    }
 
     /// Two drops with made-up names, the second with every operator and a quote to escape.
     fn noise() -> NoiseFilter {
@@ -1224,32 +1261,36 @@ mod tests {
             r#" OR NOT (eventMessage CONTAINS "say \"hi\" \\") OR NOT (subsystem ENDSWITH ".z"))"#,
         );
         let UnifiedLogConfig { host, agent, .. } = config();
+        let default = default_predicate(Level::START).unwrap();
         for (own, noise, want) in [
-            (
-                None,
-                noise(),
-                Some(format!("({DEFAULT_PREDICATE}){filtered}")),
-            ),
+            (None, noise(), Some(format!("({default}){filtered}"))),
             (None, NoiseFilter::default(), None),
             (Some("process == \"x\""), noise(), None),
         ] {
             let section = UnifiedLogSection {
                 name: "syslog".into(),
                 predicate: own.map(str::to_owned),
+                level: None,
                 start: StartSection::Now,
                 filters: Vec::new(),
             };
             let config = UnifiedLogConfig::from_section(&section, &host, &agent, &noise).unwrap();
-            assert_eq!(config.predicate, own.unwrap_or(DEFAULT_PREDICATE));
+            assert_eq!(config.predicate, own.unwrap_or(&default));
+            assert_eq!(config.info, own.is_none());
             assert_eq!(config.filtered.map(|f| f.predicate), want, "{own:?}");
         }
+    }
+
+    fn own_predicate() -> String {
+        default_predicate(Level::High).unwrap()
     }
 
     fn config() -> UnifiedLogConfig {
         UnifiedLogConfig {
             name: "syslog".into(),
-            predicate: default_predicate().unwrap(),
+            predicate: own_predicate(),
             filtered: None,
+            info: false,
             start: StartSection::Now,
             program: OsString::from("log"),
             event_host: "mac".into(),
@@ -1694,7 +1735,7 @@ mod tests {
                 "ndjson",
                 "--loss",
                 "--predicate",
-                DEFAULT_PREDICATE,
+                &own_predicate(),
                 "--start",
                 "2026-11-21 02:11:00+0000",
                 "--end",
@@ -1711,9 +1752,17 @@ mod tests {
                 "--level",
                 "default",
                 "--predicate",
-                DEFAULT_PREDICATE,
+                &own_predicate(),
             ]
         );
+        let with_info = UnifiedLogConfig {
+            info: true,
+            ..config()
+        };
+        let run = self::run(with_info, Cursors::default()).0;
+        assert_eq!(run.stream_args()[3..5], ["--level", "info"]);
+        let shown = run.show_args(&Position::Oldest, opened);
+        assert!(shown.contains(&"--info".to_owned()), "{shown:?}");
     }
 
     #[test]
@@ -2215,13 +2264,13 @@ mod tests {
             let dir = tempfile::tempdir().unwrap();
             let config = UnifiedLogConfig {
                 program: fake_log(dir.path()),
-                filtered: Filtered::new(DEFAULT_PREDICATE, &noise),
+                filtered: Filtered::new(&own_predicate(), &noise),
                 ..config()
             };
             let real = dir.path().join("real");
             std::fs::rename(&config.program, &real).unwrap();
             let text = format!(
-                "#!/bin/sh\ncase \"{refused}:$*\" in *\"$1\"*:*'OR NOT'*) exit {status} ;; esac\nexec '{}' \"$@\"\n",
+                "#!/bin/sh\ncase \"{refused}@@$*\" in *\"$1\"*@@*'OR NOT'*) exit {status} ;; esac\nexec '{}' \"$@\"\n",
                 real.display()
             );
             std::fs::write(&config.program, text).unwrap();
@@ -2391,6 +2440,7 @@ mod on_macos {
         let section = UnifiedLogSection {
             name: "syslog".into(),
             predicate: Some(format!("eventMessage CONTAINS \"{tag}\"")),
+            level: None,
             start: StartSection::Now,
             filters: Vec::new(),
         };
@@ -2471,7 +2521,7 @@ mod on_macos {
             );
             NoiseFilter::from_text(&text).unwrap()
         };
-        let own = default_predicate().unwrap();
+        let own = default_predicate(Level::High).unwrap();
         let with = |field: &str| Filtered::new(&own, &drop(field)).unwrap().predicate;
         for (predicate, status) in [
             (own.clone(), 0),

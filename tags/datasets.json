@@ -13,6 +13,7 @@
     "Microsoft-Windows-AppLocker/Packaged app-Execution": "windows.applocker_app_execution",
     "Microsoft-Windows-Bits-Client/Operational": "windows.bits",
     "Microsoft-Windows-CAPI2/Operational": "windows.capi2",
+    "Microsoft-Windows-CodeIntegrity/Operational": "windows.code_integrity",
     "Microsoft-Windows-DNS-Client/Operational": "windows.dns_client",
     "Microsoft-Windows-DNSServer/Audit": "windows.dns_server_audit",
     "Microsoft-Windows-DriverFrameworks-UserMode/Operational": "windows.driverframeworks",
@@ -20,6 +21,7 @@
     "Microsoft-Windows-PowerShell/Operational": "windows.powershell",
     "Microsoft-Windows-PrintService/Admin": "windows.print_service",
     "Microsoft-Windows-SMBClient/Operational": "windows.smb_client",
+    "Microsoft-Windows-SMBServer/Audit": "windows.smb_server",
     "Microsoft-Windows-SmartCard-Audit/Authentication": "windows.smartcard",
     "Microsoft-Windows-Sysmon/Operational": "windows.sysmon",
     "Microsoft-Windows-TaskScheduler/Operational": "windows.taskscheduler",
@@ -28,7 +30,9 @@
     "Microsoft-Windows-TerminalServices-RemoteConnectionManager/Operational": "windows.rdp_connections",
     "Microsoft-Windows-Windows Defender/Operational": "windows.defender",
     "Microsoft-Windows-Windows Firewall With Advanced Security/Firewall": "windows.firewall",
+    "Microsoft-Windows-WinRM/Operational": "windows.winrm",
     "Microsoft-Windows-WMI-Activity/Operational": "windows.wmi_activity",
+    "OpenSSH/Operational": "windows.openssh",
     "Security": "windows.security",
     "System": "windows.system",
     "Windows PowerShell": "windows.powershell_classic"
@@ -102,6 +106,9 @@
     "etcd": {
       "journal": "etcd.journal"
     },
+    "etcd-pods": {
+      "pods": "kubernetes.etcd"
+    },
     "exchange": {
       "connectivity": "exchange.connectivity",
       "frontend-receive": "exchange.frontend_receive",
@@ -147,7 +154,6 @@
       "apiserver": "kubernetes.apiserver",
       "audit": "kubernetes.audit",
       "controller-manager": "kubernetes.controller_manager",
-      "etcd": "kubernetes.etcd",
       "scheduler": "kubernetes.scheduler"
     },
     "kube-proxy": {

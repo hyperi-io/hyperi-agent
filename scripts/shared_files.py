@@ -1,6 +1,6 @@
 # /// script
 # requires-python = ">=3.15"
-# dependencies = ["jsonschema>=4.26.0,<5"]
+# dependencies = ["jsonschema==4.26.0"]
 # [tool.uv]
 # exclude-newer = "7 days"
 # ///

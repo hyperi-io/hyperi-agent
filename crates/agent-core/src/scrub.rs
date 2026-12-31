@@ -159,7 +159,7 @@ static TOKEN_RULES: LazyLock<BTreeSet<&'static str>> = LazyLock::new(|| {
 });
 
 /// Token rules whose form a public value has too, such as a key a web page gives its visitors.
-const PUBLIC_TOO: [&str; 2] = ["gcp-api-key", "jwt"];
+const PUBLIC_TOO: [&str; 3] = ["flutterwave-public-key", "gcp-api-key", "jwt"];
 
 /// Finds the tokens in a file's text by the rules that know one by its own form.
 pub struct TokenFinder {
@@ -215,8 +215,6 @@ struct Tokens {
 struct TokensBySource {
     rows: BTreeMap<(String, &'static str), Tokens>,
     finds: u64,
-    /// The pairs let go to make room.
-    evicted: usize,
 }
 
 impl TokensBySource {
@@ -225,11 +223,9 @@ impl TokensBySource {
             self.finds += 1;
             let key = (source.to_owned(), rule);
             if self.rows.len() >= KEPT_TOKENS && !self.rows.contains_key(&key) {
-                let last = |tokens: &Tokens| (tokens.observed > 0, tokens.last);
-                let oldest = self.rows.iter().min_by_key(|(_, tokens)| last(tokens));
+                let oldest = self.rows.iter().min_by_key(|(_, tokens)| tokens.last);
                 if let Some(key) = oldest.map(|(key, _)| key.clone()) {
                     self.rows.remove(&key);
-                    self.evicted += 1;
                 }
             }
             let tokens = self.rows.entry(key).or_default();
@@ -243,11 +239,11 @@ impl TokensBySource {
     }
 
     /// The rows a heartbeat lists, those left as written first and then the latest, and how many
-    /// it leaves out, those let go included.
+    /// of those kept it leaves out.
     fn listed(&self) -> (Vec<Value>, usize) {
         let mut rows: Vec<_> = self.rows.iter().collect();
         rows.sort_by_key(|(_, tokens)| Reverse((tokens.observed > 0, tokens.last)));
-        let left_out = self.evicted + rows.len().saturating_sub(LISTED_TOKENS);
+        let left_out = rows.len().saturating_sub(LISTED_TOKENS);
         rows.truncate(LISTED_TOKENS);
         let row = |((source, rule), tokens): (&(String, &str), &Tokens)| {
             serde_json::json!({ "source": source, "rule": rule, "masked": tokens.masked,
@@ -804,7 +800,7 @@ mod tests {
         let rows = summary["by_source"].as_array().unwrap();
         assert_eq!(rows.len(), LISTED_TOKENS);
         assert_eq!(rows[0]["source"], format!("app-{}", sources - 1));
-        assert_eq!(summary["by_source_omitted"], sources - LISTED_TOKENS);
+        assert_eq!(summary["by_source_omitted"], KEPT_TOKENS - LISTED_TOKENS);
     }
 
     #[test]

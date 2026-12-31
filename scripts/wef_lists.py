@@ -33,7 +33,7 @@ RULES = ROOT / "rules" / "collect" / "windows.json"
 ASSETS = ROOT / "crates" / "agent-windows" / "assets"
 HEADER = "<!-- Written from rules/collect/windows.json by scripts/wef_lists.py. Don't edit it here. -->"
 LEVELS = ("low", "medium", "high")
-ROLES = ("dc", "webserver", "sql")
+SERVICES = ROOT / "rules" / "profiles" / "services.json"
 
 type Rule = Mapping[str, Any]
 
@@ -51,17 +51,32 @@ def query(rule: Rule) -> list[str]:
     return lines
 
 
-def lists(rules: Sequence[Rule]) -> dict[str, str]:
+def picked(rules: Sequence[Rule], services: Sequence[Rule]) -> dict[str, list[Rule]]:
+    """Return the rules of each list: one a level, and one a service that adds to it."""
+    found = {}
+    for at, level in enumerate(LEVELS):
+        held = [r for r in rules if set(LEVELS[: at + 1]) & set(r["collect"])]
+        found[level] = [r for r in held if "without" not in r]
+        has = [r["select"] for r in found[level]]
+        # A stand-in for Sysmon can be a query the level has with it.
+        spare = [r for r in held if "without" in r and r["select"] not in has]
+        found[f"no-sysmon-{level}"] = spare
+    for service in services:
+        mine = {service["id"], *service["overlays"]}
+        if "windows" in service["on"]:
+            found[service["id"]] = [r for r in rules if mine & set(r["collect"])]
+    return {name: held for name, held in found.items() if held}
+
+
+def lists(rules: Sequence[Rule], services: Sequence[Rule]) -> dict[str, str]:
     """Return each list's text by its file name."""
-    picked = {
-        f"hyperi-wef-{level}.xml": LEVELS[: at + 1] for at, level in enumerate(LEVELS)
-    }
-    picked |= {f"hyperi-wef-overlay-{role}.xml": (role,) for role in ROLES}
     out = {}
-    for name, collect in picked.items():
-        queries = [query(rule) for rule in rules if rule["collect"] in collect]
+    for name, held in picked(rules, services).items():
+        queries = [query(rule) for rule in held]
         body = [line for lines in queries for line in lines]
-        out[name] = "\n".join([HEADER, "<QueryList>", *body, "</QueryList>", ""])
+        out[f"hyperi-wef-{name}.xml"] = "\n".join(
+            [HEADER, "<QueryList>", *body, "</QueryList>", ""]
+        )
     return out
 
 
@@ -71,8 +86,13 @@ def main() -> int:
     parser.add_argument("--check", action="store_true")
     args = parser.parse_args()
     rules = json.loads(RULES.read_text(encoding="utf-8"))["rules"]
+    services = json.loads(SERVICES.read_text(encoding="utf-8"))["services"]
+    made = lists(rules, services)
+    extra = sorted({path.name for path in ASSETS.glob("hyperi-wef-*.xml")} - set(made))
+    for name in extra:
+        print(f"{name}: no rule makes this list, so delete it")
     stale = []
-    for name, text in lists(rules).items():
+    for name, text in made.items():
         path = ASSETS / name
         if path.exists() and path.read_text(encoding="utf-8") == text:
             continue
@@ -82,7 +102,7 @@ def main() -> int:
     verb = "differs from the rules" if args.check else "written"
     for name in stale:
         print(f"{name}: {verb}")
-    return 1 if args.check and stale else 0
+    return 1 if extra or args.check and stale else 0
 
 
 if __name__ == "__main__":

@@ -2753,7 +2753,14 @@ impl Shaper<'_> {
         // Before the filters, as a line they drop may be the one that names an event's process.
         let facts = self.config.facts.as_ref();
         let facts = facts.filter(|_| matches!(format, Format::Plain));
-        let facts = facts.and_then(|facts| facts.fields(&message));
+        let facts = facts.and_then(|facts| {
+            let mut told = None;
+            for line in message.lines() {
+                let now = facts.fields(line);
+                told = told.or(now);
+            }
+            told
+        });
         let excluded = self.config.exclude.iter().any(|re| re.is_match(&message));
         let unmatched = !self.config.include.is_empty()
             && !self.config.include.iter().any(|re| re.is_match(&message));
@@ -5779,7 +5786,7 @@ mod proofs {
     #[kani::proof]
     #[kani::unwind(52)]
     #[kani::stub(Names::decode, never_names)]
-    fn an_offset_alone_decodes_to_what_was_encoded() {
+    fn an_offset_alone_decodes_to_what_was_encoded_with_names_stubbed() {
         let position = Position {
             offset: kani::any(),
             head: None,
@@ -5795,21 +5802,21 @@ mod proofs {
     #[kani::proof]
     #[kani::unwind(52)]
     #[kani::stub(Names::decode, never_names)]
-    fn a_position_with_its_head_alone_decodes_to_what_was_encoded() {
+    fn a_position_with_its_head_alone_decodes_to_what_was_encoded_with_names_stubbed() {
         round_trip(None, 0, false);
     }
 
     #[kani::proof]
     #[kani::unwind(52)]
     #[kani::stub(Names::decode, never_names)]
-    fn a_position_with_a_tail_decodes_to_what_was_encoded() {
+    fn a_position_with_a_tail_decodes_to_what_was_encoded_with_names_stubbed() {
         round_trip(Some(kani::any()), 0, false);
     }
 
     #[kani::proof]
     #[kani::unwind(52)]
     #[kani::stub(Names::decode, never_names)]
-    fn a_position_inside_a_long_line_decodes_to_what_was_encoded() {
+    fn a_position_inside_a_long_line_decodes_to_what_was_encoded_with_names_stubbed() {
         round_trip(Some(kani::any()), kani::any(), true);
     }
 

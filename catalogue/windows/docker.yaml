@@ -34,7 +34,8 @@ logs:
     each: { value: command }
     fields: docker-json
     rules:
-      - match: ['* --data-root*', '* --config-file*', '* --log-driver*']
+      # Windows quotes a whole argument that has a space in it.
+      - match: ['*[ "]--data-root*', '*[ "]--config-file*']
         skip: 'has a flag that is not read here: use daemon.json instead'
       - { file: '{root}\containers\*\*-json.log' }
   - part: containers
@@ -42,3 +43,10 @@ logs:
     rules:
       - { match: json-file, skip: true }
       - { skip: "writes no file the agent can read: only a container set to json-file is read" }
+  - part: containers
+    each: { value: command }
+    rules:
+      - { match: ['*[ "]--log-driver[= ]json-file*', '*[ "]--log-driver[= ]"json-file"*'], skip: true }
+      - match: ['*[ "]--log-driver*']
+        skip: "sets another log driver: only a container set to json-file is read"
+      - { skip: true }

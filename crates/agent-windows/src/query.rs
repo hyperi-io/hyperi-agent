@@ -10,6 +10,7 @@
 //!
 //! Each channel gets its own subscription, so one channel a host lacks never stops the rest.
 
+use std::collections::HashSet;
 use std::fmt::Write as _;
 use std::sync::LazyLock;
 
@@ -351,7 +352,7 @@ pub fn filtered_query_list(
 /// Returns [`QueryError`] for XML that does not parse or a root that is not `QueryList`.
 pub fn merge(lists: &[&str]) -> Result<(String, usize), QueryError> {
     let mut xml = String::from("<QueryList>\n");
-    let mut count = 0;
+    let mut seen = HashSet::new();
     for text in lists {
         let doc = parse(text)?;
         for query in doc
@@ -359,13 +360,15 @@ pub fn merge(lists: &[&str]) -> Result<(String, usize), QueryError> {
             .children()
             .filter(|n| n.is_element() && n.tag_name().name() == "Query")
         {
-            xml.push_str(&text[query.range()]);
-            xml.push('\n');
-            count += 1;
+            let query = &text[query.range()];
+            if seen.insert(query) {
+                xml.push_str(query);
+                xml.push('\n');
+            }
         }
     }
     xml.push_str("</QueryList>");
-    Ok((xml, count))
+    Ok((xml, seen.len()))
 }
 
 /// Query ids are numbered again, because a WEF `QueryList` can repeat one.
@@ -615,6 +618,11 @@ mod tests {
             (vec!["1".to_owned(), "2".to_owned()], 2)
         );
         assert_eq!(from_query_list(&merged).unwrap().len(), 2);
+        assert_eq!(
+            merge(&[one, two, one]).unwrap(),
+            (merged, 2),
+            "a query two lists have"
+        );
         assert!(merge(&[one, "<QueryList><Query"]).is_err());
         assert!(
             merge(&["<Queries/>"])
@@ -651,6 +659,72 @@ mod tests {
         }
     }
 
+    /// Windows gives a query with too many `and`s no error and returns the whole channel.
+    #[cfg(windows)]
+    #[test]
+    fn windows_returns_only_the_events_each_shipped_query_names() {
+        let lists = [
+            include_str!("../assets/hyperi-wef-high.xml"),
+            include_str!("../assets/hyperi-wef-no-sysmon-high.xml"),
+            include_str!("../assets/hyperi-wef-ad-ds.xml"),
+            include_str!("../assets/hyperi-wef-file-server.xml"),
+        ];
+        let (mut read, mut wrong) = (0, Vec::new());
+        for text in lists {
+            let (count, strays) = strays(text);
+            read += count;
+            wrong.extend(strays);
+        }
+        assert!(read > 50, "only {read} queries ran");
+        assert_eq!(wrong, Vec::<String>::new());
+    }
+
+    /// How many of a list's queries ran on this host, and the ones that failed or returned another
+    /// event.
+    #[cfg(windows)]
+    fn strays(list: &str) -> (usize, Vec<String>) {
+        let doc = roxmltree::Document::parse(list).unwrap();
+        let (mut read, mut wrong) = (0, Vec::new());
+        for query in doc.descendants().filter(|n| n.has_tag_name("Query")) {
+            let selects = query.children().filter(|n| n.has_tag_name("Select"));
+            let named: Vec<_> = selects.map(|n| named_ids(n.text().unwrap())).collect();
+            if named.iter().any(Vec::is_empty) {
+                continue;
+            }
+            let text = &list[query.range()];
+            let events = match crate::ffi::oldest(&format!("<QueryList>{text}</QueryList>"), 64) {
+                Ok(events) => events,
+                Err(code) if code.is_missing_channel() || code.is_denied() => continue,
+                Err(code) => {
+                    wrong.push(format!("{code}: {text}"));
+                    continue;
+                }
+            };
+            read += 1;
+            let strange = events.iter().find_map(|event| {
+                let event = roxmltree::Document::parse(event).unwrap();
+                let id = event.descendants().find(|n| n.has_tag_name("EventID"));
+                let id = id.and_then(|n| n.text()).unwrap().to_owned();
+                (!named.iter().flatten().any(|name| *name == id)).then_some(id)
+            });
+            wrong.extend(strange.map(|id| format!("event {id} from {text}")));
+        }
+        (read, wrong)
+    }
+
+    /// The event ids a query is held to, and none for one that takes a range or a whole provider.
+    #[cfg(windows)]
+    fn named_ids(xpath: &str) -> Vec<String> {
+        let xpath = xpath.replace("EventID = ", "EventID=");
+        if xpath.contains("EventID >") {
+            return Vec::new();
+        }
+        let parts = xpath.split("EventID=").skip(1);
+        parts
+            .map(|part| part.chars().take_while(char::is_ascii_digit).collect())
+            .collect()
+    }
+
     /// The digest of each list's channels and their queries, so a change to what the agent collects
     /// changes a line here too.
     #[test]
@@ -659,32 +733,82 @@ mod tests {
             (
                 "low",
                 include_str!("../assets/hyperi-wef-low.xml"),
-                "05b77110f3fea6156813a3ff2c495cbb",
+                "a61563dcffabaf4b479f348a6c99b376",
             ),
             (
                 "medium",
                 include_str!("../assets/hyperi-wef-medium.xml"),
-                "7a3a44aba630b098aee4aeca41a4b576",
+                "9ee93453fa686657171d22c7e010cb35",
             ),
             (
                 "high",
                 include_str!("../assets/hyperi-wef-high.xml"),
-                "1376c453aba7f2eac7cdb7052ec19f5a",
+                "74182c156c81ecf2ecbc6fb18e7316ad",
             ),
             (
-                "dc",
-                include_str!("../assets/hyperi-wef-overlay-dc.xml"),
-                "db3a26daa8629183bce01968110edc78",
+                "no-sysmon-low",
+                include_str!("../assets/hyperi-wef-no-sysmon-low.xml"),
+                "7208f2ca5409f707c9c8323815f519db",
             ),
             (
-                "webserver",
-                include_str!("../assets/hyperi-wef-overlay-webserver.xml"),
+                "no-sysmon-medium",
+                include_str!("../assets/hyperi-wef-no-sysmon-medium.xml"),
+                "b0995b8a6ecc24cd14b7e7012a241aaf",
+            ),
+            (
+                "no-sysmon-high",
+                include_str!("../assets/hyperi-wef-no-sysmon-high.xml"),
+                "b0995b8a6ecc24cd14b7e7012a241aaf",
+            ),
+            (
+                "ad-ds",
+                include_str!("../assets/hyperi-wef-ad-ds.xml"),
+                "af0068543dd4e2f8de4812a73263b27e",
+            ),
+            (
+                "ad-fs",
+                include_str!("../assets/hyperi-wef-ad-fs.xml"),
+                "284e91cda05410389effa41492f3a3a8",
+            ),
+            (
+                "dns-server",
+                include_str!("../assets/hyperi-wef-dns-server.xml"),
+                "bfeccb5677c678b0b52ac4f947885dcd",
+            ),
+            (
+                "file-server",
+                include_str!("../assets/hyperi-wef-file-server.xml"),
+                "dc2cfe84e523e5eb62ea6e0c2cd0ba5a",
+            ),
+            (
+                "iis",
+                include_str!("../assets/hyperi-wef-iis.xml"),
                 "9b5111f1125be85a7fc87c29c8b20b7c",
             ),
             (
-                "sql",
-                include_str!("../assets/hyperi-wef-overlay-sql.xml"),
+                "mssql",
+                include_str!("../assets/hyperi-wef-mssql.xml"),
                 "ae1f857c76a1b0f62bf991181ffe499c",
+            ),
+            (
+                "nps",
+                include_str!("../assets/hyperi-wef-nps.xml"),
+                "81e4c4288ba09e3b35be13e88f81be6a",
+            ),
+            (
+                "rd-gateway",
+                include_str!("../assets/hyperi-wef-rd-gateway.xml"),
+                "8873b29a990f24fce752afc18a471c21",
+            ),
+            (
+                "rras",
+                include_str!("../assets/hyperi-wef-rras.xml"),
+                "58915a8ad11bd58a50c3fd92b9421e3b",
+            ),
+            (
+                "sshd",
+                include_str!("../assets/hyperi-wef-sshd.xml"),
+                "0095de9c5f0795bc2b66e3fab65767ac",
             ),
         ];
         for (name, text, _) in lists {

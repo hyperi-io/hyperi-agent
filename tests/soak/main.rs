@@ -693,12 +693,13 @@ async fn soak_run() -> Result<()> {
     let receiver = Arc::new(Receiver::start(settings.files).await?);
     let config = work.join("agent.yaml");
     fs::write(&config, agent_config(&work, &receiver.url()))?;
+    // Read before the agent starts, as an error here would leave it running.
+    let lines =
+        std::env::var_os("SOAK_LINES").map_or_else(|| Ok(String::new()), fs::read_to_string)?;
     let mut agent = spawn_agent(&bin, &config, &work.join("agent.log"))?;
     let pid = agent.id();
 
     let stop = Arc::new(AtomicBool::new(false));
-    let lines =
-        std::env::var_os("SOAK_LINES").map_or_else(|| Ok(String::new()), fs::read_to_string)?;
     let writer = Writer {
         settings: settings.clone(),
         lines: lines.lines().map(str::to_owned).collect(),
@@ -747,6 +748,7 @@ async fn soak_run() -> Result<()> {
     // The load ends. The intake comes back and gets time to take what is outstanding.
     if let Some(f) = flapper {
         f.abort();
+        let _ = f.await;
     }
     stop.store(true, Ordering::Relaxed);
     let writer_report = writer_thread

@@ -1396,6 +1396,41 @@ fn run_windows(body: &str, host: &Mem) -> Result<Vec<String>, String> {
 
 #[cfg(unix)]
 #[test]
+fn a_config_that_does_not_parse_is_no_fault_of_the_container_logs_alone() {
+    let body = "os: linux\ninstalled: [file: /c/a.json]\nconfig: [file: /c/a.json]\nformat: json
+logs:
+  - { part: host, file: /v/host.log, when: [{ setting: host, is: set }] }
+  - { part: containers, fields: docker-json, each: { setting: path } }";
+    for (text, in_containers) in [(r#"{"host": "yes""#, false), (r#"{"path": "logs"}"#, true)] {
+        let host = Mem::default().file("/c/a.json", text);
+        let service = service(body, &host, &Handlers::new()).unwrap();
+        let copies = service.installed().unwrap();
+        let config = service.config_of(&copies[0]).unwrap();
+        let missing = service.logs_from(&copies[0], &config).unwrap_err();
+        assert_eq!(
+            missing.in_containers, in_containers,
+            "{text}: {}",
+            missing.why
+        );
+    }
+    // Another log is found, so the fault is told beside it.
+    let body = format!("{body}\n  - {{ part: fixed, file: /v/fixed.log }}");
+    let host = Mem::default().file("/c/a.json", r#"{"host": "yes""#);
+    let service = service(&body, &host, &Handlers::new()).unwrap();
+    let copies = service.installed().unwrap();
+    let config = service.config_of(&copies[0]).unwrap();
+    let logs = service.logs_from(&copies[0], &config).unwrap();
+    assert_eq!(logs.sources.len(), 1);
+    assert_eq!(logs.refused_in_containers, Vec::<String>::new());
+    assert!(
+        logs.refused.iter().any(|why| why.contains("/c/a.json")),
+        "{:?}",
+        logs.refused
+    );
+}
+
+#[cfg(unix)]
+#[test]
 fn a_container_logs_faults_are_kept_apart_from_the_hosts_journal() {
     let body = "os: linux\ninstalled: [file: /c/n.conf]\nconfig: [file: /c/n.conf]\nformat: nginx
 logs:

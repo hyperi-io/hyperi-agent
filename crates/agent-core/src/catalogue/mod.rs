@@ -108,6 +108,10 @@ const BUILT_IN: &[(&str, &str)] = &[
         include_str!("../../../../catalogue/linux/etcd.yaml"),
     ),
     (
+        "catalogue/linux/etcd-pods.yaml",
+        include_str!("../../../../catalogue/linux/etcd-pods.yaml"),
+    ),
+    (
         "catalogue/linux/keepalived.yaml",
         include_str!("../../../../catalogue/linux/keepalived.yaml"),
     ),
@@ -665,7 +669,7 @@ fn check(def: &Definition) -> Result<(), (String, String)> {
         ) {
             return Err((
                 "format".into(),
-                "follows includes by paths that start at `/`, which a Windows path does not: use `xml` or `none`".into(),
+                "follows includes by paths that start at `/`, which a Windows path does not: use `xml`, `json` or `none`".into(),
             ));
         }
         if matches!(def.copies, Some(Copies::Glob { .. })) {

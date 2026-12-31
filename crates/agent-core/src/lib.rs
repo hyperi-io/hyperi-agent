@@ -50,6 +50,7 @@ pub mod pass;
 pub mod pipeline;
 pub mod platform;
 pub mod product;
+pub mod profiles;
 pub mod record;
 pub mod reload;
 pub mod route;

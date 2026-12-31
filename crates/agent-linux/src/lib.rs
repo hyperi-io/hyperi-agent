@@ -29,7 +29,7 @@ pub mod services;
 mod site;
 mod tls;
 
-use std::collections::BTreeSet;
+use std::collections::BTreeMap;
 use std::fs::File;
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
@@ -140,7 +140,7 @@ impl Platform for LinuxPlatform {
             name: host_name(),
             fqdn: None,
             os: "linux".into(),
-            roles: BTreeSet::new(),
+            services: BTreeMap::new(),
         }
     }
 
@@ -317,8 +317,9 @@ fn has_log(path: &str) -> bool {
         .is_ok()
 }
 
-/// The default sources at `level`: `auth` and `audit` at every level, then from `medium` the
-/// rest of the system log and the package manager logs. `high` reads the journal down to info.
+/// The default sources at `level`: `auth`, `audit`, the package manager logs and the journal at
+/// every level, with more of the journal at each. A system log file can't be read by priority, so
+/// it waits for `medium`.
 fn default_sources(layout: &Layout<'_>, level: Level, why: &str) -> Vec<Detected> {
     let journald = Path::new(layout.journald);
     let mut found = detect_auth(layout.auth, journald);
@@ -332,16 +333,15 @@ fn default_sources(layout: &Layout<'_>, level: Level, why: &str) -> Vec<Detected
             reason: format!("{} exists", layout.audit),
         });
     }
-    if level == Level::Low {
-        return found;
-    }
     let at = format!("collection level {level} ({why})");
     if journald.exists() {
         found.push(Detected {
             section: SourceSection::Journald(system_journal(level, audit)),
             reason: format!("{at}, and {} exists", journald.display()),
         });
-    } else if let Some(path) = layout.syslog.iter().find(|p| has_log(p)) {
+    } else if level > Level::Low
+        && let Some(path) = layout.syslog.iter().find(|p| has_log(p))
+    {
         let mut file = FileSection::new("system", vec![(*path).to_owned()]);
         file.exclude = vec![OWN_LINES.to_owned()];
         found.push(Detected {
@@ -365,11 +365,21 @@ fn default_sources(layout: &Layout<'_>, level: Level, why: &str) -> Vec<Detected
     found
 }
 
-/// The whole journal at notice and above (`medium`) or info and above (`high`), less what the
-/// other default sources or nobody needs: the auth facilities `auth` reads, kernel audit records
-/// when auditd's log is read, and the agent's own lines.
+/// The kernel's info lines worth having at `medium`: a program that crashed, and a USB device put
+/// in. A driver can write the rest by the thousand.
+const KERNEL_LINES: [&str; 3] = ["segfault at", "traps: ", "New USB device found"];
+
+/// The whole journal at warning and above (`low`), notice and above and [`KERNEL_LINES`]
+/// (`medium`) or info and above (`high`), less what the other default sources or nobody needs: the
+/// auth facilities `auth` reads, kernel audit records when auditd's log is read, and the agent's
+/// own lines.
 fn system_journal(level: Level, audit_log: bool) -> JournaldSection {
-    let lowest = if level == Level::High { 6 } else { 5 };
+    let lowest = match level {
+        Level::Low => 4,
+        Level::Medium => 5,
+        Level::High => 6,
+    };
+    let mut matches: Vec<String> = (0..=lowest).map(|p| format!("PRIORITY={p}")).collect();
     let mut filters = vec![
         FilterSection::drop(format!(r#"event._SYSTEMD_UNIT == "{OWN_UNIT}""#)),
         // One rule a facility: an equality alone stays in scalo's cheapest filter tier.
@@ -379,9 +389,17 @@ fn system_journal(level: Level, audit_log: bool) -> JournaldSection {
     if audit_log {
         filters.push(FilterSection::drop(r#"event._TRANSPORT == "audit""#));
     }
+    if level == Level::Medium {
+        matches.push("_TRANSPORT=kernel".to_owned());
+        let wanted = KERNEL_LINES.map(|line| format!(r#"event.MESSAGE.contains("{line}")"#));
+        filters.push(FilterSection::drop(format!(
+            r#"event._TRANSPORT == "kernel" && (event.PRIORITY == "7" || event.PRIORITY == "6" && !({}))"#,
+            wanted.join(" || ")
+        )));
+    }
     JournaldSection {
         name: WHOLE_JOURNAL.into(),
-        matches: (0..=lowest).map(|p| format!("PRIORITY={p}")).collect(),
+        matches,
         units: Vec::new(),
         start: StartSection::default(),
         filters,
@@ -640,7 +658,9 @@ mod tests {
         }
         let (auth, syslog, audit) = (path("auth.log"), path("syslog"), path("audit.log"));
         let (dpkg, journal, absent) = (path("dpkg.log"), path("journal"), path("absent"));
-        let notice: Vec<String> = (0..=5).map(|p| format!("PRIORITY={p}")).collect();
+        let warning: Vec<String> = (0..=4).map(|p| format!("PRIORITY={p}")).collect();
+        let mut notice: Vec<String> = (0..=5).map(|p| format!("PRIORITY={p}")).collect();
+        notice.push("_TRANSPORT=kernel".to_owned());
         let info: Vec<String> = (0..=6).map(|p| format!("PRIORITY={p}")).collect();
         let none: Vec<String> = Vec::new();
         // (audit log, syslog file, journal, level, sources picked, system journal matches)
@@ -650,15 +670,23 @@ mod tests {
                 &syslog,
                 &journal,
                 Level::Low,
-                vec!["auth", "auth-journal", "audit"],
-                &none,
+                vec!["auth", "auth-journal", "audit", "system", "packages"],
+                &warning,
             ),
             (
                 &absent,
                 &syslog,
                 &journal,
                 Level::Low,
-                vec!["auth", "auth-journal"],
+                vec!["auth", "auth-journal", "system", "packages"],
+                &warning,
+            ),
+            (
+                &absent,
+                &syslog,
+                &absent,
+                Level::Low,
+                vec!["auth", "packages"],
                 &none,
             ),
             (
@@ -731,7 +759,8 @@ mod tests {
                     SourceSection::Journald(journal) if journal.name == "system" => {
                         let filters = format!("{:?}", journal.filters);
                         let read_by_audit = Path::new(audit).exists();
-                        assert_eq!(filters.contains("_TRANSPORT"), read_by_audit, "{audit}");
+                        let drops_audit = filters.contains(r#"_TRANSPORT == \"audit\""#);
+                        assert_eq!(drops_audit, read_by_audit, "{audit}");
                     }
                     SourceSection::Journald(auth) => {
                         assert!(auth.filters.is_empty(), "{}", auth.name);
@@ -797,6 +826,31 @@ mod tests {
             (
                 &system,
                 serde_json::json!({"_TRANSPORT": "kernel", "MESSAGE": "Out of memory: Killed process 42"}),
+                true,
+            ),
+            (
+                &system,
+                serde_json::json!({"_TRANSPORT": "kernel", "PRIORITY": "6", "MESSAGE": "app[42]: segfault at 0 ip 0"}),
+                true,
+            ),
+            (
+                &system,
+                serde_json::json!({"_TRANSPORT": "kernel", "PRIORITY": "6", "MESSAGE": "usb 1-2: New USB device found, idVendor=0951"}),
+                true,
+            ),
+            (
+                &system,
+                serde_json::json!({"_TRANSPORT": "kernel", "PRIORITY": "6", "MESSAGE": "eth0: link up"}),
+                false,
+            ),
+            (
+                &system,
+                serde_json::json!({"_TRANSPORT": "kernel", "PRIORITY": "7", "MESSAGE": "traps: probe"}),
+                false,
+            ),
+            (
+                &system,
+                serde_json::json!({"_TRANSPORT": "journal", "PRIORITY": "6", "MESSAGE": "a found service's line"}),
                 true,
             ),
         ];

@@ -31,9 +31,6 @@ logs:
   - part: scheduler
     file: /var/log/pods/kube-system_kube-scheduler-*_*/kube-scheduler/*.log
     fields: cri
-  - part: etcd
-    file: /var/log/pods/kube-system_etcd-*_*/etcd/*.log
-    fields: cri
   - part: audit
     each: { setting: command, require_prefix: ['--audit-log-path='] }
     rules:

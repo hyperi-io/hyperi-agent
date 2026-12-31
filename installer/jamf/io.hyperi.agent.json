@@ -349,6 +349,30 @@
         }
       }
     },
+    "profiles": {
+      "title": "Profiles",
+      "description": "What this host collects, by name and in any order: a level (low, medium or high), overlays such as web and dns, and services such as nginx. Every name is in docs/reference/profiles.md in the hyperi-agent repo. They add up. The highest level counts, and with none named it starts at medium. With sources set, a level and a service's Event Log list do nothing. The Linux, Windows and macOS endpoint integrations take the same names.",
+      "property_order": 14,
+      "type": "array",
+      "items": {
+        "type": "string"
+      },
+      "options": {
+        "infoText": "Config key: profiles"
+      }
+    },
+    "leave_out": {
+      "title": "Profiles to leave out",
+      "description": "Overlays and services to turn off, whether profiles names them or the agent found them. A name in both lists is left out. It takes no level.",
+      "property_order": 15,
+      "type": "array",
+      "items": {
+        "type": "string"
+      },
+      "options": {
+        "infoText": "Config key: leave_out"
+      }
+    },
     "discover": {
       "title": "Discover",
       "type": "object",
@@ -356,7 +380,7 @@
         "services": {
           "title": "Services to discover",
           "description": "none, all, or a list of catalogue ids. Default: none",
-          "property_order": 14,
+          "property_order": 16,
           "default": "none",
           "anyOf": [
             {
@@ -392,8 +416,8 @@
         },
         "exclude": {
           "title": "Services to leave out",
-          "description": "With all: the ids to leave out. metrics.services leaves them out too.",
-          "property_order": 15,
+          "description": "The ids to leave out of discovery, whatever turns them on. metrics.services leaves them out too. A Windows service's Event Log list stays on: leave_out turns off both.",
+          "property_order": 17,
           "type": "array",
           "items": {
             "type": "string"
@@ -405,7 +429,7 @@
         "definitions": {
           "title": "Extra service definitions",
           "description": "Service definition files, absolute paths or globs, read beside services.d/*.yaml in the config's folder. Each is held to the config's trust check.",
-          "property_order": 16,
+          "property_order": 18,
           "type": "array",
           "items": {
             "type": "string"
@@ -419,7 +443,7 @@
     "sources": {
       "title": "Sources",
       "description": "What to read. Left out, the platform detects what this host has. Set here, the list replaces the config file's sources rather than adding to them.",
-      "property_order": 17,
+      "property_order": 19,
       "type": "array",
       "items": {
         "description": "One source.",
@@ -1226,7 +1250,7 @@
                 "type": "string"
               },
               "predicate": {
-                "description": "A log predicate picking the records read. Left out, the predicate the macOS endpoint integration uses: sshd, sudo, su, login and loginwindow, the authorization and directory services, screen sharing, syspolicyd and XProtect, system extensions, installers and software update, the MDM client, TCC, the kernel, managed client and securityd.",
+                "description": "A log predicate picking the records read. Left out, the agent's own at medium, whatever level profiles names: sign-ins, account changes, screen locks, system extensions, Gatekeeper's and XProtect's findings, broken code signatures and any sudo, password or privacy request that was turned down.",
                 "type": "string"
               },
               "start": {
@@ -1275,7 +1299,7 @@
         "tags": {
           "title": "Record tags",
           "description": "Stamped on every record as tags, such as a site or a role.",
-          "property_order": 18,
+          "property_order": 20,
           "type": "array",
           "items": {
             "type": "string"
@@ -1293,7 +1317,7 @@
         "heartbeat_secs": {
           "title": "Heartbeat interval",
           "description": "Seconds between heartbeat records. 0 turns them off. Default: 300",
-          "property_order": 19,
+          "property_order": 21,
           "type": "integer",
           "minimum": 0,
           "maximum": 4294967295,
@@ -1309,8 +1333,8 @@
       "properties": {
         "enabled": {
           "title": "Send metrics",
-          "description": "Turns metrics on or off. Left out, metrics are on when otlp is set and off otherwise. True sends them to otlp when that is set, else over the OTLP log sink's connection, and true with neither is a config error. False turns them off even with otlp set, so a site can switch them off and keep the destination. An OTLP log sink alone sends none. Turns on host and agent metrics, sent to the collector URL below, else over the OTLP sink. A collector URL turns metrics on without this, and false turns them off even with one. Set to true with neither, the agent refuses the config.",
-          "property_order": 20,
+          "description": "Turns metrics on or off. Left out, metrics are on when otlp is set and off otherwise. True sends them to otlp when that is set, else over the OTLP log sink's connection, and true with neither is a config error. False turns them off even with otlp set, so a site can switch them off and keep the destination. An OTLP log sink alone sends none.",
+          "property_order": 22,
           "type": "boolean",
           "options": {
             "infoText": "Config key: metrics.enabled"
@@ -1323,7 +1347,7 @@
             "enabled": {
               "title": "Measure the host",
               "description": "Measures the host each interval, with names and attributes from the OpenTelemetry system metric conventions. Off, the agent still counts its records. Default: true",
-              "property_order": 21,
+              "property_order": 23,
               "type": "boolean",
               "options": {
                 "infoText": "Config key: metrics.host.enabled"
@@ -1334,7 +1358,7 @@
         "interval_secs": {
           "title": "Metrics interval",
           "description": "Seconds between samples of the host, its services and the agent's counts, and between pushes to the collector. Default: 60",
-          "property_order": 22,
+          "property_order": 24,
           "type": "integer",
           "minimum": 10,
           "maximum": 86400,
@@ -1349,7 +1373,7 @@
             "endpoint": {
               "title": "Metrics collector URL",
               "description": "The collector's base URL: https://, or http:// to a loopback host. With protocol: http, /v1/logs and /v1/metrics are added to it, and a URL that ends in one of them is read as the base. Sends host and agent metrics to this OTLP collector, whatever the sink is. Headers are not set here: managed policy rejects them, so set them in the config file.",
-              "property_order": 23,
+              "property_order": 25,
               "type": "string",
               "options": {
                 "infoText": "Config key: metrics.otlp.endpoint"
@@ -1358,7 +1382,7 @@
             "protocol": {
               "title": "Metrics collector protocol",
               "description": "grpc or http. grpc: OTLP over gRPC: LogsService/Export for logs, MetricsService/Export for metrics. http: OTLP over HTTP: POST /v1/logs and POST /v1/metrics, with a protobuf body. Default: grpc",
-              "property_order": 24,
+              "property_order": 26,
               "type": "string",
               "enum": [
                 "grpc",
@@ -1379,7 +1403,7 @@
                 "extra_ca": {
                   "title": "Extra trusted CA files for metrics",
                   "description": "Absolute paths of PEM files with roots added to the OS's. Each holds a certificate.",
-                  "property_order": 25,
+                  "property_order": 27,
                   "type": "array",
                   "items": {
                     "type": "string"
@@ -1391,7 +1415,7 @@
                 "exclusive": {
                   "title": "Trust only the metrics CA files",
                   "description": "Trust only extra_ca, which then needs at least one file. Default: false",
-                  "property_order": 26,
+                  "property_order": 28,
                   "type": "boolean",
                   "options": {
                     "infoText": "Config key: metrics.otlp.tls.exclusive"
@@ -1400,7 +1424,7 @@
                 "client_identity": {
                   "title": "Metrics client certificate file",
                   "description": "Absolute path of a PEM file with a client certificate chain and key. The file holds a private key, so only the agent's service account may read it.",
-                  "property_order": 27,
+                  "property_order": 29,
                   "type": "string",
                   "options": {
                     "infoText": "Config key: metrics.otlp.tls.client_identity"
@@ -1409,7 +1433,7 @@
                 "profile": {
                   "title": "Metrics TLS profile",
                   "description": "The TLS profile: cnsa2, cnsa2-strict or public-web. See <https://github.com/hyperi-io/scalo-rs/blob/main/docs/tls-profiles.md>. cnsa2: TLS 1.3 on AES-256-GCM, ML-KEM-1024 then SecP384r1MLKEM1024 then P-384 key exchange, and ECDSA P-384 or ML-DSA-87 certificates. cnsa2-strict: TLS 1.3 on AES-256-GCM, ML-KEM-1024 key exchange and ML-DSA-87 certificates alone. Takes no exception. public-web: cnsa2, then TLS 1.2, AES-128-GCM, X25519MLKEM768, X25519 and P-256 key exchange, and the RSA and ECDSA certificates public CAs issue: for a receiver on a public site. Default: cnsa2",
-                  "property_order": 28,
+                  "property_order": 30,
                   "type": "string",
                   "enum": [
                     "cnsa2",
@@ -1428,7 +1452,7 @@
                 "exception": {
                   "title": "Metrics TLS exception",
                   "description": "What this sink adds to cnsa2 or public-web for a receiver that can't meet it, such as TLS 1.2 for a receiver with no TLS 1.3. Logged with its reason when the sink first builds the connection.",
-                  "property_order": 29,
+                  "property_order": 31,
                   "anyOf": [
                     {
                       "description": "The built-in TLS exceptions, by name.",
@@ -1535,7 +1559,7 @@
     "noise_filter": {
       "title": "Leave known noise out",
       "description": "Leaves out the events the agent's own Windows and macOS selections pick up that are known noise. The Event Log or macOS drops them, so they are never read. A source with a query, channel or predicate of the site's own isn't filtered. Default: true",
-      "property_order": 30,
+      "property_order": 32,
       "type": "boolean",
       "options": {
         "infoText": "Config key: noise_filter"
@@ -1544,7 +1568,7 @@
     "noise_filter_except": {
       "title": "Known noise to collect",
       "description": "The ids of noise drops to leave out of noise_filter, so their events are collected. The ids are in rules/noise/ in the hyperi-agent repo.",
-      "property_order": 31,
+      "property_order": 33,
       "type": "array",
       "items": {
         "type": "string"
@@ -1556,7 +1580,7 @@
     "attack_labels": {
       "title": "Label records with MITRE ATT&CK techniques",
       "description": "Labels each record with the MITRE ATT&CK techniques it is relevant to, under threat. A label is not a detection. Off by default. Default: false",
-      "property_order": 32,
+      "property_order": 34,
       "type": "boolean",
       "options": {
         "infoText": "Config key: attack_labels"
@@ -1569,7 +1593,7 @@
         "enabled": {
           "title": "Let administrators watch records live",
           "description": "Lets an administrator watch records live with hyperi-agent tap: root and the agent's own account through a socket in the state folder on Linux and macOS, SYSTEM, Administrators and the agent's account through a local named pipe on Windows. Off, the agent opens neither. A change takes effect at the next restart, not on a config reload. Default: true",
-          "property_order": 33,
+          "property_order": 35,
           "type": "boolean",
           "options": {
             "infoText": "Config key: tap.enabled"
@@ -1584,7 +1608,7 @@
         "enabled": {
           "title": "Queue records on disk while the sink fails",
           "description": "Turns the queue on. It lives in spool under state_dir, and a healthy sink never writes to it. Default: false",
-          "property_order": 34,
+          "property_order": 36,
           "type": "boolean",
           "options": {
             "infoText": "Config key: spool.enabled"
@@ -1593,7 +1617,7 @@
         "max_mb": {
           "title": "Disk queue size",
           "description": "Most MiB the queue's files take on disk. At least 64. Default: 1024",
-          "property_order": 35,
+          "property_order": 37,
           "type": "integer",
           "minimum": 64,
           "maximum": 4294967295,
@@ -1610,7 +1634,7 @@
         "mode": {
           "title": "Scrub mode",
           "description": "What a scrub does to a record no scrub rule matches. enforce: What is found is replaced with a token. observe: What is found is counted, and the record is sent as it is. off: Nothing is looked for. Default: enforce",
-          "property_order": 36,
+          "property_order": 38,
           "type": "string",
           "enum": [
             "enforce",
@@ -1629,7 +1653,7 @@
         "redaction": {
           "title": "Scrub redaction",
           "description": "What replaces what is found. mask: [<RULE>_REDACTED], such as [EMAIL_REDACTED]. hash: [<RULE>_<32 hex>], from a keyed HMAC-SHA384 of the value, so one value gives one token wherever the key is the same. Default: mask",
-          "property_order": 37,
+          "property_order": 39,
           "type": "string",
           "enum": [
             "mask",
@@ -1646,7 +1670,7 @@
         "hash_key_file": {
           "title": "Scrub hash key file",
           "description": "With redaction: hash: an absolute path to a file holding the key, at least 16 bytes, read at load under the trust check, so every host given the file writes the same token for the same value. Left out, each install generates its own key into scrub-hash-key under state_dir. The file holds the key, so only the agent's service account may read it.",
-          "property_order": 38,
+          "property_order": 40,
           "type": "string",
           "options": {
             "infoText": "Config key: scrub.hash_key_file"
@@ -1662,19 +1686,10 @@
           "title": "Tls",
           "type": "object",
           "properties": {
-            "enabled": {
-              "title": "Check TLS settings",
-              "description": "Checks TLS versions, cipher suites, key exchange groups, signature algorithms and certificate keys. Default: false",
-              "property_order": 39,
-              "type": "boolean",
-              "options": {
-                "infoText": "Config key: checks.tls.enabled"
-              }
-            },
             "profile": {
               "title": "TLS reporting profile",
-              "description": "What the settings are compared with: cnsa2, cnsa2-strict or a whole profile, as in compliance/schema/profile.schema.json. It never changes what the agent's own connections accept. A mistake in it stops the TLS checks and is reported. The config still loads. Default: cnsa2",
-              "property_order": 40,
+              "description": "What tls-check in profiles compares TLS versions, cipher suites, key exchange groups, signature algorithms and certificate keys with: cnsa2, cnsa2-strict or a whole profile, as in compliance/schema/profile.schema.json. It never changes what the agent's own connections accept. A mistake in it stops the TLS checks and is reported. The config still loads. Default: cnsa2",
+              "property_order": 41,
               "default": "cnsa2",
               "anyOf": [
                 {
@@ -1695,7 +1710,7 @@
         "site": {
           "title": "Site checks",
           "description": "The site's own checks, each with an id that starts with site., a title, what to read and what to want, as in compliance/schema/checks.schema.json. A mistake in one stops them all and is reported. The config still loads. Set here, the list replaces the config file's checks rather than adding to them.",
-          "property_order": 41,
+          "property_order": 42,
           "type": "array",
           "default": [],
           "items": {
@@ -1708,7 +1723,7 @@
         "interval_secs": {
           "title": "Checks interval",
           "description": "Seconds between scans. Each sends a summary. A check's own record goes at start, once a day and when its result changes. From 300 to 86400. Default: 3600",
-          "property_order": 42,
+          "property_order": 43,
           "type": "integer",
           "minimum": 300,
           "maximum": 86400,

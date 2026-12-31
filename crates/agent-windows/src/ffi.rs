@@ -343,6 +343,23 @@ pub fn unsubscribable(channel: &str) -> Result<Option<&'static str>, Code> {
     })
 }
 
+/// Up to `max` of the oldest events a structured query returns from this host's logs, as XML.
+#[cfg(test)]
+pub fn oldest(query: &str, max: usize) -> Result<Vec<String>, Code> {
+    let query = wide(query);
+    #[allow(unsafe_code)]
+    // SAFETY: query is NUL-terminated and outlives the call. A structured query takes a null path.
+    let handle = unsafe { EvtQuery(0, ptr::null(), query.as_ptr(), EvtQueryChannelPath) };
+    // Closing the query closes its events, so it stays open until each one is read.
+    let results = owned(handle)?;
+    match take(&results, max, NEWEST_WAIT_MS) {
+        Err(code) if code.0 == ERROR_NO_MORE_ITEMS => Ok(Vec::new()),
+        events => (events?.iter())
+            .map(|event| render_event(event, &mut Vec::new()))
+            .collect(),
+    }
+}
+
 /// A bookmark on the newest event of `channel`, whatever the query, so a new stream can start
 /// after it. `None` when the channel is empty. The bookmark is taken while the query is open.
 ///
