@@ -8,6 +8,10 @@ Open source log and metrics agent for Windows, Linux and macOS. It ships over op
 
 The agents from the big log platforms have all gone back to steering your data into their backends. This one hasn't, and an Apache-2.0 release stays open for good. It opens no listening port and never changes the host's audit policy. Point it where you like, and move it when you change your mind.
 
+> **Why we build it this way:** "If you want people to do the right thing, make that the easy option"
+>
+> The best setup is the one you get for free by default. Name a receiver and the agent reads what matters for that host, masks the secrets it detects and opens no port. One more line collects the logs of the services it finds.
+
 ## What it does
 
 - Reads what matters for the host's OS and roles when you list no [sources](docs/collection.md).
@@ -46,6 +50,7 @@ The agents from the big log platforms have all gone back to steering your data i
 - Mail: Exchange Server
 - Network: DNS Server, DHCP Server, Network Policy Server
 - Identity: AD Certificate Services, AD FS
+- Containers: Docker
 
 </details>
 
