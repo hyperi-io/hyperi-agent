@@ -53,22 +53,23 @@ const LOG_ROTATION: Rotation = Rotation {
     keep: 2,
 };
 
-static RUN: OnceLock<Mutex<Option<Run>>> = OnceLock::new();
+static RUN: OnceLock<Mutex<Option<(CancellationToken, Run)>>> = OnceLock::new();
 static LOG: OnceLock<PathBuf> = OnceLock::new();
 
 define_windows_service!(ffi_service_main, service_main);
 
 /// Hands this process to the service control manager and runs `run` as the service, its log
-/// written to `log`. Blocks until the service stops.
+/// written to `log`. A stop from the control manager cancels `stop`. Blocks until the service
+/// stops.
 ///
 /// # Errors
 ///
 /// Returns the dispatcher's error, such as when the process was started from a console and
 /// not by the service control manager.
-pub fn run_as_service(log: PathBuf, run: Run) -> Result<(), String> {
+pub fn run_as_service(log: PathBuf, stop: CancellationToken, run: Run) -> Result<(), String> {
     *RUN.get_or_init(|| Mutex::new(None))
         .lock()
-        .unwrap_or_else(PoisonError::into_inner) = Some(run);
+        .unwrap_or_else(PoisonError::into_inner) = Some((stop, run));
     let _ = LOG.set(log);
     service_dispatcher::start(SERVICE_NAME, ffi_service_main).map_err(|e| e.to_string())
 }
@@ -328,7 +329,7 @@ fn report_event(
 /// Runs the agent under the control manager. An error from the agent itself is reported here
 /// and in the exit code, and an `Err` is a failure to start or to report the state.
 fn serve() -> Result<(), String> {
-    let run = RUN
+    let (token, run) = RUN
         .get()
         .and_then(|slot| slot.lock().unwrap_or_else(PoisonError::into_inner).take())
         .ok_or("the service started with no agent to run")?;
@@ -343,7 +344,6 @@ fn serve() -> Result<(), String> {
             })
             .ok()
     });
-    let token = CancellationToken::new();
     let reload = ReloadRequest::default();
     let registered: Arc<OnceLock<ServiceStatusHandle>> = Arc::default();
     let handler = {

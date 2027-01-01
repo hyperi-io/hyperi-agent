@@ -37,6 +37,12 @@ fn program() -> Command {
     ] {
         command.env_remove(name);
     }
+    for (name, _) in std::env::vars_os() {
+        let text = name.to_string_lossy().to_ascii_uppercase();
+        if text.starts_with("HYPERI_AGENT_") {
+            command.env_remove(name);
+        }
+    }
     command
 }
 
@@ -334,6 +340,8 @@ fn validate_accepts_a_good_config_and_names_the_problem_in_a_bad_one() {
     for name in [
         "HYPERI_AGENT__PIPELINE__HEARTBEAT_SECS",
         "HYPERI_AGENT_PIPELINE__HEARTBEAT_SECS",
+        "hyperi_agent__pipeline__heartbeat_secs",
+        "hyperi_agent_pipeline__heartbeat_secs",
     ] {
         let output = program()
             .args(["validate", "--explain", "--config", &good])
@@ -506,7 +514,7 @@ fn validate_warns_of_a_setting_that_does_nothing_and_never_prints_a_refused_valu
     let secret = "S3cretValue";
     let bearer = format!("Bearer {secret}");
     // (config, environment, accepted, what stderr says)
-    let cases: [ValidateCase<'_>; 15] = [
+    let cases: [ValidateCase<'_>; 17] = [
         (
             &relative,
             vec![],
@@ -553,6 +561,12 @@ fn validate_warns_of_a_setting_that_does_nothing_and_never_prints_a_refused_valu
         ),
         (
             &good,
+            vec![("hyperi_agent__sink__gzipp", "true")],
+            false,
+            "gzipp",
+        ),
+        (
+            &good,
             vec![("HYPERI_AGENT_SINK__GZIPP", "true")],
             true,
             "sink.gzipp: set in the environment and ignored",
@@ -564,6 +578,12 @@ fn validate_warns_of_a_setting_that_does_nothing_and_never_prints_a_refused_valu
             "write it HYPERI_AGENT__STATE_DIR",
         ),
         // One `_` sets a value over a config file, and warns.
+        (
+            &good,
+            vec![("hyperi_agent_state_dir", state.as_str())],
+            true,
+            "write it HYPERI_AGENT__state_dir",
+        ),
         (
             &good,
             vec![("HYPERI_AGENT_PIPELINE__HEARTBEAT_SECS", "soon")],
@@ -1332,7 +1352,8 @@ fn a_parameter_change_reloads_the_config_and_a_refused_one_keeps_the_last() {
 }
 
 /// With the sink holding a batch unanswered, a stop still ends inside the 20 s the
-/// service tells the service control manager to wait, and reports no failure.
+/// service tells the service control manager to wait, and reports no failure. scalo's disk buffer
+/// hears the same stop.
 #[cfg(windows)]
 #[test]
 fn a_stop_with_the_sink_hung_ends_inside_the_stop_wait() {
@@ -1357,8 +1378,8 @@ fn a_stop_with_the_sink_hung_ends_inside_the_stop_wait() {
     fs::write(
         &config,
         format!(
-            "state_dir: '{state}'\nsources:\n{sources}sink:\n  type: http\n  endpoints:\n    \
-             - url: http://127.0.0.1:{port}/ingest\n",
+            "state_dir: '{state}'\nspool: {{ enabled: true }}\nsources:\n{sources}sink:\n  \
+             type: http\n  endpoints:\n    - url: http://127.0.0.1:{port}/ingest\n",
             state = dir.path().join("state").display(),
             sources = file_source(dir.path()),
         ),
@@ -1372,11 +1393,18 @@ fn a_stop_with_the_sink_hung_ends_inside_the_stop_wait() {
         "the agent never reached the sink"
     );
 
+    let heard = || {
+        let log = fs::read(service_log()).unwrap_or_default();
+        let log = String::from_utf8_lossy(&log);
+        log.matches("(global shutdown)").count()
+    };
+    let before = heard();
     let stopping = Instant::now();
     service.sc("stop");
     let stopped = service.wait_for("STOPPED");
     let took = stopping.elapsed();
     assert!(took < Duration::from_secs(20), "the stop took {took:?}");
+    assert!(heard() > before, "the disk buffer never heard the stop");
     assert_eq!(
         sc_word(&stopped, "WIN32_EXIT_CODE", 0),
         Some("0"),

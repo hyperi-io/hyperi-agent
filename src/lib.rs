@@ -952,14 +952,15 @@ fn catalogue_for(platform: &dyn Platform, config: Option<PathBuf>) -> Result<Cat
     Ok(Catalogue::from_config(&path)?)
 }
 
-/// Hands the process to the service control manager, which stops the agent through `run`'s
-/// token.
+/// Hands the process to the service control manager. A stop cancels scalo's own token, so its
+/// buffer and config watcher stop with the agent.
 #[cfg(windows)]
 fn run_service(platform: Arc<dyn Platform>, path: Option<PathBuf>) -> Result<()> {
     let log = platform.paths().state.join("agent.log");
     own_events::global().set_local(agent_windows::service::event_log_writer());
     agent_windows::service::run_as_service(
         log,
+        scalo::shutdown::token(),
         Box::new(move |shutdown, reload| {
             let runtime = new_runtime().map_err(|e| e.to_string())?;
             run_to_exit(

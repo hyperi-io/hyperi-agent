@@ -3118,11 +3118,11 @@ impl AgentConfig {
         let mut sources: BTreeMap<String, KeySource> = std::env::vars_os()
             .filter_map(|(name, value)| {
                 let name = name.into_string().ok()?;
-                let key = name.strip_prefix(&env_prefix).or_else(|| {
+                let key = after_prefix(&name, &env_prefix).or_else(|| {
                     let short = short_forms.contains(&name);
-                    name.strip_prefix(CASCADE_PREFIX).filter(|_| short)
+                    after_prefix(&name, CASCADE_PREFIX).filter(|_| short)
                 })?;
-                (!value.is_empty()).then(|| {
+                is_taken(&value).then(|| {
                     (
                         key.split("__")
                             .map(str::to_lowercase)
@@ -3326,7 +3326,7 @@ impl AgentConfig {
             }),
         );
         found.extend(one_underscore_variables().iter().map(|name| {
-            let key = name.strip_prefix(CASCADE_PREFIX).unwrap_or(name);
+            let key = after_prefix(name, CASCADE_PREFIX).unwrap_or(name);
             format!("{name}: write it {ENV_PREFIX}__{key}, as one `_` is read only over a file")
         }));
         found
@@ -4667,8 +4667,8 @@ fn one_underscore_variables() -> Vec<String> {
     let mut found: Vec<String> = std::env::vars_os()
         .filter_map(|(name, value)| {
             let name = name.into_string().ok()?;
-            let key = name.strip_prefix(CASCADE_PREFIX)?;
-            let set = !value.is_empty()
+            let key = after_prefix(&name, CASCADE_PREFIX)?;
+            let set = is_taken(&value)
                 && !key.starts_with('_')
                 && (key.contains("__") || is_top_level_key(&key.to_lowercase()));
             set.then_some(name)
@@ -4676,6 +4676,17 @@ fn one_underscore_variables() -> Vec<String> {
         .collect();
     found.sort();
     found
+}
+
+/// Whether scalo takes a variable's value, as it passes over one that is empty or isn't text.
+fn is_taken(value: &std::ffi::OsStr) -> bool {
+    value.to_str().is_some_and(|text| !text.is_empty())
+}
+
+/// What follows `prefix` in a variable's name, in any letter case, as scalo matches it.
+fn after_prefix<'a>(name: &'a str, prefix: &str) -> Option<&'a str> {
+    let (start, rest) = name.split_at_checked(prefix.len())?;
+    start.eq_ignore_ascii_case(prefix).then_some(rest)
 }
 
 /// Whether the config has `key` at its top level.

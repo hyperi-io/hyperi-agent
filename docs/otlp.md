@@ -47,7 +47,7 @@ sink:
 
 ## A counted answer
 
-A collector's success can mean no more than "in memory", and a proxy can answer it by itself. With `stored_count: { sent_header: x-sent, stored_header: x-stored }` the request says how many records it has, and only an answer that says as many are stored is a delivery. The agent keeps its records and sends them again until then.
+A collector's success can mean no more than "in memory", and a proxy can answer it by itself. With `stored_count: { sent_header: x-sent, stored_header: x-stored }` the request says how many records it has, and only an answer that says as many are stored is a delivery. Over HTTP it has to be a 200. The agent keeps its records and sends them again until then.
 
 Set it only for a receiver that answers with the count, as any other would hold everything at the first batch. A batch such a receiver refuses for good is held too, with everything behind it, so watch for a delivery that stops. Only a record too big by itself goes to the reject file. In `routes` it holds for its own route alone, so set it on each one.
 
