@@ -204,14 +204,14 @@
       <parentCategory ref="Discovery" />
       <supportedOn ref="SUPPORTED_HyperIAgent" />
       <elements>
-        <text id="DiscoverServices" valueName="services" required="true" maxLength="4096" />
-      </elements>
-    </policy>
-    <policy name="DiscoverExclude" class="Machine" displayName="$(string.DiscoverExclude)" explainText="$(string.DiscoverExclude_Help)" key="Software\Policies\HyperI\Agent\discover" presentation="$(presentation.DiscoverExclude)">
-      <parentCategory ref="Discovery" />
-      <supportedOn ref="SUPPORTED_HyperIAgent" />
-      <elements>
-        <multiText id="DiscoverExclude" valueName="exclude" required="true" />
+        <enum id="DiscoverServices" valueName="services" required="true">
+          <item displayName="$(string.DiscoverServices_none)">
+            <value><string>none</string></value>
+          </item>
+          <item displayName="$(string.DiscoverServices_all)">
+            <value><string>all</string></value>
+          </item>
+        </enum>
       </elements>
     </policy>
     <policy name="DiscoverDefinitions" class="Machine" displayName="$(string.DiscoverDefinitions)" explainText="$(string.DiscoverDefinitions_Help)" key="Software\Policies\HyperI\Agent\discover" presentation="$(presentation.DiscoverDefinitions)">

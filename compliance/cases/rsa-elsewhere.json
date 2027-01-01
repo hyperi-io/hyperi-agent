@@ -61,7 +61,7 @@
     },
     {
       "target": {
-        "id": "httpd",
+        "id": "apache",
         "name": "httpd",
         "kind": "service",
         "version": "1.0",
@@ -251,7 +251,7 @@
         }
       },
       "finding_info": {
-        "uid": "web1.example/11111111111111111111111111111111/httpd/tls.certificate",
+        "uid": "web1.example/11111111111111111111111111111111/apache/tls.certificate",
         "title": "Certificate key"
       },
       "compliance": {
@@ -276,7 +276,7 @@
         "checker_hash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
       },
       "target": {
-        "id": "httpd",
+        "id": "apache",
         "name": "httpd",
         "kind": "service",
         "version": "1.0",
@@ -437,7 +437,7 @@
         "name": "nginx",
         "kind": "service"
       },
-      "httpd/tls.certificate": {
+      "apache/tls.certificate": {
         "status_id": 1,
         "status_code": "met",
         "seen": "b3af68ab6ff28b9a373f7eca2f08eee98813064f59d2cfc1885ee34c4d201724",

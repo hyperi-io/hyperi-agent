@@ -270,8 +270,8 @@ struct Look {
     unsure: Vec<Owner>,
 }
 
-/// Runs the three steps for every selected service this OS can find, and names the selected
-/// services of `catalogue` it cannot.
+/// Runs the three steps for every selected service this OS can find, and names those a site
+/// definition in `catalogue` defines.
 ///
 /// A log whose source name is in `taken`, the names the config lists, is left to the listed source.
 #[must_use]
@@ -293,26 +293,11 @@ pub fn discover(
         left_out: look.left_out,
         defined: Vec::new(),
     };
-    let here: HashSet<&str> = services.iter().map(|s| s.id()).collect();
     let is_ours = |entry: &Entry| entry.os == std::env::consts::OS;
-    let mut told = HashSet::new();
     for entry in catalogue.entries() {
         // One id can have a definition for each OS.
         let is_other_ones = !is_ours(entry)
             && (catalogue.entries().iter()).any(|other| other.id == entry.id && is_ours(other));
-        let is_elsewhere = section.lists(&entry.id) && !here.contains(entry.id.as_str());
-        if is_elsewhere && told.insert(&entry.id) {
-            let oses: Vec<&str> = (catalogue.entries().iter())
-                .filter(|other| other.id == entry.id)
-                .map(|other| other.os.as_str())
-                .collect();
-            report.skipped.push(format!(
-                "{}: {} runs on {}, not on this host",
-                entry.id,
-                entry.name,
-                oses.join(" and ")
-            ));
-        }
         if let Origin::Site(path) = &entry.origin
             && section.selects(&entry.id)
             && !is_other_ones
@@ -463,7 +448,7 @@ fn find(
 ) {
     let id = service.id();
     let overrides = section.overrides.get(id);
-    let containers = section.reads_containers_of(id);
+    let containers = section.containers;
     let copies = match service.installed() {
         Ok(copies) if !copies.is_empty() => copies,
         Ok(_) => {

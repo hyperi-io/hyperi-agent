@@ -623,7 +623,7 @@
       ]
     },
     "FilterSection": {
-      "description": "One filter rule, in [CEL](https://cel.dev/overview/cel-overview), read against the record as it stands where the rule runs, such as\n`event.level == \"debug\"` or `source.name == \"dns\" && event.dns.question.type == \"PTR\"`.\n\nLabel rules read the record as its source emits it. Mask rules run next, in order, each on the\nrecord the one before left. Then drop rules run in order, and the first that matches drops the record. Keep and scrub rules each read a record\nthat is sent as it was before any keep rule cut it. The first scrub rule that matches says how\nit is scrubbed. A rule that fails on a record lets it through unchanged.",
+      "description": "One filter rule, in [CEL](https://cel.dev/overview/cel-overview), read against the record as it stands where the rule runs, such as\n`event.level == \"debug\"` or `source.name == \"dns-server-debug\" && event.dns.question.type == \"PTR\"`.\n\nLabel rules read the record as its source emits it. Mask rules run next, in order, each on the\nrecord the one before left. Then drop rules run in order, and the first that matches drops the record. Keep and scrub rules each read a record\nthat is sent as it was before any keep rule cut it. The first scrub rule that matches says how\nit is scrubbed. A rule that fails on a record lets it through unchanged.",
       "type": "object",
       "properties": {
         "action": {

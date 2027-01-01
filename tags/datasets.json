@@ -70,6 +70,11 @@
       "errors": "389-ds.errors",
       "security": "389-ds.security"
     },
+    "apache": {
+      "access": "apache.access",
+      "error": "apache.error",
+      "journal": "apache.journal"
+    },
     "bind": {
       "journal": "bind.journal",
       "log": "bind.log"
@@ -89,14 +94,14 @@
     "coredns": {
       "pods": "coredns.pods"
     },
-    "crio": {
-      "journal": "crio.journal"
+    "cri-o": {
+      "journal": "cri-o.journal"
     },
-    "dhcp": {
-      "audit": "dhcp.audit"
+    "dhcp-server": {
+      "audit": "dhcp-server.audit"
     },
-    "dns": {
-      "debug": "dns.debug"
+    "dns-server": {
+      "debug": "dns-server.debug"
     },
     "docker": {
       "containers": "docker.containers",
@@ -142,11 +147,6 @@
     },
     "haproxy": {
       "journal": "haproxy.journal"
-    },
-    "httpd": {
-      "access": "httpd.access",
-      "error": "httpd.error",
-      "journal": "httpd.journal"
     },
     "iis": {
       "httperr": "iis.httperr",
@@ -204,6 +204,10 @@
     "nps": {
       "accounting": "nps.accounting"
     },
+    "openldap": {
+      "journal": "openldap.journal",
+      "log": "openldap.log"
+    },
     "openvpn": {
       "log": "openvpn.log"
     },
@@ -248,10 +252,6 @@
     "samba": {
       "journal": "samba.journal",
       "log": "samba.log"
-    },
-    "slapd": {
-      "journal": "slapd.journal",
-      "log": "slapd.log"
     },
     "squid": {
       "access": "squid.access",

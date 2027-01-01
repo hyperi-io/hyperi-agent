@@ -8,7 +8,7 @@
 
 //! The periodic checks through a real pipeline, over a host and a clock the test sets.
 
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, AtomicI64, AtomicUsize, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
@@ -172,6 +172,7 @@ fn told(rows: &[Row]) -> Vec<Told> {
 struct Rig {
     config: std::path::PathBuf,
     catalogue: Catalogue,
+    left_out: BTreeSet<String>,
     fixture: Fixture,
     host: Arc<FakeHost>,
     sink: Arc<Taker>,
@@ -189,6 +190,7 @@ impl Rig {
         Self {
             config: "/etc/hyperi-agent/agent.yaml".into(),
             catalogue: Catalogue::default(),
+            left_out: BTreeSet::new(),
             fixture: Fixture::new(),
             host: Arc::default(),
             sink: Arc::default(),
@@ -208,6 +210,7 @@ impl Rig {
             boot: boot.into(),
             checker_hash: Some("a".repeat(64)),
             catalogue: self.catalogue.clone(),
+            left_out: self.left_out.clone(),
             ..Settings::default()
         };
         let (world, fake) = (Arc::clone(&self.world), Arc::clone(&self.host));
@@ -329,16 +332,19 @@ fn tls_on(profile: impl Into<Value>) -> ChecksSection {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn a_service_that_runs_where_discovery_cant_place_it_is_told_of() {
-    let rig = Rig::new(vec![good("postfix")]);
-    rig.host.runs.store(true, Ordering::SeqCst);
-    let running = rig.start("boot-1", tls_on("cnsa2-strict"));
-    let told = rig.scan().await;
-    let lost = told
-        .iter()
-        .filter(|(control, _, code)| code == "not_found" && control != "tls.summary");
-    assert_eq!(lost.count(), 5, "{told:?}");
-    running.kill().await;
+async fn a_service_that_runs_where_discovery_cant_place_it_is_told_of_unless_left_out() {
+    for (left_out, wanted) in [(None, 5), (Some("nginx"), 0)] {
+        let mut rig = Rig::new(vec![good("postfix")]);
+        rig.left_out = left_out.map(str::to_owned).into_iter().collect();
+        rig.host.runs.store(true, Ordering::SeqCst);
+        let running = rig.start("boot-1", tls_on("cnsa2-strict"));
+        let told = rig.scan().await;
+        let lost = told
+            .iter()
+            .filter(|(control, _, code)| code == "not_found" && control != "tls.summary");
+        assert_eq!(lost.count(), wanted, "{told:?}");
+        running.kill().await;
+    }
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]

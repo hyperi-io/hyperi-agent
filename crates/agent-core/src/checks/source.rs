@@ -11,7 +11,7 @@
 //! Before each scan it asks whether an administrator alone can change the config and the
 //! program. Where that can't be shown, one summary says so and nothing is judged.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
 use std::sync::{Arc, OnceLock};
 use std::time::Duration;
@@ -66,6 +66,8 @@ pub struct Settings {
     pub catalogue: Catalogue,
     /// Where a site says a service's config is, by service.
     pub overrides: BTreeMap<String, ServiceOverride>,
+    /// The services `leave_out` turns off, which the TLS checks pass over.
+    pub left_out: BTreeSet<String>,
 }
 
 /// Sends what the checks find, at start and each interval.
@@ -446,11 +448,17 @@ impl Runner {
         if on {
             facts = self.source.platform.check_facts(&request);
             if set == Set::Tls {
-                facts = self.on_host(ends, |host| host.tls_facts(&self.shared, facts));
+                let left_out = &self.source.settings.left_out;
+                let kept: Vec<_> = (self.services.get().into_iter().flatten())
+                    .filter(|service| !left_out.contains(service.id()))
+                    .cloned()
+                    .collect();
+                facts = self.on_host(ends, &kept, |host| host.tls_facts(&self.shared, facts));
             } else {
                 let own =
                     |host: &OnHost<'_>| site::service_facts(&plan.written, &self.shared, host);
-                facts.extend(self.on_host(ends, own));
+                let found = self.services.get().map_or(&[][..], Vec::as_slice);
+                facts.extend(self.on_host(ends, found, own));
             }
             unread(&plan.written, &mut facts);
         }
@@ -489,15 +497,16 @@ impl Runner {
         ])
     }
 
-    /// What `ask` gets from the services of this host.
+    /// What `ask` gets from the services `found` on this host.
     fn on_host(
         &self,
         ends: std::time::Instant,
+        found: &[Arc<dyn Service>],
         ask: impl FnOnce(&OnHost<'_>) -> Vec<Fact>,
     ) -> Vec<Fact> {
         ask(&OnHost {
             live: self.source.settings.section.tls.live,
-            found: self.services.get().map_or(&[], Vec::as_slice),
+            found,
             overrides: &self.source.settings.overrides,
             files: &HostFiles,
             packages: &|names| self.source.platform.packages(names),

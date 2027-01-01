@@ -51,7 +51,7 @@
     },
     {
       "target": {
-        "id": "httpd",
+        "id": "apache",
         "name": "httpd",
         "kind": "service",
         "version": "1.0",
@@ -159,7 +159,7 @@
         }
       },
       "finding_info": {
-        "uid": "web1.example/11111111111111111111111111111111/httpd/tls.groups",
+        "uid": "web1.example/11111111111111111111111111111111/apache/tls.groups",
         "title": "Key exchange groups"
       },
       "compliance": {
@@ -184,7 +184,7 @@
         "checker_hash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
       },
       "target": {
-        "id": "httpd",
+        "id": "apache",
         "name": "httpd",
         "kind": "service",
         "version": "1.0",
@@ -271,7 +271,7 @@
         "name": "nginx",
         "kind": "service"
       },
-      "httpd/tls.groups": {
+      "apache/tls.groups": {
         "status_id": 1,
         "status_code": "met",
         "seen": "38fdf2043037fc6cd19fd7236931ab00f1db76d4dd44ec0c8567b1af9e0c69b4",

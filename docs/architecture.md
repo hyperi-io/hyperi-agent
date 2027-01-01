@@ -13,7 +13,7 @@ hyperi-agent is the last resort below agentless and platform-native collection, 
 
 Each step is a box or arrow in Figure 1.
 
-1. Service discovery runs when `profiles` or `discover.services` selects a service. It finds each one that is installed, reads its log locations from its config and starts a source per kind of log. Every `discover.rescan_secs` it starts sources for services it hadn't found and restarts a source whose log locations changed from its stored position. Each rescan stops the source of a service that is gone.
+1. Service discovery runs when `profiles` names a service or `discover.services` is `all`. It finds each one that is installed, reads its log locations from its config and starts a source per kind of log. Every `discover.rescan_secs` it starts sources for services it hadn't found and restarts a source whose log locations changed from its stored position. Each rescan stops the source of a service that is gone.
 2. File tail lists its globs every `scan_ms` and reads each file every `poll_ms`, from the stored cursor. Each line's record id hashes the install's id, the stream, the byte offset, the line's bytes and how often the file has been rewritten in place. So a resent line keeps its id and a changed one gets another. Past `max_events_per_sec` a source stops reading until the next second, so nothing is dropped.
 3. Pipeline batches records by count, size and wait, stamps the config's `tags` and `fields`, and numbers each record in its stream (`stream` and `seq`, from 1). A missing `seq` is a record that was lost, rejected or dropped by the sink's filters.
 4. Sink delivers the batch, retries it, holds it, or narrows a rejected batch to the one bad record ([delivery.md](delivery.md)).

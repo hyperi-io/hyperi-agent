@@ -10,7 +10,7 @@
 - <a id="properties/attack_labels"></a>**`attack_labels`** *(boolean)*: Labels each record with the MITRE ATT&CK techniques it is relevant to, under `threat`. A label is not a detection. Off by default. Default: `false`.
 - <a id="properties/checks"></a>**`checks`**: Checks of this host's settings, sent as records. Off until `tls-check` in `profiles` or `site` turns one on. Refer to *[#/$defs/ChecksSection](#-defs/ChecksSection)*. Default: `{"interval_secs": 3600, "site": [], "tls": {"live": false, "profile": "cnsa2"}}`.
 - <a id="properties/collection"></a>**`collection`**: The load budget and the masks of the platform's default selection, when `sources` is left out. Refer to *[#/$defs/CollectionSection](#-defs/CollectionSection)*. Default: `{"budget": {"eps": null}, "keep_credentials": false}`.
-- <a id="properties/discover"></a>**`discover`**: Catalogue services to find and read, beside `sources`. Off unless named. Refer to *[#/$defs/DiscoverSection](#-defs/DiscoverSection)*. Default: `{"containers": false, "definitions": [], "exclude": [], "overrides": {}, "rescan_secs": 300, "services": "none"}`.
+- <a id="properties/discover"></a>**`discover`**: Catalogue services to find and read, beside `sources`. Off unless named. Refer to *[#/$defs/DiscoverSection](#-defs/DiscoverSection)*. Default: `{"containers": false, "definitions": [], "overrides": {}, "rescan_secs": 300, "services": "none"}`.
 - <a id="properties/filters"></a>**`filters`** *(array)*: Rules that run on every source, joined after the source's own `filters`. Each kind of rule runs across both lists, so a `mask` here comes before a source's own `drop`. A `drop` removes a record before it is sent, `mask` rewrites part of a field, `keep` cuts a record to the fields it names, `scrub` sets how secrets are replaced, and `label` adds ATT&CK techniques when `attack_labels` is on. Default: `[]`.
   - <a id="properties/filters/items"></a>**Items**: Refer to *[#/$defs/FilterSection](#-defs/FilterSection)*.
 - <a id="properties/leave_out"></a>**`leave_out`** *(array)*: Overlays and services to turn off, whether `profiles` names them or the agent found them. A name in both lists is left out. It takes no level. Default: `[]`.
@@ -21,7 +21,7 @@
 - <a id="properties/noise_filter_except"></a>**`noise_filter_except`** *(array)*: The ids of noise drops to leave out of `noise_filter`, so their events are collected. Default: `[]`.
   - <a id="properties/noise_filter_except/items"></a>**Items** *(string)*
 - <a id="properties/pipeline"></a>**`pipeline`**: Batching and retry tuning. Refer to *[#/$defs/PipelineSection](#-defs/PipelineSection)*. Default: `{"allow_complex_filters": false, "attempt_timeout_ms": 30000, "backoff_max_secs": 300, "cpu_cap_percent": 25, "heartbeat_secs": 300, "max_bytes": 1048576, "max_events": 500, "max_wait_ms": 5000, "memory_limit_mb": 0, "sink_failing_secs": 300}`.
-- <a id="properties/profiles"></a>**`profiles`** *(array)*: What this host collects, by name and in any order: a level (`low`, `medium` or `high`), overlays such as `web` and `dns`, and services such as `nginx`. Every name is in `docs/reference/profiles.md` in the hyperi-agent repo. They add up. The highest level counts, and with none named it starts at `medium`. With `sources` set, a level and a service's Event Log list do nothing. The Linux, Windows and macOS endpoint integrations take the same names. Default: `[]`.
+- <a id="properties/profiles"></a>**`profiles`** *(array)*: What this host collects, by name and in any order: a level (`low`, `medium` or `high`), overlays such as `web` and `dns`, and services such as `nginx`. Every name is in `docs/reference/profiles.md` in the hyperi-agent repo, and the id of a service definition of your own counts too. They add up. The highest level counts, and with none named it starts at `medium`. With `sources` set, a level and a service's Event Log list do nothing. The Linux, Windows and macOS endpoint integrations take the same names. Default: `[]`.
   - <a id="properties/profiles/items"></a>**Items** *(string)*
 - <a id="properties/scrub"></a>**`scrub`**: Secrets and personal data replaced in each record a source reads, before it is sent. Refer to *[#/$defs/ScrubSection](#-defs/ScrubSection)*. Default: `{"allow_values": [], "except_fields": ["event.system.user_id", "event.system.provider_guid", "event.system.activity_id", "event.system.related_activity_id", "event.event_data.SubjectUserSid", "event.event_data.TargetUserSid", "event.event_data.SubjectLogonId", "event.event_data.TargetLogonId", "event.event_data.TargetLinkedLogonId", "event.event_data.LogonId", "event.event_data.LogonGuid", "event.event_data.TargetLogonGuid", "event.event_data.ProcessGuid", "event.event_data.ParentProcessGuid", "event.event_data.SourceProcessGuid", "event.event_data.TargetProcessGuid", "event.event_data.SourceProcessGUID", "event.event_data.TargetProcessGUID", "event.event_data.Hashes", "event.event_data.Hash", "event.event_data.ElevatedToken", "event.event_data.PasswordProperties", "event.event_data.TerminalSessionId", "event.user_data.EventXML.SessionID"], "exclude_rules": [], "hash_key_file": null, "mode": "enforce", "pii": true, "redaction": "mask", "secrets": true}`.
 - <a id="properties/secrets"></a>**`secrets`**: A daily count of the files on this host that hold tokens, on Linux and macOS. Off by default. Refer to *[#/$defs/SecretsSection](#-defs/SecretsSection)*. Default: `{"folders": [], "scan": false}`.
@@ -94,17 +94,15 @@ allowed when it is `true`. Default: `[]`.
     - <a id="-defs/DateOrderSection/oneOf/1"></a>*string*: Day, month, year: `11/04/2026` and `11.04.2026` are 11 April. Must be: `"dmy"`.
     - <a id="-defs/DateOrderSection/oneOf/2"></a>*string*: Year, month, day: `2026-04-11` is 11 April. Must be: `"ymd"`.
 - <a id="-defs/DiscoverSection"></a>**`DiscoverSection`** *(object)*: Catalogue services to find and read. Cannot contain additional properties.
-  - <a id="-defs/DiscoverSection/properties/containers"></a>**`containers`** *(boolean)*: With `all` or a service from `profiles`: also read the container logs the service's definition names, such as Docker's containers or Traefik's pods. A service that `services` names is read whole either way. On Linux it also adds the container to auditd's records where the agent can tell which it was. Default: `false`.
+  - <a id="-defs/DiscoverSection/properties/containers"></a>**`containers`** *(boolean)*: Also read the container logs a service's definition names, such as Docker's containers or Traefik's pods. On Linux it also adds the container to auditd's records where the agent can tell which it was. Default: `false`.
   - <a id="-defs/DiscoverSection/properties/definitions"></a>**`definitions`** *(array)*: Service definition files, absolute paths or globs, read beside `services.d/*.yaml` in
 the config's folder. Each is held to the config's trust check. Default: `[]`.
     - <a id="-defs/DiscoverSection/properties/definitions/items"></a>**Items** *(string)*
-  - <a id="-defs/DiscoverSection/properties/exclude"></a>**`exclude`** *(array)*: The ids to leave out of discovery, whatever turns them on. `metrics.services` leaves them out too. A Windows service's Event Log list stays on: `leave_out` turns off both. Default: `[]`.
-    - <a id="-defs/DiscoverSection/properties/exclude/items"></a>**Items** *(string)*
   - <a id="-defs/DiscoverSection/properties/overrides"></a>**`overrides`** *(object)*: Per service: the config file, log paths, filter rules or rule profile that replace what
 discovery or the definition gives. Can contain additional properties. Default: `{}`.
     - <a id="-defs/DiscoverSection/properties/overrides/additionalProperties"></a>**Additional properties**: Refer to *[#/$defs/ServiceOverride](#-defs/ServiceOverride)*.
   - <a id="-defs/DiscoverSection/properties/rescan_secs"></a>**`rescan_secs`** *(integer, format: uint64)*: Seconds between looks for services installed, changed or removed since the last. At least 10. Minimum: `10`. Default: `300`.
-  - <a id="-defs/DiscoverSection/properties/services"></a>**`services`**: `none`, `all`, or a list of catalogue ids. Refer to *[#/$defs/ServiceSelection](#-defs/ServiceSelection)*. Default: `"none"`.
+  - <a id="-defs/DiscoverSection/properties/services"></a>**`services`**: `all` reads the log files of every service found, those of a site's own definitions with them. `none` reads those of the services `profiles` names. Refer to *[#/$defs/ServiceSelection](#-defs/ServiceSelection)*. Default: `"none"`.
 - <a id="-defs/DiskMetricsSection"></a>**`DiskMetricsSection`** *(object)*: Which disks are reported: those that pass both lists, the first 200 by name. Cannot contain additional properties.
   - <a id="-defs/DiskMetricsSection/properties/exclude"></a>**`exclude`** *(array)*: Disk name patterns to leave out. Default: `[]`.
     - <a id="-defs/DiskMetricsSection/properties/exclude/items"></a>**Items** *(string)*
@@ -165,7 +163,7 @@ other of month and day, with no error. A day over 12 in the month place is an er
     - <a id="-defs/FilterActionSection/oneOf/4"></a>*string*: The record gets the ATT&CK `techniques` under `threat`, and goes on. On a source or the
 top-level `filters`, never on a sink, and only with `attack_labels` on. Must be: `"label"`.
 - <a id="-defs/FilterSection"></a>**`FilterSection`** *(object)*: One filter rule, in [CEL](https://cel.dev/overview/cel-overview), read against the record as it stands where the rule runs, such as
-`event.level == "debug"` or `source.name == "dns" && event.dns.question.type == "PTR"`.<br>  Label rules read the record as its source emits it. Mask rules run next, in order, each on the
+`event.level == "debug"` or `source.name == "dns-server-debug" && event.dns.question.type == "PTR"`.<br>  Label rules read the record as its source emits it. Mask rules run next, in order, each on the
 record the one before left. Then drop rules run in order, and the first that matches drops the record. Keep and scrub rules each read a record
 that is sent as it was before any keep rule cut it. The first scrub rule that matches says how
 it is scrubbed. A rule that fails on a record lets it through unchanged. Cannot contain additional properties.
@@ -361,10 +359,6 @@ matches the record and says otherwise. Cannot contain additional properties.
   - <a id="-defs/SecretsSection/properties/folders"></a>**`folders`** *(array)*: Folders of the site's own to look through beside the homes, such as `/projects`. Each is an absolute path with no `..` in it. `/` and system folders are rejected. Default: `[]`.
     - <a id="-defs/SecretsSection/properties/folders/items"></a>**Items** *(string)*
   - <a id="-defs/SecretsSection/properties/scan"></a>**`scan`** *(boolean)*: Once a day counts the files that hold a token in the homes on this host's disks: a tool's login file, a shell file or a project file such as `.env`. The record has counts by owner, sort of place and rule, and of the homes it skipped or didn't finish, by reason. No token, file name or path is sent. `hyperi-agent secrets list` looks again and prints the paths on the host itself. Default: `false`.
-- <a id="-defs/SelectionKeyword"></a>**`SelectionKeyword`**: `none` or `all`.
-  - **One of**
-    - <a id="-defs/SelectionKeyword/oneOf/0"></a>*string*: No services. Must be: `"none"`.
-    - <a id="-defs/SelectionKeyword/oneOf/1"></a>*string*: Every catalogue service on this host. Must be: `"all"`.
 - <a id="-defs/ServiceMetricsSection"></a>**`ServiceMetricsSection`** *(object)*: The services on this host, such as nginx or IIS. Cannot contain additional properties.
   - <a id="-defs/ServiceMetricsSection/properties/enabled"></a>**`enabled`** *(boolean)*: Measures the services found on this host each interval: nginx and Apache on Linux from the status page their own config serves, IIS and SQL Server on Windows from their performance counters, and each endpoint in `scrape`. Off by default, and metrics have to be on. macOS has none, so true is a config error there. The agent never changes a service's config, and one that offers no figures is named once in the log. Default: `false`.
   - <a id="-defs/ServiceMetricsSection/properties/scrape"></a>**`scrape`** *(array)*: Prometheus endpoints on this host to read, such as those of `haproxy`, etcd or an exporter. At most 20. Length must be at most 20. Default: `[]`.
@@ -383,11 +377,10 @@ turns the definition's rules off. Default: `null`.
     - <a id="-defs/ServiceOverride/properties/paths/items"></a>**Items** *(string)*
   - <a id="-defs/ServiceOverride/properties/profile"></a>**`profile`** *(string or null)*: The named set of filter rules the service's definition offers, in place of its default
 one. `filters` replaces it too, and wins. Default: `null`.
-- <a id="-defs/ServiceSelection"></a>**`ServiceSelection`**: Which catalogue services discovery looks for.
-  - **Any of**
-    - <a id="-defs/ServiceSelection/anyOf/0"></a>: `none` or `all`. Refer to *[#/$defs/SelectionKeyword](#-defs/SelectionKeyword)*.
-    - <a id="-defs/ServiceSelection/anyOf/1"></a>*array*: These ids, where found.
-      - <a id="-defs/ServiceSelection/anyOf/1/items"></a>**Items** *(string)*
+- <a id="-defs/ServiceSelection"></a>**`ServiceSelection`**: The services whose log files are read without `profiles` naming them.
+  - **One of**
+    - <a id="-defs/ServiceSelection/oneOf/0"></a>*string*: None of them. Must be: `"none"`.
+    - <a id="-defs/ServiceSelection/oneOf/1"></a>*string*: Every service found on this host. Must be: `"all"`.
 - <a id="-defs/SinkSection"></a>**`SinkSection`**: The sink.
   - **One of**
     - <a id="-defs/SinkSection/oneOf/0"></a>**`type: http`** *object*: HTTPS intake. Cannot contain additional properties.

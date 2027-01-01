@@ -468,7 +468,7 @@ fn a_config_says_where_its_tls_listeners_are() {
             ][..],
         ),
         (
-            "httpd",
+            "apache",
             apache,
             &[
                 "127.0.0.1:443 a.test",

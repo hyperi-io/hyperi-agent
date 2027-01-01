@@ -294,7 +294,19 @@ impl Plan {
             version: String::new(),
             hash,
         };
-        match spec::site_checks(checks) {
+        let known = |written: Vec<Check>| {
+            let unknown = written.iter().find_map(|check| {
+                let service = check.service()?;
+                (!shared.services.contains_key(service)).then(|| {
+                    format!(
+                        "{} reads `{service}`, which is no service the checks know",
+                        check.id
+                    )
+                })
+            });
+            unknown.map_or(Ok(written), Err)
+        };
+        match spec::site_checks(checks).and_then(known) {
             Ok(written) => Ok(Self {
                 set: Set::Site,
                 checks: by_id(&written),

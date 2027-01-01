@@ -727,11 +727,11 @@ fn a_sites_checks_are_read_from_the_environment_as_policy_writes_them() {
 
 #[cfg(not(windows))]
 #[test]
-fn explain_says_why_each_listed_service_is_not_read() {
+fn explain_names_a_profile_with_nothing_for_this_os() {
     let dir = tempfile::tempdir().unwrap();
     let config = write_config(dir.path(), &file_source(dir.path()));
     let text = fs::read_to_string(&config).unwrap();
-    fs::write(&config, format!("discover:\n  services: [iis]\n{text}")).unwrap();
+    fs::write(&config, format!("profiles: [iis]\n{text}")).unwrap();
     let output = agent(&["validate", "--config", &config, "--explain"]);
     assert!(
         output.status.success(),
@@ -739,12 +739,20 @@ fn explain_says_why_each_listed_service_is_not_read() {
         String::from_utf8_lossy(&output.stderr)
     );
     let stdout = String::from_utf8_lossy(&output.stdout);
-    let expected = if cfg!(target_os = "macos") {
-        "no service catalogue for"
+    assert!(
+        stdout.contains("`iis` in profiles adds nothing to the agent on"),
+        "{stdout}"
+    );
+
+    fs::write(&config, format!("discover: {{ services: all }}\n{text}")).unwrap();
+    let output = agent(&["validate", "--config", &config, "--explain"]);
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let wanted = if cfg!(target_os = "macos") {
+        "discover: this build has no service catalogue for"
     } else {
-        "skipped: iis"
+        "skipped: "
     };
-    assert!(stdout.contains(expected), "{stdout}");
+    assert!(stdout.contains(wanted), "{stdout}");
 }
 
 #[cfg(not(windows))]
@@ -2132,9 +2140,9 @@ fn a_service_found_on_the_host_sends_its_metrics() {
     let served =
         format!("http {{ server {{ listen {page}; location = /s {{ stub_status; }} }} }}\n");
     fs::write(&nginx, served).unwrap();
-    let definition = dir.join("web.yaml");
+    let definition = dir.join("shop.yaml");
     let text = format!(
-        "id: web\nname: web\nos: linux\nformat: nginx\nmetrics: stub_status\ninstalled: [{{ file: '{0}' }}]\nconfig: [{{ file: '{0}' }}]\nlogs: [{{ part: access, file: /a.log }}]\n",
+        "id: shop\nname: shop\nos: linux\nformat: nginx\nmetrics: stub_status\ninstalled: [{{ file: '{0}' }}]\nconfig: [{{ file: '{0}' }}]\nlogs: [{{ part: access, file: /a.log }}]\n",
         nginx.display()
     );
     fs::write(&definition, text).unwrap();
@@ -2195,7 +2203,7 @@ fn a_bad_definition_with_metrics_costs_that_service_alone() {
     let definitions = definitions.join(", ");
     let config = dir.join("agent.yaml");
     let text = format!(
-        "state_dir: '{}'\nsources:\n{}sink: {{ type: file, path: '{}' }}\ndiscover: {{ exclude: [left-out], definitions: [{definitions}] }}\nmetrics:\n  otlp: {{ endpoint: 'http://127.0.0.1:9', protocol: http }}\n  services: {{ enabled: true }}\n",
+        "state_dir: '{}'\nsources:\n{}sink: {{ type: file, path: '{}' }}\nleave_out: [left-out]\ndiscover: {{ definitions: [{definitions}] }}\nmetrics:\n  otlp: {{ endpoint: 'http://127.0.0.1:9', protocol: http }}\n  services: {{ enabled: true }}\n",
         dir.join("state").display(),
         file_source(dir),
         dir.join("out.ndjson").display(),

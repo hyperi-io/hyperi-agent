@@ -107,6 +107,7 @@ def test_a_broken_goal_is_refused(more: dict, said: str) -> None:
         ({"on": {"linux": {"readers": {"/x": ["/y"]}}}}, "/x has readers"),
         ({"on": {"linux": {"config": ["etc"]}}}, "does not match"),
         ({"on": {"linux": {"catalogue": ["nginxx"]}}}, "has no nginxx"),
+        ({"on": {"linux": {"catalogue": ["nginx"]}}}, "catalogue/ has its id"),
     ],
 )
 def test_a_broken_service_is_refused(more: dict, said: str) -> None:

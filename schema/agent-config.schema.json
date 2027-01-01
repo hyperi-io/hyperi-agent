@@ -48,7 +48,6 @@
       "default": {
         "containers": false,
         "definitions": [],
-        "exclude": [],
         "overrides": {},
         "rescan_secs": 300,
         "services": "none"
@@ -221,7 +220,7 @@
       }
     },
     "profiles": {
-      "description": "What this host collects, by name and in any order: a level (`low`, `medium` or `high`), overlays such as `web` and `dns`, and services such as `nginx`. Every name is in `docs/reference/profiles.md` in the hyperi-agent repo. They add up. The highest level counts, and with none named it starts at `medium`. With `sources` set, a level and a service's Event Log list do nothing. The Linux, Windows and macOS endpoint integrations take the same names.",
+      "description": "What this host collects, by name and in any order: a level (`low`, `medium` or `high`), overlays such as `web` and `dns`, and services such as `nginx`. Every name is in `docs/reference/profiles.md` in the hyperi-agent repo, and the id of a service definition of your own counts too. They add up. The highest level counts, and with none named it starts at `medium`. With `sources` set, a level and a service's Event Log list do nothing. The Linux, Windows and macOS endpoint integrations take the same names.",
       "type": "array",
       "default": [],
       "items": {
@@ -643,20 +642,12 @@
       "type": "object",
       "properties": {
         "containers": {
-          "description": "With `all` or a service from `profiles`: also read the container logs the service's definition names, such as Docker's containers or Traefik's pods. A service that `services` names is read whole either way. On Linux it also adds the container to auditd's records where the agent can tell which it was.",
+          "description": "Also read the container logs a service's definition names, such as Docker's containers or Traefik's pods. On Linux it also adds the container to auditd's records where the agent can tell which it was.",
           "type": "boolean",
           "default": false
         },
         "definitions": {
           "description": "Service definition files, absolute paths or globs, read beside `services.d/*.yaml` in\nthe config's folder. Each is held to the config's trust check.",
-          "type": "array",
-          "default": [],
-          "items": {
-            "type": "string"
-          }
-        },
-        "exclude": {
-          "description": "The ids to leave out of discovery, whatever turns them on. `metrics.services` leaves them out too. A Windows service's Event Log list stays on: `leave_out` turns off both.",
           "type": "array",
           "default": [],
           "items": {
@@ -679,7 +670,7 @@
           "minimum": 10
         },
         "services": {
-          "description": "`none`, `all`, or a list of catalogue ids.",
+          "description": "`all` reads the log files of every service found, those of a site's own definitions with them. `none` reads those of the services `profiles` names.",
           "$ref": "#/$defs/ServiceSelection",
           "default": "none"
         }
@@ -1011,7 +1002,7 @@
       ]
     },
     "FilterSection": {
-      "description": "One filter rule, in [CEL](https://cel.dev/overview/cel-overview), read against the record as it stands where the rule runs, such as\n`event.level == \"debug\"` or `source.name == \"dns\" && event.dns.question.type == \"PTR\"`.\n\nLabel rules read the record as its source emits it. Mask rules run next, in order, each on the\nrecord the one before left. Then drop rules run in order, and the first that matches drops the record. Keep and scrub rules each read a record\nthat is sent as it was before any keep rule cut it. The first scrub rule that matches says how\nit is scrubbed. A rule that fails on a record lets it through unchanged.",
+      "description": "One filter rule, in [CEL](https://cel.dev/overview/cel-overview), read against the record as it stands where the rule runs, such as\n`event.level == \"debug\"` or `source.name == \"dns-server-debug\" && event.dns.question.type == \"PTR\"`.\n\nLabel rules read the record as its source emits it. Mask rules run next, in order, each on the\nrecord the one before left. Then drop rules run in order, and the first that matches drops the record. Keep and scrub rules each read a record\nthat is sent as it was before any keep rule cut it. The first scrub rule that matches says how\nit is scrubbed. A rule that fails on a record lets it through unchanged.",
       "type": "object",
       "properties": {
         "action": {
@@ -2102,21 +2093,6 @@
       },
       "additionalProperties": false
     },
-    "SelectionKeyword": {
-      "description": "`none` or `all`.",
-      "oneOf": [
-        {
-          "description": "No services.",
-          "type": "string",
-          "const": "none"
-        },
-        {
-          "description": "Every catalogue service on this host.",
-          "type": "string",
-          "const": "all"
-        }
-      ]
-    },
     "ServiceMetricsSection": {
       "description": "The services on this host, such as nginx or IIS.",
       "type": "object",
@@ -2189,18 +2165,17 @@
       "additionalProperties": false
     },
     "ServiceSelection": {
-      "description": "Which catalogue services discovery looks for.",
-      "anyOf": [
+      "description": "The services whose log files are read without `profiles` naming them.",
+      "oneOf": [
         {
-          "description": "`none` or `all`.",
-          "$ref": "#/$defs/SelectionKeyword"
+          "description": "None of them.",
+          "type": "string",
+          "const": "none"
         },
         {
-          "description": "These ids, where found.",
-          "type": "array",
-          "items": {
-            "type": "string"
-          }
+          "description": "Every service found on this host.",
+          "type": "string",
+          "const": "all"
         }
       ]
     },

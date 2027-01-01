@@ -75,7 +75,7 @@ On a local disk the agent lets go of a file when another program opens it, as Wi
 
 ## Container hosts
 
-`profiles: [container]` or `discover.services: all` reads the logs Docker and Kubernetes write on the host. Name `dns` and `proxy` beside `container` for CoreDNS and ingress. `discover.containers: true` adds those inside containers, such as culvert's VPN sign-ins, and system pods. A definition you name in `discover.services` needs no switch. Output a runtime sends to the journal (Podman, Docker's `journald` driver) comes with the journal. Application pod logs, events and container metrics stay with the cluster's tooling.
+`profiles: [container]` or `discover.services: all` reads the logs Docker and Kubernetes write on the host. Name `dns` and `proxy` beside `container` for CoreDNS and ingress. `discover.containers: true` adds those inside containers, such as culvert's VPN sign-ins, and system pods. Output a runtime sends to the journal (Podman, Docker's `journald` driver) comes with the journal. Application pod logs, events and container metrics stay with the cluster's tooling.
 
 - Docker: the daemon's journal, and each container's json-file log under the `data-root` that dockerd's `--data-root` or `/etc/docker/daemon.json` names, or the snap's own daemon.json for `docker-snap`. On Windows Server, its events and the same logs, once the agent [may read them](services.md#docker-on-windows). Each container record has `container_id`, plus `container` and `image` where the container's `config.v2.json` can be read.
 - Kubernetes node: kubelet, containerd, CRI-O, etcd, k3s and RKE2 logs, and the kube-proxy, CNI, CoreDNS, ingress and control-plane pod logs. Each record has `namespace`, `pod` and `container` from its path.

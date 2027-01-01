@@ -45,7 +45,7 @@ The OSes where the agent or an endpoint integration uses the name. `connections`
 
 ## Services
 
-What the agent reads of each. `events` is an Event Log list in the default collection. `logs` is what its service definition reads: log files, the journal or an Event Log channel. `container logs` need `discover.containers: true`, or their definition named in `discover.services`. That is the service's own name, except for `etcd-pods`, `falco-pods` and `docker-snap`. A service with none is a name the endpoint integrations use. The agent has no service definitions for macOS.
+What the agent reads of each. `events` is an Event Log list in the default collection. `logs` is what its service definition reads: log files, the journal or an Event Log channel. `container logs` need `discover.containers: true`. A service with none is a name the endpoint integrations use. The agent has no service definitions for macOS.
 
 <details>
 <summary>Every service and what the agent reads of it</summary>
