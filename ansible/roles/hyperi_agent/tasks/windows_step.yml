@@ -17,7 +17,7 @@
         parameters: "{{ {'Folder': hyperi_agent_folder} | combine(hyperi_agent_step) }}"
       register: hyperi_agent_did
       check_mode: false
-      no_log: "{{ hyperi_agent_step.Action == 'configure' and not hyperi_agent_show_config | bool }}"
+      no_log: "{{ hyperi_agent_step.Action == 'configure' }}"
   rescue:
     # The module gives what the script threw in error, with no msg.
     - name: Say what failed

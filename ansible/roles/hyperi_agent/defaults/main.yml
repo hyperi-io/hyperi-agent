@@ -10,12 +10,14 @@
 hyperi_agent_state: present
 # With absent, true also removes records the agent hadn't sent.
 hyperi_agent_purge: false
-# Empty takes the newest at install and stays there. A version, 0.6.5 or later, moves the host to it.
+# Empty takes the newest at install and stays there. A version, 0.6.6 or later, moves the host to it.
 hyperi_agent_version: ""
 # agent.yaml as a mapping. A key here wins over the shared settings below.
 hyperi_agent_config: {}
 # Replaces the profiles the host's groups bring.
 hyperi_agent_profiles: []
+# The ids of your own service definitions, each with its OSes, so that profiles can name them: {shop: [linux]}.
+hyperi_agent_own_services: {}
 # Empty leaves a service the site stopped or masked as it is. started or stopped sets it.
 hyperi_agent_service_state: ""
 # A host in none of these groups needs it set.

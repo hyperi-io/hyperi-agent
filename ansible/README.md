@@ -41,21 +41,22 @@ Read [Deploying to a fleet](shared/fleet.md) for groups and their profiles, upgr
 
 - Linux: SSH, Python and sudo. The agent comes from HyperI's signed apt, dnf, zypper or apk repo, or from the tarball where rpm is older than 4.16.
 - Windows: SSH, WinRM or PSRP, as an administrator. Over SSH, set `ansible_shell_type` to `cmd`, or to `powershell` where that's the default shell.
-- macOS: SSH and sudo, with no Python. Ansible can't grant [Full Disk Access](https://github.com/hyperi-io/hyperi-agent/blob/main/docs/install.md#macos), so a profile from the MDM or a user has to.
+- macOS 13 or later on Apple silicon: SSH and sudo, with no Python. A source in a folder macOS protects, such as Documents, needs Full Disk Access. Ansible can't grant that, so a profile from the MDM or a user has to.
 
 ## Settings
 
-Only `hyperi_receiver_address` is needed. `hyperi_agent_config` takes any key of the agent's [config](https://github.com/hyperi-io/hyperi-agent/blob/main/docs/configuration.md).
+Only `hyperi_receiver_address` is needed. `hyperi_agent_config` takes any key of the agent's [config](https://github.com/hyperi-io/hyperi-agent/blob/main/docs/configuration.md) but `profiles` and `leave_out`, which have settings of their own.
 
 | Setting | Default | What it does |
 |---|---|---|
 | `hyperi_receiver_address` | empty | Where events go, a host name or an https URL |
 | `hyperi_agent_config` | `{}` | The agent's config, which wins over the other settings |
-| `hyperi_agent_version` | empty | 0.6.5 or later, or empty for the newest at first install |
+| `hyperi_agent_version` | empty | 0.6.6 or later, or empty for the newest at first install |
 | `hyperi_agent_state` | `present` | `absent` removes the agent |
 | `hyperi_agent_purge` | `false` | With `absent`, removes unsent records too |
 | `hyperi_agent_service_state` | empty | `started` or `stopped`, or empty to leave it as it is |
 | `hyperi_agent_profiles` | `[]` | Replaces the profiles of the host's groups |
+| `hyperi_agent_own_services` | `{}` | The ids of your own service definitions, such as `{shop: [linux]}`, so profiles can name them |
 | `hyperi_agent_os` | the host's group | The OS of a host in no OS group, named by `-e hyperi_hosts` |
 | `hyperi_agent_downloads` | HyperI's downloads | A mirror of them |
 | `hyperi_agent_arrival_check` | empty | Your task file that fails when no events arrived |

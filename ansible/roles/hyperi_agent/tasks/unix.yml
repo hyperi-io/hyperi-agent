@@ -45,6 +45,12 @@
                       and (hyperi_agent_host.cut | bool
                            or (hyperi_agent_host.present | bool and hyperi_agent_host.has_config | bool))))) }}
 
+- name: Stop on an agent too old for the role
+  ansible.builtin.assert:
+    that: hyperi_agent_state == 'absent' or hyperi_agent_due | bool or hyperi_agent_installed is version(hyperi_agent_oldest, '>=')
+    quiet: true
+    fail_msg: "{{ hyperi_agent_too_old }}"
+
 - name: Remove the agent
   ansible.builtin.include_tasks: unix_remove.yml
   when: hyperi_agent_state == 'absent'
@@ -80,7 +86,9 @@
         cmd: install.sh
         executable: /bin/sh
       environment:
-        HYPERI_AGENT_URL: "{{ hyperi_agent_downloads }}/{{ hyperi_agent_os }}/{{ 'v' ~ hyperi_agent_version if hyperi_agent_version else 'latest' }}"
+        HYPERI_AGENT_URL: >-
+          {{ hyperi_agent_downloads | regex_replace('/+$', '') }}/{{ hyperi_agent_os }}/{{
+          'v' ~ hyperi_agent_version if hyperi_agent_version else 'latest' }}
       register: hyperi_agent_ran
       # The new config may be what gets an agent that doesn't stay up going.
       failed_when: hyperi_agent_ran.rc != 0 and "is installed, but the service isn't running" not in hyperi_agent_ran.stdout
@@ -95,7 +103,9 @@
         cmd: unix.sh putback {{ hyperi_agent_held | bool | lower }}
         executable: /bin/sh
       register: hyperi_agent_back
-      when: hyperi_agent_configured is not unreachable and 'undone=true' not in hyperi_agent_configured.stdout_lines | default([])
+      when: >-
+        hyperi_agent_diff is not unreachable and hyperi_agent_configured is not unreachable
+        and 'undone=true' not in hyperi_agent_configured.stdout_lines | default([])
 
     - name: Say what failed
       ansible.builtin.fail:

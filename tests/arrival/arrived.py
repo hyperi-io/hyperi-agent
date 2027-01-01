@@ -31,9 +31,11 @@ LEVELS = ("low", "medium", "high")
 AUDIT = re.compile(r"audit\((\d+\.\d+:\d+)\)")
 # What auditd wrote, less the time and listener's name a receiver can put in front.
 WRITTEN = re.compile(r"type=\S+ msg=audit\(.*")
-EVENT_ID = re.compile(r"(?i)event_?id[^\n]*=(\d+)(?:\n|$)")
+EVENT_ID = re.compile(r"(?i)(?<![a-z_])event_?id[^\n]*=(\d+)(?:\n|$)")
 # The event a numbered line is on Windows. The start of the program that made it has the text too.
 LINE_ID = "900"
+# An argument of a program, as the start of the one that wrote a line has its text too.
+ARGUMENT = re.compile(r"(?:^|=)args=|\ba\d+=")
 MARKER = re.compile(r"[a-z][a-z0-9]{5,14}")
 MOST_LINES = 99_999
 
@@ -122,7 +124,8 @@ def shows(event: Sequence[str], on: Case, marker: str) -> bool:
     whole = "\n".join(event)
     if "log" in on:
         has_id = set(map(str, on["ids"])) & set(EVENT_ID.findall(whole))
-        if on["log"] not in whole or not has_id:
+        in_log = re.search(rf"(?m)(?:^|=){re.escape(on['log'])}$", whole)
+        if not in_log or not has_id:
             return False
     wanted = (one.replace("{marker}", alone(marker)) for one in on["has"])
     return all(re.search(one, whole) for one in wanted)
@@ -171,7 +174,8 @@ def faults(
         whole = "\n".join(event)
         if is_windows and LINE_ID not in EVENT_ID.findall(whole):
             continue
-        numbers = re.findall(rf"{alone(marker)} line (\d{{5}}) end", whole)
+        said = "\n".join(one for one in whole.splitlines() if not ARGUMENT.search(one))
+        numbers = re.findall(rf"{alone(marker)} line (\d{{5}}) end", said)
         came.update({int(number) for number in numbers})
     asked = range(first, lines + 1)
     if lost := [number for number in asked if number not in came]:
@@ -218,6 +222,8 @@ def main() -> int:
         return 0
     if not args.arrived:
         parser.error("check needs the file of what arrived")
+    if not picked and not args.lines:
+        parser.error("nothing to check: give --lines, or --have integration on a Mac")
     text = args.arrived.read_text(encoding="utf-8", errors="replace")
     wrong = faults(
         text,
@@ -230,7 +236,8 @@ def main() -> int:
     for one in wrong:
         print(one, file=sys.stderr)
     if not wrong:
-        print(f"{len(picked)} events and {args.lines} lines arrived")
+        lines = args.lines - args.first + 1 if args.lines else 0
+        print(f"{len(picked)} events and {lines} lines arrived")
     return 1 if wrong else 0
 
 

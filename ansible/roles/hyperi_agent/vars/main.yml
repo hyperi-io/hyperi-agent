@@ -27,6 +27,12 @@ hyperi_agent_sends_twice: >-
   {{ hyperi_agent_marks[hyperi_agent_os] }} says an endpoint integration is on this host and sends for itself,
   so every event would arrive twice. Set hyperi_forward to false to leave the sending to the agent.
 
+# Older agents don't know every profile in names.json.
+hyperi_agent_oldest: 0.6.6
+hyperi_agent_too_old: >-
+  hyperi-agent {{ hyperi_agent_installed }} is on this host, and this role needs {{ hyperi_agent_oldest }} or later.
+  Set hyperi_agent_version to upgrade it.
+
 # What the integration left can also be there when it no longer sends, so this only warns.
 hyperi_agent_beside_says: >-
   An endpoint integration is on this host. Every event arrives twice
@@ -53,6 +59,10 @@ hyperi_agent_text: |
   # Written by Ansible, which puts back any change made here.
   {{ hyperi_agent_wanted | to_nice_json(indent=2, ensure_ascii=false) }}
 hyperi_agent_sha1: "{{ hyperi_agent_text | hash('sha1') }}"
+# What the check of a delivery goes by, with the agent's own defaults.
+hyperi_agent_log_level: "{{ hyperi_agent_wanted.log.level | default('info') | lower }}"
+hyperi_agent_failing_secs: "{{ hyperi_agent_wanted.pipeline.sink_failing_secs | default(300) | int }}"
+hyperi_agent_max_wait_secs: "{{ hyperi_agent_wanted.pipeline.max_wait_ms | default(0) | int // 1000 }}"
 # Each receiver as host,port with a space between them, and none behind a proxy.
 hyperi_agent_receivers: >-
   {%- if hyperi_agent_wanted.sink.proxy | default('none') == 'none' -%}

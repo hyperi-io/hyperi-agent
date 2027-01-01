@@ -8,6 +8,7 @@
 
 //! Runs a service definition's three discovery steps against a host.
 
+use std::cell::{Cell, OnceCell};
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -685,6 +686,7 @@ impl DefinedService {
             config,
             copy: self.copy_of(installed),
             entries: Vec::new(),
+            last_set: OnceCell::new(),
             broken: None,
             partial: false,
             values: BTreeMap::new(),
@@ -886,6 +888,8 @@ struct Scope<'a> {
     config: &'a Path,
     copy: Option<String>,
     entries: Vec<Entry>,
+    /// Where in `entries` each folded name was set last, once a value has asked.
+    last_set: OnceCell<HashMap<String, usize>>,
     /// Why the config file is there and cannot be read: its settings are not defaulted.
     broken: Option<String>,
     /// Part of the config was refused, so a setting it may hold is not defaulted either.
@@ -1210,22 +1214,37 @@ impl Scope<'_> {
     }
 
     /// `text` with each `$name` and `${name}` filled from the config's own settings, the last
-    /// one set winning.
+    /// one set winning. The account a service runs as can write some configs, so nothing here grows
+    /// past `MAX_DEFINE`.
     fn expand_settings(&self, text: &str) -> Result<String, String> {
-        let setting = |name: &str| {
-            let wanted = fold(name);
-            let entry = self.entries.iter().rfind(|e| fold(&e.name) == wanted)?;
-            entry.args.first().cloned()
-        };
+        let too_long = || format!("a setting is over {MAX_DEFINE} bytes with its variables filled");
+        if text.len() > MAX_DEFINE {
+            return Err(too_long());
+        }
+        let last_set = self.last_set.get_or_init(|| {
+            let names = self.entries.iter().map(|e| fold(&e.name));
+            names.zip(0..).collect()
+        });
         let mut filled = text.to_owned();
         for _ in 0..MAX_DEPTH {
-            let next = substitute(&filled, &setting, Unset::Fail)
-                .ok_or_else(|| format!("`{text}` names a variable the config does not set"))?;
+            let room = Cell::new(Some(MAX_DEFINE));
+            let setting = |name: &str| {
+                let entry = &self.entries[*last_set.get(&fold(name))?];
+                let value = entry.args.first()?;
+                room.set(room.get().and_then(|left| left.checked_sub(value.len())));
+                room.get().map(|_| value.clone())
+            };
+            let next = substitute(&filled, &setting, Unset::Fail);
+            if room.get().is_none() {
+                return Err(too_long());
+            }
+            let next =
+                next.ok_or_else(|| format!("`{text}` names a variable the config does not set"))?;
             if next == filled {
                 return Ok(filled);
             }
             if next.len() > MAX_DEFINE {
-                break;
+                return Err(too_long());
             }
             filled = next;
         }

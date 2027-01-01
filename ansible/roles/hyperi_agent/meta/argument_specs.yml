@@ -19,7 +19,7 @@ argument_specs:
         type: bool
         default: false
       hyperi_agent_version:
-        description: The version to install, 0.6.5 or later. Empty takes the newest at install and stays there.
+        description: The version to install, 0.6.6 or later. Empty takes the newest at install and stays there.
         default: ""
       hyperi_agent_config:
         description: The agent's config, agent.yaml, as a mapping.
@@ -29,6 +29,10 @@ argument_specs:
         description: Replaces the profiles that the host's groups bring.
         type: raw
         default: []
+      hyperi_agent_own_services:
+        description: The ids of your own service definitions, each with the list of its OSes, so that profiles can name them.
+        type: dict
+        default: {}
       hyperi_agent_service_state:
         description: started or stopped sets the service. Empty leaves one the site stopped or masked as it is.
         choices: ["", started, stopped]

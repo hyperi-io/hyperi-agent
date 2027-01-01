@@ -14,6 +14,7 @@
   ansible.builtin.set_fact:
     hyperi_agent_failed: ""
     hyperi_agent_configured: {}
+    hyperi_agent_diff: {}
 
 # One failed host ends the play for its whole batch, so it fails once the others are done too.
 - name: Deploy or remove the agent

@@ -1333,14 +1333,14 @@ impl<'a> Lighttpd<'a> {
             return Item::Skip;
         };
         let Some(mut text) = self.value(value) else {
-            self.set.remove(name);
+            self.set.remove(&variable(name));
             return Item::Setting(name.to_owned(), value.trim().to_owned());
         };
-        if adds && let Some(before) = self.set.get(name) {
+        if adds && let Some(before) = self.set.get(&variable(name)) {
             text.insert_str(0, before);
         }
         if text.len() <= MAX_DEFINE {
-            self.set.insert(name.to_owned(), text.clone());
+            self.set.insert(variable(name), text.clone());
         }
         Item::Setting(name.to_owned(), text)
     }
@@ -1357,9 +1357,11 @@ impl<'a> Lighttpd<'a> {
                 rest = &quoted[end + 1..];
             } else {
                 let (name, after) = split_name(rest);
-                let set = self.set.get(name);
-                out.push_str(set.or_else(|| self.set.get(&format!("var.{name}")))?);
+                out.push_str(self.set.get(&variable(name))?);
                 rest = after;
+            }
+            if out.len() > MAX_DEFINE {
+                return None;
             }
             rest = rest.trim_start();
             match rest.strip_prefix('+') {
@@ -1368,7 +1370,7 @@ impl<'a> Lighttpd<'a> {
             }
         }
         let ends = rest.is_empty() || rest.starts_with(['#', '}']);
-        (ends && out.len() <= MAX_DEFINE).then_some(out)
+        ends.then_some(out)
     }
 }
 
@@ -1376,6 +1378,15 @@ impl<'a> Lighttpd<'a> {
 fn split_name(text: &str) -> (&str, &str) {
     let ends = |c: char| !(c.is_ascii_alphanumeric() || "._-".contains(c));
     text.split_at(text.find(ends).unwrap_or(text.len()))
+}
+
+/// `name` in full, as lighttpd puts `var.` before one without a dot.
+fn variable(name: &str) -> String {
+    if name.contains('.') {
+        name.to_owned()
+    } else {
+        format!("var.{name}")
+    }
 }
 
 /// What follows the `{` of the lighttpd condition that `line` opens, or `line` where it opens none.
@@ -1386,9 +1397,10 @@ fn past_condition(line: &str) -> &str {
         if !line.starts_with('$') && split_name(line).0 != "else" {
             return line;
         }
-        let mut quoted = false;
+        let (mut quoted, mut escaped) = (false, false);
         let opens = line.char_indices().find(|(_, c)| {
-            quoted ^= *c == '"';
+            quoted ^= *c == '"' && !escaped;
+            escaped = *c == '\\' && !escaped;
             *c == '{' && !quoted
         });
         let Some((at, _)) = opens else {
@@ -1619,6 +1631,9 @@ mod tests {
                 "} else $HTTP[\"url\"] =~ \"^/{2}\" { k = \"v\" }",
                 set("k", "v"),
             ),
+            ("$HTTP[\"url\"] =~ \"\\\"\" { k = \"w\" }", set("k", "w")),
+            ("root += \"/w\"", set("root", "/v/w")),
+            ("var.root = \"/v\"", set("var.root", "/v")),
             ("$HTTP[\"host\"] == \"a\" {", Item::Skip),
             ("else {", Item::Skip),
             ("}", Item::Skip),

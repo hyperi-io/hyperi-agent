@@ -214,6 +214,12 @@
         </enum>
       </elements>
     </policy>
+    <policy name="DiscoverContainers" class="Machine" displayName="$(string.DiscoverContainers)" explainText="$(string.DiscoverContainers_Help)" key="Software\Policies\HyperI\Agent\discover" valueName="containers">
+      <parentCategory ref="Discovery" />
+      <supportedOn ref="SUPPORTED_HyperIAgent" />
+      <enabledValue><string>true</string></enabledValue>
+      <disabledValue><string>false</string></disabledValue>
+    </policy>
     <policy name="DiscoverDefinitions" class="Machine" displayName="$(string.DiscoverDefinitions)" explainText="$(string.DiscoverDefinitions_Help)" key="Software\Policies\HyperI\Agent\discover" presentation="$(presentation.DiscoverDefinitions)">
       <parentCategory ref="Discovery" />
       <supportedOn ref="SUPPORTED_HyperIAgent" />

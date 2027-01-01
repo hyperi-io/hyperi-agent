@@ -153,7 +153,7 @@ jobs:
             ':!shared/rules/settings.json' ':!shared/rules/settings.schema.json' \
             ':!shared/rules/samples' ':!shared/rules/workflow' ':!shared/compliance/cases' \
             ':!shared/compliance/config-cases' ':!shared/compliance/examples' ':!shared/tests' \
-            ':!shared/ansible/cases.json' ':!shared/ansible/inventory' ':!*.md'; then
+            ':!shared/ansible/shared/cases.json' ':!shared/ansible/shared/inventory' ':!*.md'; then
             type=fix
             printf '\nMerging this releases the repo. Run its review for a release first.\n' >> "$RUNNER_TEMP/body.md"
           fi

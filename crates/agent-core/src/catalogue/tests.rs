@@ -1266,8 +1266,10 @@ fn a_keyvalue_config_skips_blocks_documents_defaults_and_names_other_settings() 
     let conf = "#  TAG: acc\n#Default:\n# acc daemon:/var/d.log squid\na: /v/colon.log\n\
                 b \"/v/q q.log\" extra\nblk {\n  a /v/inner.log\n}\nbase = /srv\n\
                 log = $base/x.log\nbad = $missing/x.log\nlist = /v/1.log:/v/2.log\nloop = $loop/x\n";
-    let host = Mem::default().file("/c/kv.conf", conf);
-    let cases: [(&str, Want<'_>); 9] = [
+    let long = "x".repeat(3000);
+    let conf = format!("{conf}long = {long}\ntwice = $long$long\nover = {long}{long}\n");
+    let host = Mem::default().file("/c/kv.conf", &conf);
+    let cases: [(&str, Want<'_>); 11] = [
         ("{ setting: a }", Ok(&["-/p /v/colon.log"])),
         ("{ setting: b, word: 1 }", Ok(&["-/p /v/q q.log"])),
         (
@@ -1290,6 +1292,14 @@ fn a_keyvalue_config_skips_blocks_documents_defaults_and_names_other_settings() 
         (
             "{ setting: bad, expand_settings: true }",
             Err(&["`$missing/x.log` names a variable the config does not set"]),
+        ),
+        (
+            "{ setting: twice, expand_settings: true }",
+            Err(&["a setting is over 4096 bytes with its variables filled"]),
+        ),
+        (
+            "{ setting: over, expand_settings: true }",
+            Err(&["a setting is over 4096 bytes with its variables filled"]),
         ),
         (
             "{ setting: none, default: /v/dflt.log }",

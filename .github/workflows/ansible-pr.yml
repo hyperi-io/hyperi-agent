@@ -48,9 +48,9 @@ jobs:
 
       - name: Build and install the collection
         run: |
-          uvx --from "$ANSIBLE_CORE" ansible-galaxy collection build ansible --output-path dist
-          uvx --from "$ANSIBLE_CORE" ansible-galaxy collection install dist/hyperi-agent-*.tar.gz
+          uvx --exclude-newer P7D --from "$ANSIBLE_CORE" ansible-galaxy collection build ansible --output-path dist
+          uvx --exclude-newer P7D --from "$ANSIBLE_CORE" ansible-galaxy collection install dist/hyperi-agent-*.tar.gz
 
       - name: Lint it
         working-directory: ansible
-        run: uvx --with "$ANSIBLE_CORE" ansible-lint==26.11.1 --strict
+        run: uvx --exclude-newer P7D --with "$ANSIBLE_CORE" ansible-lint==26.11.1 --strict

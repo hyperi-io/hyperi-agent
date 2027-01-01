@@ -29,6 +29,7 @@
   "retired": [
     {"name": "collection.level", "now": "`profiles`"},
     {"name": "collection.overlays", "now": "`profiles` and `leave_out`"},
+    {"name": "discover.exclude", "now": "`leave_out`"},
     {"name": "checks.tls.enabled", "now": "`tls-check` in `profiles`"},
     {"name": "hyperi_tls_check", "now": "`tls-check` in `profiles`"},
     {"name": "hyperi_audit_compliance", "now": "`tls-check` in `profiles`"},

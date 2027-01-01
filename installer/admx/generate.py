@@ -183,6 +183,7 @@ CHOICES = (
         "Services",
         example="all or none",
     ),
+    Choice("discover.containers", "Discovery", "Read the logs inside containers"),
     Choice(
         "discover.definitions",
         "Discovery",

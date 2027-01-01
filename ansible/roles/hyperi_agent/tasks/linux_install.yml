@@ -43,7 +43,7 @@
 
     - name: Add the repo (apt)
       ansible.builtin.copy:
-        content: "deb [signed-by=/etc/apt/keyrings/hyperi-packages.asc] {{ hyperi_agent_downloads }}/apt stable main\n"
+        content: "deb [signed-by=/etc/apt/keyrings/hyperi-packages.asc] {{ hyperi_agent_downloads | regex_replace('/+$', '') }}/apt stable main\n"
         dest: /etc/apt/sources.list.d/hyperi-agent.list
         mode: "0644"
 
@@ -81,7 +81,7 @@
         content: |
           [hyperi-agent]
           name=hyperi-agent
-          baseurl={{ hyperi_agent_downloads }}/rpm/release/$basearch
+          baseurl={{ hyperi_agent_downloads | regex_replace('/+$', '') }}/rpm/release/$basearch
           enabled=1
           gpgcheck=1
           repo_gpgcheck=1
@@ -105,7 +105,10 @@
           - install
           - --oldpackage
           - "hyperi-agent{{ '=' ~ hyperi_agent_version if hyperi_agent_version else '' }}"
+      register: hyperi_agent_zypper
       changed_when: true
+      # 102 and 103 ask for a restart after an install that worked, and 106 had to skip another repo.
+      failed_when: hyperi_agent_zypper.rc not in [0, 102, 103, 106]
       when: hyperi_agent_move | bool and hyperi_agent_method == 'zypper'
 
 - name: Install from the apk repo
@@ -120,7 +123,7 @@
     - name: Add the repo (apk)
       ansible.builtin.lineinfile:
         path: /etc/apk/repositories
-        line: "{{ hyperi_agent_downloads }}/apk/release"
+        line: "{{ hyperi_agent_downloads | regex_replace('/+$', '') }}/apk/release"
 
     - name: Install the package (apk)
       ansible.builtin.command:

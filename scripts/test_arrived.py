@@ -199,6 +199,33 @@ def test_the_start_of_the_program_that_wrote_a_line_is_not_the_line() -> None:
 
 
 @pytest.mark.parametrize(
+    "start",
+    [
+        json.dumps({"event": {"args": ["logger", arrived.numbered(MARK, 1)]}}),
+        AUDIT.format(
+            "EXECVE", 43, f'argc=2 a0="logger" a1="{arrived.numbered(MARK, 1)}"'
+        ),
+    ],
+)
+def test_the_start_of_logger_is_not_the_line_it_wrote(start: str) -> None:
+    lost = ["1 of 2 lines did not arrive, the first is 1"]
+    assert check([*LINUX[:-2], start, LINES[1]]) == lost
+    assert check([*LINUX, start]) == []
+
+
+def test_a_field_that_ends_like_the_id_and_a_log_named_in_the_text_dont_count() -> None:
+    on = arrived.cases(arrived.CASES, "windows", "low", [])["account-added"]
+    other = {"channel": "System", "parent_event_id": 4720, "text": f"Security {MARK}"}
+    for fields in (
+        other,
+        {**other, "channel": "Security"},
+        {**other, "event_id": 4720},
+    ):
+        record = arrived.records(json.dumps(fields))
+        assert not arrived.shows(record, on, MARK), fields
+
+
+@pytest.mark.parametrize(
     ("log", "number", "shown"),
     [("Security", 4720, True), ("Security", 47, False), ("System", 4720, False)],
 )
@@ -246,6 +273,16 @@ def test_the_command_ends_with_what_it_found(
     )
     assert ran.returncode == code
     assert says in ran.stdout + ran.stderr
+
+
+def test_a_check_of_nothing_is_an_error(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    (tmp_path / "none").write_text("", encoding="utf-8")
+    asked = ["check", "--os", "macos", "--marker", MARK, str(tmp_path / "none")]
+    monkeypatch.setattr(sys, "argv", ["arrived.py", *asked])
+    with pytest.raises(SystemExit, match="2"):
+        arrived.main()
 
 
 @pytest.mark.parametrize(

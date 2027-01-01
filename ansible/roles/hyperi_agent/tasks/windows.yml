@@ -36,7 +36,7 @@
     hyperi_agent_found: "{{ hyperi_agent_read }}"
     hyperi_agent_installed: "{{ hyperi_agent_read.version }}"
     hyperi_agent_due: >-
-      {{ hyperi_agent_read.version == '' or hyperi_agent_read.cut_due
+      {{ hyperi_agent_read.version == '' or hyperi_agent_read.service == '' or hyperi_agent_read.cut_due
          or hyperi_agent_version not in ['', hyperi_agent_read.version] }}
     hyperi_agent_stopped: "{{ hyperi_agent_read.cut_stopped if hyperi_agent_read.cut else hyperi_agent_off | bool }}"
     hyperi_agent_held: >-
@@ -46,6 +46,12 @@
                   or (hyperi_agent_read.cut_stopped if hyperi_agent_read.cut else hyperi_agent_off | bool))) }}
     hyperi_agent_start_mode: >-
       {{ {'stopped': 'Disabled', 'started': 'Auto'}[hyperi_agent_service_state] | default(hyperi_agent_read.start_mode) }}
+
+- name: Stop on an agent too old for the role
+  ansible.builtin.assert:
+    that: hyperi_agent_state == 'absent' or hyperi_agent_due | bool or hyperi_agent_installed is version(hyperi_agent_oldest, '>=')
+    quiet: true
+    fail_msg: "{{ hyperi_agent_too_old }}"
 
 - name: Remove the agent
   ansible.builtin.include_tasks: windows_remove.yml
@@ -76,7 +82,10 @@
       ansible.builtin.debug:
         msg: "The service is {{ hyperi_agent_found.service or 'missing' }} and would be {{ 'stopped' if hyperi_agent_held | bool else 'started' }}"
       changed_when: true
-      when: hyperi_agent_installed != '' and (hyperi_agent_found.service == 'Running') == (hyperi_agent_held | bool)
+      # One the site disabled goes on until it's stopped.
+      when: >-
+        hyperi_agent_installed != '' and (hyperi_agent_found.service == 'Running') == (hyperi_agent_held | bool)
+        and (not hyperi_agent_held | bool or hyperi_agent_stopped | bool or hyperi_agent_service_state == 'stopped')
 
     - name: Say that the service would start another way
       ansible.builtin.debug:
@@ -100,6 +109,7 @@
       vars:
         hyperi_agent_step:
           Action: install
+          Ran: "{{ hyperi_agent_found.service == 'Running' }}"
           Downloads: "{{ hyperi_agent_downloads }}"
           Version: "{{ hyperi_agent_version }}"
           Held: "{{ hyperi_agent_held }}"
@@ -126,6 +136,9 @@
           Stopped: "{{ hyperi_agent_stopped }}"
           StartMode: "{{ hyperi_agent_found.start_mode }}"
           Fresh: "{{ hyperi_agent_due }}"
+          LogLevel: "{{ hyperi_agent_log_level }}"
+          FailingSecs: "{{ hyperi_agent_failing_secs }}"
+          MaxWaitSecs: "{{ hyperi_agent_max_wait_secs }}"
           Receivers: "{{ hyperi_agent_receivers | default('', true) }}"
 
     - name: Say what the run couldn't check
@@ -135,7 +148,7 @@
 
     - name: Run the site's own arrival check
       ansible.builtin.include_tasks: "{{ hyperi_agent_arrival_check }}"
-      when: hyperi_agent_arrival_check != ''
+      when: hyperi_agent_arrival_check != '' and not hyperi_agent_held | bool
 
     - name: End the run on this host
       ansible.builtin.include_tasks: windows_step.yml

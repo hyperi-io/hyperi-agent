@@ -240,7 +240,7 @@ OWN = [
             "hyperi_attack_labels": True,
             "hyperi_containers": True,
             "hyperi_tls_check_profile": "mozilla-modern",
-            "hyperi_agent_config": {"discover": {"services": ["nginx"]}},
+            "hyperi_agent_config": {"discover": {"services": "all"}},
         },
         "config": {
             "sink": {
@@ -249,15 +249,26 @@ OWN = [
             },
             "attack_labels": True,
             "checks": {"tls": {"profile": "mozilla-modern"}},
-            "discover": {"containers": True, "services": ["nginx"]},
+            "discover": {"containers": True, "services": "all"},
             "profiles": ["low", "web"],
         },
+    },
+    {
+        "name": "a service the site defines itself",
+        "os": "linux",
+        "groups": {"all": {"hyperi_profiles_all": ["shop", "iis"]}},
+        "vars": {
+            "hyperi_agent_own_services": {"shop": ["linux"], "iis": ["linux"]},
+            "hyperi_leave_out": ["iis"],
+        },
+        "profiles": ["shop"],
+        "leave_out": ["iis"],
     },
 ]
 
 # What windows.ps1 reads on a host whose agent runs, on one it was stopped on, and on one without it.
 RUNS = {
-    "version": "0.6.4",
+    "version": "0.6.6",
     "present": True,
     "cut": False,
     "cut_stopped": False,
@@ -301,6 +312,11 @@ def sink(*urls: str, **more: Any) -> dict[str, Any]:
     return {"hyperi_agent_config": {"sink": {"endpoints": endpoints, **more}}}
 
 
+def sink_and(**more: Any) -> dict[str, Any]:
+    """Return the setting that adds these sections to the agent's config."""
+    return {"hyperi_agent_config": more}
+
+
 # The answers, the steps they lead to, and the parameters of the last one that isn't finish.
 WINDOWS = [
     {
@@ -322,16 +338,39 @@ WINDOWS = [
         },
     },
     {
+        "name": "windows: an agent too old for the role",
+        "answers": {"read": {**RUNS, "version": "0.6.5"}},
+        "steps": ["read"],
+        "error": "this role needs 0.6.6 or later",
+    },
+    {
+        "name": "windows: an agent whose service is gone",
+        "answers": {"read": {**RUNS, "service": "", "start_mode": ""}, **WROTE},
+        "steps": INSTALLED,
+        "given": {"Fresh": "True", "Held": "False"},
+    },
+    {
+        "name": "windows: what the check of a delivery goes by",
+        "answers": {"read": RUNS, **WROTE},
+        "vars": sink_and(
+            agent={"fields": {"level": "error"}},
+            log={"level": "WARN"},
+            pipeline={"sink_failing_secs": 60, "max_wait_ms": 90000},
+        ),
+        "steps": CONFIGURED,
+        "given": {"LogLevel": "warn", "FailingSecs": "60", "MaxWaitSecs": "90"},
+    },
+    {
         "name": "windows: another version",
         "answers": {"read": RUNS, **WROTE},
-        "vars": {"hyperi_agent_version": "0.6.5"},
+        "vars": {"hyperi_agent_version": "0.6.7"},
         "steps": INSTALLED,
-        "given": {"Version": "0.6.5", "Fresh": "True"},
+        "given": {"Version": "0.6.7", "Fresh": "True"},
     },
     {
         "name": "windows: another version that doesn't install",
         "answers": {"read": RUNS, "install": {"throws": "msiexec exited 1603"}},
-        "vars": {"hyperi_agent_version": "0.6.5"},
+        "vars": {"hyperi_agent_version": "0.6.7"},
         "steps": ["read", "install", "putback"],
         "error": "msiexec exited 1603",
     },
@@ -752,7 +791,7 @@ class Host:
         for name, does in {**OTHERS, "systemctl": SYSTEMCTL}.items():
             script = does if name == "systemctl" else f"#!/bin/sh\n{does}\n"
             self.program(f"bin/{name}", script)
-        self.program("hyperi-agent", "#!/bin/sh\necho hyperi-agent 0.6.5\n")
+        self.program("hyperi-agent", "#!/bin/sh\necho hyperi-agent 0.6.6\n")
         self.put("active", f"{active}\n")
         self.put("enabled", "enabled\n" if enabled == "masked" else f"{enabled}\n")
         if enabled == "masked":
@@ -818,7 +857,7 @@ def test_a_run_that_fails_leaves_the_service_as_it_was(
         host.put("active", "inactive\n")
         assert "The next run installs it" in host.act("putback", held)[1]
         # As the package's own scripts leave it.
-        host.program("hyperi-agent", "#!/bin/sh\necho hyperi-agent 0.6.5\n")
+        host.program("hyperi-agent", "#!/bin/sh\necho hyperi-agent 0.6.6\n")
         host.put("enabled", "enabled\n")
         if enabled != "masked":
             host.put("active", "active\n")
@@ -841,6 +880,27 @@ def test_a_run_that_fails_leaves_the_service_as_it_was(
         assert code == 0, said
         host.act("finish")
     assert host.state() == before
+
+
+@pytest.mark.skipif(sys.platform != "linux", reason="unix.sh asks uname for the OS")
+@pytest.mark.parametrize("active", ["active", "inactive"])
+def test_a_first_config_that_goes_again_leaves_the_service_to_the_next_run(
+    active: str, tmp_path: Path
+) -> None:
+    """The service isn't taken for one the site stopped, and one that ran without the config still does."""
+    host = Host(tmp_path, active, "enabled")
+    (tmp_path / "etc/agent.yaml").unlink()
+    (tmp_path / "state/last-good-config.yaml").unlink()
+    host.put("cut", "")
+    host.act("configure", "false", "false", "false", config=GOOD)
+    (tmp_path / "cut").unlink(missing_ok=True)
+    found = host.read()
+    assert (found["cut"], found["stopped"]) == ("true", "false")
+    code, said = host.act("configure", "false", "false", "false", config=BAD)
+    assert code != 0
+    assert "The first config is gone again." in said
+    assert (tmp_path / "active").read_text() == f"{active}\n"
+    assert not (tmp_path / "etc/agent.yaml").exists()
 
 
 def test_a_first_config_goes_after_the_service_has_stopped(tmp_path: Path) -> None:

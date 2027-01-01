@@ -224,6 +224,14 @@ Not configured or Disabled leaves the config file's value.
 Registry: HKLM\Software\Policies\HyperI\Agent\discover, value services (REG_SZ). Config key: discover.services.</string>
       <string id="DiscoverServices_none">none</string>
       <string id="DiscoverServices_all">all</string>
+      <string id="DiscoverContainers">Read the logs inside containers</string>
+      <string id="DiscoverContainers_Help">Also read the container logs a service's definition names, such as Docker's containers or Traefik's pods. On Linux it also adds the container to auditd's records where the agent can tell which it was.
+
+Default: false
+
+Enabled sets it true and Disabled sets it false. Not configured leaves the config file's value.
+
+Registry: HKLM\Software\Policies\HyperI\Agent\discover, value containers (REG_SZ). Config key: discover.containers.</string>
       <string id="DiscoverDefinitions">Extra service definitions</string>
       <string id="DiscoverDefinitions_Help">Service definition files, absolute paths or globs, read beside services.d/*.yaml in the config's folder. Each is held to the config's trust check.
 
