@@ -54,6 +54,7 @@ PIECE = re.compile(
 )
 # A PowerShell string with nothing in it to expand.
 QUOTED = re.compile(r"""'((?:[^']|'')*)'|"([^"$`]*)\"""")
+MANDATORY = re.compile(r"(?i)\bmandatory\b(?!\s*=\s*(?:\$false|0)\b)")
 HEREDOC = re.compile(r"""(?ms)<<-?\s*(['"]?)(\w+)\1[^\n]*\n.*?^\s*\2$""")
 # One pattern of a shell's case arm, and all of an arm's up to the bracket.
 PATTERN = r"""(?:'[^'\n]*'|"[^"\n]*"|[^()\s;|'"])+"""
@@ -151,7 +152,8 @@ def powershell(path: Path, _: Row) -> Iterator[Taken]:
             elif inner.lower().startswith("alias"):
                 names = strings(inner)
             else:
-                is_asked = is_asked or "mandatory" in inner.lower()
+                # The outline has no text, which can say mandatory too.
+                is_asked = is_asked or bool(MANDATORY.search(outline[start:end]))
             code, outline = code[end + 1 :], outline[end + 1 :]
         found = re.fullmatch(r"\s*\$(\w+)\s*(?:=\s*(.*?))?\s*", code, re.DOTALL)
         if not found:
@@ -297,7 +299,8 @@ def taken_faults(where: str, one: Taken, shared: Row, own: Row) -> Iterator[str]
     if one.types is None:
         return
     default, wanted = one.default, json.dumps(row["default"])
-    if row["type"] == "list" and isinstance(default, str):
+    # Only a script takes a list as one string.
+    if row["type"] == "list" and one.types is POWERSHELL and isinstance(default, str):
         default = [part.strip() for part in default.split(",") if part.strip()]
     if one.type not in one.types[row["type"]]:
         kind = f"is a {one.type}" if one.type else "has no type"
@@ -428,11 +431,16 @@ def nested(text: str, names: list[str], *, is_json: bool) -> Iterator[str]:
         return
     try:
         left = [json.loads(text)] if is_json else list(yaml.load_all(text, Loader))  # noqa: S506
-    except (ValueError, yaml.YAMLError):
-        # A template, which only the search by line can read.
+    except (ValueError, yaml.YAMLError, RecursionError):
+        # A template or a file nested too deep, which only the search by line can read.
         return
+    # A YAML alias can stand for what it is inside of.
+    seen: set[int] = set()
     while left:
         node = left.pop()
+        if id(node) in seen:
+            continue
+        seen.add(id(node))
         if isinstance(node, list):
             left += node
         elif isinstance(node, dict):

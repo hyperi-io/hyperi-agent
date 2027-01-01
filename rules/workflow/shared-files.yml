@@ -152,9 +152,14 @@ jobs:
           if ! git diff --cached --quiet -- . ':!shared/pin.json' ':!shared/scripts' ':!shared/rules/schema.json' \
             ':!shared/rules/settings.json' ':!shared/rules/settings.schema.json' \
             ':!shared/rules/samples' ':!shared/rules/workflow' ':!shared/compliance/cases' \
-            ':!shared/compliance/config-cases' ':!shared/compliance/examples' ':!*.md'; then
+            ':!shared/compliance/config-cases' ':!shared/compliance/examples' ':!shared/tests' \
+            ':!shared/ansible/cases.json' ':!shared/ansible/inventory' ':!*.md'; then
             type=fix
             printf '\nMerging this releases the repo. Run its review for a release first.\n' >> "$RUNNER_TEMP/body.md"
+          fi
+          if ! git diff --cached --quiet -- shared/rules/workflow; then
+            echo >> "$RUNNER_TEMP/body.md"
+            echo "This app may not change a workflow. Copy shared/rules/workflow/shared-files.yml over the one in .github/workflows/ on this branch." >> "$RUNNER_TEMP/body.md"
           fi
           title="$type(rules): move the shared rules to $version"
           # A fork can use the same branch name.

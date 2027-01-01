@@ -13,7 +13,7 @@ check  reads what a receiver took, one record a line, and names each event that 
        missing or came more often than it should. With --lines N it also looks for
        the numbered lines that plan prints.
 
-A record is JSON or plain text. Only the Python standard library is needed.
+A record is JSON or plain text. It runs on a host's own Python, 3.9 or later.
 """
 
 import argparse
@@ -29,9 +29,15 @@ CASES = Path(__file__).with_name("cases.json")
 LEVELS = ("low", "medium", "high")
 # auditd writes one event as several lines, which share its time and number.
 AUDIT = re.compile(r"audit\((\d+\.\d+:\d+)\)")
+# What auditd wrote, less the time and listener's name a receiver can put in front.
+WRITTEN = re.compile(r"type=\S+ msg=audit\(.*")
+EVENT_ID = re.compile(r"(?i)event_?id[^\n]*=(\d+)(?:\n|$)")
+# The event a numbered line is on Windows. The start of the program that made it has the text too.
+LINE_ID = "900"
 MARKER = re.compile(r"[a-z][a-z0-9]{5,14}")
+MOST_LINES = 99_999
 
-type Case = Mapping[str, Any]
+Case = Mapping[str, Any]
 
 
 def cases(path: Path, os: str, level: str, have: Iterable[str]) -> dict[str, Case]:
@@ -72,6 +78,11 @@ def commands(
             yield on["undo"].replace("{marker}", marker)
 
 
+def alone(marker: str) -> str:
+    """Return a pattern for the marker that another run's longer one doesn't match."""
+    return rf"(?<![a-z0-9]){marker}(?![a-z0-9])"
+
+
 def strings(value: object) -> Iterator[str]:
     """Yield every value in a record as text, a field's with its name in front."""
     if isinstance(value, Mapping):
@@ -102,18 +113,18 @@ def events(all_records: Iterable[str], marker: str) -> list[list[str]]:
     for place, record in enumerate(all_records):
         audit = AUDIT.search(record)
         groups[audit[1] if audit else f"#{place}"].append(record)
-    return [group for group in groups.values() if any(marker in one for one in group)]
+    ours = re.compile(alone(marker))
+    return [group for group in groups.values() if any(map(ours.search, group))]
 
 
 def shows(event: Sequence[str], on: Case, marker: str) -> bool:
     """Return True when an event is the one a case makes."""
     whole = "\n".join(event)
     if "log" in on:
-        ids = "|".join(map(str, on["ids"]))
-        has_id = re.search(rf"(?i)event_?id[^\n]*=({ids})(\n|$)", whole)
+        has_id = set(map(str, on["ids"])) & set(EVENT_ID.findall(whole))
         if on["log"] not in whole or not has_id:
             return False
-    wanted = (one.replace("{marker}", marker) for one in on["has"])
+    wanted = (one.replace("{marker}", alone(marker)) for one in on["has"])
     return all(re.search(one, whole) for one in wanted)
 
 
@@ -125,7 +136,9 @@ def repeats(found: Iterable[Sequence[str]], came: Mapping[int, int]) -> list[str
         wrong.append(f"{len(again)} lines arrived more than once, one is {min(again)}")
     copies: Counter[str] = Counter()
     for event in found:
-        copies.update(one for one in event if AUDIT.search(one))
+        for one in filter(AUDIT.search, event):
+            written = WRITTEN.search(one)
+            copies[written[0] if written else one] += 1
     twice = sum(count > 1 for count in copies.values())
     if twice:
         wrong.append(f"{twice} audit records arrived more than once")
@@ -133,9 +146,18 @@ def repeats(found: Iterable[Sequence[str]], came: Mapping[int, int]) -> list[str
 
 
 def faults(
-    text: str, picked: Mapping[str, Case], marker: str, *, lines: int, outage: bool
+    text: str,
+    picked: Mapping[str, Case],
+    marker: str,
+    *,
+    lines: int,
+    first: int = 1,
+    outage: bool,
 ) -> list[str]:
-    """Return what is missing, and what came again with no outage to excuse it."""
+    """Return what is missing, and what came again with no outage to excuse it.
+
+    A numbered line before `first` may be lost.
+    """
     found = events(records(text), marker)
     wrong = [
         f"{name}: did not arrive"
@@ -144,13 +166,17 @@ def faults(
     ]
     # A record can hold the line twice, as its message and as the original text.
     came: Counter[int] = Counter()
+    is_windows = any("log" in on for on in picked.values())
     for event in found:
-        numbers = re.findall(rf"{marker} line (\d{{5}}) end", "\n".join(event))
+        whole = "\n".join(event)
+        if is_windows and LINE_ID not in EVENT_ID.findall(whole):
+            continue
+        numbers = re.findall(rf"{alone(marker)} line (\d{{5}}) end", whole)
         came.update({int(number) for number in numbers})
-    lost = [number for number in range(1, lines + 1) if number not in came]
-    if lost:
+    asked = range(first, lines + 1)
+    if lost := [number for number in asked if number not in came]:
         wrong.append(
-            f"{len(lost)} of {lines} lines did not arrive, the first is {lost[0]}"
+            f"{len(lost)} of {len(asked)} lines did not arrive, the first is {lost[0]}"
         )
     return wrong if outage else wrong + repeats(found, came)
 
@@ -172,12 +198,20 @@ def main() -> int:
         help="what the host has for the cases that need it",
     )
     parser.add_argument("--lines", type=int, default=0, help="how many numbered lines")
+    parser.add_argument(
+        "--first", type=int, default=1, help="the first line that has to arrive"
+    )
     parser.add_argument("--outage", action="store_true", help="a record may come twice")
     parser.add_argument("--cases", type=Path, default=CASES)
     parser.add_argument("arrived", nargs="?", type=Path)
-    args = parser.parse_args()
+    # Before Python 3.12, parse_args takes no file name after the options.
+    args = parser.parse_intermixed_args()
     if not MARKER.fullmatch(args.marker):
         parser.error("--marker takes a letter, then 5 to 14 letters and digits")
+    if not 0 <= args.lines <= MOST_LINES:
+        parser.error(f"--lines takes 0 to {MOST_LINES}")
+    if not 1 <= args.first <= max(args.lines, 1):
+        parser.error("--first takes one of the numbered lines")
     picked = cases(args.cases, args.os, args.level, args.have)
     if args.what == "plan":
         print("\n".join(commands(picked, args.marker, args.os, args.lines)))
@@ -185,7 +219,14 @@ def main() -> int:
     if not args.arrived:
         parser.error("check needs the file of what arrived")
     text = args.arrived.read_text(encoding="utf-8", errors="replace")
-    wrong = faults(text, picked, args.marker, lines=args.lines, outage=args.outage)
+    wrong = faults(
+        text,
+        picked,
+        args.marker,
+        lines=args.lines,
+        first=args.first,
+        outage=args.outage,
+    )
     for one in wrong:
         print(one, file=sys.stderr)
     if not wrong:

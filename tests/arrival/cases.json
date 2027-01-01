@@ -9,15 +9,15 @@
     {"id": "account-added", "what": "An account is made", "goal": "account-changed", "os": {
       "linux": {"by": "low", "do": "useradd -M {marker}", "undo": "userdel {marker}", "has": ["new user: name={marker}"]},
       "windows": {"by": "low", "do": "New-LocalUser -Name {marker} -NoPassword -Disabled", "undo": "Remove-LocalUser -Name {marker}", "log": "Security", "ids": [4720], "has": ["{marker}"]},
-      "macos": {"by": "low", "do": "dscl . -create /Users/{marker}", "undo": "dscl . -delete /Users/{marker}", "has": ["/Users/{marker}"]}
+      "macos": {"by": "low", "needs": "integration", "do": "dscl . -create /Users/{marker}", "undo": "dscl . -delete /Users/{marker}", "has": ["-create\\b", "/Users/{marker}"]}
     }},
     {"id": "startup-entry-added", "what": "A job that starts by itself is added", "goal": "startup-entry-added", "os": {
-      "linux": {"by": "low", "needs": "audit", "do": "sh -c 'printf \"# {marker}\\n\" > /etc/cron.d/{marker}'", "undo": "rm /etc/cron.d/{marker}", "has": ["name=\"/etc/cron.d/{marker}\"", "key=\"[^\"]*cron\"", "exe=\"/", "auid="]},
+      "linux": {"by": "low", "needs": "audit", "do": "sh -c 'printf \"# {marker}\\n\" > /etc/cron.d/{marker}'", "undo": "rm /etc/cron.d/{marker}", "has": ["name=\"/etc/cron.d/{marker}\".* nametype=CREATE", "key=\"[^\"]*cron\"", "exe=\"/", "auid="]},
       "windows": {"by": "low", "do": "schtasks.exe /Create /TN {marker} /TR whoami.exe /SC ONCE /ST 23:59", "undo": "schtasks.exe /Delete /TN {marker} /F", "log": "Security", "ids": [4698], "has": ["{marker}"]},
-      "macos": {"by": "low", "needs": "integration", "do": "sh -c 'printf \"<plist version=\\\"1.0\\\"><dict><key>Label</key><string>{marker}</string><key>ProgramArguments</key><array><string>/usr/bin/true</string></array></dict></plist>\" > /Library/LaunchDaemons/{marker}.plist; launchctl bootstrap system /Library/LaunchDaemons/{marker}.plist; sleep 3'", "undo": "sh -c 'launchctl bootout system /Library/LaunchDaemons/{marker}.plist; rm /Library/LaunchDaemons/{marker}.plist'", "has": ["/Library/LaunchDaemons/{marker}.plist"]}
+      "macos": {"by": "low", "needs": "integration", "do": "sh -c 'printf \"<plist version=\\\"1.0\\\"><dict><key>Label</key><string>{marker}</string><key>ProgramArguments</key><array><string>/usr/bin/true</string></array></dict></plist>\" > /Library/LaunchDaemons/{marker}.plist; launchctl bootstrap system /Library/LaunchDaemons/{marker}.plist; sleep 3'", "undo": "sh -c 'launchctl bootout system /Library/LaunchDaemons/{marker}.plist; rm /Library/LaunchDaemons/{marker}.plist'", "has": ["\\bbootstrap\\b", "/Library/LaunchDaemons/{marker}.plist"]}
     }},
     {"id": "sudo-rule-added", "what": "A rule for who runs commands as root is added", "goal": "sudo-rule-added", "os": {
-      "linux": {"by": "low", "needs": "audit", "do": "sh -c 'printf \"# {marker}\\n\" > /etc/sudoers.d/{marker}'", "undo": "rm /etc/sudoers.d/{marker}", "has": ["name=\"/etc/sudoers.d/{marker}\"", "key=\"[^\"]*sudoers\"", "exe=\"/", "auid="]}
+      "linux": {"by": "low", "needs": "audit", "do": "sh -c 'printf \"# {marker}\\n\" > /etc/sudoers.d/{marker}'", "undo": "rm /etc/sudoers.d/{marker}", "has": ["name=\"/etc/sudoers.d/{marker}\".* nametype=CREATE", "key=\"[^\"]*sudoers\"", "exe=\"/", "auid="]}
     }},
     {"id": "service-installed", "what": "A service is installed", "goal": "startup-entry-added", "os": {
       "windows": {"by": "low", "do": "New-Service -Name {marker} -BinaryPathName \"$env:SystemRoot\\System32\\whoami.exe\" -StartupType Manual", "undo": "sc.exe delete {marker}", "log": "System", "ids": [7045], "has": ["{marker}"]}

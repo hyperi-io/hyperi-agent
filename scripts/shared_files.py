@@ -32,6 +32,7 @@ import sys
 import tempfile
 import urllib.request
 from collections.abc import Callable, Iterable, Iterator, Mapping
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path, PurePosixPath
 from typing import Any
 from urllib.parse import quote
@@ -55,6 +56,8 @@ PLAIN = "100644"
 # The workflow a repo runs, and the pinned copy it is made from.
 WORKFLOW = "rules/workflow/shared-files.yml"
 RUNS = ".github/workflows/shared-files.yml"
+# Files read at once, as a pin can have hundreds.
+READERS = 8
 
 type Pin = dict[str, Any]
 type Fetch = Callable[[str], bytes]
@@ -194,14 +197,22 @@ def upstream_faults(path: Path, get: Fetch) -> Iterator[str]:
             holder = "the pin" if name in pin["files"] else pin["from"]
             yield f"{path}: only {holder} has {name}"
         return
-    for name, want in pin["files"].items():
-        if digest(get(raw_url(pin, commit, name))) != want:
+    for name, body in taken(pin, commit, pin["files"], get).items():
+        if digest(body) != pin["files"][name]:
             yield f"{path}: {name} is not the file {pin['from']} has at {commit}"
 
 
 def raw_url(pin: Pin, commit: str, name: str) -> str:
     """Return where a file of the other repo is read."""
     return f"https://raw.githubusercontent.com/{pin['from']}/{commit}/{quote(name)}"
+
+
+def taken(pin: Pin, commit: str, names: Iterable[str], get: Fetch) -> dict[str, bytes]:
+    """Return each file of the other repo at a commit."""
+    names = list(names)
+    with ThreadPoolExecutor(READERS) as pool:
+        bodies = pool.map(lambda name: get(raw_url(pin, commit, name)), names)
+        return dict(zip(names, bodies, strict=True))
 
 
 def compare(pin: Pin, base: str, head: str, get: Fetch) -> tuple[str, int]:
@@ -306,7 +317,7 @@ def update(path: Path, commit: str | None, get: Fetch) -> str | None:
         return None
     version, sha = found
     names, was = sorted(listed(pin, sha, get)), pin["files"]
-    bodies = {name: get(raw_url(pin, sha, name)) for name in names}
+    bodies = taken(pin, sha, names, get)
     files = {name: digest(body) for name, body in bodies.items()}
     moved = [f"`{name}`" for name in names if name in was and files[name] != was[name]]
     moved += [f"`{name}`, which is new" for name in names if name not in was]
