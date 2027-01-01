@@ -17,6 +17,9 @@ name: Event rules (pull request)
       - "attack/**"
       - "catalogue/**"
       - "crates/agent-windows/assets/**"
+      - "docs/data/coverage.json"
+      - "docs/reference/coverage.md"
+      - "scripts/coverage_page.py"
       - "scripts/profiles.py"
       - "scripts/rules.py"
       - "scripts/shared_files.py"
@@ -58,6 +61,7 @@ jobs:
       - name: Check the profiles, the query lists and the pin of attack/
         run: |
           uv run scripts/profiles.py --check
+          uv run scripts/coverage_page.py --check
           uv run scripts/wef_lists.py --check
           uv run scripts/shared_files.py check attack/pin.json
 

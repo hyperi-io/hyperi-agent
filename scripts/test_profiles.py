@@ -18,6 +18,7 @@
 import copy
 import sys
 
+import coverage_page
 import profiles
 import pytest
 import wef_lists
@@ -38,6 +39,158 @@ SERVICE = {
     "overlays": ["web"],
     "on": {"linux": {}},
 }
+
+
+SHOWN = rules.parse((rules.ROOT / coverage_page.DATA).read_text(encoding="utf-8"))[
+    "goals"
+]
+
+
+def test_what_the_agent_shows_holds() -> None:
+    """Every goal has a source that is read under each profile it names."""
+    assert list(coverage_page.faults(FILES, SHOWN)) == []
+
+
+@pytest.mark.parametrize(
+    ("goal", "answers", "said"),
+    [
+        ("signed-in", None, "signed-in: linux is in one of"),
+        ("no-such-goal", {}, "no-such-goal: no goal has this id"),
+        # A rule of another OS, and one that isn't there.
+        (
+            "account-locked-out",
+            {"windows": {"macos-screen-locked": []}},
+            "nothing the agent reads on windows",
+        ),
+        (
+            "account-locked-out",
+            {"windows": {"win-gone": []}},
+            "win-gone is nothing the agent reads",
+        ),
+        # Read from `medium` up, or by a service of another overlay.
+        (
+            "account-locked-out",
+            {"windows": {"win-local-logons": [4624]}},
+            "is read under low",
+        ),
+        (
+            "share-opened",
+            {"windows": {"win-web-viewstate": [1316]}},
+            "win-web-viewstate is read under none of file, high",
+        ),
+        # A wrong source beside a right one.
+        (
+            "share-opened",
+            {"windows": {"win-shares-opened": [5140], "win-web-viewstate": [1316]}},
+            "win-web-viewstate is read under none of",
+        ),
+        # One of the two profiles has a source.
+        (
+            "share-opened",
+            {"windows": {"win-smb-client-cannot-sign": [3021]}},
+            "is read under high",
+        ),
+        # An event the rule has no query for, and a rule named with none of its events.
+        (
+            "account-locked-out",
+            {"windows": {"win-account-locked-out": [4625]}},
+            "win-account-locked-out doesn't collect 4625",
+        ),
+        (
+            "account-locked-out",
+            {"windows": {"win-account-locked-out": []}},
+            "win-account-locked-out needs the event ids",
+        ),
+        # No answer at all, an id beside auditd, and one a whole log's rule doesn't name.
+        ("account-locked-out", {"windows": {}}, "nothing is named for windows"),
+        (
+            "kernel-program-loaded",
+            {"linux": {"auditd": [1]}},
+            "auditd doesn't collect 1",
+        ),
+        (
+            "logs-cleared",
+            {"windows": {"win-security-event-log-service": [1108]}},
+            "win-security-event-log-service doesn't collect 1108",
+        ),
+        # No service at a level has log files of its own.
+        ("account-locked-out", {"windows": {"services": []}}, "read under low"),
+    ],
+)
+def test_a_claim_that_does_not_hold_is_refused(
+    goal: str, answers: dict | None, said: str
+) -> None:
+    """A goal left out, a source that isn't there and one read under other profiles."""
+    shown = {**SHOWN, goal: answers}
+    if answers is None:
+        del shown[goal]
+    found = list(coverage_page.faults(FILES, shown))
+    assert any(said in one for one in found), found
+
+
+@pytest.mark.parametrize(
+    ("source", "by", "is_read"),
+    [
+        # A service has its overlay's rules, and an overlay those of its services.
+        ("win-nps", "vpn", True),
+        ("win-shares-opened", "file-server", True),
+        # An overlay with `low` beside it has nothing of `medium`.
+        ("win-local-logons", "developer", False),
+        ("win-local-logons", "high", True),
+        ("services", "iis", True),
+        ("services", "rras", False),
+    ],
+)
+def test_a_source_is_read_where_its_rule_says(
+    source: str, by: str, is_read: bool
+) -> None:
+    """Levels add up, and a service and its overlay stand for each other."""
+    assert coverage_page.shows(FILES, "windows", source, by) is is_read
+
+
+@pytest.mark.parametrize(
+    "goals",
+    [
+        {"signed-in": ["win-local-logons"]},
+        {"signed-in": {"windows": ["win-local-logons"]}},
+        {"signed-in": {"windows": {"win-local-logons": ["4624"]}}},
+        {"signed-in": {"plan9": {}}},
+    ],
+)
+def test_an_answer_in_another_form_is_refused(goals: dict) -> None:
+    """A list for an object, an id in quotes and an OS nobody has."""
+    data = {"format": 1, "goals": goals}
+    assert rules.schema_faults("it", data, coverage_page.SCHEMA)
+
+
+def test_a_source_from_a_heavier_level_says_so() -> None:
+    """A goal of `low` with a second source that starts at `medium`."""
+    sources = {"win-failed-logons": [4625], "win-local-logons": [4624]}
+    said = coverage_page.read_from(FILES, "windows", ["low"], sources)
+    assert said == "Security 4625<br>Security 4624 (from `medium`)"
+    sources = {"macos-console-sign-in": [], "macos-privacy-asked": []}
+    said = coverage_page.read_from(FILES, "macos", ["low"], sources)
+    assert said == "unified log (no integration)<br>unified log (from `high`)"
+
+
+def test_a_pipe_stays_in_its_cell() -> None:
+    """A table's row keeps its number of cells."""
+    assert coverage_page.row_of("a|b", "c") == "| a&#124;b | c |"
+
+
+@pytest.mark.parametrize(
+    ("xpath", "ids"),
+    [
+        ("*[System[(EventID=4778 or EventID=4779)]]", [4778, 4779]),
+        ("*[System[EventID >= 21 and EventID <= 23]]", [21, 22, 23]),
+        ("*[System[(EventID  =  1 or EventID>=3  and  EventID<=4)]]", [1, 3, 4]),
+        ("*[System[EventID >= 65535 and EventID <= 9999999999]]", [65535]),
+        ("*", []),
+    ],
+)
+def test_the_event_ids_of_a_query_are_read(xpath: str, ids: list[int]) -> None:
+    """A list, a range and a whole channel."""
+    assert coverage_page.event_ids(xpath) == ids
 
 
 def test_two_standards_with_one_id_are_refused() -> None:
