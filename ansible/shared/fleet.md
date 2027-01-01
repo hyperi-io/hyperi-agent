@@ -30,7 +30,7 @@ ansible_shell_type: cmd
 
 Keep `group_vars` in the inventory's folder. Ansible doesn't read one beside your playbooks when the play comes from a collection.
 
-ansible-core after 2.16 can't reach RHEL 7 and 8, Amazon Linux 2 or Ubuntu 18.04 and 20.04. Put those hosts in `linux_legacy` in place of `linux`. Run them with ansible-core 2.16 or older and `-e hyperi_hosts=linux_legacy`. Run the rest with their own groups, such as `-e hyperi_hosts=linux`, or `linux:windows:macos` for hyperi-agent's play.
+ansible-core after 2.16 can't reach RHEL 7 and 8, Amazon Linux 2 or Ubuntu 18.04, and after 2.19 it can't reach Ubuntu 20.04. Put those hosts in `linux_legacy` in place of `linux`. Run them with ansible-core 2.16 and `-e hyperi_hosts=linux_legacy`. Run the rest with their own groups, such as `-e hyperi_hosts=linux`, or `linux:windows:macos` for hyperi-agent's play.
 
 ## Profiles
 
@@ -49,22 +49,22 @@ The play prints each host's profiles. It stops before it changes any host when a
 ansible-playbook -i inventories/production hyperi.agent.fleet
 ```
 
-It checks every host's settings and finds who answers. Then it deploys to one host, 10% of them, half and the rest, in the inventory's order. A host that fails gets its old config back, if it had one. The rest of its batch finishes and the run stops there. One that stops answering during its deploy stops the run before the next batch.
+It checks every host's settings and finds who answers. Then it deploys to one host, 10% of them, half and the rest. Where a new config doesn't work, hyperi-agent's play puts the old one back. Each integration's page says what its own does. A host that fails stops the run at its batch. One that stops answering during its deploy stops the run before the next batch.
 
-A host that doesn't answer holds up nobody. The run names it at the end and exits non-zero. The play makes a group called `hyperi_fleet_answers`, so don't name one of yours that.
+A host that doesn't answer holds up nobody. The run names it and exits non-zero.
 
-- `--check` says what would change. On Linux and macOS, `--diff` shows it. hyperi-agent needs `hyperi_agent_show_config: true` for that, as its config can hold secrets.
-- `-e hyperi_hosts=canary` picks the hosts, by any Ansible pattern. An integration's play needs its own OS too, such as `'linux:&canary'`. Don't use `--limit`, which skips the check that the pattern has a host.
+- `--check` says what would change. The Linux integration's stops on a host that has no auditd or rsyslog yet. `--diff` shows the config's change on Linux, and hyperi-agent's on macOS too. hyperi-agent needs `hyperi_agent_show_config: true` for that, as its config can hold secrets.
+- `-e hyperi_hosts=canary` picks the hosts, by any Ansible pattern. An integration's play needs its own OS too, such as `'linux:&canary'`. Ansible doesn't take it from the inventory.
 - `-e hyperi_max_fail_percentage=5` lets the run go on while no more than 5% of a batch fail, and no more than 5% of the hosts so far failed or stopped answering. The first host still stops it. Ansible ignores this one in the inventory.
 - On a schedule, a run puts drift right. Never have two runs on one host at a time.
 
 ## Upgrades
 
-With no version set, a host gets the newest at its first install and stays on it. To upgrade, set the version for the `canary` group. Once those hosts are fine, set it for all of them. The Linux integration has no version setting: it uses the distro's own packages and each run takes their latest, so run its `canary` group first.
+With no version set, a host gets the newest at its first install and stays on it. To upgrade, set the version for the `canary` group. Once those hosts are fine, set it for all of them. The Linux integration has no version setting, as it uses the distro's own packages. Each run takes their latest, and the Windows integration's takes the latest Sysmon by default, so run the `canary` group first.
 
 ## The agent beside an integration
 
-Set `hyperi_forward: false`, so the agent alone sends. Run the integration's play first, then the agent's. While it's `true`, the agent's play stops on a host that has an integration set to send, as every event would arrive twice. Once it's `false`, the play goes on and says that the integration's own play has to have run with it too.
+Set `hyperi_forward: false`, so the agent alone sends. Run the integration's play first, then the agent's, each with its own command, as a play that ends with an error stops the plays after it. Windows forwards by Group Policy, so take the host out of that policy too. While `hyperi_forward` is `true`, the agent's play stops on a host that has an integration set to send, as every event would arrive twice. On Windows it knows one by its Sysmon, so check a host that forwards without Sysmon yourself. Once it's `false`, the play goes on and says that the integration's own play has to have run with it too.
 
 ## Removing it
 
@@ -74,7 +74,7 @@ Set `hyperi_forward: false`, so the agent alone sends. Run the integration's pla
 
 A host taken out of the inventory first keeps what it has.
 
-The removal takes the program, service, account, config, state and logs, and puts back what the install changed. It leaves records that may not have been sent, and says where they are and how many files. `<role>_purge: true` takes those too. After the Linux integration, `/var/log/audit` also stays without a purge, and a locked kernel keeps the audit rules until a reboot.
+The removal takes the program, service, account, config, state and logs, and puts back what the install changed. It leaves records that may not have been sent, and says where they are and how many files. `<role>_purge: true` takes those too, but not a file sink's output on a Mac, a `state_dir` outside the agent's own folders or Sysmon's own event log. After the Linux integration, `/var/log/audit` also stays without a purge, and a locked kernel keeps the audit rules until a reboot.
 
 ## Laptops
 

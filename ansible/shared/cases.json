@@ -21,7 +21,7 @@
      "profiles": ["web"], "leave_out": ["dns"], "taken_off": ["dns"]},
     {"name": "a name for another OS that is left out is only skipped", "os": "linux",
      "groups": {"all": {"hyperi_profiles_all": ["low", "iis"], "hyperi_leave_out": ["iis"]}}, "host": {"hyperi_profiles_host": ["web"]},
-     "profiles": ["low", "web"], "skipped": ["iis"], "taken_off": []},
+     "profiles": ["low", "web"], "leave_out": [], "skipped": ["iis"], "taken_off": []},
     {"name": "leave_out names a service of an overlay", "os": "linux", "groups": {"webservers": {"hyperi_profiles_webservers": ["web"], "hyperi_leave_out": ["tomcat"]}},
      "profiles": ["web"], "leave_out": ["tomcat"], "taken_off": []},
     {"name": "the role's own list replaces the join", "os": "linux", "groups": {"all": {"hyperi_profiles_all": ["high", "web"]}}, "own": ["low"],
