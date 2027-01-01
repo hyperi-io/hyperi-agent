@@ -212,7 +212,7 @@ const INSTALL_LOG: &str = "/var/log/install.log";
 /// The one line of a package's install that names it, from either daemon.
 const INSTALLED_LINE: &str = r#"^\S+ \S+ \S+ (?:system_)?installd\[\d+\]: Installed ""#;
 
-/// Both streams of the macOS endpoint integration's spool where `installed` shows it is installed,
+/// The three streams of the macOS endpoint integration's spool where `installed` shows it is installed,
 /// else the unified log at `level`, through `filters`, and the packages installed.
 fn default_sources(
     installed: &Path,
@@ -258,6 +258,10 @@ fn default_sources(
     [
         (HyperiAuditStream::Audit, "Endpoint Security events"),
         (HyperiAuditStream::Syslog, "unified log records"),
+        (
+            HyperiAuditStream::Files,
+            "changed files and installed packages",
+        ),
     ]
     .into_iter()
     .map(|(stream, what)| Detected {
@@ -472,7 +476,8 @@ mod detect_tests {
             picked(&found),
             [
                 ("audit".to_owned(), "hyperi_audit"),
-                ("syslog".to_owned(), "hyperi_audit")
+                ("syslog".to_owned(), "hyperi_audit"),
+                ("files".to_owned(), "hyperi_audit")
             ]
         );
         let streams: Vec<HyperiAuditStream> = found
@@ -484,7 +489,11 @@ mod detect_tests {
             .collect();
         assert_eq!(
             streams,
-            [HyperiAuditStream::Audit, HyperiAuditStream::Syslog]
+            [
+                HyperiAuditStream::Audit,
+                HyperiAuditStream::Syslog,
+                HyperiAuditStream::Files
+            ]
         );
         assert!(found.iter().all(|d| d.reason.contains("exists")));
     }

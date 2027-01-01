@@ -103,6 +103,13 @@ def test_a_fault_that_stays_is_raised(answer: int, tries: int, server: Failing) 
     assert (raised.value.code, server.asked) == (answer, tries)
 
 
+def test_a_403_that_says_when_to_ask_again_is_a_rate_limit(server: Failing) -> None:
+    """A 403 with no such header is final."""
+    server.answers, server.retry_after = [403], "0"
+    assert ask(server) == b"body"
+    assert server.asked == 2
+
+
 @pytest.mark.parametrize(
     ("told", "waits"),
     [

@@ -1753,7 +1753,7 @@ impl JournaldSection {
 pub struct HyperiAuditSection {
     /// Unique among sources.
     pub name: String,
-    /// `audit` for the Endpoint Security events the integration's rules match, `syslog` for the unified log records its predicate picks. Each stream is read by one source.
+    /// `audit` for the Endpoint Security events the integration's rules match, `syslog` for the unified log records its predicate picks and `files` for its check of watched files and installed packages. Each stream is read by one source.
     pub stream: HyperiAuditStream,
     /// Filter rules, each dropping, masking, scrubbing or keeping a matching record.
     #[serde(default)]
@@ -1768,6 +1768,8 @@ pub enum HyperiAuditStream {
     Audit,
     /// The unified log records its predicate picks.
     Syslog,
+    /// The files its check found changed since the last one, and the packages installed.
+    Files,
 }
 
 impl HyperiAuditStream {
@@ -1777,6 +1779,7 @@ impl HyperiAuditStream {
         match self {
             Self::Audit => "audit",
             Self::Syslog => "syslog",
+            Self::Files => "files",
         }
     }
 }
@@ -1789,7 +1792,7 @@ impl HyperiAuditStream {
 pub struct UnifiedLogSection {
     /// Unique among sources.
     pub name: String,
-    /// A `log` predicate picking the records read. Left out, the agent's own at `medium`, whatever level `profiles` names: sign-ins, account changes, screen locks, system extensions, Gatekeeper's and `XProtect`'s findings, broken code signatures and any sudo, password or privacy request that was turned down.
+    /// A `log` predicate picking the records read. Left out, the agent's own at `medium`, whatever level `profiles` names: sign-ins, account changes, screen locks, system extensions, Gatekeeper's and `XProtect`'s findings, broken code signatures and any sudo or password request that was turned down.
     #[serde(default)]
     pub predicate: Option<String>,
     /// The level the agent's own predicate is for, [`Level::START`] where none is set.

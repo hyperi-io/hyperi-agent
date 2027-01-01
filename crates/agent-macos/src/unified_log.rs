@@ -1230,10 +1230,10 @@ mod tests {
         assert_eq!(low, medium);
         assert!(!steps_select_less());
         assert!(low.split(" OR (").all(|part| high.contains(part)) && high.len() > low.len());
-        for rule in ["\"sshd\"", "COMMAND=", "sessionDidLogin", "AUTHREQ_RESULT"] {
+        for rule in ["\"sshd\"", "COMMAND=", "sessionDidLogin"] {
             assert!(low.contains(rule), "{rule}");
         }
-        assert!(high.contains("AUTHREQ_CTX") && !low.contains("AUTHREQ_CTX"));
+        assert!(high.contains("AUTHREQ_RESULT") && !low.contains("AUTHREQ"));
         assert!(high.contains("com.apple.ManagedClient"));
     }
 

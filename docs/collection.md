@@ -4,7 +4,7 @@ With no `sources` in the config, the agent picks what to read from the host and 
 
 - Linux: the auth log, auditd's log, the package manager logs and the journal, with more of the journal at each level.
 - Windows: the Event Log selection for the level, plus a list per service found and `ForwardedEvents`.
-- macOS: both streams of the macOS endpoint integration's spool where its install marker is found, else the unified log through `log stream` and each package installed.
+- macOS: the three streams of the macOS endpoint integration's spool where its install marker is found, else the unified log through `log stream` and each package installed.
 
 A journal read takes every boot the journal holds. It turns journald's `Suppressed N messages` and `Missed N kernel messages`, and the kernel's `audit_lost` total, into gap records sent ahead of the entry that reported them.
 
@@ -28,6 +28,7 @@ Where the macOS endpoint integration's marker, `/var/db/hyperi-audit/installed.s
 
 - `audit` reads the Endpoint Security events the integration's rules match, each keyed by its rule, such as `T1548.003_sudo`, and the integration's `hyperi_canary`, `hyperi_audit_gap` and `hyperi_audit_restart` markers.
 - `syslog` reads the unified log records its predicate picks, keyed `syslog`, or `hyperi_syslog_loss` where `log` reported records lost.
+- `files` reads what its check every 5 minutes found: watched files that changed and packages installed.
 
 Each source reads a spool segment once a later one exists or its minute has passed. It skips `.last` and `raw.fifo`. It writes the integration's cursor file, `/var/db/hyperi-audit/cursor/hyperi-agent.<stream>`, with the newest segment it has stored that has a later one after it. The clock can step back and put records in the last segment, so the file never names it. The forwarder deletes no segment past that one.
 
@@ -37,7 +38,7 @@ Set the integration's `forward` to `false` in its `io.hyperi.audit` managed pref
 
 ## macOS without the integration
 
-The `syslog` source runs `log stream`. Every level reads sign-ins (SSH, console and screen sharing), account changes, screen locks, system extensions, Gatekeeper's and XProtect's findings, broken code signatures and any sudo, password or privacy request that was turned down. An allowed sudo's command isn't in that log. The `packages` source has the name and version of each installer package, from `/var/log/install.log`. `high` adds the other privacy requests and what an MDM does. The predicates are in [macos.json](../rules/collect/macos.json). A `syslog` record has `time`, `host` and `key`, and the integration's other fields where the log has them: `process`, `pid`, `uid`, `subsystem`, `category`, `level` and `message`.
+The `syslog` source runs `log stream`. Every level reads sign-ins (SSH, console and screen sharing), account changes, screen locks, system extensions, Gatekeeper's and XProtect's findings, broken code signatures and any sudo or password request that was turned down. An allowed sudo's command isn't in that log. The `packages` source has the name and version of each installer package, from `/var/log/install.log`. `high` adds each privacy request with the app that asked, and what an MDM does. The predicates are in [macos.json](../rules/collect/macos.json). A `syslog` record has `time`, `host` and `key`, and the integration's other fields where the log has them: `process`, `pid`, `uid`, `subsystem`, `category`, `level` and `message`.
 
 After a restart `log show` reads from a second before the last record stored and skips what was sent. The 50 ms before that record can go out twice, or 30 seconds in a boot's first 3 minutes, and more where `log show` no longer has it. macOS keeps sshd's sign-in lines in memory alone, so one from while the agent was stopped can be lost. A `lossEvent` sends a gap record ahead of it. When the live stream reports one, or more than 8 MB of it waits to be sent, the agent reads on through `log show` from the last record sent. A `unified_log` source's `predicate` replaces the default.
 

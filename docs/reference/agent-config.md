@@ -220,6 +220,7 @@ administrators may read or change. White space around its content is left out.
   - **One of**
     - <a id="-defs/HyperiAuditStream/oneOf/0"></a>*string*: Endpoint Security events the integration's rules match, each keyed by its rule, such as `T1548.003_sudo`. Must be: `"audit"`.
     - <a id="-defs/HyperiAuditStream/oneOf/1"></a>*string*: The unified log records its predicate picks. Must be: `"syslog"`.
+    - <a id="-defs/HyperiAuditStream/oneOf/2"></a>*string*: The files its check found changed since the last one, and the packages installed. Must be: `"files"`.
 - <a id="-defs/IdentitySection"></a>**`IdentitySection`**: File identity.
   - **One of**
     - <a id="-defs/IdentitySection/oneOf/0"></a>*string*: `fingerprint` on Windows and network file systems, `native` elsewhere. Must be: `"auto"`.
@@ -549,13 +550,13 @@ service: `sshd` is `sshd.service`. Default: `[]`.
       - <a id="-defs/SourceSection/oneOf/3/properties/filters"></a>**`filters`** *(array)*: Filter rules, each dropping, masking, scrubbing or keeping a matching record. Default: `[]`.
         - <a id="-defs/SourceSection/oneOf/3/properties/filters/items"></a>**Items**: Refer to *[#/$defs/FilterSection](#-defs/FilterSection)*.
       - <a id="-defs/SourceSection/oneOf/3/properties/name"></a>**`name`** *(string, required)*: Unique among sources.
-      - <a id="-defs/SourceSection/oneOf/3/properties/stream"></a>**`stream`** *(required)*: `audit` for the Endpoint Security events the integration's rules match, `syslog` for the unified log records its predicate picks. Each stream is read by one source. Refer to *[#/$defs/HyperiAuditStream](#-defs/HyperiAuditStream)*.
+      - <a id="-defs/SourceSection/oneOf/3/properties/stream"></a>**`stream`** *(required)*: `audit` for the Endpoint Security events the integration's rules match, `syslog` for the unified log records its predicate picks and `files` for its check of watched files and installed packages. Each stream is read by one source. Refer to *[#/$defs/HyperiAuditStream](#-defs/HyperiAuditStream)*.
       - <a id="-defs/SourceSection/oneOf/3/properties/type"></a>**`type`** *(string, required)*: Must be: `"hyperi_audit"`.
     - <a id="-defs/SourceSection/oneOf/4"></a>**`type: unified_log`** *object*: The macOS unified log. Cannot contain additional properties.
       - <a id="-defs/SourceSection/oneOf/4/properties/filters"></a>**`filters`** *(array)*: Filter rules, each dropping, masking, scrubbing or keeping a matching record. Default: `[]`.
         - <a id="-defs/SourceSection/oneOf/4/properties/filters/items"></a>**Items**: Refer to *[#/$defs/FilterSection](#-defs/FilterSection)*.
       - <a id="-defs/SourceSection/oneOf/4/properties/name"></a>**`name`** *(string, required)*: Unique among sources.
-      - <a id="-defs/SourceSection/oneOf/4/properties/predicate"></a>**`predicate`** *(string or null)*: A `log` predicate picking the records read. Left out, the agent's own at `medium`, whatever level `profiles` names: sign-ins, account changes, screen locks, system extensions, Gatekeeper's and `XProtect`'s findings, broken code signatures and any sudo, password or privacy request that was turned down. Default: `null`.
+      - <a id="-defs/SourceSection/oneOf/4/properties/predicate"></a>**`predicate`** *(string or null)*: A `log` predicate picking the records read. Left out, the agent's own at `medium`, whatever level `profiles` names: sign-ins, account changes, screen locks, system extensions, Gatekeeper's and `XProtect`'s findings, broken code signatures and any sudo or password request that was turned down. Default: `null`.
       - <a id="-defs/SourceSection/oneOf/4/properties/start"></a>**`start`**: Where the log is read from when no position is stored. Refer to *[#/$defs/StartSection](#-defs/StartSection)*. Default: `"now"`.
       - <a id="-defs/SourceSection/oneOf/4/properties/type"></a>**`type`** *(string, required)*: Must be: `"unified_log"`.
 - <a id="-defs/SpoolSection"></a>**`SpoolSection`** *(object)*: A queue on disk that holds batches while the sink fails, so the sources keep reading. Off, a failing sink stops the sources, and a log rotated away meanwhile loses the lines not yet read. Cannot contain additional properties.

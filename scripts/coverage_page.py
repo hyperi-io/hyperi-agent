@@ -40,7 +40,11 @@ OTHER = {
         "auditd": ("auditd", "low"),
     },
     "windows": {},
-    "macos": {"endpoint-security": ("Endpoint Security", "low")},
+    "macos": {
+        "endpoint-security": ("Endpoint Security", "low"),
+        "file-check": ("file check", "low"),
+        "packages": ("install.log (no integration)", "low"),
+    },
 }
 SERVICES = "services"
 AGENT = "agent"
@@ -86,7 +90,7 @@ INTRO = """\
 
 Each row is one thing that happens on a host, the [profiles](../profiles.md) that show it, any one of which is enough, and where the agent reads it. Most of these events are somebody doing their job, so each row has the everyday work that looks the same.
 
-- The agent reads what the host records and sets no audit rules. A row that says auditd, Sysmon or Endpoint Security needs the [endpoint integration](../endpoint-alignment.md) for that OS. On Linux and Windows, rules of your own that record the same also do.
+- The agent reads what the host records and sets no audit rules. What a row reads from auditd, Sysmon, Endpoint Security or the file check needs the [endpoint integration](../endpoint-alignment.md) for that OS. On Linux and Windows, rules of your own that record the same also do.
 - Windows writes most Security events only once auditing for them is on, and some roles need [auditing of their own](../windows-logs.md). `validate --explain` names the audit settings it finds off on a host. It can't see the audit entry a file or a directory object needs, so those rows say it.
 - On a Windows host with no Sysmon, Windows' own program starts (4688) stand in from `medium`. They have a program's arguments only with the policy "Include command line in process creation events" on.
 - The ATT&CK ids are the techniques an event is relevant to, not a finding.
