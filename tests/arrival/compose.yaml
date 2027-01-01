@@ -43,9 +43,9 @@ services:
     environment:
       DFE_RECEIVER_VERSION_CHECK__ENABLED: "false"
     ports:
-      - "${SYSLOG_AUDIT_PORT:-12201}:1514/tcp"
-      - "${SYSLOG_PORT:-12205}:1514/tcp"
-      - "${SYSLOG_UDP_PORT:-1514}:1514/udp"
-      - "${HTTP_PORT:-8080}:8080/tcp"
+      - "${RECEIVER_ADDRESS:-127.0.0.1}:${SYSLOG_AUDIT_PORT:-12201}:1514/tcp"
+      - "${RECEIVER_ADDRESS:-127.0.0.1}:${SYSLOG_PORT:-12205}:1514/tcp"
+      - "${RECEIVER_ADDRESS:-127.0.0.1}:${SYSLOG_UDP_PORT:-1514}:1514/udp"
+      - "${RECEIVER_ADDRESS:-127.0.0.1}:${HTTP_PORT:-8080}:8080/tcp"
     volumes:
       - ./receiver.yaml:/etc/dfe-receiver/config.yaml:ro

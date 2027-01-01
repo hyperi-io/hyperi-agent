@@ -4,7 +4,7 @@
 
 Each row is one thing that happens on a host, the [profiles](../profiles.md) that show it, any one of which is enough, and where the agent reads it. Most of these events are somebody doing their job, so each row has the everyday work that looks the same.
 
-- The agent reads what the host records and sets no audit rules. A row that says auditd, Sysmon or Endpoint Security needs the [endpoint integration](../endpoint-alignment.md) for that OS. On Linux and Windows, rules of your own that record the same also do.
+- The agent reads what the host records and sets no audit rules. What a row reads from auditd, Sysmon, Endpoint Security or the file check needs the [endpoint integration](../endpoint-alignment.md) for that OS. On Linux and Windows, rules of your own that record the same also do.
 - Windows writes most Security events only once auditing for them is on, and some roles need [auditing of their own](../windows-logs.md). `validate --explain` names the audit settings it finds off on a host. It can't see the audit entry a file or a directory object needs, so those rows say it.
 - On a Windows host with no Sysmon, Windows' own program starts (4688) stand in from `medium`. They have a program's arguments only with the policy "Include command line in process creation events" on.
 - The ATT&CK ids are the techniques an event is relevant to, not a finding.
@@ -223,14 +223,14 @@ Each row is one thing that happens on a host, the [profiles](../profiles.md) tha
 | Files are packed or split by a command | `medium` | Sysmon<br>Security 4688 (no Sysmon) | Backups and builds | T1560 | - |
 | A USB device is connected | `low` | DriverFrameworks-UserMode/Operational 2004 | Keyboards, phones and drives | T1200 | - |
 | Windows' background transfer service fetches a file for a program | `high` | Bits-Client/Operational 3, 59, 60 | Updaters | T1197 | - |
-| A scheduled task is deleted | `low` | Security 4699<br>TaskScheduler/Operational 141<br>System 141 | Updaters that tidy up after themselves | T1070.009 | - |
+| A scheduled task or launch item is removed | `low` | Security 4699<br>TaskScheduler/Operational 141<br>System 141 | Updaters that tidy up after themselves | T1070.009 | - |
 
 </details>
 
 ## macOS
 
 <details>
-<summary>The 65 things a macOS host can show</summary>
+<summary>The 66 things a macOS host can show</summary>
 
 | What happens | Profile | Read from | Everyday cause | ATT&CK | Limits |
 |---|---|---|---|---|---|
@@ -239,9 +239,9 @@ Each row is one thing that happens on a host, the [profiles](../profiles.md) tha
 | A remote desktop or screen sharing session starts or ends | `low` | unified log<br>Endpoint Security | Support staff and administrators | T1021.005 | - |
 | An account is made, removed, enabled or given a new password by an administrator | `low` | unified log (no integration)<br>Endpoint Security | Staff joining and leaving | T1136, T1098, T1531 | - |
 | An account joins or leaves a group that gives administrator rights | `low` | Endpoint Security | Staff changing roles | T1098.007 | - |
-| The rules for who can run commands as root change | `high` | Endpoint Security | An administrator's setup script | T1548.003 | A file that is made or replaced shows. A line added to one in place doesn't |
-| A key that lets somebody sign in over SSH is added | `high` | Endpoint Security | Setting up a machine | T1098.004 | A file that is made or replaced shows. A line added to one in place doesn't |
-| A module that decides who gets in is added or changed: PAM, an LSA package, a credential provider | `high` | Endpoint Security | Package updates, a new sign-in product | T1556 | A file that is made or replaced shows. A line added to one in place doesn't |
+| The rules for who can run commands as root change | `low` | file check | An administrator's setup script | T1548.003 | Found by a check every 5 minutes, without who did it. `high` records a new or replaced file as it happens |
+| A key that lets somebody sign in over SSH is added | `low` | file check | Setting up a machine | T1098.004 | Found by a check every 5 minutes, without who did it. `high` records a new or replaced file as it happens |
+| A module that decides who gets in is added or changed: PAM, an LSA package, a credential provider | `low` | file check | Package updates, a new sign-in product | T1556 | Found by a check every 5 minutes, without who did it. `high` records a new or replaced file as it happens |
 | A signed-in person runs a command as an administrator | `medium` | Endpoint Security | Administrators at work, automation that signs in and uses sudo | T1059 | - |
 | Every program a person starts, with its arguments | `developer`, `high` | Endpoint Security | All of it | T1059 | - |
 | A program runs from a temporary, shared or download folder | `low` | Endpoint Security | Installers, test runs | T1059 | - |
@@ -262,7 +262,7 @@ Each row is one thing that happens on a host, the [profiles](../profiles.md) tha
 | The clock is set by hand | `low` | Endpoint Security | A virtual machine catching up | - | - |
 | The program that records these events is stopped or removed | `low` | Endpoint Security | An update of it | T1685 | - |
 | The mark that a file came from the internet is taken off | `low` | Endpoint Security | Some installers | T1553.001, T1553.005 | - |
-| An app is given Full Disk Access, the screen, the camera or accessibility | `low` | Endpoint Security | A new meeting app, terminal or editor | T1548.006 | - |
+| An app is given Full Disk Access, the screen, the camera or accessibility | `low` | Endpoint Security | A new meeting app, terminal or editor | T1548.006 | From macOS 15.4 |
 | The Mac's own store of privacy grants is moved or edited | `high` | Endpoint Security | None known | T1548.006 | A file that is made or replaced shows. A line added to one in place doesn't |
 | One program attaches to another or writes its memory | `low` | Endpoint Security | Debuggers | T1055 | - |
 | A kernel setting is changed while the host runs | `medium` | Endpoint Security | Tuning scripts, Kubernetes | T1685 | - |
@@ -273,7 +273,7 @@ Each row is one thing that happens on a host, the [profiles](../profiles.md) tha
 | A package install starts a shell, a downloader or a runtime | `developer`, `high` | Endpoint Security | Any package with an install step | T1195.001 | - |
 | A runtime that just arrived runs from a temporary or hidden folder | `developer`, `high` | Endpoint Security | Installers, test runs | T1105 | - |
 | An AI coding agent is started with its approvals off | `developer`, `high` | Endpoint Security | Developers who work that way | T1059 | - |
-| A hook, tool list or editor task is written that an AI agent or editor runs by itself | `high` | Endpoint Security | Saving settings, cloning a project that has them | T1546 | A file that is made or replaced shows. A line added to one in place doesn't |
+| A hook, tool list or editor task is written that an AI agent or editor runs by itself | `low` | file check | Saving settings, cloning a project that has them | T1546 | Found by a check every 5 minutes, without who did it. `high` records a new or replaced file as it happens. Below `high`, only an AI agent's settings in a home folder |
 | An editor or AI agent starts a downloader | `developer`, `high` | Endpoint Security | Editors updating themselves | T1105 | - |
 | An editor extension is installed or updated | `high` | Endpoint Security | Every install and update | T1176.002 | - |
 | A development server starts a shell | `developer`, `high` | Endpoint Security | Build scripts | T1059 | - |
@@ -285,6 +285,7 @@ Each row is one thing that happens on a host, the [profiles](../profiles.md) tha
 | A file sync or cloud copy tool is started | `developer`, `high` | Endpoint Security | Backups and staff moving their own files | T1567.002 | - |
 | A browser is started so another program can drive it | `low` | Endpoint Security | Web tests and AI browser tools, all day on a developer's machine | T1539 | - |
 | Shadow copies or backups are deleted by command | `low` | Endpoint Security | Backup software making room | T1490 | By the tmutil command |
+| Software is installed or removed | `low` | file check<br>install.log (no integration) | Updates and software deployment | - | Installs alone |
 | The host's firewall is turned off or stopped | `low` | Endpoint Security | Fault finding, seldom | T1686 | By command. A change made in the Mac's own settings hasn't been tried |
 | A rule is added to the host's firewall | `low` | Endpoint Security | Installers, all day on Windows | T1686 | By command. A change made in the Mac's own settings hasn't been tried |
 | Somebody signs in over the network, with the account and the address | `low` | unified log<br>Endpoint Security | Every working day, and each connection to a file server | T1078, T1021 | - |
@@ -298,7 +299,7 @@ Each row is one thing that happens on a host, the [profiles](../profiles.md) tha
 | The host starts, stops or is told to restart | `low` | Endpoint Security | Updates | T1529 | By the shutdown command. A restart from the Apple menu hasn't been tried |
 | Tools that list accounts, networks, shares or security products are run | `developer`, `high` | Endpoint Security | Administrators and monitoring | T1033, T1082, T1049, T1046, T1135, T1518.001 | - |
 | Files are packed or split by a command | `developer`, `high` | Endpoint Security | Backups and builds | T1560 | - |
-| A scheduled task is deleted | `low` | Endpoint Security | Updaters that tidy up after themselves | T1070.009 | - |
+| A scheduled task or launch item is removed | `low` | Endpoint Security | Updaters that tidy up after themselves | T1070.009 | - |
 
 </details>
 

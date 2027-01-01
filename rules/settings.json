@@ -37,7 +37,7 @@
     {"name": "hyperi_audit_tls_profile", "now": "`hyperi_tls_check_profile`"},
     {"name": "hyperi_audit_level", "now": "`hyperi_profiles_<group>`"},
     {"name": "hyperi_audit_use_cases", "now": "`hyperi_profiles_<group>`"},
-    {"name": "hyperi_audit_profile_override", "now": "`hyperi_profiles_<group>`"},
+    {"name": "hyperi_audit_profile_override", "now": "`<role>_profiles`"},
     {"name": "hyperi_audit_forward", "now": "`hyperi_forward`"},
     {"name": "outputs=hyperi-agent", "now": "`forward=false`"}
   ],

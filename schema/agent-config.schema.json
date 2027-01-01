@@ -1322,6 +1322,11 @@
           "description": "The unified log records its predicate picks.",
           "type": "string",
           "const": "syslog"
+        },
+        {
+          "description": "The files its check found changed since the last one, and the packages installed.",
+          "type": "string",
+          "const": "files"
         }
       ]
     },
@@ -2977,7 +2982,7 @@
               "type": "string"
             },
             "stream": {
-              "description": "`audit` for the Endpoint Security events the integration's rules match, `syslog` for the unified log records its predicate picks. Each stream is read by one source.",
+              "description": "`audit` for the Endpoint Security events the integration's rules match, `syslog` for the unified log records its predicate picks and `files` for its check of watched files and installed packages. Each stream is read by one source.",
               "$ref": "#/$defs/HyperiAuditStream"
             },
             "type": {
@@ -3009,7 +3014,7 @@
               "type": "string"
             },
             "predicate": {
-              "description": "A `log` predicate picking the records read. Left out, the agent's own at `medium`, whatever level `profiles` names: sign-ins, account changes, screen locks, system extensions, Gatekeeper's and `XProtect`'s findings, broken code signatures and any sudo, password or privacy request that was turned down.",
+              "description": "A `log` predicate picking the records read. Left out, the agent's own at `medium`, whatever level `profiles` names: sign-ins, account changes, screen locks, system extensions, Gatekeeper's and `XProtect`'s findings, broken code signatures and any sudo or password request that was turned down.",
               "type": [
                 "string",
                 "null"

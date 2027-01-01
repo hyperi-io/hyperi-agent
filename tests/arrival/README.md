@@ -8,7 +8,7 @@ hyperi-agent and the Linux, Windows and macOS endpoint integrations share the ca
 
 Use a throwaway host, because the cases change accounts, startup entries and other security settings before they undo them. Run the commands below in the folder above `tests`. The checker is one file with no packages to install, and runs on RHEL 9's own python3 and later ones.
 
-1. Start [dfe-receiver](https://github.com/hyperi-io/dfe-receiver) and its broker. Syslog over TCP is on 12201 and 12205, over UDP on 1514, and HTTP senders use 8080. `SYSLOG_AUDIT_PORT`, `SYSLOG_PORT`, `SYSLOG_UDP_PORT` and `HTTP_PORT` move them. A sender that takes only an `https://` address needs `server.tls` set in `receiver.yaml`, with a P-384 certificate where its profile is `cnsa2`.
+1. Start [dfe-receiver](https://github.com/hyperi-io/dfe-receiver) and its broker. Syslog over TCP is on 12201 and 12205, over UDP on 1514, and HTTP senders use 8080. `SYSLOG_AUDIT_PORT`, `SYSLOG_PORT`, `SYSLOG_UDP_PORT` and `HTTP_PORT` move them. It listens on 127.0.0.1 alone: for a forwarder on another host, set `RECEIVER_ADDRESS` to the IP address of this host that the forwarder can reach. A sender that takes only an `https://` address needs `server.tls` set in `receiver.yaml`, with a P-384 certificate where its profile is `cnsa2`.
 
    ```bash
    docker compose -f tests/arrival/compose.yaml up -d
