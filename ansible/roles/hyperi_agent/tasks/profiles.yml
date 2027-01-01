@@ -1,0 +1,83 @@
+---
+# Project:   hyperi-agent
+# File:      profiles.yml, in each endpoint repo's shared Ansible folder
+# Purpose:   Joins the profiles of a host's groups, checks them and prints them
+#
+# License:   Apache-2.0 - HYPERI PTY LIMITED
+# Copyright: (c) 2026 HYPERI PTY LIMITED
+#
+# In:  hyperi_join_os (linux, windows or macos), hyperi_join_names (names.json), hyperi_join_own (the
+#      role's own list, its name in hyperi_join_own_name), hyperi_join_level (what no level means, or empty)
+# Out: hyperi_joined, with profiles and leave_out
+
+- name: Stop on a profile list that no group of the host owns
+  vars:
+    hyperi_join_owners: "{{ (group_names + ['all', 'host']) | map('regex_replace', '[^A-Za-z0-9_]', '_') | list }}"
+    hyperi_join_owner: "{{ item | regex_replace('^hyperi_profiles_?', '') }}"
+  ansible.builtin.assert:
+    that: hyperi_join_owners | select('equalto', hyperi_join_owner) | length == 1
+    quiet: true
+    fail_msg: >-
+      {{ 'hyperi_profiles needs a group in its name, such as hyperi_profiles_all.' if item == 'hyperi_profiles'
+         else item ~ ' could be the list of more than one group. Rename a group.' if hyperi_join_owner in hyperi_join_owners
+         else item ~ ' is set, and ' ~ inventory_hostname ~ ' is in no group ' ~ hyperi_join_owner ~ '.' }}
+  loop: "{{ q('ansible.builtin.varnames', '^hyperi_profiles(_.*)?$') | sort }}"
+
+- name: Stop on a list that isn't one
+  vars:
+    hyperi_join_value: "{{ hyperi_join_own if item == hyperi_join_own_name else lookup('ansible.builtin.vars', item) }}"
+  ansible.builtin.assert:
+    that:
+      - hyperi_join_value is sequence and hyperi_join_value is not string and hyperi_join_value is not mapping
+      - hyperi_join_value | length > 0 or not item.startswith('hyperi_profiles_')
+      - hyperi_join_value | reject('string') | length == 0
+    quiet: true
+    fail_msg: "{{ item }} has to be a list of names with at least one in it, such as [web, high]."
+  loop: "{{ q('ansible.builtin.varnames', '^(hyperi_profiles_.+|hyperi_leave_out)$') | sort + [hyperi_join_own_name] }}"
+
+- name: Stop on a name that is no profile
+  vars:
+    hyperi_join_unknown: >-
+      {{ (hyperi_join_own if item == hyperi_join_own_name else lookup('ansible.builtin.vars', item))
+         | difference(hyperi_join_names | dict2items | map(attribute='key')) }}
+  ansible.builtin.assert:
+    that: hyperi_join_unknown | length == 0
+    quiet: true
+    fail_msg: "{{ item }} names {{ hyperi_join_unknown | join(', ') }}, which is no profile."
+  loop: "{{ q('ansible.builtin.varnames', '^(hyperi_profiles_.+|hyperi_leave_out)$') | sort + [hyperi_join_own_name] }}"
+
+- name: Stop when a level is left out
+  ansible.builtin.assert:
+    that: hyperi_leave_out | intersect(['low', 'medium', 'high']) | length == 0
+    quiet: true
+    fail_msg: hyperi_leave_out takes no level. Name a lower one in {{ hyperi_join_own_name }}.
+
+- name: Join the lists
+  vars:
+    hyperi_join_groups: >-
+      {{ q('ansible.builtin.vars', *q('ansible.builtin.varnames', '^hyperi_profiles_.+$')) | flatten | unique | sort }}
+    hyperi_join_asked: "{{ hyperi_join_own | default([], true) | unique | sort or hyperi_join_groups }}"
+    hyperi_join_top: "{{ (['high', 'medium', 'low'] | select('in', hyperi_join_asked) | list + [hyperi_join_level]) | first }}"
+    hyperi_join_rest: "{{ hyperi_join_asked | difference(['low', 'medium', 'high']) }}"
+    hyperi_join_here: >-
+      {{ hyperi_join_names | dict2items | selectattr('value', 'contains', hyperi_join_os) | map(attribute='key') | list }}
+  ansible.builtin.set_fact:
+    hyperi_joined:
+      profiles: >-
+        {{ [hyperi_join_top] | select | list
+           + hyperi_join_rest | intersect(hyperi_join_here) | difference(hyperi_leave_out) | sort }}
+      leave_out: "{{ hyperi_leave_out | intersect(hyperi_join_here) | unique | sort }}"
+      taken_off: "{{ hyperi_join_rest | intersect(hyperi_join_here) | intersect(hyperi_leave_out) | sort }}"
+      skipped: "{{ hyperi_join_rest | difference(hyperi_join_here) | sort }}"
+      replaced: "{{ hyperi_join_groups | difference(hyperi_join_own) | sort if hyperi_join_own else [] }}"
+
+- name: Print the profiles
+  ansible.builtin.debug:
+    msg: "{{ lines | select | list }}"
+  vars:
+    lines:
+      - "Profiles: {{ hyperi_joined.profiles | join(', ') or 'the default' }}"
+      - "{{ 'Taken off by hyperi_leave_out: ' ~ hyperi_joined.taken_off | join(', ') if hyperi_joined.taken_off else '' }}"
+      - "{{ 'Left out: ' ~ hyperi_joined.leave_out | join(', ') if hyperi_joined.leave_out else '' }}"
+      - "{{ 'Nothing here for ' ~ hyperi_join_os ~ ': ' ~ hyperi_joined.skipped | join(', ') if hyperi_joined.skipped else '' }}"
+      - "{{ hyperi_join_own_name ~ ' replaces: ' ~ hyperi_joined.replaced | join(', ') if hyperi_joined.replaced else '' }}"

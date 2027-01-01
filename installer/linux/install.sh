@@ -180,7 +180,9 @@ remove_folder() {
 
 # Names a folder outside $2, and on Linux the other two, that the config $1 moved the state to, as that is the site's own.
 name_moved_state() {
-	moved=$(sed -n "s/^state_dir: *[\"']\{0,1\}\([^\"'#]*[^\"'# ]\).*/\1/p" "$1" 2>/dev/null || true)
+	# As YAML, or as the JSON that the Ansible role writes.
+	moved=$(sed -n -e "s/^state_dir: *[\"']\{0,1\}\([^\"'#]*[^\"'# ]\).*/\1/p" \
+		-e 's/^  "state_dir": *"\([^"]*\)".*/\1/p' "$1" 2>/dev/null || true)
 	case "${moved}" in
 	'' | "$2" | "$2"/* | /etc/hyperi-agent/* | /var/log/hyperi-agent/*) ;;
 	*) echo "The config's state_dir, ${moved}, stays." ;;
@@ -320,6 +322,9 @@ program="${support}/bin/hyperi-agent"
 command_link=/usr/local/bin/hyperi-agent
 managed="/Library/Managed Preferences/${label}.plist"
 logs=/Library/Logs/HyperI
+# There from before an install stops the service until it's started again, so a run after one that was
+# cut off doesn't take the stop for the site's own.
+installing="${support}/.installing"
 
 # True while the service is running.
 service_running() {
@@ -362,11 +367,18 @@ delivered() {
 	esac
 }
 
+# Whether the site keeps launchd from starting the service. One that runs goes on until it's stopped.
+macos_disabled() {
+	# Older macOS says true where a newer one says disabled.
+	launchctl print-disabled system | grep -Eq "\"${label}\" => (true|disabled)"
+}
+
 # Whether the service should be up once the install ends: not in an image build, which has no init,
 # and not where the site has stopped or masked it. One that fails to start isn't stopped.
 should_run() {
 	if [ "${os}" = macos ]; then
-		return 0
+		! macos_disabled || return 1
+		[ ! -e "${plist}" ] || [ -e "${installing}" ] || launchctl print "system/${label}" >/dev/null 2>&1
 	elif [ -d /run/systemd/system ]; then
 		[ "$(systemctl is-enabled hyperi-agent 2>/dev/null)" != masked ] || return 1
 		[ ! -e /usr/bin/hyperi-agent ] || [ "$(systemctl is-active hyperi-agent)" != inactive ]
@@ -467,11 +479,22 @@ macos() {
 	install -d -o root -g wheel -m 0755 "${support%/*}" "${support}" "${program%/*}" "${logs}"
 	put_program "${work}/hyperi-agent" "${program}"
 	put_licences "${support}/doc"
+	if ${expected}; then : >"${installing}"; else rm -f "${installing}"; fi
+	ran=false
+	! service_running || ran=true
 	macos_stop
 	ln -sfn "${program}" "${command_link}" || echo "install.sh: no link at ${command_link}, so run ${program}" >&2
 	install -o root -g wheel -m 0644 "${work}/${label}.plist" "${plist}"
+	if ! ${expected}; then
+		why="was stopped, so it stays stopped"
+		! macos_disabled || why="is disabled, so it isn't started"
+		! ${ran} || why="ran though it's disabled, and nothing starts it again"
+		echo "$("${program}" --version) is installed. Its service ${why}."
+		return
+	fi
 	logged=$(wc -c 2>/dev/null <"${logs}/agent.log" || echo 0)
 	launchctl bootstrap system "${plist}"
+	rm -f "${installing}"
 	finish "$("${program}" --version)" "${support}/agent.yaml" "${logs}/agent.log"
 }
 

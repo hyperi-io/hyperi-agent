@@ -1,0 +1,61 @@
+---
+# Project:   hyperi-agent
+# File:      ansible/roles/hyperi_agent/vars/main.yml
+# Purpose:   The config a host gets, and where it goes
+#
+# License:   Apache-2.0 - HYPERI PTY LIMITED
+# Copyright: (c) 2026 HYPERI PTY LIMITED
+
+hyperi_agent_folders:
+  linux: /etc/hyperi-agent
+  macos: /Library/Application Support/HyperI/Agent
+  windows: C:\ProgramData\HyperI\Agent
+hyperi_agent_folder: "{{ hyperi_agent_folders[hyperi_agent_os] }}"
+
+# What failed, for a rescue. A script says why in its output.
+hyperi_agent_why: >-
+  {{ ([ansible_failed_result.msg | default('See the failed task above.', true)]
+      + (ansible_failed_result.stdout_lines | default([]))[-3:]) | join(' ') }}
+
+# The endpoint integrations' roles, and what each leaves on a host.
+hyperi_agent_integrations: [hyperi_linux, hyperi_windows, hyperi_macos]
+hyperi_agent_marks:
+  linux: /etc/rsyslog.d/99-hyperi-rsyslog.conf
+  macos: /Library/LaunchDaemons/io.hyperi.audit.forwarder.plist
+  windows: HKLM:\SOFTWARE\HyperI\Sysmon
+hyperi_agent_sends_twice: >-
+  {{ hyperi_agent_marks[hyperi_agent_os] }} says an endpoint integration is on this host and sends for itself,
+  so every event would arrive twice. Set hyperi_forward to false to leave the sending to the agent.
+
+# What the integration left can also be there when it no longer sends, so this only warns.
+hyperi_agent_beside_says: >-
+  An endpoint integration is on this host. Every event arrives twice
+  until its own play has run with hyperi_forward set to false.
+
+# Only what differs from the agent's own defaults, so an older agent gets no key it doesn't know.
+hyperi_agent_shared: >-
+  {{ {} | combine(
+       {'sink': {'type': 'http', 'endpoints': [
+         {'url': hyperi_receiver_address if '://' in hyperi_receiver_address else 'https://' ~ hyperi_receiver_address}]}}
+       if hyperi_receiver_address and 'sink' not in hyperi_agent_config else {},
+       {'attack_labels': true} if hyperi_attack_labels | bool else {},
+       {'noise_filter': false} if not hyperi_noise_filter | bool else {},
+       {'noise_filter_except': hyperi_noise_filter_except} if hyperi_noise_filter_except else {},
+       {'checks': {'tls': {'profile': hyperi_tls_check_profile}}} if hyperi_tls_check_profile != 'cnsa2' else {},
+       {'discover': {'containers': true}} if hyperi_containers | bool else {},
+       {'profiles': hyperi_joined.profiles} if hyperi_joined.profiles else {},
+       {'leave_out': hyperi_joined.leave_out} if hyperi_joined.leave_out else {},
+       recursive=true) }}
+# Older releases of Ansible write a vaulted value as its cipher text, unless it goes through JSON.
+hyperi_agent_wanted: "{{ hyperi_agent_shared | combine(hyperi_agent_config, recursive=true) | to_json | from_json }}"
+# JSON is YAML too, and it quotes every string: to_nice_yaml writes "0892" as a number.
+hyperi_agent_text: |
+  # Written by Ansible, which puts back any change made here.
+  {{ hyperi_agent_wanted | to_nice_json(indent=2, ensure_ascii=false) }}
+hyperi_agent_sha1: "{{ hyperi_agent_text | hash('sha1') }}"
+# Each receiver as host,port with a space between them, and none behind a proxy.
+hyperi_agent_receivers: >-
+  {%- if hyperi_agent_wanted.sink.proxy | default('none') == 'none' -%}
+  {%- for url in hyperi_agent_wanted.sink.endpoints | default([]) | map(attribute='url') -%}
+  {{ '' if loop.first else ' ' }}{{ url | urlsplit('hostname') }},{{ url | urlsplit('port') or (80 if url.startswith('http:') else 443) }}{%- endfor -%}
+  {%- endif -%}

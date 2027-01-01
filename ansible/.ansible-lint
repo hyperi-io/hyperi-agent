@@ -1,0 +1,10 @@
+---
+# Project:   hyperi-agent
+# File:      ansible/.ansible-lint
+# Purpose:   How ansible-lint checks the collection
+#
+# License:   Apache-2.0 - HYPERI PTY LIMITED
+# Copyright: (c) 2026 HYPERI PTY LIMITED
+
+profile: production
+offline: true

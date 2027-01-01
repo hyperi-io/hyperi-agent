@@ -1,0 +1,11 @@
+---
+# Project:   hyperi-agent
+# File:      ansible/shared/inventory/group_vars/windows.yml
+# Purpose:   How Ansible reaches the Windows hosts
+#
+# License:   Apache-2.0 - HYPERI PTY LIMITED
+# Copyright: (c) 2026 HYPERI PTY LIMITED
+
+ansible_connection: ssh
+# cmd is what OpenSSH on Windows starts, unless the site changed it to powershell.
+ansible_shell_type: cmd

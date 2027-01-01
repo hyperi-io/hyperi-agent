@@ -1,0 +1,107 @@
+---
+# Project:   hyperi-agent
+# File:      ansible/playbooks/fleet.yml
+# Purpose:   Checks every host's settings, then deploys the agent in growing batches
+#
+# License:   Apache-2.0 - HYPERI PTY LIMITED
+# Copyright: (c) 2026 HYPERI PTY LIMITED
+#
+# hyperi_hosts picks other hosts than the OS groups, such as -e hyperi_hosts=canary
+# A strategy other than linear would go round the checks that stop every host.
+
+- name: Check that there is a host
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  vars:
+    hyperi_fleet_hosts: "{{ q('ansible.builtin.inventory_hostnames', hyperi_hosts | default('linux:linux_legacy:windows:macos')) }}"
+    hyperi_fleet_others: "{{ groups.all | difference(hyperi_fleet_hosts) }}"
+  tasks:
+    - name: Stop when no host matches
+      ansible.builtin.assert:
+        that: hyperi_fleet_hosts | length > 0
+        quiet: true
+        fail_msg: No host is in {{ hyperi_hosts | default('the groups linux, linux_legacy, windows and macos') }}.
+
+    - name: Say which hosts are in no OS group
+      ansible.builtin.debug:
+        msg: "In none of the groups linux, linux_legacy, windows and macos, so left out: {{ hyperi_fleet_others | join(', ') }}"
+      when: hyperi_hosts is not defined and hyperi_fleet_others | length > 0
+
+- name: Check every host's settings
+  hosts: "{{ hyperi_hosts | default('linux:linux_legacy:windows:macos') }}"
+  gather_facts: false
+  strategy: linear
+  any_errors_fatal: true
+  tasks:
+    - name: Check that no group has a name this play uses
+      ansible.builtin.assert:
+        that: groups | select('in', ['hyperi_fleet_answers', 'hyperi_fleet_silent']) | length == 0
+        quiet: true
+        fail_msg: Rename the inventory's group hyperi_fleet_answers or hyperi_fleet_silent, as this play makes its own.
+      run_once: true
+
+    - name: Check the host's settings
+      ansible.builtin.include_role:
+        name: hyperi.agent.hyperi_agent
+        tasks_from: check
+
+- name: Find who answers
+  hosts: "{{ hyperi_hosts | default('linux:linux_legacy:windows:macos') }}"
+  gather_facts: false
+  strategy: linear
+  tasks:
+    # raw needs no Python, which a new Mac hasn't got.
+    - name: Call the host
+      ansible.builtin.raw: echo here
+      register: hyperi_fleet_call
+      changed_when: false
+      ignore_unreachable: true
+      check_mode: false
+
+    - name: Say who doesn't answer
+      ansible.builtin.debug:
+        msg: "{{ inventory_hostname }} doesn't answer and is left out of this run"
+      when: hyperi_fleet_call is unreachable
+
+    - name: Group the hosts that answer
+      ansible.builtin.group_by:
+        key: "hyperi_fleet_{{ 'silent' if hyperi_fleet_call is unreachable else 'answers' }}"
+      changed_when: false
+
+- name: Deploy the agent
+  # The group alone has its hosts in the order they answered, so the first would vary.
+  hosts:
+    - "{{ hyperi_hosts | default('linux:linux_legacy:windows:macos') }}"
+    - "&hyperi_fleet_answers"
+  gather_facts: false
+  strategy: linear
+  serial: [1, "10%", "50%", "100%"]
+  # Set it with -e: Ansible ignores the inventory here.
+  max_fail_percentage: "{{ hyperi_max_fail_percentage | default(0) }}"
+  pre_tasks:
+    # The percentage above doesn't count a host that stops answering.
+    - name: Stop when too many hosts of the batches before were lost
+      ansible.builtin.assert:
+        # Before ansible-core 2.19 a variable made by a template is text.
+        that: hyperi_fleet_lost | length * 100 <= hyperi_fleet_allowed | float * hyperi_fleet_done | int
+        quiet: true
+        fail_msg: "Of the first {{ hyperi_fleet_done }} hosts, these failed or stopped answering: {{ hyperi_fleet_lost | join(', ') }}"
+      vars:
+        hyperi_fleet_lost: "{{ ansible_play_hosts_all | difference(ansible_play_hosts) }}"
+        hyperi_fleet_done: "{{ ansible_play_hosts_all.index(ansible_play_batch | first) }}"
+        hyperi_fleet_allowed: "{{ hyperi_max_fail_percentage | default(0) | string | replace('%', '') | float }}"
+  roles:
+    - role: hyperi.agent.hyperi_agent
+
+- name: End with an error when a host didn't answer
+  # hyperi_hosts=ungrouped no longer has a host that the play above put in a group.
+  hosts: all
+  gather_facts: false
+  strategy: linear
+  tasks:
+    - name: List the hosts that didn't answer
+      ansible.builtin.fail:
+        msg: "These hosts didn't answer and are as they were: {{ groups.hyperi_fleet_silent | join(', ') }}"
+      run_once: true
+      when: groups.hyperi_fleet_silent | default([]) | length > 0

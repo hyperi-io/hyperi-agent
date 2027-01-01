@@ -1,0 +1,39 @@
+---
+# Project:   hyperi-agent
+# File:      ansible/roles/hyperi_agent/tasks/main.yml
+# Purpose:   Checks the settings, then deploys or removes the agent for the host's OS
+#
+# License:   Apache-2.0 - HYPERI PTY LIMITED
+# Copyright: (c) 2026 HYPERI PTY LIMITED
+
+- name: Check the settings
+  ansible.builtin.include_tasks: check.yml
+
+# A play can use the role twice.
+- name: Forget what an earlier use of the role left
+  ansible.builtin.set_fact:
+    hyperi_agent_failed: ""
+    hyperi_agent_configured: {}
+
+# One failed host ends the play for its whole batch, so it fails once the others are done too.
+- name: Deploy or remove the agent
+  block:
+    - name: Deploy the agent (Linux and macOS)
+      ansible.builtin.include_tasks:
+        file: unix.yml
+        apply:
+          become: true
+      when: hyperi_agent_os in ['linux', 'macos']
+
+    - name: Deploy the agent (Windows)
+      ansible.builtin.include_tasks: windows.yml
+      when: hyperi_agent_os == 'windows'
+  rescue:
+    - name: Keep what failed until the batch is done
+      ansible.builtin.set_fact:
+        hyperi_agent_failed: "{{ hyperi_agent_why }}"
+
+- name: Say what failed
+  ansible.builtin.fail:
+    msg: "{{ hyperi_agent_failed }}"
+  when: hyperi_agent_failed != ''

@@ -1,0 +1,40 @@
+---
+# Project:   hyperi-agent
+# File:      ansible/roles/hyperi_agent/defaults/main.yml
+# Purpose:   The settings a site can change
+#
+# License:   Apache-2.0 - HYPERI PTY LIMITED
+# Copyright: (c) 2026 HYPERI PTY LIMITED
+
+# present or absent.
+hyperi_agent_state: present
+# With absent, true also removes records the agent hadn't sent.
+hyperi_agent_purge: false
+# Empty takes the newest at install and stays there. A version, 0.6.5 or later, moves the host to it.
+hyperi_agent_version: ""
+# agent.yaml as a mapping. A key here wins over the shared settings below.
+hyperi_agent_config: {}
+# Replaces the profiles the host's groups bring.
+hyperi_agent_profiles: []
+# Empty leaves a service the site stopped or masked as it is. started or stopped sets it.
+hyperi_agent_service_state: ""
+# A host in none of these groups needs it set.
+hyperi_agent_os: "{{ group_names | map('regex_replace', '^linux_legacy$', 'linux') | unique | intersect(['linux', 'windows', 'macos']) | join(' ') }}"
+# Shows config changes in --diff, secrets included.
+hyperi_agent_show_config: false
+# A task file of the site's, run last on each host. It fails when the host's events didn't arrive.
+hyperi_agent_arrival_check: ""
+# A mirror of HyperI's downloads goes here.
+hyperi_agent_downloads: https://downloads.hyperi.io/hyperi-agent
+
+# Shared with the endpoint integrations' roles.
+hyperi_receiver_address: ""
+hyperi_attack_labels: false
+hyperi_noise_filter: true
+hyperi_noise_filter_except: []
+hyperi_tls_check_profile: cnsa2
+# true also reads the logs of services inside containers and Kubernetes pods.
+hyperi_containers: false
+hyperi_leave_out: []
+# false tells an integration on the same host to leave the sending to the agent.
+hyperi_forward: true

@@ -1,0 +1,56 @@
+# Project:   hyperi-agent
+# File:      .github/workflows/ansible-pr.yml
+# Purpose:   Tests, builds and lints the Ansible collection in a pull request
+#
+# License:   Apache-2.0 - HYPERI PTY LIMITED
+# Copyright: (c) 2026 HYPERI PTY LIMITED
+
+name: Ansible (pull request)
+
+"on":
+  pull_request:
+    branches: [main]
+    paths:
+      - "ansible/**"
+      - "rules/profiles/**"
+      - "installer/linux/install.sh"
+      - "installer/Remove-AgentData.ps1"
+      - "installer/update-key.txt"
+      - "scripts/test_ansible.py"
+      - ".github/workflows/ansible-pr.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ansible-pr-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  ansible:
+    # GitHub gives a fork's pull request no variables, so the default names its runner.
+    runs-on: ${{ fromJSON(vars.HYPERCI_RUNNERS || '{"public":{"linux-x64":{"light":"ubuntu-24.04"} } }')[(github.event.pull_request.head.repo.fork || github.event.repository.visibility == 'public') && 'public' || 'private']['linux-x64'].light }}
+    timeout-minutes: 15
+    env:
+      ANSIBLE_CORE: ansible-core==2.22.1
+      ANSIBLE_COLLECTIONS_PATH: ${{ github.workspace }}/collections
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install uv
+        # nosemgrep: yaml.github-actions.security.github-actions-mutable-action-tag.github-actions-mutable-action-tag
+        uses: hyperi-io/hyperi-ci/.github/actions/setup-uv@main # zizmor: ignore[unpinned-uses] hyperi-ci tracks main behind an interface gate
+
+      - name: Test the role
+        run: uv run scripts/test_ansible.py
+
+      - name: Build and install the collection
+        run: |
+          uvx --from "$ANSIBLE_CORE" ansible-galaxy collection build ansible --output-path dist
+          uvx --from "$ANSIBLE_CORE" ansible-galaxy collection install dist/hyperi-agent-*.tar.gz
+
+      - name: Lint it
+        working-directory: ansible
+        run: uvx --with "$ANSIBLE_CORE" ansible-lint==26.11.1 --strict

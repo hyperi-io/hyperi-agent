@@ -1,0 +1,80 @@
+---
+# Project:   hyperi-agent
+# File:      ansible/roles/hyperi_agent/meta/argument_specs.yml
+# Purpose:   The role's settings, their types and defaults
+#
+# License:   Apache-2.0 - HYPERI PTY LIMITED
+# Copyright: (c) 2026 HYPERI PTY LIMITED
+
+argument_specs:
+  main: &spec
+    short_description: Deploys or removes hyperi-agent
+    options:
+      hyperi_agent_state:
+        description: Whether the agent is on the host.
+        choices: [present, absent]
+        default: present
+      hyperi_agent_purge:
+        description: With absent, removes the records the agent hadn't sent too.
+        type: bool
+        default: false
+      hyperi_agent_version:
+        description: The version to install, 0.6.5 or later. Empty takes the newest at install and stays there.
+        default: ""
+      hyperi_agent_config:
+        description: The agent's config, agent.yaml, as a mapping.
+        type: dict
+        default: {}
+      hyperi_agent_profiles:
+        description: Replaces the profiles that the host's groups bring.
+        type: raw
+        default: []
+      hyperi_agent_service_state:
+        description: started or stopped sets the service. Empty leaves one the site stopped or masked as it is.
+        choices: ["", started, stopped]
+        default: ""
+      hyperi_agent_os:
+        description: The host's OS, one of linux, windows and macos. Its default is the host's group of that name.
+      hyperi_agent_show_config:
+        description: Shows config changes in --diff, secrets included.
+        type: bool
+        default: false
+      hyperi_agent_arrival_check:
+        description: A task file run last on each host, which fails when the host's events didn't arrive.
+        default: ""
+      hyperi_agent_downloads:
+        description: Where the packages come from.
+        default: https://downloads.hyperi.io/hyperi-agent
+      hyperi_receiver_address:
+        description: Where events go, a host name or an https URL. A sink in hyperi_agent_config wins.
+        default: ""
+      hyperi_attack_labels:
+        description: Adds the MITRE ATT&CK techniques an event is relevant to.
+        type: bool
+        default: false
+      hyperi_noise_filter:
+        description: Leaves known noise out on Windows and macOS.
+        type: bool
+        default: true
+      hyperi_noise_filter_except:
+        description: The ids of the known noise to send all the same.
+        type: list
+        elements: str
+        default: []
+      hyperi_tls_check_profile:
+        description: What the tls-check profile compares the host's TLS settings with, a name or a mapping of your own.
+        type: raw
+        default: cnsa2
+      hyperi_containers:
+        description: Also reads the logs of services inside Docker containers and Kubernetes pods.
+        type: bool
+        default: false
+      hyperi_leave_out:
+        description: Profiles and services to leave out, whichever group brings them.
+        type: raw
+        default: []
+      hyperi_forward:
+        description: Whether an endpoint integration on the same host sends for itself. The agent runs beside one only when it's false.
+        type: bool
+        default: true
+  check: *spec

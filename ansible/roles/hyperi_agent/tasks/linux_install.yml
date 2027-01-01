@@ -1,0 +1,133 @@
+---
+# Project:   hyperi-agent
+# File:      ansible/roles/hyperi_agent/tasks/linux_install.yml
+# Purpose:   Adds HyperI's package repo and installs the version asked for
+#
+# License:   Apache-2.0 - HYPERI PTY LIMITED
+# Copyright: (c) 2026 HYPERI PTY LIMITED
+
+- name: Read which package manager the host has
+  ansible.builtin.setup:
+    gather_subset: ["!all", "!min", pkg_mgr]
+
+- name: Read the version of rpm
+  ansible.builtin.command: rpmkeys --version
+  register: hyperi_agent_rpm
+  changed_when: false
+  check_mode: false
+  when: ansible_facts.pkg_mgr in ['dnf', 'dnf5', 'yum', 'zypper']
+
+- name: Decide how the agent goes on
+  ansible.builtin.set_fact:
+    # rpm before 4.16 can't check the repo's Ed25519 signatures, so such a host gets the tarball.
+    hyperi_agent_method: >-
+      {{ 'script' if ansible_facts.pkg_mgr not in ['apt', 'dnf', 'dnf5', 'yum', 'zypper', 'apk']
+                     or (hyperi_agent_rpm.stdout | default('RPM version 9') | split | last) is version('4.16', '<')
+         else 'dnf' if ansible_facts.pkg_mgr in ['dnf5', 'yum'] else ansible_facts.pkg_mgr }}
+    hyperi_agent_move: "{{ hyperi_agent_due | bool and not ansible_check_mode }}"
+
+- name: Install from the apt repo
+  when: hyperi_agent_method == 'apt'
+  block:
+    - name: Create the key folder (apt)
+      ansible.builtin.file:
+        path: /etc/apt/keyrings
+        state: directory
+        mode: "0755"
+
+    - name: Add the repo's key (apt)
+      ansible.builtin.copy:
+        src: hyperi-packages.asc
+        dest: /etc/apt/keyrings/hyperi-packages.asc
+        mode: "0644"
+
+    - name: Add the repo (apt)
+      ansible.builtin.copy:
+        content: "deb [signed-by=/etc/apt/keyrings/hyperi-packages.asc] {{ hyperi_agent_downloads }}/apt stable main\n"
+        dest: /etc/apt/sources.list.d/hyperi-agent.list
+        mode: "0644"
+
+    - name: Install the package (apt)
+      ansible.builtin.apt:
+        name: "hyperi-agent{{ '=' ~ hyperi_agent_version if hyperi_agent_version else '' }}"
+        update_cache: true
+        allow_downgrade: true
+      when: hyperi_agent_move | bool
+
+- name: Install from the rpm repo
+  when: hyperi_agent_method in ['dnf', 'zypper']
+  block:
+    - name: Create the key folder (rpm)
+      ansible.builtin.file:
+        path: /etc/pki/rpm-gpg
+        state: directory
+        mode: "0755"
+
+    - name: Add the repo's key (rpm)
+      ansible.builtin.copy:
+        src: hyperi-packages.asc
+        dest: /etc/pki/rpm-gpg/RPM-GPG-KEY-hyperi-agent
+        mode: "0644"
+
+    - name: Trust the repo's key (rpm)
+      ansible.builtin.rpm_key:
+        key: /etc/pki/rpm-gpg/RPM-GPG-KEY-hyperi-agent
+        fingerprint: C08F3236AF2116E9AE2B9485A4930B5339C05336
+      # Even in check mode the module has gpg read the key file, which may not be there yet.
+      when: not ansible_check_mode
+
+    - name: Add the repo (rpm)
+      ansible.builtin.copy:
+        content: |
+          [hyperi-agent]
+          name=hyperi-agent
+          baseurl={{ hyperi_agent_downloads }}/rpm/release/$basearch
+          enabled=1
+          gpgcheck=1
+          repo_gpgcheck=1
+          gpgkey=file:///etc/pki/rpm-gpg/RPM-GPG-KEY-hyperi-agent
+          {{ 'type=rpm-md\nautorefresh=1\n' if hyperi_agent_method == 'zypper' else '' }}
+        dest: "/etc/{{ 'zypp/repos.d' if hyperi_agent_method == 'zypper' else 'yum.repos.d' }}/hyperi-agent.repo"
+        mode: "0644"
+
+    - name: Install the package (dnf)
+      ansible.builtin.dnf:
+        name: "hyperi-agent{{ '-' ~ hyperi_agent_version if hyperi_agent_version else '' }}"
+        update_cache: true
+        allow_downgrade: true
+      when: hyperi_agent_move | bool and hyperi_agent_method == 'dnf'
+
+    - name: Install the package (zypper)
+      ansible.builtin.command:
+        argv:
+          - zypper
+          - --non-interactive
+          - install
+          - --oldpackage
+          - "hyperi-agent{{ '=' ~ hyperi_agent_version if hyperi_agent_version else '' }}"
+      changed_when: true
+      when: hyperi_agent_move | bool and hyperi_agent_method == 'zypper'
+
+- name: Install from the apk repo
+  when: hyperi_agent_method == 'apk'
+  block:
+    - name: Add the repo's key (apk)
+      ansible.builtin.copy:
+        src: hyperi-agent.rsa.pub
+        dest: /etc/apk/keys/hyperi-agent.rsa.pub
+        mode: "0644"
+
+    - name: Add the repo (apk)
+      ansible.builtin.lineinfile:
+        path: /etc/apk/repositories
+        line: "{{ hyperi_agent_downloads }}/apk/release"
+
+    - name: Install the package (apk)
+      ansible.builtin.command:
+        argv:
+          - apk
+          - add
+          - --update-cache
+          - "hyperi-agent{{ '=' ~ hyperi_agent_version if hyperi_agent_version else '' }}"
+      changed_when: true
+      when: hyperi_agent_move | bool

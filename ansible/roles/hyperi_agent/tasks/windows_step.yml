@@ -1,0 +1,27 @@
+---
+# Project:   hyperi-agent
+# File:      ansible/roles/hyperi_agent/tasks/windows_step.yml
+# Purpose:   Runs one action of windows.ps1 with the parameters in hyperi_agent_step
+#
+# License:   Apache-2.0 - HYPERI PTY LIMITED
+# Copyright: (c) 2026 HYPERI PTY LIMITED
+
+- name: Run the action or say why it failed
+  block:
+    # The script changes nothing itself when its Action is read or its Check is true.
+    - name: "Run windows.ps1: {{ hyperi_agent_step.Action }}"
+      ansible.windows.win_powershell:
+        path: windows.ps1
+        # A parameter the script turns down is an error before its own preference is set.
+        error_action: stop
+        parameters: "{{ {'Folder': hyperi_agent_folder} | combine(hyperi_agent_step) }}"
+      register: hyperi_agent_did
+      check_mode: false
+      no_log: "{{ hyperi_agent_step.Action == 'configure' and not hyperi_agent_show_config | bool }}"
+  rescue:
+    # The module gives what the script threw in error, with no msg.
+    - name: Say what failed
+      ansible.builtin.fail:
+        msg: >-
+          {{ ansible_failed_result.error | default([], true) | map(attribute='exception.message') | first
+             | default(ansible_failed_result.msg | default('See the failed task above.'), true) }}

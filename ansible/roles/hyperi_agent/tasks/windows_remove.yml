@@ -1,0 +1,39 @@
+---
+# Project:   hyperi-agent
+# File:      ansible/roles/hyperi_agent/tasks/windows_remove.yml
+# Purpose:   Removes everything the agent put on a Windows host, but for unsent records
+#
+# License:   Apache-2.0 - HYPERI PTY LIMITED
+# Copyright: (c) 2026 HYPERI PTY LIMITED
+
+- name: Remove the agent, its config and its state
+  ansible.builtin.include_tasks: windows_step.yml
+  vars:
+    hyperi_agent_step:
+      Action: remove
+      Purge: "{{ hyperi_agent_purge | bool }}"
+      Remover: "{{ lookup('ansible.builtin.file', 'Remove-AgentData.ps1') }}"
+      Check: "{{ ansible_check_mode }}"
+
+- name: Say what went
+  ansible.builtin.debug:
+    msg: "{{ 'Would be removed' if ansible_check_mode else 'Removed' }}: {{ hyperi_agent_did.result.took | join(', ') }}"
+  when: hyperi_agent_did.result.took | length > 0
+
+- name: Say what the uninstall couldn't put back
+  ansible.builtin.debug:
+    msg: "{{ hyperi_agent_did.result.left | join(' ') }}"
+  when: hyperi_agent_did.result.left | length > 0
+
+- name: Say that Windows has to restart to finish the removal
+  ansible.builtin.debug:
+    msg: Windows has to restart to finish the removal. This role doesn't restart it. Run it again after the restart.
+  when: hyperi_agent_did.result.restart
+
+- name: Say which records are left
+  ansible.builtin.debug:
+    msg: >-
+      {{ hyperi_agent_did.result.files }} files may hold records the agent hadn't sent,
+      {{ hyperi_agent_did.result.bytes }} bytes in {{ hyperi_agent_did.result.folders | join(', ') }}.
+      Set hyperi_agent_purge to true to remove them too.
+  when: hyperi_agent_did.result.files > 0

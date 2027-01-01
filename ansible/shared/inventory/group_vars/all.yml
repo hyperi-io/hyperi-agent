@@ -1,0 +1,10 @@
+---
+# Project:   hyperi-agent
+# File:      ansible/shared/inventory/group_vars/all.yml
+# Purpose:   What every host gets
+#
+# License:   Apache-2.0 - HYPERI PTY LIMITED
+# Copyright: (c) 2026 HYPERI PTY LIMITED
+
+hyperi_receiver_address: receiver.example.com
+hyperi_profiles_all: [low]
