@@ -1,0 +1,186 @@
+---
+# Project:   hyperi-agent
+# File:      ansible/roles/hyperi_agent/tasks/unix_config.yml
+# Purpose:   Has the agent run on the config, and puts the old one back when it then fails
+#
+# License:   Apache-2.0 - HYPERI PTY LIMITED
+# Copyright: (c) 2026 HYPERI PTY LIMITED
+
+- name: Say what would change
+  ansible.builtin.debug:
+    msg: "{{ item.says }}"
+  changed_when: true
+  loop:
+    - says: A run before this one was cut short. What it did would be undone, and then done again.
+      due: "{{ hyperi_agent_host.cut }}"
+    - says: The config would be written.
+      due: "{{ hyperi_agent_host.config != hyperi_agent_sha1 }}"
+    - says: The service would be stopped, and kept from starting at boot.
+      due: >-
+        {{ hyperi_agent_host.init != 'none' and hyperi_agent_service_state == 'stopped'
+           and (not hyperi_agent_host.stopped | bool or hyperi_agent_host.boots | bool) }}
+    - says: The service would be set to start at boot.
+      due: "{{ hyperi_agent_host.init != 'none' and hyperi_agent_service_state == 'started' and not hyperi_agent_host.boots | bool }}"
+    - says: The service would be started.
+      due: "{{ hyperi_agent_host.init != 'none' and not hyperi_agent_held | bool and not hyperi_agent_host.running | bool }}"
+    - says: The service would be restarted, as it runs on another config.
+      due: >-
+        {{ not hyperi_agent_held | bool and hyperi_agent_host.running | bool
+           and hyperi_agent_host.config == hyperi_agent_sha1 and hyperi_agent_host.loads != hyperi_agent_sha1 }}
+  loop_control:
+    label: "{{ item.says }}"
+  when: ansible_check_mode and item.due | bool
+
+- name: Say when the service is left as it is
+  ansible.builtin.debug:
+    msg: >-
+      {{ 'This host runs neither systemd nor OpenRC, so nothing starts the agent.' if hyperi_agent_host.init == 'none'
+         else 'The site stopped or disabled the service, so it stays that way.' }}
+  when: hyperi_agent_host.init == 'none' or (hyperi_agent_held | bool and hyperi_agent_service_state != 'stopped')
+
+# A Mac may have no Python for this one, so its script tries the port.
+- name: Try the receiver's port
+  ansible.builtin.wait_for:
+    host: "{{ item | regex_replace(',[0-9]+$', '') }}"
+    port: "{{ item | regex_search('[0-9]+$') }}"
+    timeout: 10
+  loop: "{{ hyperi_agent_receivers | default('', true) | split }}"
+  register: hyperi_agent_reached
+  failed_when: false
+  when: hyperi_agent_os == 'linux' and not hyperi_agent_held | bool and not ansible_check_mode
+
+- name: Check that a receiver answers
+  ansible.builtin.assert:
+    that: hyperi_agent_reached.results | rejectattr('elapsed', 'undefined') | rejectattr('msg', 'defined') | length > 0
+    quiet: true
+    fail_msg: "None of the receiver's addresses answers from this host: {{ hyperi_agent_receivers | replace(',', ':') }}."
+  when: hyperi_agent_reached.results | default([]) | selectattr('skipped', 'undefined') | length > 0
+
+- name: Send the config
+  when: not ansible_check_mode or (ansible_diff_mode and hyperi_agent_show_config | bool)
+  block:
+    # The config goes inside the script, as ps shows a command's arguments and environment.
+    - name: Create the script that holds the config
+      ansible.builtin.tempfile:
+        prefix: hyperi-agent-
+      register: hyperi_agent_script
+      delegate_to: localhost
+      become: false
+      changed_when: false
+      check_mode: false
+
+    - name: Write the script that holds the config
+      ansible.builtin.copy:
+        content: |
+          #!/bin/sh
+          # Ansible can't remove this from a host it lost, and it holds the config's secrets.
+          rm -f "$0"
+          hyperi_config={{ hyperi_agent_text | b64encode }}
+          hyperi_sha1={{ hyperi_agent_sha1 }}
+          {{ lookup('ansible.builtin.file', 'unix.sh') }}
+        dest: "{{ hyperi_agent_script.path }}"
+        mode: "0600"
+      delegate_to: localhost
+      become: false
+      changed_when: false
+      check_mode: false
+      diff: false
+      no_log: true
+
+    - name: Compare the config with the one on the host
+      ansible.builtin.script:
+        cmd: "{{ hyperi_agent_script.path | quote }} diff"
+        executable: /bin/sh
+      register: hyperi_agent_diff
+      changed_when: false
+      check_mode: false
+      # Ansible ends the play for a host it lost, and the file on this machine would stay.
+      ignore_unreachable: true
+      when: ansible_diff_mode and hyperi_agent_show_config | bool
+
+    - name: Write the config and run the agent on it
+      ansible.builtin.script:
+        cmd: >-
+          {{ hyperi_agent_script.path | quote }} configure {{ hyperi_agent_held | bool | lower }} {{ hyperi_agent_due | bool | lower }}
+          {{ (hyperi_agent_service_state == 'started') | lower }}
+          {{ hyperi_agent_receivers | default('', true) | split | map('quote') | join(' ') if hyperi_agent_os == 'macos' else '' }}
+        executable: /bin/sh
+      register: hyperi_agent_configured
+      when: hyperi_agent_diff is not unreachable
+      changed_when: "'changed=true' in hyperi_agent_configured.stdout_lines | default([])"
+      failed_when: false
+      ignore_unreachable: true
+  always:
+    - name: Remove the script that holds the config
+      ansible.builtin.file:
+        path: "{{ hyperi_agent_script.path }}"
+        state: absent
+      delegate_to: localhost
+      become: false
+      changed_when: false
+      check_mode: false
+      when: hyperi_agent_script.path is defined
+
+- name: Show how the config differs
+  ansible.builtin.debug:
+    var: hyperi_agent_diff.stdout_lines
+  when: hyperi_agent_diff.stdout_lines | default([]) | length > 0
+
+- name: Check that the agent runs on the config
+  ansible.builtin.fail:
+    msg: >-
+      {{ hyperi_agent_said.stdout_lines | default(['The host stopped answering while its config was compared or written.'])
+         | reject('match', '[a-z]+=true$') | join(' ') }}
+  vars:
+    hyperi_agent_said: "{{ hyperi_agent_diff if hyperi_agent_diff is unreachable else hyperi_agent_configured }}"
+  when: hyperi_agent_diff is unreachable or (not ansible_check_mode and hyperi_agent_configured.rc | default(1) != 0)
+
+- name: Say what the run couldn't check
+  ansible.builtin.debug:
+    msg: "{{ item | regex_replace('^note=', '') }} Set hyperi_agent_arrival_check to look for the events where they go."
+  loop: "{{ hyperi_agent_configured.stdout_lines | default([]) | select('match', 'note=') | list }}"
+
+- name: Stop the service
+  ansible.builtin.script:
+    cmd: unix.sh hold
+    executable: /bin/sh
+  register: hyperi_agent_stopped
+  changed_when: "'changed=true' in hyperi_agent_stopped.stdout_lines | default([])"
+  when: hyperi_agent_service_state == 'stopped'
+
+- name: Verify the agent
+  when: not ansible_check_mode
+  block:
+    - name: Read the version that is installed now
+      ansible.builtin.script:
+        cmd: unix.sh read {{ hyperi_agent_marks[hyperi_agent_os] | quote }}
+        executable: /bin/sh
+      register: hyperi_agent_now
+      changed_when: false
+
+    - name: Say that an upgrade stopped a disabled service
+      ansible.builtin.debug:
+        msg: The agent ran though its service is disabled. The upgrade stopped it, and nothing starts it again.
+      when: >-
+        hyperi_agent_host.running | bool and hyperi_agent_service_state != 'stopped'
+        and 'running=false' in hyperi_agent_now.stdout_lines
+
+    - name: Check the version
+      vars:
+        hyperi_agent_is: "{{ hyperi_agent_now.stdout_lines | select('match', 'version=') | first | regex_replace('^version=', '') }}"
+      ansible.builtin.assert:
+        that: hyperi_agent_is != '' and hyperi_agent_version in ['', hyperi_agent_is]
+        quiet: true
+        fail_msg: >-
+          {{ 'hyperi-agent is ' ~ hyperi_agent_is ~ ' and not ' ~ hyperi_agent_version ~ '.' if hyperi_agent_is
+             else 'The installed hyperi-agent does not say its version.' }}
+
+    - name: Run the site's own arrival check
+      ansible.builtin.include_tasks: "{{ hyperi_agent_arrival_check }}"
+      when: hyperi_agent_arrival_check != ''
+
+    - name: End the run on this host
+      ansible.builtin.script:
+        cmd: unix.sh finish
+        executable: /bin/sh
+      changed_when: false

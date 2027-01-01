@@ -1,0 +1,55 @@
+---
+# Project:   hyperi-agent
+# File:      ansible/roles/hyperi_agent/tasks/unix_remove.yml
+# Purpose:   Runs install.sh's uninstall on a Linux host or a Mac that has something for it to remove
+#
+# License:   Apache-2.0 - HYPERI PTY LIMITED
+# Copyright: (c) 2026 HYPERI PTY LIMITED
+
+- name: Decide whether there is anything to remove
+  ansible.builtin.set_fact:
+    hyperi_agent_removable: >-
+      {{ hyperi_agent_host.removable | bool or (hyperi_agent_purge | bool and hyperi_agent_host.unsent != '0') }}
+    # An uninstall leaves the service on launchd's list of disabled ones.
+    hyperi_agent_listed: "{{ hyperi_agent_os == 'macos' and hyperi_agent_host.blocked | bool }}"
+
+- name: Say what a removal would do
+  ansible.builtin.debug:
+    msg: >-
+      hyperi-agent {{ hyperi_agent_installed }} would be removed.
+      {{ hyperi_agent_host.unsent }} files may hold records the agent hadn't sent, and they would
+      {{ 'be removed too' if hyperi_agent_purge | bool else 'stay' }}.
+  changed_when: true
+  when: ansible_check_mode and (hyperi_agent_removable | bool or hyperi_agent_listed | bool)
+
+- name: Remove the agent, its config and its state
+  ansible.builtin.script:
+    cmd: install.sh --uninstall{{ ' --purge' if hyperi_agent_purge | bool else '' }}
+    executable: /bin/sh
+  environment:
+    HYPERI_AGENT_REPO: "{{ hyperi_agent_downloads }}"
+  register: hyperi_agent_removed
+  when: hyperi_agent_removable | bool
+
+- name: Take the service off launchd's list of disabled ones
+  ansible.builtin.script:
+    cmd: unix.sh enable
+    executable: /bin/sh
+  when: hyperi_agent_listed | bool
+
+- name: Say what is left
+  ansible.builtin.debug:
+    msg: "{{ hyperi_agent_removed.stdout_lines + hyperi_agent_access }}"
+  vars:
+    hyperi_agent_access: >-
+      {{ ['An entry for hyperi-agent under Full Disk Access in System Settings stays until a user or a profile removes it.']
+         if hyperi_agent_os == 'macos' else [] }}
+  when: hyperi_agent_removed.stdout_lines is defined
+
+- name: Say how many records are left
+  ansible.builtin.debug:
+    msg: >-
+      {{ hyperi_agent_host.unsent }} files may hold records the agent hadn't sent,
+      {{ hyperi_agent_host.unsent_bytes }} bytes in {{ hyperi_agent_host.unsent_in }}.
+      Set hyperi_agent_purge to true to remove them too.
+  when: hyperi_agent_host.unsent != '0' and not hyperi_agent_purge | bool

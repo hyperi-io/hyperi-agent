@@ -350,6 +350,17 @@ jobs:
           name: admx-${{ needs.ci.outputs.next-version }}
           path: built/policy
 
+      - name: Build the Ansible collection
+        env:
+          VERSION: ${{ needs.ci.outputs.next-version }}
+        run: |
+          # A retried release can be older than the commit this runs on.
+          git fetch --depth=1 origin "refs/tags/v$VERSION"
+          mkdir collection
+          git archive FETCH_HEAD ansible | tar -x -C collection
+          sed -i "s/^version: .*/version: $VERSION/" collection/ansible/galaxy.yml
+          uvx --exclude-newer P7D --from ansible-core==2.22.1 ansible-galaxy collection build collection/ansible --output-path built/ansible
+
       - name: Attach the installers
         env:
           GH_TOKEN: ${{ github.token }}

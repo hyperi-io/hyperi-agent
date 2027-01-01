@@ -1,0 +1,26 @@
+---
+# Project:   hyperi-agent
+# File:      ansible/galaxy.yml
+# Purpose:   The Ansible collection a site installs from the release
+#
+# License:   Apache-2.0 - HYPERI PTY LIMITED
+# Copyright: (c) 2026 HYPERI PTY LIMITED
+
+namespace: hyperi
+name: agent
+# The release sets its own.
+version: 0.0.0
+readme: README.md
+authors:
+  - HyperI <security@hyperi.io>
+description: Deploys hyperi-agent, the log and metrics agent, on Linux, Windows and macOS
+license: [Apache-2.0]
+tags: [logging, monitoring, security, linux, windows, macos]
+build_ignore: [.ansible, .ansible-lint, .ansible-lint-ignore]
+dependencies:
+  # win_powershell takes a path from 3.1.0.
+  ansible.windows: ">=3.1.0,<4.0.0"
+repository: https://github.com/hyperi-io/hyperi-agent
+documentation: https://github.com/hyperi-io/hyperi-agent/blob/main/docs/install.md
+homepage: https://github.com/hyperi-io/hyperi-agent
+issues: https://github.com/hyperi-io/hyperi-agent/issues

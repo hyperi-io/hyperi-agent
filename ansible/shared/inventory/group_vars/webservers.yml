@@ -1,0 +1,9 @@
+---
+# Project:   hyperi-agent
+# File:      ansible/shared/inventory/group_vars/webservers.yml
+# Purpose:   What a web server gets too
+#
+# License:   Apache-2.0 - HYPERI PTY LIMITED
+# Copyright: (c) 2026 HYPERI PTY LIMITED
+
+hyperi_profiles_webservers: [web, high]

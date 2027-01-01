@@ -41,6 +41,7 @@ NAMES = {
     "macos/hyperi-agent-macos-aarch64.tar.gz": "hyperi-agent-1.2.3-macos-aarch64.tar.gz",
     "macos/hyperi-agent-macos-aarch64.cdx.json": "hyperi-agent-1.2.3-macos-aarch64.cdx.json",
     "windows/hyperi-agent-1.2.3.msi": "hyperi-agent-1.2.3.msi",
+    "ansible/hyperi-agent-1.2.3.tar.gz": "hyperi-agent-1.2.3-ansible.tar.gz",
     "windows/hyperi-agent-1.2.3.cdx.json": "hyperi-agent-1.2.3-windows-x86_64.cdx.json",
 }
 

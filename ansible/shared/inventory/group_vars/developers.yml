@@ -1,0 +1,9 @@
+---
+# Project:   hyperi-agent
+# File:      ansible/shared/inventory/group_vars/developers.yml
+# Purpose:   What a developer's machine gets too
+#
+# License:   Apache-2.0 - HYPERI PTY LIMITED
+# Copyright: (c) 2026 HYPERI PTY LIMITED
+
+hyperi_profiles_developers: [developer]

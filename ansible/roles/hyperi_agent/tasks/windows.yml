@@ -1,0 +1,156 @@
+---
+# Project:   hyperi-agent
+# File:      ansible/roles/hyperi_agent/tasks/windows.yml
+# Purpose:   Reads what a Windows host has, then installs, configures or removes the agent
+#
+# License:   Apache-2.0 - HYPERI PTY LIMITED
+# Copyright: (c) 2026 HYPERI PTY LIMITED
+
+- name: Read what the host has
+  ansible.builtin.include_tasks: windows_step.yml
+  vars:
+    hyperi_agent_step:
+      Action: read
+      Mark: "{{ hyperi_agent_marks.windows }}"
+
+# Sysmon alone sends nothing, so the mark counts only beside a forwarding policy.
+- name: Stop when an integration on the host sends too
+  ansible.builtin.assert:
+    that: hyperi_agent_state == 'absent' or not hyperi_forward | bool or not hyperi_agent_did.result.beside
+    quiet: true
+    fail_msg: "{{ hyperi_agent_sends_twice }}"
+
+- name: Say what the integration has to have set
+  ansible.builtin.debug:
+    msg: "{{ hyperi_agent_beside_says }}"
+  when: hyperi_agent_state == 'present' and hyperi_agent_did.result.beside
+
+- name: Decide what to do
+  vars:
+    hyperi_agent_read: "{{ hyperi_agent_did.result }}"
+    # Someone stopped it. Exit code 0 is a stop that was asked for, and 1077 a service not started since Windows did.
+    hyperi_agent_off: >-
+      {{ hyperi_agent_read.present and hyperi_agent_read.has_config and hyperi_agent_read.service == 'Stopped'
+         and (hyperi_agent_read.exit_code == 0 or hyperi_agent_read.start_mode == 'Disabled') }}
+  ansible.builtin.set_fact:
+    hyperi_agent_found: "{{ hyperi_agent_read }}"
+    hyperi_agent_installed: "{{ hyperi_agent_read.version }}"
+    hyperi_agent_due: >-
+      {{ hyperi_agent_read.version == '' or hyperi_agent_read.cut_due
+         or hyperi_agent_version not in ['', hyperi_agent_read.version] }}
+    hyperi_agent_stopped: "{{ hyperi_agent_read.cut_stopped if hyperi_agent_read.cut else hyperi_agent_off | bool }}"
+    hyperi_agent_held: >-
+      {{ hyperi_agent_service_state == 'stopped'
+         or (hyperi_agent_service_state == ''
+             and (hyperi_agent_read.start_mode == 'Disabled'
+                  or (hyperi_agent_read.cut_stopped if hyperi_agent_read.cut else hyperi_agent_off | bool))) }}
+    hyperi_agent_start_mode: >-
+      {{ {'stopped': 'Disabled', 'started': 'Auto'}[hyperi_agent_service_state] | default(hyperi_agent_read.start_mode) }}
+
+- name: Remove the agent
+  ansible.builtin.include_tasks: windows_remove.yml
+  when: hyperi_agent_state == 'absent'
+
+- name: Say what a run would do
+  when: ansible_check_mode and hyperi_agent_state == 'present'
+  block:
+    - name: Say what an install would do
+      ansible.builtin.debug:
+        msg: "hyperi-agent {{ hyperi_agent_installed or '(none)' }} would become {{ hyperi_agent_version or 'the newest' }}"
+      changed_when: true
+      when: hyperi_agent_due | bool
+
+    - name: Say that a run before this one was cut short
+      ansible.builtin.debug:
+        msg: A run before this one was cut short. What it did would be undone, and then done again.
+      changed_when: true
+      when: hyperi_agent_found.cut
+
+    - name: Say that the config would change
+      ansible.builtin.debug:
+        msg: "{{ hyperi_agent_folder }}\\agent.yaml would be written, and the agent restarted if it runs"
+      changed_when: true
+      when: hyperi_agent_installed != '' and hyperi_agent_found.config != hyperi_agent_sha1
+
+    - name: Say that the service would change
+      ansible.builtin.debug:
+        msg: "The service is {{ hyperi_agent_found.service or 'missing' }} and would be {{ 'stopped' if hyperi_agent_held | bool else 'started' }}"
+      changed_when: true
+      when: hyperi_agent_installed != '' and (hyperi_agent_found.service == 'Running') == (hyperi_agent_held | bool)
+
+    - name: Say that the service would start another way
+      ansible.builtin.debug:
+        msg: "The service's start type is {{ hyperi_agent_found.start_mode }} and would be {{ hyperi_agent_start_mode }}"
+      changed_when: true
+      when: hyperi_agent_installed != '' and hyperi_agent_found.start_mode != hyperi_agent_start_mode
+
+    - name: Say that the service would restart
+      ansible.builtin.debug:
+        msg: The service would be restarted, as it runs on another config
+      changed_when: true
+      when: >-
+        hyperi_agent_installed != '' and hyperi_agent_found.service == 'Running' and not hyperi_agent_held | bool
+        and hyperi_agent_found.config == hyperi_agent_sha1 and hyperi_agent_found.loads != hyperi_agent_sha1
+
+- name: Install and configure the agent
+  when: hyperi_agent_state == 'present' and not ansible_check_mode
+  block:
+    - name: Install the agent
+      ansible.builtin.include_tasks: windows_step.yml
+      vars:
+        hyperi_agent_step:
+          Action: install
+          Downloads: "{{ hyperi_agent_downloads }}"
+          Version: "{{ hyperi_agent_version }}"
+          Held: "{{ hyperi_agent_held }}"
+          Stopped: "{{ hyperi_agent_stopped }}"
+          StartMode: "{{ hyperi_agent_found.start_mode }}"
+      when: hyperi_agent_due | bool
+
+    - name: Say that Windows has to restart to finish the install
+      ansible.builtin.debug:
+        msg: Windows has to restart to finish the install. This role doesn't restart it.
+      when: hyperi_agent_due | bool and hyperi_agent_did.result.restart
+
+    - name: Write the config, run the service and verify the agent
+      ansible.builtin.include_tasks: windows_step.yml
+      vars:
+        hyperi_agent_step:
+          Action: configure
+          Version: "{{ hyperi_agent_version }}"
+          Config: "{{ hyperi_agent_text }}"
+          Sha1: "{{ hyperi_agent_sha1 }}"
+          ServiceState: "{{ hyperi_agent_service_state }}"
+          Held: "{{ hyperi_agent_held }}"
+          Ran: "{{ hyperi_agent_found.service == 'Running' }}"
+          Stopped: "{{ hyperi_agent_stopped }}"
+          StartMode: "{{ hyperi_agent_found.start_mode }}"
+          Fresh: "{{ hyperi_agent_due }}"
+          Receivers: "{{ hyperi_agent_receivers | default('', true) }}"
+
+    - name: Say what the run couldn't check
+      ansible.builtin.debug:
+        msg: "{{ hyperi_agent_did.result.note }} Set hyperi_agent_arrival_check to look for the events where they go."
+      when: hyperi_agent_did.result.note | default('', true) != ''
+
+    - name: Run the site's own arrival check
+      ansible.builtin.include_tasks: "{{ hyperi_agent_arrival_check }}"
+      when: hyperi_agent_arrival_check != ''
+
+    - name: End the run on this host
+      ansible.builtin.include_tasks: windows_step.yml
+      vars:
+        hyperi_agent_step:
+          Action: finish
+  rescue:
+    # A configure that failed has done this itself.
+    - name: Put the old config and service back
+      ansible.builtin.include_tasks: windows_step.yml
+      vars:
+        hyperi_agent_step:
+          Action: putback
+      when: not hyperi_agent_did.result.restored | default(false)
+
+    - name: Say what failed
+      ansible.builtin.fail:
+        msg: "{{ ansible_failed_result.msg | default('See the failed task above.') }} {{ hyperi_agent_did.result.said | default('') }}"

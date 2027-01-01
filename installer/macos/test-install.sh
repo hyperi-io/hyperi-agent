@@ -166,6 +166,49 @@ pid=$(agent_pid)
 echo "ok: $("${command_link}" --version) runs as root"
 wait_for "grep -q 'only root reads this' ${out}" "the agent ships a root-only log to the file sink"
 
+launchctl bootout "system/${label}" || true
+wait_for "! launchctl print system/${label}" "the daemon stops"
+env HYPERI_AGENT_URL="${pkgs}" sh "${installer}" >"${work}/install.out" 2>&1 || fail "the upgrade of a stopped agent failed: $(cat "${work}/install.out")"
+grep -q 'stays stopped' "${work}/install.out" || fail "install.sh does not say the service stays stopped: $(cat "${work}/install.out")"
+[ -z "$(agent_pid)" ] || fail "the upgrade started a stopped agent"
+echo "ok: an upgrade leaves a stopped agent stopped"
+
+# An install that is killed with the service down, as the link comes after the stop.
+cut="${work}/cut"
+mkdir "${cut}"
+# shellcheck disable=SC2016 # The stub evaluates it.
+printf '%s\n' '#!/bin/sh' 'kill -9 "$PPID"' >"${cut}/ln"
+chmod +x "${cut}/ln"
+cut_install() {
+	! env PATH="${cut}:${PATH}" HYPERI_AGENT_URL="${pkgs}" sh "${installer}" >"${work}/install.out" 2>&1 || fail "the install wasn't cut off"
+	[ -z "$(agent_pid)" ] || fail "the install was cut off with the service up"
+	env HYPERI_AGENT_URL="${pkgs}" sh "${installer}" >"${work}/install.out" 2>&1 || fail "the install after a cut one failed: $(cat "${work}/install.out")"
+	[ ! -e "${support}/.installing" ] || fail "the install left its mark behind"
+}
+cut_install
+[ -z "$(agent_pid)" ] || fail "an install after a cut one started a stopped agent"
+echo "ok: an install after one that was cut off leaves a stopped agent stopped"
+launchctl bootstrap system "${plist}"
+# shellcheck disable=SC2016 # wait_for evaluates it.
+wait_for '[ -n "$(agent_pid)" ]' "the stopped agent runs again"
+cut_install
+# shellcheck disable=SC2016 # wait_for evaluates it.
+wait_for '[ -n "$(agent_pid)" ]' "an install after one that was cut off starts the agent"
+
+launchctl disable "system/${label}"
+for says in "ran though it's disabled, and nothing starts it again" "is disabled, so it isn't started"; do
+	env HYPERI_AGENT_URL="${pkgs}" sh "${installer}" >"${work}/install.out" 2>&1 || fail "the upgrade of a disabled agent failed: $(cat "${work}/install.out")"
+	grep -q "${says}" "${work}/install.out" || fail "install.sh does not say the service ${says}: $(cat "${work}/install.out")"
+	[ -z "$(agent_pid)" ] || fail "the upgrade started a disabled agent"
+done
+echo "ok: an upgrade leaves a disabled agent disabled"
+launchctl enable "system/${label}"
+
+starts=$(grep -c 'agent starting' /Library/Logs/HyperI/agent.log)
+launchctl bootstrap system "${plist}"
+wait_for "[ \$(grep -c 'agent starting' /Library/Logs/HyperI/agent.log) -gt ${starts} ]" "the stopped agent starts again"
+pid=$(agent_pid)
+
 kill -HUP "${pid}"
 sleep 3
 [ "$(agent_pid)" = "${pid}" ] || fail "the reload replaced the agent"

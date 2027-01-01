@@ -7,6 +7,7 @@ hyperi-agent and the endpoint integrations for Linux, Windows and macOS grew up 
 - [Profiles](profiles.md): the levels, overlays and services, and what each is there to show.
 - Event rules: what to collect, the known noise to leave out and the [ATT&CK labels](attack-labels.md).
 - The [TLS check](checks.md): the profiles it compares with and the record it sends.
+- Ansible: the same inventory groups, playbook steps and removal rules in each [collection](../ansible/README.md).
 - Settings and words: each thing has one name, in code, config and docs.
 
 ## Settings and words

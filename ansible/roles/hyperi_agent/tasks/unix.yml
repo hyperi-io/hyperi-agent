@@ -1,0 +1,102 @@
+---
+# Project:   hyperi-agent
+# File:      ansible/roles/hyperi_agent/tasks/unix.yml
+# Purpose:   Reads what a Linux host or a Mac has, then installs, configures or removes the agent
+#
+# License:   Apache-2.0 - HYPERI PTY LIMITED
+# Copyright: (c) 2026 HYPERI PTY LIMITED
+
+- name: Read what the host has
+  ansible.builtin.script:
+    cmd: unix.sh read {{ hyperi_agent_marks[hyperi_agent_os] | quote }}
+    # Run by itself, it would need a home folder that isn't mounted noexec.
+    executable: /bin/sh
+  register: hyperi_agent_read
+  changed_when: false
+  check_mode: false
+
+- name: Keep what was read
+  ansible.builtin.set_fact:
+    hyperi_agent_host: "{{ dict(hyperi_agent_read.stdout_lines | select('match', '[a-z_]+=') | map('split', '=', 1)) }}"
+
+- name: Stop when an integration on the host sends too
+  ansible.builtin.assert:
+    that: hyperi_agent_state == 'absent' or not hyperi_forward | bool or not hyperi_agent_host.beside | bool
+    quiet: true
+    fail_msg: "{{ hyperi_agent_sends_twice }}"
+
+- name: Say what the integration has to have set
+  ansible.builtin.debug:
+    msg: "{{ hyperi_agent_beside_says }}"
+  when: hyperi_agent_state == 'present' and hyperi_agent_host.beside | bool
+
+- name: Decide what to do
+  ansible.builtin.set_fact:
+    hyperi_agent_installed: "{{ hyperi_agent_host.version }}"
+    hyperi_agent_due: >-
+      {{ hyperi_agent_host.version == '' or hyperi_agent_host.broken | bool or hyperi_agent_host.cut_due | bool
+         or hyperi_agent_version not in ['', hyperi_agent_host.version] }}
+    # Someone stopped an installed agent that has a config, or had before a run that was cut short.
+    hyperi_agent_held: >-
+      {{ hyperi_agent_service_state == 'stopped'
+         or (hyperi_agent_service_state == ''
+             and (hyperi_agent_host.blocked | bool
+                  or (hyperi_agent_host.stopped | bool
+                      and (hyperi_agent_host.cut | bool
+                           or (hyperi_agent_host.present | bool and hyperi_agent_host.has_config | bool))))) }}
+
+- name: Remove the agent
+  ansible.builtin.include_tasks: unix_remove.yml
+  when: hyperi_agent_state == 'absent'
+
+- name: Say what an install would do
+  ansible.builtin.debug:
+    msg: "hyperi-agent {{ hyperi_agent_installed or '(none)' }} would become {{ hyperi_agent_version or 'the newest' }}"
+  changed_when: true
+  when: ansible_check_mode and hyperi_agent_state == 'present' and hyperi_agent_due | bool
+
+- name: Install and configure the agent
+  when: hyperi_agent_state == 'present' and (hyperi_agent_installed != '' or not ansible_check_mode)
+  block:
+    - name: Note that a run is changing the host
+      ansible.builtin.script:
+        cmd: unix.sh begin {{ hyperi_agent_held | bool | lower }}
+        executable: /bin/sh
+      changed_when: false
+      when: hyperi_agent_due | bool
+
+    - name: Mend or take off a package that is broken
+      ansible.builtin.script:
+        cmd: unix.sh mend
+        executable: /bin/sh
+      when: hyperi_agent_host.broken | bool
+
+    - name: Add the repo and install the package
+      ansible.builtin.include_tasks: linux_install.yml
+      when: hyperi_agent_os == 'linux'
+
+    - name: Install the tarball
+      ansible.builtin.script:
+        cmd: install.sh
+        executable: /bin/sh
+      environment:
+        HYPERI_AGENT_URL: "{{ hyperi_agent_downloads }}/{{ hyperi_agent_os }}/{{ 'v' ~ hyperi_agent_version if hyperi_agent_version else 'latest' }}"
+      register: hyperi_agent_ran
+      # The new config may be what gets an agent that doesn't stay up going.
+      failed_when: hyperi_agent_ran.rc != 0 and "is installed, but the service isn't running" not in hyperi_agent_ran.stdout
+      when: hyperi_agent_due | bool and not ansible_check_mode and hyperi_agent_method | default('script') == 'script'
+
+    - name: Write the config and verify the agent
+      ansible.builtin.include_tasks: unix_config.yml
+  rescue:
+    # A configure that failed says when it has done this itself, and so does a host that lost its connection.
+    - name: Put the host back as it was
+      ansible.builtin.script:
+        cmd: unix.sh putback {{ hyperi_agent_held | bool | lower }}
+        executable: /bin/sh
+      register: hyperi_agent_back
+      when: hyperi_agent_configured is not unreachable and 'undone=true' not in hyperi_agent_configured.stdout_lines | default([])
+
+    - name: Say what failed
+      ansible.builtin.fail:
+        msg: "{{ hyperi_agent_why }} {{ hyperi_agent_back.stdout_lines | default([]) | join(' ') }}"

@@ -1,0 +1,81 @@
+# Deploying to a fleet
+
+hyperi-agent and the Linux, Windows and macOS endpoint integrations each have an Ansible collection, and all four work this way. One inventory serves them all.
+
+## Groups
+
+Put each host in one OS group, `linux`, `windows` or `macos`, and in a group for each job it does. [`inventory/`](inventory) is a whole example.
+
+```yaml
+# inventories/production/hosts.yml
+all:
+  children:
+    linux: {hosts: {web01: , ns01: }}
+    windows: {hosts: {iis01: }}
+    webservers: {hosts: {web01: , iis01: }}
+    nameservers: {hosts: {ns01: }}
+```
+
+```yaml
+# inventories/production/group_vars/all.yml
+hyperi_receiver_address: receiver.example.com
+hyperi_profiles_all: [low]
+# inventories/production/group_vars/webservers.yml
+hyperi_profiles_webservers: [web, high]
+# inventories/production/group_vars/nameservers.yml
+hyperi_profiles_nameservers: [dns]
+# inventories/production/group_vars/windows.yml, for hosts reached over SSH
+ansible_shell_type: cmd
+```
+
+Keep `group_vars` in the inventory's folder. Ansible doesn't read one beside your playbooks when the play comes from a collection.
+
+ansible-core after 2.16 can't reach RHEL 7 and 8, Amazon Linux 2 or Ubuntu 18.04 and 20.04. Put those hosts in `linux_legacy` in place of `linux`. Run them with ansible-core 2.16 or older and `-e hyperi_hosts=linux_legacy`. Run the rest with their own groups, such as `-e hyperi_hosts=linux`, or `linux:windows:macos` for hyperi-agent's play.
+
+## Profiles
+
+A profile names what a host collects: a level (`low`, `medium`, `high`), a kind of host such as `web`, or one service such as `nginx`.
+
+- A host gets the profiles of every group it's in, and the highest level of those. `web01` above gets `high` and `web`.
+- The variable is `hyperi_profiles_` and the group's name, with anything but letters, digits and `_` turned to `_`. `hyperi_profiles_host` in `host_vars` adds to one host.
+- `hyperi_leave_out` takes a profile or a service off, whichever group brings it. Set it in one place, as Ansible keeps only one group's value.
+- `<role>_profiles`, such as `hyperi_agent_profiles`, replaces the lot. Use it to take one host below the rest.
+
+The play prints each host's profiles. It stops before it changes any host when a variable names no group of the host, a list isn't a list or a name isn't a profile.
+
+## A run
+
+```bash
+ansible-playbook -i inventories/production hyperi.agent.fleet
+```
+
+It checks every host's settings and finds who answers. Then it deploys to one host, 10% of them, half and the rest, in the inventory's order. A host that fails gets its old config back, if it had one. The rest of its batch finishes and the run stops there. One that stops answering during its deploy stops the run before the next batch.
+
+A host that doesn't answer holds up nobody. The run names it at the end and exits non-zero. The play makes a group called `hyperi_fleet_answers`, so don't name one of yours that.
+
+- `--check` says what would change. On Linux and macOS, `--diff` shows it. hyperi-agent needs `hyperi_agent_show_config: true` for that, as its config can hold secrets.
+- `-e hyperi_hosts=canary` picks the hosts, by any Ansible pattern. An integration's play needs its own OS too, such as `'linux:&canary'`. Don't use `--limit`, which skips the check that the pattern has a host.
+- `-e hyperi_max_fail_percentage=5` lets the run go on while no more than 5% of a batch fail, and no more than 5% of the hosts so far failed or stopped answering. The first host still stops it. Ansible ignores this one in the inventory.
+- On a schedule, a run puts drift right. Never have two runs on one host at a time.
+
+## Upgrades
+
+With no version set, a host gets the newest at its first install and stays on it. To upgrade, set the version for the `canary` group. Once those hosts are fine, set it for all of them. The Linux integration has no version setting: it uses the distro's own packages and each run takes their latest, so run its `canary` group first.
+
+## The agent beside an integration
+
+Set `hyperi_forward: false`, so the agent alone sends. Run the integration's play first, then the agent's. While it's `true`, the agent's play stops on a host that has an integration set to send, as every event would arrive twice. Once it's `false`, the play goes on and says that the integration's own play has to have run with it too.
+
+## Removing it
+
+1. Set `<role>_state: absent` for the hosts, such as `hyperi_agent_state: absent`.
+2. Run the play.
+3. Take the hosts out of the inventory.
+
+A host taken out of the inventory first keeps what it has.
+
+The removal takes the program, service, account, config, state and logs, and puts back what the install changed. It leaves records that may not have been sent, and says where they are and how many files. `<role>_purge: true` takes those too. After the Linux integration, `/var/log/audit` also stays without a purge, and a locked kernel keeps the audit rules until a reboot.
+
+## Laptops
+
+Ansible can't reach a laptop that's asleep or away. Use the MDM (Jamf, Intune or Configuration Manager), or `ansible-pull` on a timer, with the same profile names.

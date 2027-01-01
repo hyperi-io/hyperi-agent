@@ -1,0 +1,74 @@
+---
+# Project:   hyperi-agent
+# File:      ansible/roles/hyperi_agent/tasks/check.yml
+# Purpose:   Checks a host's settings and joins its profiles, without connecting to it
+#
+# License:   Apache-2.0 - HYPERI PTY LIMITED
+# Copyright: (c) 2026 HYPERI PTY LIMITED
+
+- name: Check the host's OS group
+  ansible.builtin.assert:
+    that: hyperi_agent_os in ['linux', 'windows', 'macos']
+    quiet: true
+    fail_msg: >-
+      {{ inventory_hostname }} has to be in one of the groups linux, windows and macos.
+      {{ 'It is in ' ~ hyperi_agent_os ~ '.' if hyperi_agent_os else 'It is in none.' }}
+
+- name: Check that Ansible knows a Windows host's shell
+  ansible.builtin.assert:
+    that: >-
+      hyperi_agent_os != 'windows'
+      or ansible_connection | default('ssh') | split('.') | last not in ['ssh', 'smart', 'paramiko', 'paramiko_ssh']
+      or ansible_shell_type | default('sh') in ['cmd', 'powershell']
+    quiet: true
+    fail_msg: >-
+      Over SSH, a Windows host needs ansible_shell_type set to its default shell.
+      That is cmd, unless the site changed it to powershell.
+
+- name: Check what the agent is to do
+  when: hyperi_agent_state == 'present'
+  block:
+    - name: Check that the agent has somewhere to send
+      ansible.builtin.assert:
+        that: hyperi_receiver_address != '' or 'sink' in hyperi_agent_config
+        quiet: true
+        fail_msg: Set hyperi_receiver_address, or a sink in hyperi_agent_config.
+
+    # Set there, they would go round the groups' profiles and the checks below.
+    - name: Check that the profiles are in their own settings
+      ansible.builtin.assert:
+        that: hyperi_agent_config | select('in', ['profiles', 'leave_out']) | length == 0
+        quiet: true
+        fail_msg: hyperi_agent_config takes no profiles and no leave_out. Set hyperi_agent_profiles and hyperi_leave_out.
+
+    # Older agents don't log their first delivery, which the role waits for.
+    - name: Check that the role can deploy the version asked for
+      ansible.builtin.assert:
+        that: hyperi_agent_version == '' or hyperi_agent_version is version('0.6.5', '>=')
+        quiet: true
+        fail_msg: "hyperi_agent_version has to be 0.6.5 or later, not {{ hyperi_agent_version }}."
+
+    - name: Stop when an integration in this play sends too
+      vars:
+        hyperi_agent_beside_here: "{{ ansible_play_role_names | map('split', '.') | map('last') | intersect(hyperi_agent_integrations) }}"
+      ansible.builtin.assert:
+        that: not hyperi_forward | bool or hyperi_agent_beside_here | length == 0
+        quiet: true
+        fail_msg: >-
+          {{ hyperi_agent_beside_here | join(', ') }} is in this play and sends for itself, so every event would arrive twice.
+          Set hyperi_forward to false to leave the sending to the agent.
+
+    - name: Join the profiles of the host's groups
+      ansible.builtin.include_tasks: profiles.yml
+      vars:
+        hyperi_join_os: "{{ hyperi_agent_os }}"
+        hyperi_join_names: "{{ lookup('ansible.builtin.file', 'names.json') | from_json }}"
+        hyperi_join_own_name: hyperi_agent_profiles
+        hyperi_join_own: "{{ hyperi_agent_profiles }}"
+        # The agent has a default of its own.
+        hyperi_join_level: ""
+
+    - name: Say which settings do nothing here
+      ansible.builtin.debug:
+        msg: hyperi_noise_filter and hyperi_noise_filter_except do nothing on Linux, where no known noise is left out.
+      when: hyperi_agent_os == 'linux' and (not hyperi_noise_filter | bool or hyperi_noise_filter_except | length > 0)

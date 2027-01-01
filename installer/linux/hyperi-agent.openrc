@@ -22,7 +22,6 @@ rc_ulimit="-n 65536"
 # The agent logs to stderr, every level, so both streams go in at info as the systemd journal takes them.
 output_logger="logger -t hyperi-agent -p daemon.info"
 error_logger="logger -t hyperi-agent -p daemon.info"
-required_files=/etc/hyperi-agent/agent.yaml
 extra_started_commands="reload"
 
 depend() {
@@ -31,6 +30,11 @@ depend() {
 }
 
 start_pre() {
+	# As required_files, this would keep the service from stopping too.
+	if [ ! -r /etc/hyperi-agent/agent.yaml ]; then
+		eerror "/etc/hyperi-agent/agent.yaml is missing"
+		return 1
+	fi
 	checkpath -d -m 0700 -o hyperi-agent:hyperi-agent /var/lib/hyperi-agent
 	checkpath -d -m 0750 -o hyperi-agent:hyperi-agent /var/log/hyperi-agent
 }

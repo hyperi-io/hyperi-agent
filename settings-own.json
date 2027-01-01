@@ -3,7 +3,8 @@
   "os": ["linux", "windows", "macos"],
   "surfaces": [
     {"kind": "agent-schema", "path": "schema/agent-config.schema.json"},
-    {"kind": "shell-flags", "path": "installer/linux/install.sh"}
+    {"kind": "shell-flags", "path": "installer/linux/install.sh"},
+    {"kind": "argument-specs", "path": "ansible/roles/hyperi_agent/meta/argument_specs.yml"}
   ],
   "own": [
     {"name": "checks.interval_secs", "why": "When each check runs"},
@@ -14,6 +15,12 @@
     {"name": "discover.overrides", "why": "Where a site keeps a service's files"},
     {"name": "discover.rescan_secs", "why": "How often the agent looks for services"},
     {"name": "discover.services", "why": "Which services the agent looks for"},
+    {"name": "config", "why": "The agent's whole config, for the Ansible role"},
+    {"name": "downloads", "why": "Where the Ansible role gets the packages, for a site's mirror"},
+    {"name": "os", "why": "The OS of a host in none of the inventory's OS groups"},
+    {"name": "service_state", "why": "Whether the Ansible role starts or stops the service"},
+    {"name": "show_config", "why": "Whether Ansible's --diff shows the config, secrets included"},
+    {"name": "version", "why": "The version the Ansible role installs"},
     {"name": "agent", "why": "How the agent names itself in records"},
     {"name": "collection", "why": "The load budget and masks of the agent's own selections"},
     {"name": "filters", "why": "Rules the agent runs on records"},

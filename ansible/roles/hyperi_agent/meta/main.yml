@@ -1,0 +1,31 @@
+---
+# Project:   hyperi-agent
+# File:      ansible/roles/hyperi_agent/meta/main.yml
+# Purpose:   What the role is and where it runs
+#
+# License:   Apache-2.0 - HYPERI PTY LIMITED
+# Copyright: (c) 2026 HYPERI PTY LIMITED
+
+galaxy_info:
+  author: HyperI
+  company: HYPERI PTY LIMITED
+  description: Deploys hyperi-agent, the log and metrics agent, on Linux, Windows and macOS
+  license: Apache-2.0
+  min_ansible_version: "2.16"
+  platforms:
+    - name: Debian
+      versions: [all]
+    - name: Ubuntu
+      versions: [all]
+    - name: EL
+      versions: [all]
+    - name: opensuse
+      versions: [all]
+    - name: Alpine
+      versions: [all]
+    - name: Windows
+      versions: [all]
+    - name: MacOSX
+      versions: [all]
+
+dependencies: []

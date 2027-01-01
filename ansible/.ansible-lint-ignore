@@ -1,0 +1,10 @@
+# Project:   hyperi-agent
+# File:      ansible/.ansible-lint-ignore
+# Purpose:   The lint findings that stay, each with its reason
+#
+# License:   Apache-2.0 - HYPERI PTY LIMITED
+# Copyright: (c) 2026 HYPERI PTY LIMITED
+
+# These settings have one name in the agent's role and the endpoint integrations' roles, so a site sets each once.
+roles/hyperi_agent/defaults/main.yml var-naming[no-role-prefix] skip
+roles/hyperi_agent/tasks/profiles.yml var-naming[no-role-prefix] skip

@@ -15,7 +15,7 @@
 # Usage: uv run scripts/release_assets.py <version> <built dir> <out dir> [--notes FILE]
 """Copies a release's files out of the run's own artifacts, and with --notes writes the notes' Downloads table.
 
-The built dir has a folder for each artifact: linux, macos, windows and policy.
+The built dir has a folder for each artifact: linux, macos, windows, policy and ansible.
 """
 
 import argparse
@@ -79,6 +79,10 @@ def assets(version: str) -> list[Asset]:
         *tarballs,
         # macOS ships for Apple silicon only.
         Asset(f"macos/{mac}.tar.gz", f"{mac_name}.tar.gz", "macOS", "Apple silicon"),
+        # Every platform's tarball has the same start, so the name says which this is.
+        Asset(
+            f"ansible/{stem}.tar.gz", f"{stem}-ansible.tar.gz", "Ansible", "collection"
+        ),
         *sboms,
         Asset(f"macos/{mac}.cdx.json", f"{mac_name}.cdx.json"),
         Asset(f"windows/{stem}.cdx.json", f"{stem}-windows-x86_64.cdx.json"),

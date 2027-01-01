@@ -9,5 +9,5 @@
 useDefault = true
 
 [allowlist]
-description = "HyperI's public packaging and update keys, which install.sh carries to check the tarball"
-regexes = ['''^mDMEadmNNxYJKwYBBAHaRw8BAQdAn6j5WTY7zsaTRyaGOSQQjNicX5GF7xRWwKPUGs''', '''^MIICIjANBgkqhkiG9w0BAQEFAAOCAg8AMIICCgKCAgEAo3NlI7vxhYq1r7vtNgrYNRgB''']
+description = "HyperI's public packaging and update keys, which install.sh and the Ansible role carry to check a download"
+regexes = ['''^o3NlI7vxhYq1r7vtNgrYNRgBmCZ303Sjgy4QCLrn8Yv0iWmnshhTJ\+ijRWZi''', '''^mDMEadmNNxYJKwYBBAHaRw8BAQdAn6j5WTY7zsaTRyaGOSQQjNicX5GF7xRWwKPUGs''', '''^MIICIjANBgkqhkiG9w0BAQEFAAOCAg8AMIICCgKCAgEAo3NlI7vxhYq1r7vtNgrYNRgB''']
