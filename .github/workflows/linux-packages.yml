@@ -229,6 +229,12 @@ jobs:
           # degraded still means boot finished, as containers often have one failed unit.
           READY: "test -f /ready && { command -v rc-update || systemctl is-system-running | grep -qx -e running -e degraded; }"
         run: |
+          # A registry can drop one pull, which docker run alone never tries again.
+          for wait in 10 30 0; do
+            docker pull -q "$IMAGE" && break
+            [ "$wait" != 0 ] || { echo "could not pull $IMAGE in 3 tries"; exit 1; }
+            sleep "$wait"
+          done
           # shellcheck disable=SC2086 # DOCKER is empty or one flag.
           docker run -d -t --cgroupns=private $DOCKER --name host --cap-add SYS_ADMIN --cap-add DAC_READ_SEARCH \
             --security-opt apparmor=unconfined --tmpfs /run --tmpfs /run/lock -e UBUNTU_MIRROR \

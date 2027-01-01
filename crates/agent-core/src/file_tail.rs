@@ -6314,7 +6314,8 @@ mod proofs {
     }
 
     /// Whether every position of one layout, with no field names, decodes to what was encoded.
-    /// One layout has one length, which keeps the proof small.
+    /// Give `skipping` and `dropping` as plain values: left open, so is the length, and CI never
+    /// finishes the proof.
     fn round_trip(tail: Option<Head>, rewrites: u32, skipping: bool, dropping: [bool; 2]) {
         let head: Head = kani::any();
         // A head is `FINGERPRINT_BYTES` at most, so its length never has the bit.
@@ -6368,7 +6369,21 @@ mod proofs {
     #[kani::unwind(52)]
     #[kani::stub(Names::decode, never_names)]
     fn a_position_inside_a_long_line_decodes_to_what_was_encoded_with_names_stubbed() {
-        round_trip(Some(kani::any()), kani::any(), true, kani::any());
+        round_trip(Some(kani::any()), kani::any(), true, [false, false]);
+    }
+
+    #[kani::proof]
+    #[kani::unwind(52)]
+    #[kani::stub(Names::decode, never_names)]
+    fn a_position_inside_a_cut_stdout_line_decodes_to_what_was_encoded_with_names_stubbed() {
+        round_trip(Some(kani::any()), kani::any(), false, [true, false]);
+    }
+
+    #[kani::proof]
+    #[kani::unwind(52)]
+    #[kani::stub(Names::decode, never_names)]
+    fn a_position_inside_a_cut_stderr_line_decodes_to_what_was_encoded_with_names_stubbed() {
+        round_trip(Some(kani::any()), kani::any(), false, [false, true]);
     }
 
     #[kani::proof]
