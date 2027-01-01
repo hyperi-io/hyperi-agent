@@ -34,12 +34,17 @@
   strategy: linear
   any_errors_fatal: true
   tasks:
-    - name: Check that no group has a name this play uses
+    - name: Check that hyperi_hosts isn't set in the inventory
       ansible.builtin.assert:
-        that: groups | select('in', ['hyperi_fleet_answers', 'hyperi_fleet_silent']) | length == 0
+        that: hyperi_hosts is not defined or inventory_hostname in q('ansible.builtin.inventory_hostnames', hyperi_hosts)
         quiet: true
-        fail_msg: Rename the inventory's group hyperi_fleet_answers or hyperi_fleet_silent, as this play makes its own.
-      run_once: true
+        fail_msg: The run has {{ inventory_hostname }}, which isn't in hyperi_hosts. Ansible only takes hyperi_hosts from -e.
+
+    - name: Check that the host isn't named like a group
+      ansible.builtin.assert:
+        that: inventory_hostname not in groups
+        quiet: true
+        fail_msg: "{{ inventory_hostname }} is a group's name too, and Ansible reads it as the group."
 
     - name: Check the host's settings
       ansible.builtin.include_role:
@@ -54,26 +59,42 @@
     # raw needs no Python, which a new Mac hasn't got.
     - name: Call the host
       ansible.builtin.raw: echo here
+      vars:
+        ansible_become: false
       register: hyperi_fleet_call
       changed_when: false
+      ignore_errors: true
       ignore_unreachable: true
       check_mode: false
+      # A host can take the connection and never give a shell.
+      timeout: 120
+
+    - name: Remember whether the host answers
+      ansible.builtin.set_fact:
+        hyperi_agent_answers: "{{ hyperi_fleet_call.rc | default(1) == 0 and 'here' in hyperi_fleet_call.stdout_lines | map('trim') }}"
 
     - name: Say who doesn't answer
       ansible.builtin.debug:
         msg: "{{ inventory_hostname }} doesn't answer and is left out of this run"
-      when: hyperi_fleet_call is unreachable
+      when: not hyperi_agent_answers
 
-    - name: Group the hosts that answer
-      ansible.builtin.group_by:
-        key: "hyperi_fleet_{{ 'silent' if hyperi_fleet_call is unreachable else 'answers' }}"
-      changed_when: false
+    # Putting the hosts in a group would change which variables they get.
+    - name: List the hosts that don't answer
+      ansible.builtin.set_fact:
+        hyperi_agent_silent: >-
+          {{ ansible_play_hosts_all | zip(ansible_play_hosts_all | map('extract', hostvars, 'hyperi_agent_answers'))
+             | rejectattr(1) | map('first') | list }}
+      # An inventory can name this machine 127.0.0.1.
+      delegate_to: "{{ hostvars.localhost.inventory_hostname }}"
+      delegate_facts: true
+      run_once: true
 
 - name: Deploy the agent
-  # The group alone has its hosts in the order they answered, so the first would vary.
-  hosts:
-    - "{{ hyperi_hosts | default('linux:linux_legacy:windows:macos') }}"
-    - "&hyperi_fleet_answers"
+  # The comma keeps a name with a colon whole. A syntax check has no hostvars.
+  hosts: >-
+    {{ [hyperi_hosts | default('linux:linux_legacy:windows:macos')] | flatten
+       + (hostvars | default({'localhost': {}})).localhost.hyperi_agent_silent | default([])
+       | map('regex_replace', '^(.*)$', '!\1,') | list }}
   gather_facts: false
   strategy: linear
   serial: [1, "10%", "50%", "100%"]
@@ -95,13 +116,11 @@
     - role: hyperi.agent.hyperi_agent
 
 - name: End with an error when a host didn't answer
-  # hyperi_hosts=ungrouped no longer has a host that the play above put in a group.
-  hosts: all
+  hosts: "{{ hyperi_hosts | default('linux:linux_legacy:windows:macos') }}"
   gather_facts: false
-  strategy: linear
   tasks:
-    - name: List the hosts that didn't answer
+    - name: Name the hosts that didn't answer
       ansible.builtin.fail:
-        msg: "These hosts didn't answer and are as they were: {{ groups.hyperi_fleet_silent | join(', ') }}"
+        msg: "These hosts didn't answer and are as they were: {{ hostvars.localhost.hyperi_agent_silent | join(', ') }}"
+      when: hostvars.localhost.hyperi_agent_silent | length > 0
       run_once: true
-      when: groups.hyperi_fleet_silent | default([]) | length > 0

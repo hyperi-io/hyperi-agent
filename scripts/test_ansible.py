@@ -700,26 +700,51 @@ def fleet(
     return done.returncode, " ".join((done.stdout + done.stderr).split())
 
 
+@pytest.mark.parametrize(
+    ("names", "checked", "more"),
+    [
+        ("web1,web2,web3,linux:db,!web5", 2, ()),
+        ("web3,linux:db", 0, ()),
+        ("web1,web2,web3,linux:db,!web5", 2, ("--limit", "!web5")),
+    ],
+    ids=["two", "none", "limit"],
+)
 @pytest.mark.parametrize("core", CORES)
-def test_the_fleet_play_checks_the_hosts_that_answer(core: str, tmp_path: Path) -> None:
-    """A check goes over every host that answers, and ends with an error that names the others."""
+def test_the_fleet_play_checks_the_hosts_that_answer(
+    core: str, names: str, checked: int, more: tuple[str, ...], tmp_path: Path
+) -> None:
+    """A check goes over every host asked for that answers, and ends with an error that names the others.
+
+    web3 has no ssh and linux:db gives no shell. This machine is in the inventory as 127.0.0.1.
+    """
+    ssh = tmp_path / "ssh"
+    ssh.write_text("#!/bin/sh\necho 'No shell available'\necho here\nexit 1\n")
+    ssh.chmod(0o755)
     local = {"ansible_connection": "local", "ansible_become": False}
-    gone = {"ansible_host": "127.0.0.1", "ansible_port": 1}
-    hosts = {"web1": local, "web2": local, "web3": gone}
-    picked = ("-e", "hyperi_hosts=web1,web2,web3")
-    code, output = fleet(
-        core, tmp_path, {"linux": {"hosts": hosts}}, "--check", *picked
-    )
+    hosts = {
+        "web1": local,
+        "web2": local,
+        "web3": {"ansible_host": "127.0.0.1", "ansible_port": 1},
+        "linux:db": {"ansible_ssh_executable": str(ssh)},
+        "web5": local,
+    }
+    inventory = {"linux": {"hosts": hosts}, "control": {"hosts": {"127.0.0.1": local}}}
+    picked = ("-e", f"hyperi_hosts={names}", *more)
+    code, output = fleet(core, tmp_path, inventory, "--check", *picked)
     assert code == 2, output
-    assert output.count("hyperi-agent (none) would become the newest") == 2
-    assert "These hosts didn't answer and are as they were: web3" in output
+    assert output.count("hyperi-agent (none) would become the newest") == checked
+    assert "These hosts didn't answer and are as they were: web3, linux:db" in output
 
 
+@pytest.mark.parametrize("group", ["windows", "ungrouped"])
 @pytest.mark.parametrize("core", CORES)
 def test_a_failed_host_stops_the_fleet_once_its_batch_is_done(
-    core: str, tmp_path: Path
+    core: str, group: str, tmp_path: Path
 ) -> None:
-    """With the third of five hosts failing, the fourth is deployed and the fifth isn't touched."""
+    """With the third of five hosts failing, the fourth is deployed and the fifth isn't touched.
+
+    Each host keeps the settings its group gives it, those of `ungrouped` included.
+    """
     works = {"read": RUNS, **WROTE}
     fails = {"read": RUNS, "configure": {"throws": "no", "restored": True}}
     hosts = {
@@ -729,16 +754,47 @@ def test_a_failed_host_stops_the_fleet_once_its_batch_is_done(
         }
         for n in range(1, 6)
     }
-    code, output = fleet(core, tmp_path, {"windows": {"hosts": hosts}})
+    given: dict[str, Any] = {f"hyperi_profiles_{group}": ["iis"]}
+    picked: tuple[str, ...] = ()
+    if group == "ungrouped":
+        given["hyperi_agent_os"] = "windows"
+        picked = ("-e", "hyperi_hosts=ungrouped")
+    code, output = fleet(
+        core, tmp_path, {group: {"hosts": hosts, "vars": given}}, *picked
+    )
     assert code == 2, output
     taken = [json.loads(line) for line in (tmp_path / "steps").read_text().splitlines()]
     last = {step["Host"]: step["Action"] for step in taken}
+    assert [*last][:2] == ["win1", "win2"]
     assert last == {
         "win1": "finish",
         "win2": "finish",
         "win3": "configure",
         "win4": "finish",
     }
+    configs = [step["Config"] for step in taken if step["Action"] == "configure"]
+    assert len(configs) == 4
+    assert all("iis" in config for config in configs)
+
+
+@pytest.mark.parametrize(
+    ("names", "given", "says"),
+    [
+        (["web1", "web2"], {"hyperi_hosts": "web1"}, "The run has web2, which isn't"),
+        (["web1", "ungrouped"], {}, "ungrouped is a group's name too"),
+    ],
+    ids=["hyperi_hosts in the inventory", "a group's name"],
+)
+def test_the_fleet_play_stops_before_it_picks_the_wrong_hosts(
+    names: list[str], given: dict[str, Any], says: str, tmp_path: Path
+) -> None:
+    """It calls no host when Ansible would read the inventory another way than its owner."""
+    local = {"ansible_connection": "local", "ansible_become": False}
+    linux = {"hosts": dict.fromkeys(names, local), "vars": given}
+    code, output = fleet([*CORES][-1], tmp_path, {"linux": linux}, "--check")
+    assert code == 2, output
+    assert says in output
+    assert "Call the host" not in output
 
 
 class Host:
