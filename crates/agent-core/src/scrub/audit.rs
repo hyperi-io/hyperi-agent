@@ -12,10 +12,12 @@
 //! sees the flag beside its value. A value with a space, a quote or a control character goes out
 //! as upper-case hex, and so does the whole command line in `proctitle=`.
 
+use std::borrow::Cow;
 use std::sync::LazyLock;
 
 use memchr::memmem::Finder;
 use scalo::grippo::scrub::{Report, ScrubScratch, Scrubber};
+use serde_json::{Map, Value};
 
 use crate::cursor::{from_hex, to_hex};
 
@@ -46,13 +48,40 @@ struct Changed {
 
 impl Masked {
     /// What `value` becomes where journald keeps a masked field by itself under `key`.
-    pub(super) fn split_field(&self, key: &str, value: &str) -> Option<&str> {
+    pub(super) fn split_field(&self, key: &str, value: &str) -> Option<Cow<'_, str>> {
+        let mut values = self.values.iter();
+        if key == "_CMDLINE" {
+            let is_it = |one: &&Changed| one.name == "proctitle" && title_text(&one.old) == value;
+            return values.find(is_it).map(|one| title_text(&one.new).into());
+        }
         let key = key.strip_prefix('_').unwrap_or(key);
         let name = key.strip_prefix("AUDIT_FIELD_")?;
-        let mut values = self.values.iter();
         let found = values.find(|one| one.name.eq_ignore_ascii_case(name) && one.old == value);
-        found.map(|one| one.new.as_str())
+        found.map(|one| one.new.as_str().into())
     }
+}
+
+/// A title in hex as journald writes it out, with a space for each control character.
+fn title_text(hex: &str) -> String {
+    let bytes = from_hex(hex).unwrap_or_default();
+    String::from_utf8_lossy(&bytes).replace(|c| c < ' ', " ")
+}
+
+/// The line the arguments journald split out of one came from, or `None` with none of them.
+pub(super) fn joined(fields: &Map<String, Value>) -> Option<String> {
+    let mut arguments: Vec<(u32, String)> = fields
+        .iter()
+        .filter_map(|(key, value)| {
+            let name = key.strip_prefix("_AUDIT_FIELD_")?.to_ascii_lowercase();
+            let Holds::Argument(number) = Holds::argument(&name)? else {
+                return None;
+            };
+            Some((number, format!("{name}={}", value.as_str()?)))
+        })
+        .collect();
+    arguments.sort();
+    let line = arguments.iter().map(|(_, field)| field.as_str());
+    (!arguments.is_empty()).then(|| format!("{JOURNAL}{}", line.collect::<Vec<_>>().join(" ")))
 }
 
 /// Scrubs the command line in `line`, or `None` with nothing to mask or no command line.
@@ -240,7 +269,7 @@ impl Holds {
 mod tests {
     use std::sync::Arc;
 
-    use serde_json::{Value, json};
+    use serde_json::json;
 
     use super::super::{Scrubbers, Tally, Work};
     use super::*;
@@ -456,9 +485,47 @@ mod tests {
                 except_fields: vec![path.to_owned()],
                 ..ScrubSection::default()
             };
-            let (sent, _) = scrubbed(&section, ScrubModeSection::Enforce, line);
-            assert_eq!(sent == line, is_spared, "{path}");
+            for (mode, is_left) in [
+                (ScrubModeSection::Enforce, is_spared),
+                (ScrubModeSection::Observe, true),
+            ] {
+                let (sent, found) = scrubbed(&section, mode, line);
+                let want = (is_left, u64::from(!is_spared));
+                assert_eq!((sent == line, found), want, "{path}");
+            }
         }
+        // The other name a line goes by is masked all the same.
+        let section = ScrubSection {
+            except_fields: vec!["event.message".to_owned()],
+            ..ScrubSection::default()
+        };
+        let both = json!({ "message": line, "MESSAGE": line });
+        let (sent, _) = event(&section, ScrubModeSection::Enforce, both);
+        assert_eq!(sent["message"], line);
+        assert_eq!(sent["MESSAGE"], line.replace("x1y2", FIELD));
+    }
+
+    #[test]
+    fn fields_journald_split_out_are_masked_with_no_line_and_a_title_as_one() {
+        let enforce = |sent| event(&ScrubSection::default(), ScrubModeSection::Enforce, sent).0;
+        let split = |ten: &str, other: &str| {
+            json!({
+                "_AUDIT_FIELD_A9": "\"--password\"",
+                "_AUDIT_FIELD_A10": ten,
+                "_AUDIT_FIELD_A11": hex(&format!("a {other}")),
+                "_AUDIT_FIELD_ARCH": "c000003e",
+            })
+        };
+        let quoted = format!("\"{FIELD}\"");
+        assert_eq!(enforce(split("\"x1y2\"", PAT)), split(&quoted, TOKEN));
+        let title = |password: &str| {
+            let text = format!("mysql\0--password\0{password}\0db");
+            json!({
+                "MESSAGE": format!("PROCTITLE proctitle={}", hex(&text)),
+                "_CMDLINE": text.replace('\0', " "),
+            })
+        };
+        assert_eq!(enforce(title("correct horse")), title(FIELD));
     }
 
     #[test]

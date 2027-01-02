@@ -13,6 +13,7 @@
 
 mod audit;
 
+use std::borrow::Cow;
 use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
@@ -597,29 +598,35 @@ impl Scrubbers {
         let Some(fields) = event.as_object_mut() else {
             return Vec::new();
         };
-        let mut names = ["message", "MESSAGE"].into_iter();
-        let masked = names.find_map(|name| {
-            let line = fields.get(name)?;
-            Some((
-                name,
-                audit::scrub(scrubber, line.as_str()?, scratch, report)?,
-            ))
-        });
-        let Some((name, masked)) = masked else {
+        let mut masked = Vec::new();
+        let mut has_line = false;
+        for name in ["message", "MESSAGE"] {
+            if let Some(line) = fields.get(name).and_then(Value::as_str) {
+                has_line = true;
+                let found = audit::scrub(scrubber, line, scratch, report);
+                masked.extend(found.map(|found| (name, found)));
+            }
+        }
+        // A `keep` rule can have left the arguments without their line.
+        if !has_line && let Some(line) = audit::joined(fields) {
+            let found = audit::scrub(scrubber, &line, scratch, report);
+            masked.extend(found.map(|found| ("", found)));
+        }
+        if masked.is_empty() {
             return Vec::new();
-        };
+        }
         let mut replaced = Vec::new();
         for (key, value) in fields {
             if self.spared.contains(key) {
                 continue;
             }
-            let new = if key == name {
-                Some(masked.line.as_str())
-            } else {
-                value
-                    .as_str()
-                    .and_then(|value| masked.split_field(key, value))
-            };
+            let new = masked.iter().find_map(|(name, masked)| {
+                if key == name {
+                    Some(Cow::Borrowed(masked.line.as_str()))
+                } else {
+                    masked.split_field(key, value.as_str()?)
+                }
+            });
             if let Some(new) = new.map(Value::from) {
                 replaced.push((key.clone(), std::mem::replace(value, new)));
             }
