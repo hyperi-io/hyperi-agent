@@ -65,7 +65,9 @@ def told(
         "own": OWN,
         "history": [],
     }
-    return settings.faults(repo, {**every, **own}, FILES)
+    found = settings.faults(repo, {**every, **own}, FILES)
+    # Each test takes a setting or two, so the rest count only where it says so.
+    return [one for one in found if "not_taken" in own or "not_taken" not in one]
 
 
 def spec(name: str, **option: object) -> dict[str, str]:
@@ -232,6 +234,30 @@ def test_a_setting_is_only_where_its_os_has_it(tmp_path: Path) -> None:
     assert told(tmp_path, files, SPECS, os=["windows"]) == []
     (found,) = told(tmp_path, files, SPECS, os=["linux"])
     assert "is not for linux" in found
+
+
+def test_a_shared_setting_nothing_takes_needs_a_reason(tmp_path: Path) -> None:
+    """A repo can't pass over one of them without saying so, or say so of one it takes."""
+    rows = FILES[settings.SHARED]["settings"]
+    names = [row["name"] for row in rows if "linux" in row.get("os", ["linux"])]
+    left = [name for name in names if name != "purge"]
+
+    def missed(taken: list[str], *given: str) -> list[str]:
+        files = {"in.sh": f'KEYS="{" ".join(taken)}"\n'}
+        said = [{"name": name, "why": "a test"} for name in given]
+        return told(tmp_path, files, LIST, os=["linux"], not_taken=said)
+
+    assert missed(names) == missed(left, "purge") == []
+    # (what a file takes, what the list says none does, what the check says)
+    for taken, given, want in (
+        (left, [], "nothing takes purge"),
+        (names, ["purge"], "a file takes it"),
+        (names, ["noise_filter"], "it's for another OS"),
+        (left, ["purge", "purge"], "twice in not_taken"),
+        (names, ["level"], "it's no shared setting"),
+    ):
+        (found,) = missed(taken, *given)
+        assert want in found
 
 
 @pytest.mark.parametrize(

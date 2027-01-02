@@ -17,8 +17,9 @@
 """Check a repo's settings against rules/settings.json.
 
 A repo's settings-own.json lists the files that take settings, and the settings only it has. A name
-in neither list fails, and so does a shared one with another type or default, a retired name in any
-file git tracks and a word the docs don't use. A setting this can't read fails too.
+in neither list fails, and so does a shared one with another type or default, one nothing takes and
+`not_taken` doesn't say why, a retired name in any file git tracks and a word the docs don't use. A
+setting this can't read fails too.
 """
 
 import argparse
@@ -278,6 +279,11 @@ def list_faults(shared: Row, own: Row) -> Iterator[str]:
     names = [row["name"] for row in shared["settings"]]
     for one in rules.twice([*names, *(row["name"] for row in own["own"])]):
         yield f"{one}: two settings have this name"
+    missed = [row["name"] for row in own.get("not_taken", ())]
+    for one in rules.twice(missed):
+        yield f"{one}: {OWN} has it twice in not_taken"
+    for one in sorted(set(missed) - set(names)):
+        yield f"{one}: {OWN} has it in not_taken, and it's no shared setting"
     for row in shared["settings"]:
         if type(row["default"]) not in DEFAULTS[row["type"]]:
             yield f"{row['name']}: its default is not a {row['type']}"
@@ -479,7 +485,7 @@ def faults(repo: Path, own: Row, files: rules.Files) -> list[str]:
     ]
     if form or (form := list(list_faults(shared, own))):
         return form
-    found = []
+    found, taken = [], set[str]()
     for surface in own["surfaces"]:
         paths = sorted(repo.glob(surface["path"]))
         if not paths:
@@ -487,28 +493,47 @@ def faults(repo: Path, own: Row, files: rules.Files) -> list[str]:
         for path in paths:
             where = path.relative_to(repo).as_posix()
             try:
-                found += file_faults(where, path, surface, shared, own)
+                more, names = file_faults(where, path, surface, shared, own)
+                found += more
+                taken |= names
             except (
                 AttributeError, KeyError, OSError, TypeError, ValueError
             ) as error:  # fmt: skip
                 found.append(f"{where}: can't be read: {error!r}")
             except yaml.YAMLError as error:
                 found.append(f"{where}: can't be read: {error}")
+    # With a file unread nobody knows what it takes.
+    found = found or list(missing(taken, shared, own))
     # A role can take one setting at two entry points.
     return [*dict.fromkeys(found), *text_faults(repo, tracked(repo, own), shared)]
 
 
+def missing(taken: set[str], shared: Row, own: Row) -> Iterator[str]:
+    """Yield each shared setting no file takes, and each said not to be that one does."""
+    given = {row["name"] for row in own.get("not_taken", ())}
+    for row in shared["settings"]:
+        name = row["name"]
+        is_here = not set(own.get("os", OSES)).isdisjoint(row.get("os", OSES))
+        if name in given and (name in taken or not is_here):
+            why = "a file takes it" if name in taken else "it's for another OS"
+            yield f"{OWN}: {name} is in not_taken, and {why}"
+        elif is_here and name not in taken | given:
+            yield f"{OWN}: nothing takes {name}, and not_taken doesn't say why"
+
+
 def file_faults(
     where: str, path: Path, surface: Row, shared: Row, own: Row
-) -> list[str]:
-    """Return what is wrong with the settings of one file."""
+) -> tuple[list[str], set[str]]:
+    """Return what is wrong with the settings of one file, and the names it takes."""
     if surface["kind"] == "agent-schema":
         config = json.loads(path.read_text(encoding="utf-8"))
-        return list(agent_faults(where, config, shared, own))
+        names = {row["name"] for row in shared["settings"] if "agent" in row}
+        return list(agent_faults(where, config, shared, own)), names
     taken = list(READERS[surface["kind"]](path, surface))
     if not taken:
-        return [f"{where}: it takes no setting this can read"]
-    return [fault for one in taken for fault in taken_faults(where, one, shared, own)]
+        return [f"{where}: it takes no setting this can read"], set()
+    found = [f for one in taken for f in taken_faults(where, one, shared, own)]
+    return found, {one.name for one in taken}
 
 
 def table(shared: Row) -> str:

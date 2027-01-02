@@ -64,7 +64,7 @@ A person checks that `hides` is true, that the host measured was typical, and th
 
 [settings.json](settings.json) has the settings the agent and the endpoint integrations share, with one name, type and default each. It also has the names no longer used and the words the docs say.
 
-Each repo has a `settings-own.json` at its top: the files that take settings, the settings it alone has with the reason, and the files that keep old names on purpose. `uv run scripts/settings.py [REPO/settings-own.json]` holds the repo to both lists. Here it also writes the tables of [docs/endpoint-alignment.md](../docs/endpoint-alignment.md).
+Each repo has a `settings-own.json` at its top: the files that take settings, the settings it alone has with the reason, the shared ones it takes nowhere with the reason (`not_taken`), and the files that keep old names on purpose. `uv run scripts/settings.py [REPO/settings-own.json]` holds the repo to both lists. Here it also writes the tables of [docs/endpoint-alignment.md](../docs/endpoint-alignment.md).
 
 ## Triggers
 
@@ -80,7 +80,7 @@ A rule can look right and never log, such as one that names a path the way a per
 
 ## A change
 
-The pull request check says what the change does on a host, lost collection first. A `collect` rule that is removed or picks up less needs a line in the pull request's text: `collect <id>: <reason>`.
+The pull request check says what the change does on a host, lost collection first. A `collect` rule that is removed or picks up less needs a line in the pull request's text: `collect <id>: <reason>`. So does a service that loses an overlay, an OS or a path, or has more left out, by its id. A Security event `windows-audit.json` no longer asks for on one outcome goes under `audit-success` or `audit-failure`.
 
 ## Copying to another repo
 
@@ -103,7 +103,7 @@ A copy is a folder, `shared/`, with the same paths inside and a pin beside them:
 4. Copy `shared/rules/workflow/shared-files.yml` to `.github/workflows/`, and again when a pull request changes it. The check fails while the two differ.
 5. Keep Renovate off the copies, or it changes an action in one and the check fails: `{"matchFileNames": [".github/workflows/shared-files.yml", "shared/**"], "enabled": false}` in `packageRules`.
 6. gitleaks reads a hash in the pin as a key where the file's name has `key` or `secret` in it. Allow `shared/pin.json` in the allowlist of that one gitleaks rule.
-7. Write `settings-own.json` at the top of the repo, as this one's: the files a person sets the product up with, and the settings only it has. With it there, the workflow also fails a pull request on a setting under another name, and on another type or default where the file gives one.
+7. Write `settings-own.json` at the top of the repo, as this one's: the files a person sets the product up with, and the settings only it has. With it there, the workflow also fails a pull request on a shared setting nothing takes, on a setting under another name, and on another type or default where the file gives one.
 
 On a pull request the workflow holds every copy to its hash, and reads the pin's commit and files in this repo to prove them: the commit has to be the one the release tag points at, or that many past it on main. A file in `shared/` that no pin lists fails, though a page may stay outside the folders copied whole. A file missing from one of those folders fails too, and so does one the pin names that isn't there at its commit.
 

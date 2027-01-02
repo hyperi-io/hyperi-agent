@@ -35,5 +35,18 @@
     {"name": "state_dir", "why": "Where the agent keeps its state"},
     {"name": "tap", "why": "The live local view"}
   ],
+  "not_taken": [
+    {"name": "receiver_transport", "why": "`sink` says it"},
+    {"name": "receiver_url", "why": "`sink` says it"},
+    {"name": "receiver_auth_file", "why": "`sink` says it"},
+    {"name": "receiver_body", "why": "`sink` says it"},
+    {"name": "receiver_port_audit", "why": "`sink` says it"},
+    {"name": "receiver_port_syslog", "why": "`sink` says it"},
+    {"name": "receiver_tls_ca_file", "why": "`sink` says it"},
+    {"name": "receiver_tls_client_cert_file", "why": "`sink` says it"},
+    {"name": "receiver_tls_client_key_file", "why": "`sink` says it"},
+    {"name": "receiver_tls_server_name", "why": "`sink` says it"},
+    {"name": "receiver_tls_verify", "why": "`sink` says it"}
+  ],
   "history": ["CHANGELOG.md"]
 }

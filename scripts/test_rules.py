@@ -563,6 +563,85 @@ def test_the_report_puts_lost_collection_first_and_asks_why() -> None:
     ]
 
 
+def test_a_service_or_audit_outcome_that_reaches_less_needs_a_reason() -> None:
+    """No collect rule changes with these, so the rules alone would let them by."""
+
+    def service(files: dict, one: str) -> dict:
+        return next(s for s in files[rules.SERVICES]["services"] if s["id"] == one)
+
+    def on(files: dict, one: str = "dnsmasq") -> dict:
+        return service(files, one)["on"]["linux"]
+
+    def audit(files: dict, name: str) -> dict:
+        rows = files[rules.AUDIT]["subcategories"]
+        return next(row for row in rows if row["name"] == name)
+
+    def drop_service(files: dict) -> None:
+        files[rules.SERVICES]["services"].remove(service(files, "nginx"))
+
+    def drop_row(files: dict) -> None:
+        rows = files[rules.AUDIT]["subcategories"]
+        rows.remove(audit(files, "Removable Storage"))
+
+    def add_secret(files: dict) -> None:
+        on(files, "varnish")["secrets"].append("/new")
+        on(files, "varnish")["readers"]["/new"] = ["/bin/a"]
+
+    def always(files: dict) -> None:
+        audit(files, "Process Creation").update(success=[], always=[4688])
+
+    shares = {"runs_in": ["host"], "starts_programs_if": {"files": ["/a"], "line": "b"}}
+    # (the change, the id that needs a reason, whether the change back needs one)
+    edits: tuple[tuple[Callable[[dict], object], str | None, bool], ...] = (
+        (drop_service, "nginx", False),
+        (lambda f: service(f, "nginx")["overlays"].remove("proxy"), "nginx", False),
+        (lambda f: service(f, "nginx")["on"].pop("windows"), "nginx", False),
+        (lambda f: on(f, "nginx")["config"].pop(), "nginx", False),
+        (lambda f: on(f, "nginx")["runs_in"].remove("container"), "nginx", False),
+        (lambda f: service(f, "nginx").update(by_name_only=True), "nginx", False),
+        (lambda f: on(f)["starts_programs_if"]["files"].append("/a"), "dnsmasq", False),
+        (lambda f: on(f)["starts_programs_if"].update(line="x"), "dnsmasq", True),
+        (lambda f: on(f)["starts_programs_if"]["files"].reverse(), None, False),
+        (
+            lambda f: on(f, "varnish")["readers"]["/etc/varnish/secret"].append("/a"),
+            "varnish",
+            False,
+        ),
+        (add_secret, None, True),
+        (lambda f: service(f, "mssql")["on"].update(linux=shares), None, True),
+        (drop_row, "audit-success", False),
+        (
+            lambda f: audit(f, "Account Lockout")["failure"].clear(),
+            "audit-failure",
+            False,
+        ),
+        (lambda f: audit(f, "File System").update(id="0CCE"), "audit-success", True),
+        (always, "audit-success", False),
+    )
+    for edit, lost, is_lost_back in edits:
+        files = copy.deepcopy(FILES)
+        edit(files)
+        text, cut = rules.report(FILES, files)
+        assert cut == ([lost] if lost else []), text
+        assert text.startswith("## Collection removed") == bool(lost), text
+        assert bool(rules.report(files, FILES)[1]) == is_lost_back, text
+    files = copy.deepcopy(FILES)
+    on(files, "varnish")["readers"]["/etc/varnish/secret"].append("/bin/a")
+    told = "`leaves out linux reads of /etc/varnish/secret by /bin/a`"
+    assert told in rules.report(FILES, files)[0]
+    service(files := copy.deepcopy(FILES), "nginx")["name"] = "Another"
+    assert "No rule changes" in rules.report(FILES, files)[0]
+    # A copy for one OS isn't asked about another's, and one can lack either file.
+    service(files, "nginx")["on"].pop("windows")
+    on(files).pop("config")
+    linux = {name: file for name, file in files.items() if "windows" not in name}
+    linux = {name: file for name, file in linux.items() if "macos" not in name}
+    assert rules.report(FILES, linux)[1][-1:] == ["dnsmasq"]
+    assert "nginx" not in rules.report(FILES, linux)[1]
+    bare = {name: f for name, f in FILES.items() if name != rules.SERVICES}
+    assert rules.report(bare, FILES)[1] == []
+
+
 class Repo:
     """What GitHub answers for a repo with a release, and a main one commit on from it."""
 
