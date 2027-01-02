@@ -42,6 +42,7 @@ def good() -> dict[str, Any]:
                 "levels": ["low"],
                 "do": [["sh", "-c", ": >/var/log/auth.log"]],
                 "expect": ["session"],
+                "shows": ["{marker}"],
             },
             {
                 "family": "sudo",
@@ -77,6 +78,7 @@ def test_a_file_that_covers_every_family_passes() -> None:
         ({"do": []}, "triggers: rows/0/do: "),
         ({"as": "root"}, "triggers: rows/0/as: "),
         ({"expect": ["a", "a"]}, "triggers: rows/0/expect: "),
+        ({"shows": []}, "triggers: rows/0/shows: "),
         ({"needs": {}}, "triggers: rows/0/needs: "),
         ({"family": "logs\n"}, "triggers: rows/0/family: "),
         ({"when": "always"}, "triggers: rows/0: "),

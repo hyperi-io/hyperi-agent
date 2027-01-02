@@ -31,7 +31,10 @@ now() { date '+%Y-%m-%d %H:%M:%S'; }
 failed=0
 look() {
     found=$(log show --info --start "$at" --style ndjson --predicate "$2" 2>/dev/null |
-        jq -c 'select(.eventType == "logEvent")' | wc -l | tr -d ' ')
+        jq -c --argjson shows "$3" 'select(.eventType == "logEvent") |
+            (.eventMessage | ascii_downcase) as $text |
+            select(all($shows[]; ascii_downcase as $one | $text | contains($one)))' |
+        wc -l | tr -d ' ')
     if [ "$found" -gt 0 ]; then echo "ok $1: $found"; else echo "MISSED $1"; failed=1; fi
 }"""
 
@@ -68,7 +71,10 @@ def script(
         out.append("sleep 2; at=$(now); sleep 1")
         out += lines(row["do"], marker, before)
         out.append("sleep 3")
-        out += [f"look {name} {shlex.quote(rules[name])}" for name in row["expect"]]
+        shows = json.dumps(row.get("shows", [])).replace("{marker}", marker)
+        out += [
+            shlex.join(["look", name, rules[name], shows]) for name in row["expect"]
+        ]
         out += lines(row.get("undo", []), marker)
     return [*out, *lines(triggers.get("cleanup", []), marker), "exit $failed"]
 

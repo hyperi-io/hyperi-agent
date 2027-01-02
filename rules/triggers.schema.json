@@ -70,7 +70,7 @@
           "enum": ["account", "login", "service"]
         },
         "needs": {
-          "description": "Where it can run. Without this it runs on every host.",
+          "description": "Where it can run: an OS release, or what the host is or has, such as `defender`. Without this it runs on every host.",
           "type": "object",
           "additionalProperties": false,
           "minProperties": 1,
@@ -83,6 +83,10 @@
         "undo": {"description": "Run after `do`, whether it worked or not.", "$ref": "#/$defs/commands"},
         "expect": {
           "description": "The rules or keys the log has to name between the row's two markers.",
+          "$ref": "#/$defs/names"
+        },
+        "shows": {
+          "description": "Text each rule or key in `expect` has to show, all of it in one event and in any letter case. A Windows event is read as its XML with entities decoded, any other as its text.",
           "$ref": "#/$defs/names"
         }
       }
