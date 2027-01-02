@@ -600,9 +600,15 @@ impl Scrubbers {
         };
         let mut masked = Vec::new();
         let mut has_line = false;
-        for name in ["message", "MESSAGE"] {
+        // One pass takes fewer instructions than looking up both names, for each event.
+        for (key, value) in &*fields {
+            let name = match key.as_str() {
+                "message" => "message",
+                "MESSAGE" => "MESSAGE",
+                _ => continue,
+            };
             if !self.spared.contains(name)
-                && let Some(line) = fields.get(name).and_then(Value::as_str)
+                && let Some(line) = value.as_str()
             {
                 has_line = true;
                 let found = audit::scrub(scrubber, line, scratch, report);
