@@ -19,6 +19,7 @@ import json
 import re
 import subprocess
 import sys
+from collections.abc import Callable
 from pathlib import Path
 
 import pytest
@@ -201,16 +202,27 @@ def test_the_start_of_the_program_that_wrote_a_line_is_not_the_line() -> None:
 @pytest.mark.parametrize(
     "start",
     [
-        json.dumps({"event": {"args": ["logger", arrived.numbered(MARK, 1)]}}),
-        AUDIT.format(
-            "EXECVE", 43, f'argc=2 a0="logger" a1="{arrived.numbered(MARK, 1)}"'
-        ),
+        lambda said: json.dumps({"event": {"args": ["logger", said]}}),
+        lambda said: json.dumps({"args": f"logger {said}"}),
+        lambda said: json.dumps({"type": "EXECVE", "a0": "logger", "a1": said}),
+        lambda said: json.dumps({"MESSAGE": f'EXECVE argc=2 a0="logger" a1="{said}"'}),
+        lambda said: AUDIT.format("EXECVE", 43, f'argc=2 a0="logger" a1="{said}"'),
+        lambda said: AUDIT.format("EXECVE", 43, f'a1_len=9000 a1[0]="{said}"'),
     ],
 )
-def test_the_start_of_logger_is_not_the_line_it_wrote(start: str) -> None:
+def test_the_start_of_logger_is_not_the_line_it_wrote(
+    start: Callable[[str], str],
+) -> None:
+    line, said = start(arrived.numbered(MARK, 1)), start(f"{MARK} said")
     lost = ["1 of 2 lines did not arrive, the first is 1"]
-    assert check([*LINUX[:-2], start, LINES[1]]) == lost
-    assert check([*LINUX, start]) == []
+    assert check([*LINUX[:-2], line, LINES[1]]) == lost
+    assert check([*LINUX[1:], said]) == ["program-line: did not arrive"]
+    assert check([*LINUX, line, said]) == []
+
+
+def test_a_line_that_has_a_setting_like_an_argument_arrived() -> None:
+    line = f"<12>web1 app: a1=x {arrived.numbered(MARK, 1)}"
+    assert check([*LINUX[:-2], line, LINES[1]]) == []
 
 
 def test_a_field_that_ends_like_the_id_and_a_log_named_in_the_text_dont_count() -> None:

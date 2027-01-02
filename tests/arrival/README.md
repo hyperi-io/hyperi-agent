@@ -52,4 +52,5 @@ The same commands and the same `check` also cover the receiver each OS ships: an
 - `by` is the lowest level that collects it, and `none` leaves it out.
 - `needs` names what the host must have first: `audit` for auditd's rules, `integration` for the macOS integration.
 - `has` lists the patterns the record must match. Windows also gives the `log` and event `ids`.
+- `logged` leaves out the arguments of the program that wrote the line, which have its text too.
 - `goal` is the row of [goals.json](../../rules/profiles/goals.json) the event stands for, and `scripts/test_arrived.py` checks the level against it.
