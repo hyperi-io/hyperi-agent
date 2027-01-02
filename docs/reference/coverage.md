@@ -14,7 +14,7 @@ Each row is one thing that happens on a host. It names the [profiles](../profile
 ## Linux
 
 <details>
-<summary>The 92 things a Linux host can show</summary>
+<summary>The 94 things a Linux host can show</summary>
 
 | What happens | Profile | Read from | Everyday cause | ATT&CK | Limits |
 |---|---|---|---|---|---|
@@ -45,13 +45,15 @@ Each row is one thing that happens on a host. It names the [profiles](../profile
 | A program is loaded into the kernel with bpf | `low` | auditd | Container networking, tracing tools | T1014 | - |
 | A file in the host's own configuration changes, such as its name, mounts or name service | `low` | auditd | Package updates, administrators | T1542.003, T1565 | - |
 | One of the SSH programs is replaced | `low` | auditd | Package updates | T1554 | - |
+| A program or library in a system folder is added or changed | `low` | auditd | Updates, software installed by hand | T1554, T1036.005 | A library, or a program in /usr/local/sbin, written over in place doesn't show. Nor does one in a folder below the system's own. An update shows on RHEL 8, 9 and 10 alone |
+| The date of a program in a system folder is set back | `low` | auditd | Updates and archives that keep their own dates | T1070.006 | `touch` shows, and on RHEL 8, 9 and 10 an update does. A program that sets the date alone shows at `high`, for a person |
 | The file that overrides DNS names is changed | `low` | auditd | Developers, VPN clients | T1565.001 | - |
 | A certificate authority is added to those the host trusts | `low` | auditd | A company's own authority, a debugging proxy | T1553.004 | - |
 | A file is made to run as its owner, whoever starts it | `low` | auditd | Package installs | T1548.001, T1548 | - |
 | A person deletes a file or changes its owner, mode or date | `high`, `compliance` | auditd | Every person working on files | T1070.004, T1070.006, T1222.002 | - |
 | A command deletes a whole home folder | `developer`, `high`, `jump`, `compliance` | auditd | Clearing out old projects | T1485 | - |
 | What the host records is changed or turned off | `low` | auditd | A new version of these rules | T1685 | - |
-| A log is cleared, deleted or edited | `low` | auditd | Log rotation | T1685.006 | - |
+| A log or a sign-in record is cleared, deleted or edited | `low` | auditd | Log rotation | T1685.006 | - |
 | Antivirus, AppArmor, SELinux, Gatekeeper or a system protection is turned off | `low` | auditd | Troubleshooting | T1685 | - |
 | The clock is set by hand | `low` | auditd | A virtual machine catching up | - | - |
 | The program that records these events is stopped or removed | `low` | auditd | An update of it | T1685 | - |
@@ -116,7 +118,7 @@ Each row is one thing that happens on a host. It names the [profiles](../profile
 ## Windows
 
 <details>
-<summary>The 105 things a Windows host can show</summary>
+<summary>The 107 things a Windows host can show</summary>
 
 | What happens | Profile | Read from | Everyday cause | ATT&CK | Limits |
 |---|---|---|---|---|---|
@@ -126,7 +128,7 @@ Each row is one thing that happens on a host. It names the [profiles](../profile
 | An account is locked out | `low` | Security 4740 | Somebody forgets a password, a service has an old one | T1110 | - |
 | An account is made, removed, enabled or given a new password by an administrator | `low` | Security 4720, 4722, 4724, 4726 | Staff joining and leaving | T1136, T1098, T1531, T1036.010, T1134.005 | - |
 | An account joins or leaves a group that gives administrator rights | `low` | Security 4728, 4729, 4732, 4733, 4756, 4757 | Staff changing roles | T1098.007 | - |
-| A key that lets somebody sign in over SSH is added | `low` | Sysmon | Setting up a machine | T1098.004 | - |
+| A key that lets somebody sign in over SSH is added | `low` | Sysmon | Setting up a machine | T1098.004 | A file that is made or replaced shows. One edited in place doesn't |
 | A module that decides who gets in is added or changed: PAM, an LSA package, a credential provider | `low` | Sysmon | Package updates, a new sign-in product | T1556 | - |
 | The host's own password store is read by something that isn't part of signing in | `low` | Sysmon | Backups | T1003 | - |
 | A signed-in person runs a command as an administrator | `medium` | Sysmon<br>Security 4688 (no Sysmon) | Administrators at work, automation that signs in as one | T1059 | - |
@@ -142,17 +144,19 @@ Each row is one thing that happens on a host. It names the [profiles](../profile
 | Any program looks a name up, with the name | `dns-lookups` | Sysmon | All day, every day | T1071.004 | - |
 | Any program connects out, with the address | `connections`, `high` | Sysmon | All day, every day | T1071 | - |
 | A service, scheduled task, launch item or start-up entry is added, for the host or for one person | `low` | System 106, 7045<br>Security 4697, 4698<br>TaskScheduler/Operational 106<br>Sysmon | Installs and updates | T1543.003, T1053.005, T1547.001 | - |
-| The start-up file of root's shell or of every account's is changed | `low` | Sysmon | Installers and configuration management | T1546.013 | - |
-| A person's own shell start-up file is changed | `low` | Sysmon | Dotfile tools, installers | T1546.013 | - |
+| The start-up file of root's shell or of every account's is changed | `low` | Sysmon | Installers and configuration management | T1546.013 | A file that is made or replaced shows. One edited in place doesn't |
+| A person's own shell start-up file is changed | `low` | Sysmon | Dotfile tools, installers | T1546.013 | A file that is made or replaced shows. One edited in place doesn't |
 | A WMI consumer is registered that runs something by itself | `low` | WMI-Activity/Operational 5861<br>Sysmon | Some management products | T1546.003 | - |
 | A library is set to load into every program | `low` | Sysmon | Rare. A memory allocator or a tracing tool | T1546.010 | - |
 | A kernel module or driver is loaded or removed | `low` | Sysmon | Start-up, hardware plugged in | T1543.003 | - |
 | One of the SSH programs is replaced | `low` | Sysmon | Package updates | T1554 | - |
-| The file that overrides DNS names is changed | `low` | Sysmon | Developers, VPN clients | T1565.001 | - |
+| A program or library in a system folder is added or changed | `low` | Sysmon | Updates, software installed by hand | T1554, T1036.005 | - |
+| The date of a program in a system folder is set back | `low` | Sysmon | Updates and archives that keep their own dates | T1070.006 | - |
+| The file that overrides DNS names is changed | `low` | Sysmon | Developers, VPN clients | T1565.001 | A file that is made or replaced shows. One edited in place doesn't |
 | A certificate authority is added to those the host trusts | `low` | Sysmon | A company's own authority, a debugging proxy | T1553.004 | - |
 | A command deletes a whole home folder | `low` | Sysmon | Clearing out old projects | T1485 | - |
 | What the host records is changed or turned off | `low` | Security 4715, 4719, 4912 | A new version of these rules | T1685 | - |
-| A log is cleared, deleted or edited | `low` | Security 1102<br>System 104 | Log rotation | T1685.005 | Clearing shows. A deleted log file shows from `medium`, with Sysmon |
+| A log or a sign-in record is cleared, deleted or edited | `low` | Security 1102<br>System 104 | Log rotation | T1685.005 | Clearing shows. A deleted log file shows from `medium`, with Sysmon |
 | Antivirus, AppArmor, SELinux, Gatekeeper or a system protection is turned off | `low` | Windows Defender/Operational 5001, 5010, 5012<br>System 1 | Troubleshooting | T1685 | - |
 | A virus scanner is told to skip a folder | `low` | Sysmon<br>Windows Defender/Operational 5007 (no Sysmon)<br>Windows Defender/Operational 5007 (from `medium`) | Database and build folders | T1685 | - |
 | The host's own virus scanner names a file it found | `low` | Windows Defender/Operational 1006, 1007, 1008, 1009, 1116, 1117, 1118, 1119<br>System 1116, 1117, 1118, 1119 | Test files, false alarms | - | - |
@@ -231,7 +235,7 @@ Each row is one thing that happens on a host. It names the [profiles](../profile
 ## macOS
 
 <details>
-<summary>The 66 things a macOS host can show</summary>
+<summary>The 68 things a macOS host can show</summary>
 
 | What happens | Profile | Read from | Everyday cause | ATT&CK | Limits |
 |---|---|---|---|---|---|
@@ -252,12 +256,14 @@ Each row is one thing that happens on a host. It names the [profiles](../profile
 | The start-up file of root's shell or of every account's is changed | `high` | Endpoint Security | Installers and configuration management | T1546.004 | A file that is made or replaced shows. A line added to one in place doesn't |
 | A person's own shell start-up file is changed | `high` | Endpoint Security | Dotfile tools, installers | T1546.004 | A file that is made or replaced shows. A line added to one in place doesn't |
 | A kernel module or driver is loaded or removed | `low` | Endpoint Security | Start-up, hardware plugged in | T1547.006 | - |
+| A program or library in a system folder is added or changed | `low` | file check | Updates, software installed by hand | T1554, T1036.005 | Programs in /usr/local/bin and the helper tools folder, found by a check every 5 minutes, without who did it |
+| The date of a program in a system folder is set back | `low` | file check | Updates and archives that keep their own dates | T1070.006 | Found by a check every 5 minutes, without who did it |
 | The file that overrides DNS names is changed | `high` | Endpoint Security | Developers, VPN clients | T1565.001 | A file that is made or replaced shows. A line added to one in place doesn't |
 | A certificate authority is added to those the host trusts | `low` | Endpoint Security | A company's own authority, a debugging proxy | T1553.004 | By command. A change made in the Mac's own settings hasn't been tried |
 | A file is made to run as its owner, whoever starts it | `medium` | Endpoint Security | Package installs | T1548.001 | - |
 | A command deletes a whole home folder | `developer`, `high` | Endpoint Security | Clearing out old projects | T1485 | - |
 | What the host records is changed or turned off | `high` | Endpoint Security | A new version of these rules | T1685 | A file that is made or replaced shows. A line added to one in place doesn't |
-| A log is cleared, deleted or edited | `medium` | Endpoint Security | Log rotation | T1685.006 | A log that is deleted shows. One edited in place doesn't |
+| A log or a sign-in record is cleared, deleted or edited | `low` | Endpoint Security | Log rotation | T1685.006 | One that is deleted shows, and one a program cuts short. One emptied by a shell or edited in place doesn't |
 | Antivirus, AppArmor, SELinux, Gatekeeper or a system protection is turned off | `low` | Endpoint Security | Troubleshooting | T1685 | By command, or when a person overrides Gatekeeper for an app |
 | The host's own virus scanner names a file it found | `low` | unified log<br>Endpoint Security | Test files, false alarms | - | - |
 | The clock is set by hand | `low` | Endpoint Security | A virtual machine catching up | - | - |
@@ -319,5 +325,5 @@ The controls that want one of these events. A control asks for more than the eve
 | PCI DSS 10.2.1.2 | A signed-in person runs a command as an administrator |
 | PCI DSS 10.2.1.4 | A sign-in is rejected, with the account and the address |
 | PCI DSS 10.2.1.5 | An account is made, removed, enabled or given a new password by an administrator<br>An account joins or leaves a group that gives administrator rights |
-| PCI DSS 10.2.1.6 | What the host records is changed or turned off<br>A log is cleared, deleted or edited |
+| PCI DSS 10.2.1.6 | What the host records is changed or turned off<br>A log or a sign-in record is cleared, deleted or edited |
 | DISA STIG | Settings, denied file opens and tools run that the DISA STIGs and CIS name and no level has |

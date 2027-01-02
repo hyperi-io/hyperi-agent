@@ -1,0 +1,97 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Triggers",
+  "description": "tests/triggers.json: one action on a live host for each rule family, and the key or rule it has to show. A family with no row is under `untested` with the reason.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["format", "rows", "untested"],
+  "properties": {
+    "format": {"type": "integer", "const": 1},
+    "setup": {
+      "description": "Run once before the first row.",
+      "$ref": "#/$defs/commands"
+    },
+    "cleanup": {
+      "description": "Run once after the last row, and after a run that stops part way. Each has to do no harm when `setup` never ran.",
+      "$ref": "#/$defs/commands"
+    },
+    "rows": {
+      "description": "Run in the order written.",
+      "type": "array",
+      "minItems": 1,
+      "items": {"$ref": "#/$defs/row"}
+    },
+    "untested": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["family", "reason"],
+        "properties": {
+          "family": {"$ref": "#/$defs/family"},
+          "reason": {"$ref": "#/$defs/text"}
+        }
+      }
+    }
+  },
+  "$defs": {
+    "text": {"type": "string", "minLength": 1, "maxLength": 256, "pattern": "^[ -~]*$(?!\\n)"},
+    "family": {
+      "description": "What the repo's own rules file calls the rules that log one thing: an audit key, a query's rule or an Endpoint Security key.",
+      "$ref": "#/$defs/text"
+    },
+    "commands": {
+      "type": "array",
+      "minItems": 1,
+      "items": {"$ref": "#/$defs/command"}
+    },
+    "command": {
+      "description": "A program and its arguments, never a line for a shell. One that needs a shell names it. `{marker}` is the run's own text.",
+      "type": "array",
+      "minItems": 1,
+      "items": {"type": "string", "minLength": 1, "maxLength": 4096}
+    },
+    "row": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["family", "levels", "do", "expect"],
+      "properties": {
+        "family": {"$ref": "#/$defs/family"},
+        "goal": {"description": "An id in rules/profiles/goals.json.", "type": "string", "pattern": "^[a-z0-9]+(-[a-z0-9]+)*$(?!\\n)"},
+        "levels": {
+          "description": "The levels and overlays it logs at. It's silent at every other level.",
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": {"type": "string", "pattern": "^[a-z0-9]+(-[a-z0-9]+)*$(?!\\n)"}
+        },
+        "as": {
+          "description": "Who runs `do`: an ordinary account, that account through a new sign-in, or a service. Without it, root or an administrator.",
+          "enum": ["account", "login", "service"]
+        },
+        "needs": {
+          "description": "Where it can run. Without this it runs on every host.",
+          "type": "object",
+          "additionalProperties": false,
+          "minProperties": 1,
+          "properties": {
+            "os_releases": {"$ref": "#/$defs/names"},
+            "roles": {"$ref": "#/$defs/names"}
+          }
+        },
+        "do": {"$ref": "#/$defs/commands"},
+        "undo": {"description": "Run after `do`, whether it worked or not.", "$ref": "#/$defs/commands"},
+        "expect": {
+          "description": "The rules or keys the log has to name between the row's two markers.",
+          "$ref": "#/$defs/names"
+        }
+      }
+    },
+    "names": {
+      "type": "array",
+      "minItems": 1,
+      "uniqueItems": true,
+      "items": {"$ref": "#/$defs/text"}
+    }
+  }
+}

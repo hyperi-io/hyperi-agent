@@ -441,6 +441,9 @@ jobs:
           uv run scripts/test_settings.py
           uv run scripts/settings.py --check
 
+      - name: Test the checker of trigger files
+        run: uv run scripts/test_triggers.py
+
       - name: Test the checker of the arrival test
         run: uv run scripts/test_arrived.py
 

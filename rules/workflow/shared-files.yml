@@ -151,6 +151,7 @@ jobs:
           type=chore
           if ! git diff --cached --quiet -- . ':!shared/pin.json' ':!shared/scripts' ':!shared/rules/schema.json' \
             ':!shared/rules/settings.json' ':!shared/rules/settings.schema.json' \
+            ':!shared/rules/triggers.schema.json' \
             ':!shared/rules/profiles/goals.json' ':!shared/rules/profiles/standards.json' \
             ':!shared/rules/samples' ':!shared/rules/workflow' ':!shared/compliance/cases' \
             ':!shared/compliance/config-cases' ':!shared/compliance/examples' ':!shared/tests' \

@@ -12,6 +12,7 @@ One shared set of rules for hyperi-agent and the Linux, Windows and macOS endpoi
 | `samples/` | Records each drop is tested on |
 | `schema.json`, `fields.json` | The form of a rule, and the fields a rule may test |
 | `settings.json`, `settings.schema.json` | The settings and words all four products share |
+| `triggers.schema.json` | The form of a repo's `tests/triggers.json` |
 | `workflow/shared-files.yml` | The workflow an integration copies |
 | `collect/LICENSE-MICROSOFT.txt` | The licence of Microsoft's sample subscriptions |
 
@@ -65,6 +66,17 @@ A person checks that `hides` is true, that the host measured was typical, and th
 
 Each repo has a `settings-own.json` at its top: the files that take settings, the settings it alone has with the reason, and the files that keep old names on purpose. `uv run scripts/settings.py [REPO/settings-own.json]` holds the repo to both lists. Here it also writes the tables of [docs/endpoint-alignment.md](../docs/endpoint-alignment.md).
 
+## Triggers
+
+A rule can look right and never log, such as one that names a path the way a person writes it and not the way the OS does. So each repo has a `tests/triggers.json`: for every family of its rules one action on a live host and the key or rule that has to show.
+
+- A row logs at its `levels` and at no other. Each row runs between two markers, and the log is read once at the end.
+- `setup` and `cleanup` run once around all rows. `cleanup` also runs after a stop part way, so it has to do no harm on a host `setup` never reached.
+- A family nobody can set off on a test host goes under `untested` with the reason.
+- Rows run on every OS release the repo supports, because the same rule can be dead on one kernel alone.
+
+`uv run scripts/triggers.py tests/triggers.json --families <file>` needs no host, so it runs on each pull request. The repo writes that file from its own rules, a family to a line, and a family with neither a row nor a reason fails. Families another test of the repo sets off go in a second file, named by `--proven`. Running the rows is each repo's own job.
+
 ## A change
 
 The pull request check says what the change does on a host, lost collection first. A `collect` rule that is removed or picks up less needs a line in the pull request's text: `collect <id>: <reason>`.
@@ -84,8 +96,8 @@ A copy is a folder, `shared/`, with the same paths inside and a pin beside them:
 }
 ```
 
-1. Copy `scripts/rules.py`, `scripts/settings.py`, `scripts/shared_files.py` and `scripts/web.py` to `shared/scripts/`.
-2. Write `shared/pin.json` with the version and commit to start from, and under `files` an empty hash for each file to copy: those four, `rules/schema.json`, `rules/fields.json`, `rules/settings.json`, `rules/settings.schema.json`, `rules/workflow/shared-files.yml`, `attack/attack.json`, `attack/LICENSE-MITRE.txt`, the `rules/` files the repo uses, `rules/windows-audit.json` and `rules/collect/LICENSE-MICROSOFT.txt` with `collect/windows.json`, `rules/samples/` with any `noise/` file, and any `compliance/` file. A folder in `folders` is copied whole, so a file added or removed there comes with an update. Its files need no line in `files`.
+1. Copy `scripts/rules.py`, `scripts/settings.py`, `scripts/shared_files.py`, `scripts/triggers.py` and `scripts/web.py` to `shared/scripts/`.
+2. Write `shared/pin.json` with the version and commit to start from, and under `files` an empty hash for each file to copy: those five, `rules/schema.json`, `rules/fields.json`, `rules/settings.json`, `rules/settings.schema.json`, `rules/triggers.schema.json`, `rules/profiles/goals.json`, `rules/workflow/shared-files.yml`, `attack/attack.json`, `attack/LICENSE-MITRE.txt`, the `rules/` files the repo uses, `rules/windows-audit.json` and `rules/collect/LICENSE-MICROSOFT.txt` with `collect/windows.json`, `rules/samples/` with any `noise/` file, and any `compliance/` file. A folder in `folders` is copied whole, so a file added or removed there comes with an update. Its files need no line in `files`.
 3. Fetch them all with `uv run shared/scripts/shared_files.py update shared/pin.json --commit <sha> --report report.md`.
 4. Copy `shared/rules/workflow/shared-files.yml` to `.github/workflows/`, and again when a pull request changes it. The check fails while the two differ.
 5. Keep Renovate off the copies, or it changes an action in one and the check fails: `{"matchFileNames": [".github/workflows/shared-files.yml", "shared/**"], "enabled": false}` in `packageRules`.
