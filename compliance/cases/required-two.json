@@ -1,0 +1,473 @@
+{
+  "about": "Each of two required names has to be there, one from a day that has passed. A version that lacks one of them is the limit, and so is one with no groups at all.",
+  "set": "tls",
+  "now": "2026-12-28T02:00:00Z",
+  "boot": "boot-1",
+  "interval_secs": 3600,
+  "checker_hash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+  "product": {
+    "name": "edge-integration-linux",
+    "version": "0.0.0-test"
+  },
+  "device": {
+    "hostname": "Web1.example",
+    "uid": "11111111111111111111111111111111",
+    "os": {
+      "name": "Ubuntu 24.04",
+      "type": "linux"
+    }
+  },
+  "scan_uid": "scan-required-two",
+  "profile": {
+    "schema": 1,
+    "name": "site-web",
+    "version": "1",
+    "groups": {
+      "allow": "x25519",
+      "require": [
+        {
+          "name": "MLKEM1024",
+          "from": "2026-12-01"
+        },
+        "secp384r1"
+      ]
+    }
+  },
+  "facts": [
+    {
+      "target": {
+        "id": "lacks-first",
+        "name": "lacks-first",
+        "kind": "service",
+        "version": "1.0",
+        "path": "/etc/lacks-first.conf",
+        "role": "server"
+      },
+      "check": "tls.groups",
+      "method": "config",
+      "values": [
+        "x25519",
+        "secp384r1"
+      ]
+    },
+    {
+      "target": {
+        "id": "has-first",
+        "name": "has-first",
+        "kind": "service",
+        "version": "1.0",
+        "path": "/etc/has-first.conf",
+        "role": "server"
+      },
+      "check": "tls.groups",
+      "method": "config",
+      "values": [
+        "x25519"
+      ],
+      "available": [
+        "x25519",
+        "MLKEM1024"
+      ]
+    },
+    {
+      "target": {
+        "id": "has-second",
+        "name": "has-second",
+        "kind": "service",
+        "version": "1.0",
+        "path": "/etc/has-second.conf",
+        "role": "server"
+      },
+      "check": "tls.groups",
+      "method": "config",
+      "values": [
+        "x25519"
+      ],
+      "available": [
+        "x25519",
+        "secp384r1"
+      ]
+    },
+    {
+      "target": {
+        "id": "has-none",
+        "name": "has-none",
+        "kind": "service",
+        "version": "1.0",
+        "path": "/etc/has-none.conf",
+        "role": "server"
+      },
+      "check": "tls.groups",
+      "method": "config",
+      "values": [
+        "x25519",
+        "MLKEM1024",
+        "secp384r1"
+      ],
+      "available": []
+    }
+  ],
+  "records": [
+    {
+      "activity_id": 1,
+      "category_uid": 2,
+      "class_name": "Compliance Finding",
+      "class_uid": 2003,
+      "type_uid": 200301,
+      "time": "2026-12-28T02:00:00Z",
+      "severity_id": 4,
+      "message": "lacks-first, Key exchange groups: does not meet site-web (missing: MLKEM1024)",
+      "metadata": {
+        "version": "1.10.0",
+        "product": {
+          "vendor_name": "HyperI",
+          "name": "edge-integration-linux",
+          "version": "0.0.0-test"
+        }
+      },
+      "device": {
+        "hostname": "Web1.example",
+        "uid": "11111111111111111111111111111111",
+        "os": {
+          "name": "Ubuntu 24.04",
+          "type": "linux"
+        }
+      },
+      "finding_info": {
+        "uid": "web1.example/11111111111111111111111111111111/lacks-first/tls.groups",
+        "title": "Key exchange groups"
+      },
+      "compliance": {
+        "control": "tls.groups",
+        "standards": [
+          "site-web"
+        ],
+        "status_id": 3,
+        "status": "Fail",
+        "status_code": "missing",
+        "status_detail": "missing: MLKEM1024"
+      },
+      "profile": {
+        "name": "site-web",
+        "version": "1",
+        "hash": "1e0b3a24f95c88e1fbf16cf36b80ab59bd995f021b57b717201b5e55dc330bd7"
+      },
+      "report": {
+        "schema": 1,
+        "reason": "start",
+        "scan_uid": "scan-required-two",
+        "checker_hash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      "target": {
+        "id": "lacks-first",
+        "name": "lacks-first",
+        "kind": "service",
+        "version": "1.0",
+        "path": "/etc/lacks-first.conf",
+        "role": "server"
+      },
+      "check": {
+        "found": "x25519, secp384r1",
+        "wanted": "x25519, MLKEM1024, secp384r1",
+        "outside": "",
+        "until": "",
+        "method": "config",
+        "live": ""
+      }
+    },
+    {
+      "activity_id": 1,
+      "category_uid": 2,
+      "class_name": "Compliance Finding",
+      "class_uid": 2003,
+      "type_uid": 200301,
+      "time": "2026-12-28T02:00:00Z",
+      "severity_id": 4,
+      "message": "has-first, Key exchange groups: does not meet site-web (missing: MLKEM1024, secp384r1, this version has no setting that meets the profile)",
+      "metadata": {
+        "version": "1.10.0",
+        "product": {
+          "vendor_name": "HyperI",
+          "name": "edge-integration-linux",
+          "version": "0.0.0-test"
+        }
+      },
+      "device": {
+        "hostname": "Web1.example",
+        "uid": "11111111111111111111111111111111",
+        "os": {
+          "name": "Ubuntu 24.04",
+          "type": "linux"
+        }
+      },
+      "finding_info": {
+        "uid": "web1.example/11111111111111111111111111111111/has-first/tls.groups",
+        "title": "Key exchange groups"
+      },
+      "compliance": {
+        "control": "tls.groups",
+        "standards": [
+          "site-web"
+        ],
+        "status_id": 3,
+        "status": "Fail",
+        "status_code": "version_limit",
+        "status_detail": "missing: MLKEM1024, secp384r1, this version has no setting that meets the profile"
+      },
+      "profile": {
+        "name": "site-web",
+        "version": "1",
+        "hash": "1e0b3a24f95c88e1fbf16cf36b80ab59bd995f021b57b717201b5e55dc330bd7"
+      },
+      "report": {
+        "schema": 1,
+        "reason": "start",
+        "scan_uid": "scan-required-two",
+        "checker_hash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      "target": {
+        "id": "has-first",
+        "name": "has-first",
+        "kind": "service",
+        "version": "1.0",
+        "path": "/etc/has-first.conf",
+        "role": "server"
+      },
+      "check": {
+        "found": "x25519",
+        "wanted": "x25519, MLKEM1024, secp384r1",
+        "outside": "",
+        "until": "",
+        "method": "config",
+        "live": ""
+      }
+    },
+    {
+      "activity_id": 1,
+      "category_uid": 2,
+      "class_name": "Compliance Finding",
+      "class_uid": 2003,
+      "type_uid": 200301,
+      "time": "2026-12-28T02:00:00Z",
+      "severity_id": 4,
+      "message": "has-second, Key exchange groups: does not meet site-web (missing: MLKEM1024, secp384r1, this version has no setting that meets the profile)",
+      "metadata": {
+        "version": "1.10.0",
+        "product": {
+          "vendor_name": "HyperI",
+          "name": "edge-integration-linux",
+          "version": "0.0.0-test"
+        }
+      },
+      "device": {
+        "hostname": "Web1.example",
+        "uid": "11111111111111111111111111111111",
+        "os": {
+          "name": "Ubuntu 24.04",
+          "type": "linux"
+        }
+      },
+      "finding_info": {
+        "uid": "web1.example/11111111111111111111111111111111/has-second/tls.groups",
+        "title": "Key exchange groups"
+      },
+      "compliance": {
+        "control": "tls.groups",
+        "standards": [
+          "site-web"
+        ],
+        "status_id": 3,
+        "status": "Fail",
+        "status_code": "version_limit",
+        "status_detail": "missing: MLKEM1024, secp384r1, this version has no setting that meets the profile"
+      },
+      "profile": {
+        "name": "site-web",
+        "version": "1",
+        "hash": "1e0b3a24f95c88e1fbf16cf36b80ab59bd995f021b57b717201b5e55dc330bd7"
+      },
+      "report": {
+        "schema": 1,
+        "reason": "start",
+        "scan_uid": "scan-required-two",
+        "checker_hash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      "target": {
+        "id": "has-second",
+        "name": "has-second",
+        "kind": "service",
+        "version": "1.0",
+        "path": "/etc/has-second.conf",
+        "role": "server"
+      },
+      "check": {
+        "found": "x25519",
+        "wanted": "x25519, MLKEM1024, secp384r1",
+        "outside": "",
+        "until": "",
+        "method": "config",
+        "live": ""
+      }
+    },
+    {
+      "activity_id": 1,
+      "category_uid": 2,
+      "class_name": "Compliance Finding",
+      "class_uid": 2003,
+      "type_uid": 200301,
+      "time": "2026-12-28T02:00:00Z",
+      "severity_id": 4,
+      "message": "has-none, Key exchange groups: does not meet site-web (missing: MLKEM1024, secp384r1, this version has no setting that meets the profile)",
+      "metadata": {
+        "version": "1.10.0",
+        "product": {
+          "vendor_name": "HyperI",
+          "name": "edge-integration-linux",
+          "version": "0.0.0-test"
+        }
+      },
+      "device": {
+        "hostname": "Web1.example",
+        "uid": "11111111111111111111111111111111",
+        "os": {
+          "name": "Ubuntu 24.04",
+          "type": "linux"
+        }
+      },
+      "finding_info": {
+        "uid": "web1.example/11111111111111111111111111111111/has-none/tls.groups",
+        "title": "Key exchange groups"
+      },
+      "compliance": {
+        "control": "tls.groups",
+        "standards": [
+          "site-web"
+        ],
+        "status_id": 3,
+        "status": "Fail",
+        "status_code": "version_limit",
+        "status_detail": "missing: MLKEM1024, secp384r1, this version has no setting that meets the profile"
+      },
+      "profile": {
+        "name": "site-web",
+        "version": "1",
+        "hash": "1e0b3a24f95c88e1fbf16cf36b80ab59bd995f021b57b717201b5e55dc330bd7"
+      },
+      "report": {
+        "schema": 1,
+        "reason": "start",
+        "scan_uid": "scan-required-two",
+        "checker_hash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      "target": {
+        "id": "has-none",
+        "name": "has-none",
+        "kind": "service",
+        "version": "1.0",
+        "path": "/etc/has-none.conf",
+        "role": "server"
+      },
+      "check": {
+        "found": "x25519, MLKEM1024, secp384r1",
+        "wanted": "x25519, MLKEM1024, secp384r1",
+        "outside": "",
+        "until": "",
+        "method": "config",
+        "live": ""
+      }
+    },
+    {
+      "activity_id": 1,
+      "category_uid": 2,
+      "class_name": "Compliance Finding",
+      "class_uid": 2003,
+      "type_uid": 200301,
+      "time": "2026-12-28T02:00:00Z",
+      "severity_id": 4,
+      "message": "TLS check, site-web: 4 checked, 0 passed, 0 warned, 4 failed, 0 could not be checked, 0 not applicable",
+      "metadata": {
+        "version": "1.10.0",
+        "product": {
+          "vendor_name": "HyperI",
+          "name": "edge-integration-linux",
+          "version": "0.0.0-test"
+        }
+      },
+      "device": {
+        "hostname": "Web1.example",
+        "uid": "11111111111111111111111111111111",
+        "os": {
+          "name": "Ubuntu 24.04",
+          "type": "linux"
+        }
+      },
+      "finding_info": {
+        "uid": "web1.example/11111111111111111111111111111111/summary/tls.summary",
+        "title": "TLS check summary"
+      },
+      "compliance": {
+        "control": "tls.summary",
+        "standards": [
+          "site-web"
+        ],
+        "status_id": 3,
+        "status": "Fail",
+        "status_code": "fail",
+        "status_detail": ""
+      },
+      "profile": {
+        "name": "site-web",
+        "version": "1",
+        "hash": "1e0b3a24f95c88e1fbf16cf36b80ab59bd995f021b57b717201b5e55dc330bd7"
+      },
+      "report": {
+        "schema": 1,
+        "reason": "start",
+        "scan_uid": "scan-required-two",
+        "checker_hash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "interval_secs": 3600,
+        "checks": 4,
+        "passed": 0,
+        "warned": 0,
+        "failed": 4,
+        "unreadable": 0,
+        "not_in_use": 0
+      }
+    }
+  ],
+  "state_after": {
+    "schema": 1,
+    "boot": "boot-1",
+    "full": "2026-12-28T02:00:00Z",
+    "results": {
+      "lacks-first/tls.groups": {
+        "status_id": 3,
+        "status_code": "missing",
+        "seen": "02b75b43a38f6dd00e302a6ce0cc7e82ce8607d63d4857131b29132afff23bea",
+        "name": "lacks-first",
+        "kind": "service"
+      },
+      "has-first/tls.groups": {
+        "status_id": 3,
+        "status_code": "version_limit",
+        "seen": "fd68e568ad26231964de1417eef344c0c55a38efba35c15bee4161ce77f41794",
+        "name": "has-first",
+        "kind": "service"
+      },
+      "has-second/tls.groups": {
+        "status_id": 3,
+        "status_code": "version_limit",
+        "seen": "fd68e568ad26231964de1417eef344c0c55a38efba35c15bee4161ce77f41794",
+        "name": "has-second",
+        "kind": "service"
+      },
+      "has-none/tls.groups": {
+        "status_id": 3,
+        "status_code": "version_limit",
+        "seen": "f393bf538fba80faa22eb31aa3eefd072aba1fe875ca20c5bbbb09a3e47ce049",
+        "name": "has-none",
+        "kind": "service"
+      }
+    }
+  }
+}

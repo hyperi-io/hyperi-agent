@@ -1,0 +1,301 @@
+{
+  "about": "A part that wasn't read hides no missing name of another role or version.",
+  "set": "tls",
+  "now": "2026-12-28T02:00:00Z",
+  "boot": "boot-1",
+  "interval_secs": 3600,
+  "checker_hash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+  "product": {
+    "name": "edge-integration-linux",
+    "version": "0.0.0-test"
+  },
+  "device": {
+    "hostname": "Web1.example",
+    "uid": "11111111111111111111111111111111",
+    "os": {
+      "name": "Ubuntu 24.04",
+      "type": "linux"
+    }
+  },
+  "scan_uid": "scan-required-other-part-unread",
+  "profile": {
+    "schema": 1,
+    "name": "site-web",
+    "version": "1",
+    "versions": {
+      "allow": "TLSv1.2",
+      "require": "TLSv1.3"
+    }
+  },
+  "facts": [
+    {
+      "target": {
+        "id": "os-schannel",
+        "name": "Windows default",
+        "kind": "os",
+        "version": "10.0.20348.4893",
+        "path": "HKLM\\SYSTEM\\CurrentControlSet\\Control\\SecurityProviders\\SCHANNEL",
+        "role": "server"
+      },
+      "check": "tls.versions",
+      "method": "registry",
+      "values": [
+        "TLSv1.2"
+      ]
+    },
+    {
+      "target": {
+        "id": "os-schannel",
+        "name": "Windows default",
+        "kind": "os",
+        "version": "10.0.20348.4893",
+        "path": "HKLM\\SYSTEM\\CurrentControlSet\\Control\\SecurityProviders\\SCHANNEL",
+        "role": "client"
+      },
+      "check": "tls.versions",
+      "method": "registry",
+      "unreadable": "untrusted"
+    },
+    {
+      "target": {
+        "id": "os-openssl",
+        "name": "OpenSSL",
+        "kind": "os",
+        "path": "/etc/ssl/openssl.cnf",
+        "version": "3.0.13"
+      },
+      "check": "tls.versions",
+      "method": "config",
+      "values": [
+        "TLSv1.2"
+      ]
+    },
+    {
+      "target": {
+        "id": "os-openssl",
+        "name": "OpenSSL",
+        "kind": "os",
+        "path": "/etc/ssl/openssl.cnf",
+        "version": "1.1.1w"
+      },
+      "check": "tls.versions",
+      "method": "config",
+      "unreadable": "permission_denied"
+    }
+  ],
+  "records": [
+    {
+      "activity_id": 1,
+      "category_uid": 2,
+      "class_name": "Compliance Finding",
+      "class_uid": 2003,
+      "type_uid": 200301,
+      "time": "2026-12-28T02:00:00Z",
+      "severity_id": 4,
+      "message": "Windows default, TLS versions: does not meet site-web (missing: TLSv1.3)",
+      "metadata": {
+        "version": "1.10.0",
+        "product": {
+          "vendor_name": "HyperI",
+          "name": "edge-integration-linux",
+          "version": "0.0.0-test"
+        }
+      },
+      "device": {
+        "hostname": "Web1.example",
+        "uid": "11111111111111111111111111111111",
+        "os": {
+          "name": "Ubuntu 24.04",
+          "type": "linux"
+        }
+      },
+      "finding_info": {
+        "uid": "web1.example/11111111111111111111111111111111/os-schannel/tls.versions",
+        "title": "TLS versions"
+      },
+      "compliance": {
+        "control": "tls.versions",
+        "standards": [
+          "site-web"
+        ],
+        "status_id": 3,
+        "status": "Fail",
+        "status_code": "missing",
+        "status_detail": "missing: TLSv1.3"
+      },
+      "profile": {
+        "name": "site-web",
+        "version": "1",
+        "hash": "c182d884b5f9334dddd777916af325c97034aeff3829044579605cd73a975001"
+      },
+      "report": {
+        "schema": 1,
+        "reason": "start",
+        "scan_uid": "scan-required-other-part-unread",
+        "checker_hash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      "target": {
+        "id": "os-schannel",
+        "name": "Windows default",
+        "kind": "os",
+        "version": "10.0.20348.4893",
+        "path": "HKLM\\SYSTEM\\CurrentControlSet\\Control\\SecurityProviders\\SCHANNEL",
+        "role": "server"
+      },
+      "check": {
+        "found": "TLSv1.2",
+        "wanted": "TLSv1.2, TLSv1.3",
+        "outside": "",
+        "until": "",
+        "method": "registry",
+        "live": ""
+      }
+    },
+    {
+      "activity_id": 1,
+      "category_uid": 2,
+      "class_name": "Compliance Finding",
+      "class_uid": 2003,
+      "type_uid": 200301,
+      "time": "2026-12-28T02:00:00Z",
+      "severity_id": 4,
+      "message": "OpenSSL, TLS versions: does not meet site-web (missing: TLSv1.3)",
+      "metadata": {
+        "version": "1.10.0",
+        "product": {
+          "vendor_name": "HyperI",
+          "name": "edge-integration-linux",
+          "version": "0.0.0-test"
+        }
+      },
+      "device": {
+        "hostname": "Web1.example",
+        "uid": "11111111111111111111111111111111",
+        "os": {
+          "name": "Ubuntu 24.04",
+          "type": "linux"
+        }
+      },
+      "finding_info": {
+        "uid": "web1.example/11111111111111111111111111111111/os-openssl/tls.versions",
+        "title": "TLS versions"
+      },
+      "compliance": {
+        "control": "tls.versions",
+        "standards": [
+          "site-web"
+        ],
+        "status_id": 3,
+        "status": "Fail",
+        "status_code": "missing",
+        "status_detail": "missing: TLSv1.3"
+      },
+      "profile": {
+        "name": "site-web",
+        "version": "1",
+        "hash": "c182d884b5f9334dddd777916af325c97034aeff3829044579605cd73a975001"
+      },
+      "report": {
+        "schema": 1,
+        "reason": "start",
+        "scan_uid": "scan-required-other-part-unread",
+        "checker_hash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      "target": {
+        "id": "os-openssl",
+        "name": "OpenSSL",
+        "kind": "os",
+        "version": "3.0.13",
+        "path": "/etc/ssl/openssl.cnf",
+        "role": ""
+      },
+      "check": {
+        "found": "TLSv1.2",
+        "wanted": "TLSv1.2, TLSv1.3",
+        "outside": "",
+        "until": "",
+        "method": "config",
+        "live": ""
+      }
+    },
+    {
+      "activity_id": 1,
+      "category_uid": 2,
+      "class_name": "Compliance Finding",
+      "class_uid": 2003,
+      "type_uid": 200301,
+      "time": "2026-12-28T02:00:00Z",
+      "severity_id": 4,
+      "message": "TLS check, site-web: 2 checked, 0 passed, 0 warned, 2 failed, 0 could not be checked, 0 not applicable",
+      "metadata": {
+        "version": "1.10.0",
+        "product": {
+          "vendor_name": "HyperI",
+          "name": "edge-integration-linux",
+          "version": "0.0.0-test"
+        }
+      },
+      "device": {
+        "hostname": "Web1.example",
+        "uid": "11111111111111111111111111111111",
+        "os": {
+          "name": "Ubuntu 24.04",
+          "type": "linux"
+        }
+      },
+      "finding_info": {
+        "uid": "web1.example/11111111111111111111111111111111/summary/tls.summary",
+        "title": "TLS check summary"
+      },
+      "compliance": {
+        "control": "tls.summary",
+        "standards": [
+          "site-web"
+        ],
+        "status_id": 3,
+        "status": "Fail",
+        "status_code": "fail",
+        "status_detail": ""
+      },
+      "profile": {
+        "name": "site-web",
+        "version": "1",
+        "hash": "c182d884b5f9334dddd777916af325c97034aeff3829044579605cd73a975001"
+      },
+      "report": {
+        "schema": 1,
+        "reason": "start",
+        "scan_uid": "scan-required-other-part-unread",
+        "checker_hash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "interval_secs": 3600,
+        "checks": 2,
+        "passed": 0,
+        "warned": 0,
+        "failed": 2,
+        "unreadable": 0,
+        "not_in_use": 0
+      }
+    }
+  ],
+  "state_after": {
+    "schema": 1,
+    "boot": "boot-1",
+    "full": "2026-12-28T02:00:00Z",
+    "results": {
+      "os-schannel/tls.versions": {
+        "status_id": 3,
+        "status_code": "missing",
+        "seen": "08358a7e6db62518623812c2ea00eed055be29df966aa7deb5f04d227acc17cb",
+        "name": "Windows default",
+        "kind": "os"
+      },
+      "os-openssl/tls.versions": {
+        "status_id": 3,
+        "status_code": "missing",
+        "seen": "ae2b4adf47020ec93c680cf3d36ccdbb80ecc417d2f9e6e8cfc1d3d7f1fb798d",
+        "name": "OpenSSL",
+        "kind": "os"
+      }
+    }
+  }
+}

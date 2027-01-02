@@ -1,5 +1,5 @@
 {
-  "about": "An RSA size takes that size and larger.",
+  "about": "An RSA size takes that size and larger. One of two or six digits is no size.",
   "set": "tls",
   "now": "2026-12-28T02:00:00Z",
   "boot": "boot-1",
@@ -68,6 +68,36 @@
       "method": "config",
       "values": [
         "rsa_3072"
+      ]
+    },
+    {
+      "target": {
+        "id": "two-digits",
+        "name": "two-digits",
+        "kind": "service",
+        "version": "1.0",
+        "path": "/etc/two-digits.conf",
+        "role": "server"
+      },
+      "check": "tls.certificate",
+      "method": "config",
+      "values": [
+        "RSA-96"
+      ]
+    },
+    {
+      "target": {
+        "id": "six-digits",
+        "name": "six-digits",
+        "kind": "service",
+        "version": "1.0",
+        "path": "/etc/six-digits.conf",
+        "role": "server"
+      },
+      "check": "tls.certificate",
+      "method": "config",
+      "values": [
+        "RSA-100000"
       ]
     }
   ],
@@ -280,8 +310,142 @@
       "class_uid": 2003,
       "type_uid": 200301,
       "time": "2026-12-28T02:00:00Z",
+      "severity_id": 2,
+      "message": "two-digits, Certificate key: could not be checked (not recognised: RSA-96)",
+      "metadata": {
+        "version": "1.10.0",
+        "product": {
+          "vendor_name": "HyperI",
+          "name": "edge-integration-linux",
+          "version": "0.0.0-test"
+        }
+      },
+      "device": {
+        "hostname": "Web1.example",
+        "uid": "11111111111111111111111111111111",
+        "os": {
+          "name": "Ubuntu 24.04",
+          "type": "linux"
+        }
+      },
+      "finding_info": {
+        "uid": "web1.example/11111111111111111111111111111111/two-digits/tls.certificate",
+        "title": "Certificate key"
+      },
+      "compliance": {
+        "control": "tls.certificate",
+        "standards": [
+          "site-rsa"
+        ],
+        "status_id": 0,
+        "status": "Unknown",
+        "status_code": "unrecognized",
+        "status_detail": "not recognised: RSA-96"
+      },
+      "profile": {
+        "name": "site-rsa",
+        "version": "1",
+        "hash": "45a8e299cde7d812089bbf937b67aba47c0c5ee1ce55ff89a1818b72f96d0548"
+      },
+      "report": {
+        "schema": 1,
+        "reason": "start",
+        "scan_uid": "scan-rsa-sizes",
+        "checker_hash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      "target": {
+        "id": "two-digits",
+        "name": "two-digits",
+        "kind": "service",
+        "version": "1.0",
+        "path": "/etc/two-digits.conf",
+        "role": "server"
+      },
+      "check": {
+        "found": "RSA-96",
+        "wanted": "RSA-3072",
+        "outside": "",
+        "until": "",
+        "method": "config",
+        "live": ""
+      }
+    },
+    {
+      "activity_id": 1,
+      "category_uid": 2,
+      "class_name": "Compliance Finding",
+      "class_uid": 2003,
+      "type_uid": 200301,
+      "time": "2026-12-28T02:00:00Z",
+      "severity_id": 2,
+      "message": "six-digits, Certificate key: could not be checked (not recognised: RSA-100000)",
+      "metadata": {
+        "version": "1.10.0",
+        "product": {
+          "vendor_name": "HyperI",
+          "name": "edge-integration-linux",
+          "version": "0.0.0-test"
+        }
+      },
+      "device": {
+        "hostname": "Web1.example",
+        "uid": "11111111111111111111111111111111",
+        "os": {
+          "name": "Ubuntu 24.04",
+          "type": "linux"
+        }
+      },
+      "finding_info": {
+        "uid": "web1.example/11111111111111111111111111111111/six-digits/tls.certificate",
+        "title": "Certificate key"
+      },
+      "compliance": {
+        "control": "tls.certificate",
+        "standards": [
+          "site-rsa"
+        ],
+        "status_id": 0,
+        "status": "Unknown",
+        "status_code": "unrecognized",
+        "status_detail": "not recognised: RSA-100000"
+      },
+      "profile": {
+        "name": "site-rsa",
+        "version": "1",
+        "hash": "45a8e299cde7d812089bbf937b67aba47c0c5ee1ce55ff89a1818b72f96d0548"
+      },
+      "report": {
+        "schema": 1,
+        "reason": "start",
+        "scan_uid": "scan-rsa-sizes",
+        "checker_hash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      "target": {
+        "id": "six-digits",
+        "name": "six-digits",
+        "kind": "service",
+        "version": "1.0",
+        "path": "/etc/six-digits.conf",
+        "role": "server"
+      },
+      "check": {
+        "found": "RSA-100000",
+        "wanted": "RSA-3072",
+        "outside": "",
+        "until": "",
+        "method": "config",
+        "live": ""
+      }
+    },
+    {
+      "activity_id": 1,
+      "category_uid": 2,
+      "class_name": "Compliance Finding",
+      "class_uid": 2003,
+      "type_uid": 200301,
+      "time": "2026-12-28T02:00:00Z",
       "severity_id": 4,
-      "message": "TLS check, site-rsa: 3 checked, 2 passed, 0 warned, 1 failed, 0 could not be checked, 0 not applicable",
+      "message": "TLS check, site-rsa: 5 checked, 2 passed, 0 warned, 1 failed, 2 could not be checked, 0 not applicable",
       "metadata": {
         "version": "1.10.0",
         "product": {
@@ -323,11 +487,11 @@
         "scan_uid": "scan-rsa-sizes",
         "checker_hash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
         "interval_secs": 3600,
-        "checks": 3,
+        "checks": 5,
         "passed": 2,
         "warned": 0,
         "failed": 1,
-        "unreadable": 0,
+        "unreadable": 2,
         "not_in_use": 0
       }
     }
@@ -356,6 +520,20 @@
         "status_code": "met",
         "seen": "2532bec83939c8d3e81e3f8d1f4243559d30aba6defe04e3b5ee7dcb272bab14",
         "name": "etcd",
+        "kind": "service"
+      },
+      "two-digits/tls.certificate": {
+        "status_id": 0,
+        "status_code": "unrecognized",
+        "seen": "f381bfaa1544271216bfc0c1d3a166c574cbfe48ab2ee482f9d32b476d23f44e",
+        "name": "two-digits",
+        "kind": "service"
+      },
+      "six-digits/tls.certificate": {
+        "status_id": 0,
+        "status_code": "unrecognized",
+        "seen": "593103e0bc89a9631ca2b61c182db4f583c93cab2ff0d13617d9c4a33f31f980",
+        "name": "six-digits",
         "kind": "service"
       }
     }

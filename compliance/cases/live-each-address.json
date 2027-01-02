@@ -1,0 +1,342 @@
+{
+  "about": "Two addresses each take a version the other doesn't, so neither version counts as refused. A suite the live test saw is in the first of two lists.",
+  "set": "tls",
+  "now": "2026-12-28T02:00:00Z",
+  "boot": "boot-1",
+  "interval_secs": 3600,
+  "checker_hash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+  "product": {
+    "name": "edge-integration-linux",
+    "version": "0.0.0-test"
+  },
+  "device": {
+    "hostname": "Web1.example",
+    "uid": "11111111111111111111111111111111",
+    "os": {
+      "name": "Ubuntu 24.04",
+      "type": "linux"
+    }
+  },
+  "scan_uid": "scan-live-each-address",
+  "profile": {
+    "schema": 1,
+    "name": "site-web",
+    "version": "1",
+    "versions": [
+      "TLSv1.2",
+      "TLSv1.3"
+    ],
+    "ciphers": [
+      "TLS_AES_128_GCM_SHA256",
+      "TLS_AES_256_GCM_SHA384"
+    ]
+  },
+  "facts": [
+    {
+      "target": {
+        "id": "nginx",
+        "name": "nginx",
+        "kind": "service",
+        "version": "1.24.0",
+        "path": "/etc/nginx/nginx.conf",
+        "role": "server"
+      },
+      "check": "tls.versions",
+      "method": "config",
+      "values": [
+        "TLSv1.2",
+        "TLSv1.3"
+      ]
+    },
+    {
+      "target": {
+        "id": "nginx",
+        "name": "nginx",
+        "kind": "service",
+        "version": "1.24.0",
+        "path": "/etc/nginx/nginx.conf",
+        "role": "server"
+      },
+      "check": "tls.versions",
+      "method": "live",
+      "values": [
+        "TLSv1.2"
+      ]
+    },
+    {
+      "target": {
+        "id": "nginx",
+        "name": "nginx",
+        "kind": "service",
+        "version": "1.24.0",
+        "path": "/etc/nginx/nginx.conf",
+        "role": "server"
+      },
+      "check": "tls.versions",
+      "method": "live",
+      "values": [
+        "TLSv1.3"
+      ]
+    },
+    {
+      "target": {
+        "id": "nginx",
+        "name": "nginx",
+        "kind": "service",
+        "version": "1.24.0",
+        "path": "/etc/nginx/nginx.conf",
+        "role": "server"
+      },
+      "check": "tls.ciphers",
+      "method": "config",
+      "values": [
+        "TLS_AES_128_GCM_SHA256"
+      ]
+    },
+    {
+      "target": {
+        "id": "nginx",
+        "name": "nginx",
+        "kind": "service",
+        "version": "1.24.0",
+        "path": "/etc/nginx/nginx.conf",
+        "role": "server"
+      },
+      "check": "tls.ciphers",
+      "method": "config",
+      "values": [
+        "TLS_AES_256_GCM_SHA384"
+      ]
+    },
+    {
+      "target": {
+        "id": "nginx",
+        "name": "nginx",
+        "kind": "service",
+        "version": "1.24.0",
+        "path": "/etc/nginx/nginx.conf",
+        "role": "server"
+      },
+      "check": "tls.ciphers",
+      "method": "live",
+      "values": [
+        "TLS_AES_128_GCM_SHA256"
+      ]
+    }
+  ],
+  "records": [
+    {
+      "activity_id": 1,
+      "category_uid": 2,
+      "class_name": "Compliance Finding",
+      "class_uid": 2003,
+      "type_uid": 200301,
+      "time": "2026-12-28T02:00:00Z",
+      "severity_id": 1,
+      "message": "nginx, TLS versions: meets site-web",
+      "metadata": {
+        "version": "1.10.0",
+        "product": {
+          "vendor_name": "HyperI",
+          "name": "edge-integration-linux",
+          "version": "0.0.0-test"
+        }
+      },
+      "device": {
+        "hostname": "Web1.example",
+        "uid": "11111111111111111111111111111111",
+        "os": {
+          "name": "Ubuntu 24.04",
+          "type": "linux"
+        }
+      },
+      "finding_info": {
+        "uid": "web1.example/11111111111111111111111111111111/nginx/tls.versions",
+        "title": "TLS versions"
+      },
+      "compliance": {
+        "control": "tls.versions",
+        "standards": [
+          "site-web"
+        ],
+        "status_id": 1,
+        "status": "Pass",
+        "status_code": "met",
+        "status_detail": ""
+      },
+      "profile": {
+        "name": "site-web",
+        "version": "1",
+        "hash": "fe102e3e1fc8121aad32ddf7f4ba610aca3d9ec817c9f7bd00ea0bda1b5c08f9"
+      },
+      "report": {
+        "schema": 1,
+        "reason": "start",
+        "scan_uid": "scan-live-each-address",
+        "checker_hash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      "target": {
+        "id": "nginx",
+        "name": "nginx",
+        "kind": "service",
+        "version": "1.24.0",
+        "path": "/etc/nginx/nginx.conf",
+        "role": "server"
+      },
+      "check": {
+        "found": "TLSv1.2, TLSv1.3",
+        "wanted": "TLSv1.2, TLSv1.3",
+        "outside": "",
+        "until": "",
+        "method": "config",
+        "live": "agrees"
+      }
+    },
+    {
+      "activity_id": 1,
+      "category_uid": 2,
+      "class_name": "Compliance Finding",
+      "class_uid": 2003,
+      "type_uid": 200301,
+      "time": "2026-12-28T02:00:00Z",
+      "severity_id": 1,
+      "message": "nginx, Cipher suites: meets site-web",
+      "metadata": {
+        "version": "1.10.0",
+        "product": {
+          "vendor_name": "HyperI",
+          "name": "edge-integration-linux",
+          "version": "0.0.0-test"
+        }
+      },
+      "device": {
+        "hostname": "Web1.example",
+        "uid": "11111111111111111111111111111111",
+        "os": {
+          "name": "Ubuntu 24.04",
+          "type": "linux"
+        }
+      },
+      "finding_info": {
+        "uid": "web1.example/11111111111111111111111111111111/nginx/tls.ciphers",
+        "title": "Cipher suites"
+      },
+      "compliance": {
+        "control": "tls.ciphers",
+        "standards": [
+          "site-web"
+        ],
+        "status_id": 1,
+        "status": "Pass",
+        "status_code": "met",
+        "status_detail": ""
+      },
+      "profile": {
+        "name": "site-web",
+        "version": "1",
+        "hash": "fe102e3e1fc8121aad32ddf7f4ba610aca3d9ec817c9f7bd00ea0bda1b5c08f9"
+      },
+      "report": {
+        "schema": 1,
+        "reason": "start",
+        "scan_uid": "scan-live-each-address",
+        "checker_hash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      "target": {
+        "id": "nginx",
+        "name": "nginx",
+        "kind": "service",
+        "version": "1.24.0",
+        "path": "/etc/nginx/nginx.conf",
+        "role": "server"
+      },
+      "check": {
+        "found": "TLS_AES_128_GCM_SHA256",
+        "wanted": "TLS_AES_128_GCM_SHA256, TLS_AES_256_GCM_SHA384",
+        "outside": "",
+        "until": "",
+        "method": "config",
+        "live": "agrees"
+      }
+    },
+    {
+      "activity_id": 1,
+      "category_uid": 2,
+      "class_name": "Compliance Finding",
+      "class_uid": 2003,
+      "type_uid": 200301,
+      "time": "2026-12-28T02:00:00Z",
+      "severity_id": 1,
+      "message": "TLS check, site-web: 2 checked, 2 passed, 0 warned, 0 failed, 0 could not be checked, 0 not applicable",
+      "metadata": {
+        "version": "1.10.0",
+        "product": {
+          "vendor_name": "HyperI",
+          "name": "edge-integration-linux",
+          "version": "0.0.0-test"
+        }
+      },
+      "device": {
+        "hostname": "Web1.example",
+        "uid": "11111111111111111111111111111111",
+        "os": {
+          "name": "Ubuntu 24.04",
+          "type": "linux"
+        }
+      },
+      "finding_info": {
+        "uid": "web1.example/11111111111111111111111111111111/summary/tls.summary",
+        "title": "TLS check summary"
+      },
+      "compliance": {
+        "control": "tls.summary",
+        "standards": [
+          "site-web"
+        ],
+        "status_id": 1,
+        "status": "Pass",
+        "status_code": "met",
+        "status_detail": ""
+      },
+      "profile": {
+        "name": "site-web",
+        "version": "1",
+        "hash": "fe102e3e1fc8121aad32ddf7f4ba610aca3d9ec817c9f7bd00ea0bda1b5c08f9"
+      },
+      "report": {
+        "schema": 1,
+        "reason": "start",
+        "scan_uid": "scan-live-each-address",
+        "checker_hash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "interval_secs": 3600,
+        "checks": 2,
+        "passed": 2,
+        "warned": 0,
+        "failed": 0,
+        "unreadable": 0,
+        "not_in_use": 0
+      }
+    }
+  ],
+  "state_after": {
+    "schema": 1,
+    "boot": "boot-1",
+    "full": "2026-12-28T02:00:00Z",
+    "results": {
+      "nginx/tls.versions": {
+        "status_id": 1,
+        "status_code": "met",
+        "seen": "00e033ef157c6471b6908f452055b1f13b54748b022297ad1381b5fd8a3e35e3",
+        "name": "nginx",
+        "kind": "service"
+      },
+      "nginx/tls.ciphers": {
+        "status_id": 1,
+        "status_code": "met",
+        "seen": "109c203a43d3b8281f4273ddc8237b7ef501914c06fb63aa528b5f215a0f9ea7",
+        "name": "nginx",
+        "kind": "service"
+      }
+    }
+  }
+}

@@ -65,7 +65,7 @@
       "type_uid": 200301,
       "time": "2026-12-28T02:00:00Z",
       "severity_id": 4,
-      "message": "PostgreSQL, TLS versions: does not meet cnsa2 (not allowed: TLSv1.1, the config does not show it, the running service does)",
+      "message": "PostgreSQL, TLS versions: does not meet cnsa2 (not allowed: TLSv1.1, TLS is off in the config and on in the running service)",
       "metadata": {
         "version": "1.10.0",
         "product": {
@@ -94,7 +94,7 @@
         "status_id": 3,
         "status": "Fail",
         "status_code": "live_differs",
-        "status_detail": "not allowed: TLSv1.1, the config does not show it, the running service does"
+        "status_detail": "not allowed: TLSv1.1, TLS is off in the config and on in the running service"
       },
       "profile": {
         "name": "cnsa2",
