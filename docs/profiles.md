@@ -48,4 +48,4 @@ One graphics driver wrote 36,050 of the hypervisor's lines. auditd's records com
 - `tls-check` turns on the [TLS check](checks.md).
 - A name with nothing for this OS is fine and `validate --explain` lists it. One inventory group can then hold hosts of several OSes.
 
-The endpoint integrations set the host's audit rules and use `developer`, `connections`, `dns-lookups` and `compliance`. With `developer` on Windows the agent reads event 4663, which Windows writes when a file with an audit entry is opened.
+The endpoint integrations set the host's audit rules and use `developer`, `connections`, `dns-lookups` and `compliance`. With `developer` on Windows the agent reads event 4663, which Windows writes for a file with an audit entry. It takes each read of such a file, and a change to the hosts file, the administrators' SSH keys or the PowerShell start-up files of every account.

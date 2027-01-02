@@ -380,7 +380,13 @@ pub fn log_file(channel: &str) -> Result<LogFile, Code> {
 /// written. `None` for one the host lacks and for the classic logs, which have no such key.
 #[must_use]
 pub fn registered(channel: &str) -> Option<u64> {
-    let key = LOCAL_MACHINE.open(format!(r"{CHANNELS}\{channel}")).ok()?;
+    key_written(&format!(r"{CHANNELS}\{channel}"))
+}
+
+/// When the key `path` under `HKLM` was last written, in 100 ns since 1601.
+#[must_use]
+pub fn key_written(path: &str) -> Option<u64> {
+    let key = LOCAL_MACHINE.open(path).ok()?;
     let mut written = FILETIME::default();
     #[allow(
         unsafe_code,
@@ -431,13 +437,35 @@ pub fn unsubscribable(channel: &str) -> Result<Option<&'static str>, Code> {
 ///
 /// Returns the Win32 error from the query or a read.
 pub fn oldest(query: &str, max: usize) -> Result<Vec<String>, Code> {
+    from_end(query, max, 0, NEWEST_WAIT_MS)
+}
+
+/// The newest event a structured query returns from this host's logs, as XML. It waits for
+/// little, as the thread that reads every channel calls it.
+///
+/// # Errors
+///
+/// Returns the Win32 error from the query or the read.
+pub fn newest(query: &str) -> Result<Option<String>, Code> {
+    let events = from_end(query, 1, EvtQueryReverseDirection, 500)?;
+    Ok(events.into_iter().next())
+}
+
+fn from_end(query: &str, max: usize, direction: u32, wait_ms: u32) -> Result<Vec<String>, Code> {
     let query = wide(query);
-    #[allow(unsafe_code)]
-    // SAFETY: query is NUL-terminated and outlives the call. A structured query takes a null path.
-    let handle = unsafe { EvtQuery(0, ptr::null(), query.as_ptr(), EvtQueryChannelPath) };
+    let handle = trust_me!(
+        "query is NUL-terminated and outlives the call, and a structured query takes a null path",
+        query.last() == Some(&0),
+        EvtQuery(
+            0,
+            ptr::null(),
+            query.as_ptr(),
+            EvtQueryChannelPath | direction
+        )
+    );
     // Closing the query closes its events, so it stays open until each one is read.
     let results = owned(handle)?;
-    match take(&results, max, NEWEST_WAIT_MS) {
+    match take(&results, max, wait_ms) {
         Err(code) if code.0 == ERROR_NO_MORE_ITEMS => Ok(Vec::new()),
         events => (events?.iter())
             .map(|event| render_event(event, &mut Vec::new()))

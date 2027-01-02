@@ -1,7 +1,11 @@
 <!-- Written from rules/collect/windows.json by scripts/wef_lists.py. Don't edit it here. -->
 <QueryList>
   <Query Id="120" Path="Security">
-    <!-- win-login-file-opened: A program opened a file that has an audit entry (4663), such as a saved login. Windows writes it only for a file with such an entry. -->
-    <Select Path="Security">*[System[(EventID=4663)] and EventData[Data[@Name='ObjectType']='File']]</Select>
+    <!-- win-login-file-opened: A program read a file that has an audit entry (4663), such as a saved login. Windows writes it only for a file with such an entry. -->
+    <Select Path="Security">*[System[(EventID=4663)] and EventData[Data[@Name='ObjectType']='File' and Data[@Name='AccessMask']='0x1']]</Select>
+  </Query>
+  <Query Id="121" Path="Security">
+    <!-- win-watched-file-written: A program changed the hosts file, the administrators' SSH keys or the PowerShell start-up file of every account (4663), one line added to it included. Windows writes it only for a file with an audit entry, for a read too where the entry covers reads, and names it in the letter case it has on disk. -->
+    <Select Path="Security">*[System[(EventID=4663)] and EventData[Data[@Name='ObjectName']='C:\Windows\System32\drivers\etc\hosts' or Data[@Name='ObjectName']='C:\ProgramData\ssh\administrators_authorized_keys' or Data[@Name='ObjectName']='C:\Windows\System32\WindowsPowerShell\v1.0\profile.ps1' or Data[@Name='ObjectName']='C:\Windows\System32\WindowsPowerShell\v1.0\Microsoft.PowerShell_profile.ps1' or Data[@Name='ObjectName']='C:\Windows\SysWOW64\WindowsPowerShell\v1.0\profile.ps1' or Data[@Name='ObjectName']='C:\Windows\SysWOW64\WindowsPowerShell\v1.0\Microsoft.PowerShell_profile.ps1' or Data[@Name='ObjectName']='C:\Program Files\PowerShell\7\profile.ps1' or Data[@Name='ObjectName']='C:\Program Files\PowerShell\7\Microsoft.PowerShell_profile.ps1']]</Select>
   </Query>
 </QueryList>

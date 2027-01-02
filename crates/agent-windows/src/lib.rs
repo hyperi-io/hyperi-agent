@@ -18,6 +18,8 @@
 #[cfg(windows)]
 pub mod acl;
 pub mod audit;
+#[cfg(any(windows, test))]
+mod defender;
 pub mod event;
 #[cfg(windows)]
 pub mod eventlog;
