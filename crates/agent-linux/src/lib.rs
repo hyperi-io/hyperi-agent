@@ -326,10 +326,9 @@ fn has_log(path: &str) -> bool {
 
 /// What a host with this kernel command line can lose, where a source reads auditd's log.
 fn audit_gap(chosen: &[&SourceSection], cmdline: &str) -> Option<String> {
-    let folder = AUDIT_LOG.trim_end_matches("audit.log");
     let is_read = chosen.iter().any(|section| match section {
         SourceSection::File(file) => {
-            file.takes(AUDIT_LOG) || file.paths.iter().any(|path| path.starts_with(folder))
+            file.takes(AUDIT_LOG) || file.paths.iter().any(|path| path.starts_with(AUDIT_LOG))
         }
         _ => false,
     });
@@ -352,17 +351,31 @@ fn audits_from_boot(cmdline: &str) -> bool {
     !values.is_empty() && !values.iter().any(is_off)
 }
 
+/// What a host's `audit.log` is. Some distros' journals keep the same records, in the auth facility
+/// and with no priority.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum AuditLog {
+    Missing,
+    Unreadable,
+    Read,
+}
+
 /// The default sources at `level`: `auth`, `audit`, the package manager logs and the journal at
 /// every level, with more of the journal at each. A system log file can't be read by priority, so
 /// it waits for `medium`.
 fn default_sources(layout: &Layout<'_>, level: Level, why: &str) -> Vec<Detected> {
     let journald = Path::new(layout.journald);
-    let mut found = detect_auth(layout.auth, journald);
     // The source keeps trying a log it can't read, and the journal's copy is sent until it can.
     // Looked for once: a rotation between two looks would leave neither copy.
-    let is_there = Path::new(layout.audit).exists();
-    let audit = is_there && has_log(layout.audit) && File::open(layout.audit).is_ok();
-    if is_there {
+    let audit = if !Path::new(layout.audit).exists() {
+        AuditLog::Missing
+    } else if has_log(layout.audit) && File::open(layout.audit).is_ok() {
+        AuditLog::Read
+    } else {
+        AuditLog::Unreadable
+    };
+    let mut found = detect_auth(layout.auth, journald, audit);
+    if audit != AuditLog::Missing {
         found.push(Detected {
             section: SourceSection::File(FileSection::new("audit", vec![layout.audit.to_owned()])),
             reason: format!("{} exists", layout.audit),
@@ -406,9 +419,9 @@ const KERNEL_LINES: [&str; 3] = ["segfault at", "traps: ", "New USB device found
 
 /// The whole journal at warning and above (`low`), notice and above and [`KERNEL_LINES`]
 /// (`medium`) or info and above (`high`), less what the other default sources or nobody needs: the
-/// auth facilities `auth` reads, kernel audit records when auditd's log is read, and the agent's
-/// own lines.
-fn system_journal(level: Level, audit_log: bool) -> JournaldSection {
+/// auth facilities `auth` reads, and the agent's own lines. It has the kernel's audit records only
+/// while `audit.log` can't be read.
+fn system_journal(level: Level, audit: AuditLog) -> JournaldSection {
     let lowest = match level {
         Level::Low => 4,
         Level::Medium => 5,
@@ -418,11 +431,15 @@ fn system_journal(level: Level, audit_log: bool) -> JournaldSection {
     let mut filters = vec![
         FilterSection::drop(format!(r#"event._SYSTEMD_UNIT == "{OWN_UNIT}""#)),
         // One rule a facility: an equality alone stays in scalo's cheapest filter tier.
-        FilterSection::drop(r#"event.SYSLOG_FACILITY == "4""#),
         FilterSection::drop(r#"event.SYSLOG_FACILITY == "10""#),
     ];
-    if audit_log {
-        filters.push(FilterSection::drop(r#"event._TRANSPORT == "audit""#));
+    if audit == AuditLog::Unreadable {
+        matches.push("_TRANSPORT=audit".to_owned());
+        filters.push(FilterSection::drop(
+            r#"event.SYSLOG_FACILITY == "4" && event._TRANSPORT != "audit""#,
+        ));
+    } else {
+        filters.push(FilterSection::drop(r#"event.SYSLOG_FACILITY == "4""#));
     }
     if level == Level::Medium {
         matches.push("_TRANSPORT=kernel".to_owned());
@@ -451,7 +468,7 @@ fn system_journal(level: Level, audit_log: bool) -> JournaldSection {
 ///
 /// The journal is read beside the file for what a `secure` file leaves out, and in place of a file
 /// nothing writes, which a removed syslog daemon leaves behind.
-fn detect_auth(candidates: &[&str], journald: &Path) -> Vec<Detected> {
+fn detect_auth(candidates: &[&str], journald: &Path, audit: AuditLog) -> Vec<Detected> {
     let there = candidates.iter().find(|p| Path::new(p).exists());
     let readable = candidates.iter().find(|p| has_log(p));
     let path = readable.or_else(|| there.filter(|_| !journald.exists()));
@@ -473,14 +490,14 @@ fn detect_auth(candidates: &[&str], journald: &Path) -> Vec<Detected> {
             |p| format!("{p} can't be read"),
         );
         found.push(Detected {
-            section: auth_journal("auth", AUTH_FACILITIES, None),
+            section: auth_journal("auth", AUTH_FACILITIES, None, audit),
             reason: format!("{without} but {journal} exists"),
         });
         return found;
     };
     let (name, facilities) = if Path::new(p).ends_with("secure") {
         found.push(Detected {
-            section: auth_journal("auth-journal", NOT_IN_SECURE, None),
+            section: auth_journal("auth-journal", NOT_IN_SECURE, None, audit),
             reason: format!("{p} leaves out the auth facility and {journal} exists"),
         });
         ("auth-journal-secure", IN_SECURE)
@@ -489,20 +506,30 @@ fn detect_auth(candidates: &[&str], journald: &Path) -> Vec<Detected> {
     };
     let hours = AUTH_LOG_DEAD_AFTER.as_secs() / 3600;
     found.push(Detected {
-        section: auth_journal(name, facilities, Some(p.into())),
+        section: auth_journal(name, facilities, Some(p.into()), audit),
         reason: format!("read only while nothing has written {p} for {hours} h"),
     });
     found
 }
 
-/// The journal's auth entries of `facilities`, read all the time or in place of a file.
-fn auth_journal(name: &str, facilities: &[&str], in_place_of: Option<PathBuf>) -> SourceSection {
+/// The journal's auth entries of `facilities`, read all the time or in place of a file. Audit
+/// records another source sends are left out.
+fn auth_journal(
+    name: &str,
+    facilities: &[&str],
+    in_place_of: Option<PathBuf>,
+    audit: AuditLog,
+) -> SourceSection {
+    let drop = FilterSection::drop(r#"event._TRANSPORT == "audit""#);
     SourceSection::Journald(JournaldSection {
         name: name.into(),
         matches: facilities.iter().map(|m| (*m).to_owned()).collect(),
         units: Vec::new(),
         start: StartSection::default(),
-        filters: Vec::new(),
+        filters: (audit != AuditLog::Missing)
+            .then_some(drop)
+            .into_iter()
+            .collect(),
         in_place_of,
         // The log file they read beside can be deleted while the agent is stopped.
         takes_over: match name {
@@ -528,7 +555,7 @@ mod tests {
         ];
         for (paths, want) in cases {
             for path in paths {
-                let named = tags::files(&[(*path).to_owned()]);
+                let named = tags::files(&[(*path).to_owned()], "linux");
                 assert_eq!(named.as_str(), want, "{path}");
             }
         }
@@ -544,7 +571,11 @@ mod tests {
             std::fs::write(file, "").unwrap();
         }
 
-        let found = detect_auth(&["/no/such/auth.log", &debian, &other], dir);
+        let found = detect_auth(
+            &["/no/such/auth.log", &debian, &other],
+            dir,
+            AuditLog::Missing,
+        );
         let SourceSection::File(file) = &found[0].section else {
             panic!("a file beats the journal")
         };
@@ -556,8 +587,11 @@ mod tests {
 
         // What the journal is read for beside each file, and whether only while it goes unwritten.
         let beside = |file: &str| -> Vec<(String, String, bool)> {
-            assert_eq!(detect_auth(&[file], Path::new("/no/such/journal")).len(), 1);
-            let found = detect_auth(&[file], dir);
+            assert_eq!(
+                detect_auth(&[file], Path::new("/no/such/journal"), AuditLog::Missing).len(),
+                1
+            );
+            let found = detect_auth(&[file], dir, AuditLog::Missing);
             let journals = found[1..].iter().map(|d| match &d.section {
                 SourceSection::Journald(j) => {
                     let waits = j.in_place_of.as_deref();
@@ -586,16 +620,16 @@ mod tests {
             std::os::unix::fs::symlink(&other, &soft).unwrap();
             std::fs::hard_link(&other, &hard).unwrap();
             for link in [soft, hard] {
-                let found = detect_auth(&[&link], dir);
+                let found = detect_auth(&[&link], dir, AuditLog::Missing);
                 let is_journal = matches!(&found[0].section, SourceSection::Journald(_));
                 assert!(is_journal && found.len() == 1, "{}", found[0].reason);
-                let alone = detect_auth(&[&link], Path::new("/no/such/journal"));
+                let alone = detect_auth(&[&link], Path::new("/no/such/journal"), AuditLog::Missing);
                 assert!(matches!(&alone[0].section, SourceSection::File(_)));
             }
         }
 
         let none = ["/no/such/auth.log", "/no/such/secure"];
-        let found = detect_auth(&none, dir);
+        let found = detect_auth(&none, dir, AuditLog::Missing);
         assert_eq!(found.len(), 1);
         let SourceSection::Journald(journal) = &found[0].section else {
             panic!("no auth file, so the journal")
@@ -607,7 +641,7 @@ mod tests {
             ["SYSLOG_FACILITY=4", "SYSLOG_FACILITY=10"]
         );
 
-        assert!(detect_auth(&none, Path::new("/no/such/journal")).is_empty());
+        assert!(detect_auth(&none, Path::new("/no/such/journal"), AuditLog::Missing).is_empty());
 
         // The file source refuses each of these, so the journal is read and keeps its audit records.
         #[cfg(unix)]
@@ -618,12 +652,16 @@ mod tests {
             let made = std::process::Command::new("mkfifo").arg(&pipe).status();
             assert!(made.unwrap().success());
             for refused in [&linked, &pipe] {
-                let found = detect_auth(&[refused], dir);
+                let found = detect_auth(&[refused], dir, AuditLog::Missing);
                 assert!(
                     matches!(&found[..], [Detected { section: SourceSection::Journald(j), .. }] if j.name == "auth"),
                     "{found:?}"
                 );
-                let found = detect_auth(&[refused, &plain], Path::new("/no/such/journal"));
+                let found = detect_auth(
+                    &[refused, &plain],
+                    Path::new("/no/such/journal"),
+                    AuditLog::Missing,
+                );
                 assert_eq!(found[0].reason, format!("{plain} exists"));
                 let journal = dir.display().to_string();
                 let layout = Layout {
@@ -635,7 +673,8 @@ mod tests {
                 };
                 let found = default_sources(&layout, Level::High, "test");
                 assert_eq!(picked(&found).0, ["auth", "audit", "system"]);
-                assert!(!format!("{found:?}").contains("_TRANSPORT"), "{found:?}");
+                let keeps = |one: &Detected| matches!(&one.section, SourceSection::Journald(j) if j.matches.contains(&"_TRANSPORT=audit".to_owned()));
+                assert!(found.iter().any(keeps), "{found:?}");
             }
         }
     }
@@ -702,7 +741,12 @@ mod tests {
                 audit_gap(&[&SourceSection::File(section)], line).is_some()
             };
             assert_eq!(read("/var/log/audit/audit.log*"), is_told, "{line}");
-            assert!(!read("/var/log/syslog"), "{line}");
+            for ours in ["/var/log/*/audit.log", "/var/log/audit/audit.log.1"] {
+                assert_eq!(read(ours), is_told, "{ours}: {line}");
+            }
+            for other in ["/var/log/*.log", "/var/log/*", "/var/log/audit/kube.log"] {
+                assert!(!read(other), "{other}: {line}");
+            }
         }
     }
 
@@ -814,14 +858,9 @@ mod tests {
                         };
                         assert_eq!(file.exclude, left_out, "{}", file.name);
                     }
-                    SourceSection::Journald(journal) if journal.name == "system" => {
-                        let filters = format!("{:?}", journal.filters);
-                        let read_by_audit = Path::new(audit).exists();
-                        let drops_audit = filters.contains(r#"_TRANSPORT == \"audit\""#);
-                        assert_eq!(drops_audit, read_by_audit, "{audit}");
-                    }
-                    SourceSection::Journald(auth) => {
-                        assert!(auth.filters.is_empty(), "{}", auth.name);
+                    SourceSection::Journald(auth) if auth.name != "system" => {
+                        let is_read = Path::new(audit).exists();
+                        assert_eq!(!auth.filters.is_empty(), is_read, "{}", auth.name);
                     }
                     _ => {}
                 }
@@ -847,8 +886,21 @@ mod tests {
                 .unwrap()
                 .unwrap()
         };
-        let system = journal(system_journal(Level::Medium, true));
-        let journal_only = journal(system_journal(Level::Medium, false));
+        let system = journal(system_journal(Level::Medium, AuditLog::Read));
+        let unreadable = system_journal(Level::Medium, AuditLog::Unreadable);
+        assert!(unreadable.matches.contains(&"_TRANSPORT=audit".to_owned()));
+        let in_its_place = journal(unreadable);
+        let SourceSection::Journald(auth) =
+            auth_journal("auth", AUTH_FACILITIES, None, AuditLog::Read)
+        else {
+            panic!("a journal source")
+        };
+        let auth = journal(auth);
+        // As systemd's journal keeps one.
+        let audited = serde_json::json!({
+            "_TRANSPORT": "audit", "SYSLOG_FACILITY": "4", "SYSLOG_IDENTIFIER": "audit",
+            "_AUDIT_TYPE_NAME": "CRED_DISP", "MESSAGE": "CRED_DISP pid=1"
+        });
         // (filter, event, kept)
         let cases = [
             (
@@ -866,14 +918,17 @@ mod tests {
                 serde_json::json!({"SYSLOG_FACILITY": "4", "MESSAGE": "New session 1 of user alice."}),
                 false,
             ),
+            (&system, audited.clone(), false),
+            (&auth, audited.clone(), false),
+            (&in_its_place, audited, true),
             (
-                &system,
-                serde_json::json!({"_TRANSPORT": "audit", "MESSAGE": "type=SYSCALL"}),
+                &in_its_place,
+                serde_json::json!({"_TRANSPORT": "syslog", "SYSLOG_FACILITY": "4", "MESSAGE": "New session 1 of user alice."}),
                 false,
             ),
             (
-                &journal_only,
-                serde_json::json!({"_TRANSPORT": "audit", "MESSAGE": "type=SYSCALL"}),
+                &auth,
+                serde_json::json!({"SYSLOG_FACILITY": "4", "MESSAGE": "New session 1 of user alice."}),
                 true,
             ),
             (

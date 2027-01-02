@@ -8,6 +8,7 @@
 
 //! Runs a service definition's three discovery steps against a host.
 
+use std::cell::{Cell, OnceCell};
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -16,7 +17,8 @@ use super::Handler;
 use super::conf::{
     Apache, Includes, Item, Lighttpd, MAX_DEFINE, MAX_DEPTH, Passed, Reader, SEGMENT, Setting,
     Unset, closing, dir_of, documented_default, fold, has_extension, json_settings, ldif_settings,
-    name_value, natural_key, resolve, substitute, walk_blocks, words, xml_settings, yaml_settings,
+    name_value, natural_key, resolve, substitute, unquote, walk_blocks, words, xml_settings,
+    yaml_settings,
 };
 use super::definition::{
     ConfigFormat, ConfigLookup, Copies, CopyGlob, Definition, EventLog, HostName, InstallCheck, Is,
@@ -319,27 +321,32 @@ impl DefinedService {
                 })
             }
             ConfigLookup::UnitEnv { unit, var, file } => {
-                let read = Unit::read_with_env(probe, &fill(unit));
-                if let Some(read) = read.as_ref().filter(|_| self.is_strict) {
+                let units = enabled(probe, unit.all().iter().map(|u| fill(u)).collect());
+                let mut refused: Vec<String> = Vec::new();
+                for name in &units {
+                    let Some(read) = Unit::read_with_env(probe, name) else {
+                        continue;
+                    };
                     let unread = [read.refused.clone(), read.all_env_unread()].concat();
-                    if !unread.is_empty() {
+                    if self.is_strict && !unread.is_empty() {
                         return Step::Stop(unread.join("; "));
                     }
+                    let set = var.all().iter().find_map(|var| Some((var, read.var(var)?)));
+                    if let Some((var, dir)) = set {
+                        let dir = Path::new(dir);
+                        let path = file.as_ref().map_or_else(|| dir.into(), |f| dir.join(f));
+                        return named(path, format!("{var} in unit {name}"));
+                    }
+                    refused.extend(read.all_refused());
                 }
-                let Some(dir) = read
-                    .as_ref()
-                    .and_then(|read| read.var(var).map(str::to_owned))
-                else {
-                    let refused = read.map_or_default(|read| read.all_refused());
-                    return Step::Missed(with_refused(
-                        format!("unit {unit} sets no {var}"),
-                        &refused,
-                    ));
-                };
-                let path = file
-                    .as_ref()
-                    .map_or_else(|| PathBuf::from(&dir), |f| Path::new(&dir).join(f));
-                named(path, format!("{var} in unit {unit}"))
+                Step::Missed(with_refused(
+                    format!(
+                        "unit {} sets no {}",
+                        units.join(", "),
+                        var.all().join(" or ")
+                    ),
+                    &refused,
+                ))
             }
             ConfigLookup::Registry {
                 key,
@@ -399,7 +406,8 @@ impl DefinedService {
             match lookup {
                 ConfigLookup::UnitArg { unit, .. } => names.extend_from_slice(unit.all()),
                 ConfigLookup::UnitEnv { unit, .. } => {
-                    units.extend(Unit::read_with_env(probe, &fill_copy(unit, copy)));
+                    let all = unit.all().iter().map(|name| fill_copy(name, copy));
+                    units.extend(all.filter_map(|name| Unit::read_with_env(probe, &name)));
                 }
                 _ => {}
             }
@@ -685,6 +693,7 @@ impl DefinedService {
             config,
             copy: self.copy_of(installed),
             entries: Vec::new(),
+            last_set: OnceCell::new(),
             broken: None,
             partial: false,
             values: BTreeMap::new(),
@@ -886,6 +895,8 @@ struct Scope<'a> {
     config: &'a Path,
     copy: Option<String>,
     entries: Vec<Entry>,
+    /// Where in `entries` each folded name was set last, once a value has asked.
+    last_set: OnceCell<HashMap<String, usize>>,
     /// Why the config file is there and cannot be read: its settings are not defaulted.
     broken: Option<String>,
     /// Part of the config was refused, so a setting it may hold is not defaulted either.
@@ -1109,6 +1120,13 @@ impl Scope<'_> {
             };
             raw.push((usize::MAX, text));
         }
+        if let Some(variable) = &lookup.section_as {
+            for (at, text) in &mut raw {
+                if let Some(section) = self.entries.get(*at).and_then(|e| e.context.first()) {
+                    *text = text.replace(variable.as_str(), section);
+                }
+            }
+        }
         if let Some(separator) = lookup.split {
             let items = raw.iter().flat_map(|(at, text)| {
                 let items = text.split(separator);
@@ -1210,22 +1228,37 @@ impl Scope<'_> {
     }
 
     /// `text` with each `$name` and `${name}` filled from the config's own settings, the last
-    /// one set winning.
+    /// one set winning. The account a service runs as can write some configs, so nothing here grows
+    /// past `MAX_DEFINE`.
     fn expand_settings(&self, text: &str) -> Result<String, String> {
-        let setting = |name: &str| {
-            let wanted = fold(name);
-            let entry = self.entries.iter().rfind(|e| fold(&e.name) == wanted)?;
-            entry.args.first().cloned()
-        };
+        let too_long = || format!("a setting is over {MAX_DEFINE} bytes with its variables filled");
+        if text.len() > MAX_DEFINE {
+            return Err(too_long());
+        }
+        let last_set = self.last_set.get_or_init(|| {
+            let names = self.entries.iter().map(|e| fold(&e.name));
+            names.zip(0..).collect()
+        });
         let mut filled = text.to_owned();
         for _ in 0..MAX_DEPTH {
-            let next = substitute(&filled, &setting, Unset::Fail)
-                .ok_or_else(|| format!("`{text}` names a variable the config does not set"))?;
+            let room = Cell::new(Some(MAX_DEFINE));
+            let setting = |name: &str| {
+                let entry = &self.entries[*last_set.get(&fold(name))?];
+                let value = entry.args.first()?;
+                room.set(room.get().and_then(|left| left.checked_sub(value.len())));
+                room.get().map(|_| value.clone())
+            };
+            let next = substitute(&filled, &setting, Unset::Fail);
+            if room.get().is_none() {
+                return Err(too_long());
+            }
+            let next =
+                next.ok_or_else(|| format!("`{text}` names a variable the config does not set"))?;
             if next == filled {
                 return Ok(filled);
             }
             if next.len() > MAX_DEFINE {
-                break;
+                return Err(too_long());
             }
             filled = next;
         }
@@ -1628,7 +1661,7 @@ fn eventlog(channel: &EventLog) -> SourceSection {
 /// `{ }` blocks a `keyvalue` line is inside, and what is inside one is not read.
 fn classify(dir: &Path, line: &str, ini: bool, depth: &mut usize) -> Item {
     let include = |rest: &str, required: bool| Item::Include {
-        patterns: vec![resolve(dir, rest.trim())],
+        patterns: vec![resolve(dir, &unquote(rest.trim()))],
         required,
     };
     if ini {

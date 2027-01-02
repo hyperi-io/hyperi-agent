@@ -5,16 +5,9 @@
 # License:   Apache-2.0 - HYPERI PTY LIMITED
 # Copyright: (c) 2026 HYPERI PTY LIMITED
 #
-# The server writes the date in the short date format of the host, read from the LocalSystem
-# profile the service runs under, and a time in host-local time. With rollover on it suffixes a
-# timestamp to the file name. Without it, a file at MaxMBFileSize starts again, which the file
-# tail reads as a truncate.
-#
-# Profiles, set with discover.overrides.dns-server.profile: `targeted` (the default) keeps the
-# client's query and the answer to the client and drops the server's own upstream legs,
-# `standard` keeps the answer to the client alone, and `full` keeps every leg. Dropping loopback
-# clients or reverse (in-addr.arpa) lookups is left to a site's own filters, as either can hide
-# an attacker's reconnaissance.
+# Dates are in the short format of the LocalSystem profile, in the host's own time. With
+# rollover off, a file at MaxMBFileSize starts again, which the tail reads as a truncate. No
+# profile drops loopback clients or reverse lookups, as either can hide reconnaissance.
 
 id: dns-server
 name: DNS Server
@@ -26,7 +19,7 @@ config:
 values:
   level: { registry_dword: LogLevel, default: 0 }
   rollover: { registry_dword: EnableLogFileRollover, default: 0 }
-  path: { registry: LogFilePath, default: '%SystemRoot%\System32\dns\dns.log', expand_env: true }
+  path: { registry: LogFilePath, default: '%SystemRoot%\System32\dns\dns.log', expand_env: true, empty_is_unset: true }
   short_date: { registry: sShortDate, registry_key: 'HKU\.DEFAULT\Control Panel\International' }
 default_profile: targeted
 logs:

@@ -312,10 +312,45 @@ jobs:
           echo "::error::the published install.sh does not install $VERSION on macOS"
           exit 1
 
-  # Attaches the files the three publish jobs uploaded to the GitHub release, under versioned
-  # names. They come from this run's artifacts, so nothing on the download host can change them.
+  # ansible-core comes from PyPI, so it runs where no token can write to the release.
+  ansible-collection:
+    needs: ci
+    if: needs.ci.outputs.will-release == 'true' && needs.ci.outputs.next-version != ''
+    runs-on: ${{ fromJSON(vars.HYPERCI_RUNNERS || '{"public":{"linux-x64":{"light":"ubuntu-24.04"} } }')[(github.event.pull_request.head.repo.fork || github.event.repository.visibility == 'public') && 'public' || 'private']['linux-x64'].light }}
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install uv
+        # nosemgrep: yaml.github-actions.security.github-actions-mutable-action-tag.github-actions-mutable-action-tag
+        uses: hyperi-io/hyperi-ci/.github/actions/setup-uv@main # zizmor: ignore[unpinned-uses] hyperi-ci tracks main behind an interface gate
+
+      - name: Build the Ansible collection
+        env:
+          VERSION: ${{ needs.ci.outputs.next-version }}
+        run: |
+          # A retried release can be older than the commit this runs on.
+          git fetch --depth=1 origin "refs/tags/v$VERSION"
+          mkdir collection
+          git archive FETCH_HEAD ansible LICENSE NOTICE | tar -x -C collection
+          mv collection/LICENSE collection/NOTICE collection/ansible/
+          sed -i "s/^version: .*/version: $VERSION/" collection/ansible/galaxy.yml
+          uvx --exclude-newer P7D --from ansible-core==2.22.1 ansible-galaxy collection build collection/ansible --output-path built/ansible
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ansible-${{ needs.ci.outputs.next-version }}
+          path: built/ansible
+          if-no-files-found: error
+
+  # Attaches the files the publish jobs uploaded to the GitHub release, under versioned names. They
+  # come from this run's artifacts, so nothing on the download host can change them.
   github-assets:
-    needs: [ci, msi-release, linux-publish, macos-release]
+    needs: [ci, msi-release, linux-publish, macos-release, ansible-collection]
     if: needs.ci.outputs.will-release == 'true' && needs.ci.outputs.next-version != ''
     runs-on: ${{ fromJSON(vars.HYPERCI_RUNNERS || '{"public":{"linux-x64":{"light":"ubuntu-24.04"} } }')[(github.event.pull_request.head.repo.fork || github.event.repository.visibility == 'public') && 'public' || 'private']['linux-x64'].light }}
     timeout-minutes: 15
@@ -350,16 +385,10 @@ jobs:
           name: admx-${{ needs.ci.outputs.next-version }}
           path: built/policy
 
-      - name: Build the Ansible collection
-        env:
-          VERSION: ${{ needs.ci.outputs.next-version }}
-        run: |
-          # A retried release can be older than the commit this runs on.
-          git fetch --depth=1 origin "refs/tags/v$VERSION"
-          mkdir collection
-          git archive FETCH_HEAD ansible | tar -x -C collection
-          sed -i "s/^version: .*/version: $VERSION/" collection/ansible/galaxy.yml
-          uvx --exclude-newer P7D --from ansible-core==2.22.1 ansible-galaxy collection build collection/ansible --output-path built/ansible
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: ansible-${{ needs.ci.outputs.next-version }}
+          path: built/ansible
 
       - name: Attach the installers
         env:

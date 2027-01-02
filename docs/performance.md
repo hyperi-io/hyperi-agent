@@ -1,6 +1,6 @@
 # Performance
 
-What the agent costs a host, then the instruction counts of the file read, the scrub, two filter rules and the encoding for a sink. Pattern matching is benched in [grippo](https://github.com/hyperi-io/grippo-rs) and wire encoding in [scalo](https://github.com/hyperi-io/scalo-rs).
+What the agent costs a host, then the instruction counts of the file read, the scrub, filter and label rules and the encoding for a sink. Pattern matching is benched in [grippo](https://github.com/hyperi-io/grippo-rs) and wire encoding in [scalo](https://github.com/hyperi-io/scalo-rs).
 
 ## What it costs a host
 
@@ -21,7 +21,7 @@ CPU is the share of one core over the second half of a run, and memory is the hi
 
 TLS to the receiver isn't in it. Nor are filter rules of yours or other sources such as the journal.
 
-The installed service has a ceiling too. With systemd it's one core, and the agent gives way to other work (`CPUQuota=100%`, `CPUWeight=20`, `Nice=10`). On Alpine, OpenRC sets `Nice` alone. On Windows it's 25% of the host's CPU ([`pipeline.cpu_cap_percent`](configuration.md)).
+The installed service has a ceiling too. With systemd it's one core and the agent gives way to other work (`CPUQuota=100%`, `CPUWeight=20`, `Nice=10`). On Alpine, OpenRC lowers its CPU and I/O priority and sets no ceiling. On Windows it's 25% of the host's CPU unless [`pipeline.cpu_cap_percent`](configuration.md) says otherwise.
 
 To measure a host of yours (on a Mac the program is `/usr/local/bin/hyperi-agent`):
 

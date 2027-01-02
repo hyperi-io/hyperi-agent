@@ -41,12 +41,11 @@
         quiet: true
         fail_msg: hyperi_agent_config takes no profiles and no leave_out. Set hyperi_agent_profiles and hyperi_leave_out.
 
-    # Older agents don't log their first delivery, which the role waits for.
     - name: Check that the role can deploy the version asked for
       ansible.builtin.assert:
-        that: hyperi_agent_version == '' or hyperi_agent_version is version('0.6.5', '>=')
+        that: hyperi_agent_version == '' or hyperi_agent_version is version(hyperi_agent_oldest, '>=')
         quiet: true
-        fail_msg: "hyperi_agent_version has to be 0.6.5 or later, not {{ hyperi_agent_version }}."
+        fail_msg: "hyperi_agent_version has to be {{ hyperi_agent_oldest }} or later, not {{ hyperi_agent_version }}."
 
     - name: Stop when an integration in this play sends too
       vars:
@@ -62,7 +61,9 @@
       ansible.builtin.include_tasks: profiles.yml
       vars:
         hyperi_join_os: "{{ hyperi_agent_os }}"
-        hyperi_join_names: "{{ lookup('ansible.builtin.file', 'names.json') | from_json }}"
+        hyperi_join_names: >-
+          {{ lookup('ansible.builtin.file', 'names.json') | from_json
+             | combine(hyperi_agent_own_services, list_merge='append') }}
         hyperi_join_own_name: hyperi_agent_profiles
         hyperi_join_own: "{{ hyperi_agent_profiles }}"
         # The agent has a default of its own.

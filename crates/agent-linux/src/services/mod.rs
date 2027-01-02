@@ -122,15 +122,24 @@ impl Host for FsHost {
     }
 
     fn unit_file(&self, name: &str) -> Option<PathBuf> {
-        UNIT_DIRS
-            .iter()
-            .map(|dir| Path::new(dir).join(name))
-            .find(|path| path.is_file())
+        unit_file(UNIT_DIRS, name)
     }
 
     fn unit_names(&self, name: &str) -> Result<Vec<String>, String> {
         unit_names(UNIT_DIRS, name, MAX_UNIT_FILES)
     }
+}
+
+/// The file of the unit `name` in the first of the folders `dirs` that has one. A site masks a unit
+/// with a link to `/dev/null`, which hides the package's file, as Debian does the half of Samba the
+/// host isn't.
+fn unit_file<D: AsRef<Path>>(dirs: &[D], name: &str) -> Option<PathBuf> {
+    let mut paths = dirs.iter().map(|dir| dir.as_ref().join(name));
+    let found = paths.find_map(|path| {
+        let is_mask = path.canonicalize().ok()? == Path::new("/dev/null");
+        (is_mask || path.is_file()).then(|| (!is_mask).then_some(path))
+    });
+    found.flatten()
 }
 
 /// Each name the folders `dirs` have for the unit `name`: the one its file has, then every other
@@ -245,6 +254,28 @@ mod tests {
     use std::os::unix::fs::symlink;
 
     use super::*;
+
+    #[test]
+    fn a_masked_unit_has_no_file() {
+        let root = tempfile::tempdir().unwrap();
+        let dirs = ["etc", "lib"].map(|name| root.path().join(name));
+        for dir in &dirs {
+            fs::create_dir(dir).unwrap();
+        }
+        for name in ["samba-ad-dc.service", "smbd.service"] {
+            fs::write(dirs[1].join(name), "").unwrap();
+        }
+        symlink("/dev/null", dirs[0].join("samba-ad-dc.service")).unwrap();
+        symlink("/gone", dirs[0].join("smbd.service")).unwrap();
+        fs::write(dirs[1].join("winbind.service"), "").unwrap();
+        symlink("null.service", dirs[0].join("winbind.service")).unwrap();
+        symlink("/dev/null", dirs[0].join("null.service")).unwrap();
+        assert_eq!(unit_file(&dirs, "winbind.service"), None);
+        assert_eq!(unit_file(&dirs, "samba-ad-dc.service"), None);
+        let package = dirs[1].join("smbd.service");
+        assert_eq!(unit_file(&dirs, "smbd.service"), Some(package));
+        assert_eq!(unit_file(&dirs, "nmbd.service"), None);
+    }
 
     #[test]
     fn a_unit_has_the_name_of_its_file_and_of_every_link_to_it() {

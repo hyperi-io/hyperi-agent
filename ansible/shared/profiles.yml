@@ -32,7 +32,9 @@
       - hyperi_join_value | length > 0 or not item.startswith('hyperi_profiles_')
       - hyperi_join_value | reject('string') | length == 0
     quiet: true
-    fail_msg: "{{ item }} has to be a list of names with at least one in it, such as [web, high]."
+    fail_msg: >-
+      {{ item }} has to be a list of names{{
+      ' with at least one in it, such as [web, high]' if item.startswith('hyperi_profiles_') else ', such as [web]' }}.
   loop: "{{ q('ansible.builtin.varnames', '^(hyperi_profiles_.+|hyperi_leave_out)$') | sort + [hyperi_join_own_name] }}"
 
 - name: Stop on a name that is no profile
@@ -73,9 +75,9 @@
 
 - name: Print the profiles
   ansible.builtin.debug:
-    msg: "{{ lines | select | list }}"
+    msg: "{{ hyperi_join_lines | select | list }}"
   vars:
-    lines:
+    hyperi_join_lines:
       - "Profiles: {{ hyperi_joined.profiles | join(', ') or 'the default' }}"
       - "{{ 'Taken off by hyperi_leave_out: ' ~ hyperi_joined.taken_off | join(', ') if hyperi_joined.taken_off else '' }}"
       - "{{ 'Left out: ' ~ hyperi_joined.leave_out | join(', ') if hyperi_joined.leave_out else '' }}"

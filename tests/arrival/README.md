@@ -2,7 +2,7 @@
 
 A healthy forwarder can still send nothing. This test makes real events on a host and checks that each one reached a real receiver.
 
-hyperi-agent and the Linux, Windows and macOS endpoint integrations share the cases and the checker in this folder. Each integration keeps a pinned copy, so its own test runs without hyperi-agent.
+hyperi-agent and the endpoint integrations share the cases and the checker in this folder. The Linux and macOS integrations each keep a pinned copy so their tests run without hyperi-agent.
 
 ## Run it
 
@@ -14,7 +14,7 @@ Use a throwaway host, because the cases change accounts, startup entries and oth
    docker compose -f tests/arrival/compose.yaml up -d
    ```
 
-2. Point the forwarder at that host. Then print the commands with a new marker each run, and run them as root or in an elevated PowerShell.
+2. Point the forwarder at that host. hyperi-agent's HTTP sink needs `delivered_status: [200, 202]` there. Then print the commands with a new marker each run, and run them as root or in an elevated PowerShell.
 
    ```bash
    python3 tests/arrival/arrived.py plan --os linux --level low --have audit --marker run4821 --lines 200
@@ -37,12 +37,12 @@ Use a throwaway host, because the cases change accounts, startup entries and oth
 - With the receiver up, each numbered line and each audit record arrives once.
 - After an outage nothing is missing and a record may come twice. Stop the receiver, run the commands, start it and check with `--outage`.
 - Plain syslog has no acknowledgement. There a line counts as lost only when it was sent after the listener was back, so give `check` that line's number with `--first`.
-- No level collects a program's own line on a Mac. There, make the numbered lines from an event the forwarder does collect: `check` looks for `<marker> line 00001 end` in any record.
+- No level collects a program's own line on a Mac. There, make the numbered lines from an event the forwarder does collect: `check` looks for `<marker> line 00001 end` in any field but a program's arguments.
 - An audit record or a Windows event is checked by its fields, because its rendered message changes with the OS's language and version. The program's line and the new account on Linux are checked by the text of the line.
 
 ## The native receiver
 
-The same commands and the same `check` also cover the receiver each OS ships: an rsyslog server for Linux and macOS, and a Windows Event Collector for Windows. `check` reads JSON or plain text, one record a line. A Windows event needs the name of its log and its id in a field named `EventID` or `event_id`, and in plain text `EventID=<id>` ends the line.
+The same commands and the same `check` also cover the receiver each OS ships: an rsyslog server for Linux and macOS, and a Windows Event Collector for Windows. `check` reads JSON or plain text, one record a line. A Windows event has to be JSON, with the name of its log in one field and its id in a field named `EventID` or `event_id`.
 
 ## Add a case
 

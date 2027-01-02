@@ -20,6 +20,7 @@ use serde::Serialize;
 use tokio::sync::mpsc;
 use tokio::sync::mpsc::error::TrySendError;
 
+use crate::own_events::mask;
 use crate::pipeline::{Backoff, PipelineConfig};
 use crate::source::Envelope;
 
@@ -75,13 +76,14 @@ impl SourceStats {
         self.undecodable.fetch_add(1, Ordering::Relaxed);
     }
 
-    /// Counts an error and keeps its text, cut to [`MAX_ERROR_BYTES`], as the last one.
+    /// Counts an error and keeps its text as the last one, credentials masked and cut to
+    /// [`MAX_ERROR_BYTES`].
     pub fn note_error(&self, text: &str) {
         // The text first, so a snapshot that sees the count sees the text too.
         *self
             .last_error
             .lock()
-            .unwrap_or_else(PoisonError::into_inner) = Some(bounded(text));
+            .unwrap_or_else(PoisonError::into_inner) = Some(bounded(&mask(text)));
         self.errors.fetch_add(1, Ordering::Release);
     }
 
@@ -443,6 +445,11 @@ mod tests {
             (snap.errors, snap.last_error.as_deref()),
             (2, Some("second"))
         );
+
+        // A service's command line can hold one.
+        stats.note_error("command `dockerd --log-opt splunk-token=made-up-1234` is not read");
+        let kept = stats.snapshot("n").last_error.unwrap();
+        assert!(!kept.contains("made-up"), "{kept}");
 
         // A multi-byte character straddling the limit is dropped whole.
         let long = format!("{}{}", "a".repeat(MAX_ERROR_BYTES - 4), "\u{e9}tail");

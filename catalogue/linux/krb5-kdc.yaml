@@ -16,6 +16,7 @@ installed:
   - unit: krb5kdc.service
   - unit: krb5-admin-server.service
   - unit: kadmin.service
+  - unit: kadmind.service
 config:
   - optional_files:
       - /var/kerberos/krb5kdc/kdc.conf

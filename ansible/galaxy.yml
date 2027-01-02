@@ -16,7 +16,8 @@ authors:
 description: Deploys hyperi-agent, the log and metrics agent, on Linux, Windows and macOS
 license: [Apache-2.0]
 tags: [logging, monitoring, security, linux, windows, macos]
-build_ignore: [.ansible, .ansible-lint, .ansible-lint-ignore]
+# The role has its own copies of the last two, and the cases are for tests.
+build_ignore: [.ansible, .ansible-lint, .ansible-lint-ignore, shared/cases.json, shared/names.json, shared/profiles.yml]
 dependencies:
   # win_powershell takes a path from 3.1.0.
   ansible.windows: ">=3.1.0,<4.0.0"

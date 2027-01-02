@@ -127,7 +127,7 @@ A filesystem that doesn't answer in 2 seconds, or a disk on Windows in 5, is lef
 
 ## The services
 
-`metrics.services.enabled` (off by default) reads the figures nginx, Apache, IIS and SQL Server keep of themselves. The agent finds the ones on the host as [service discovery](services.md) does, whether or not their logs are collected, and leaves out what `leave_out` names. `hyperi-agent validate --explain` lists what it would read and why a service has none. macOS has no service metrics, and the setting is a config error there.
+`metrics.services.enabled` (off by default) reads the figures nginx, Apache, IIS and SQL Server keep of themselves. The agent finds the ones on the host as [service discovery](services.md) does, whether or not their logs are collected, and leaves out what `leave_out` names. `hyperi-agent validate --explain` lists what it would read and why a service has none. macOS has no service metrics and turning them on there is a config error.
 
 ```yaml
 metrics:

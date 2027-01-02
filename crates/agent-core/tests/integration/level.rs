@@ -198,10 +198,10 @@ async fn a_host_over_budget_steps_to_low_and_back_without_losing_a_record() {
 async fn a_pinned_level_over_budget_never_steps_and_reports_it() {
     let collection: CollectionSection =
         serde_json::from_value(serde_json::json!({ "budget": { "eps": 10 } })).unwrap();
-    let collection = collection.naming(&["medium".to_owned()], &[]);
+    let collection = collection.naming(&["high".to_owned()], &[]);
     let control = LevelControl::new(&collection, Selection::ByLevel);
     let build: BuildLevel = Arc::new(|level| Ok(vec![fake_at(level)]));
-    let source = LeveledSource::new(Arc::clone(&control), build, vec![fake_at(Level::Medium)]);
+    let source = LeveledSource::new(Arc::clone(&control), build, vec![fake_at(Level::High)]);
     let shutdown = CancellationToken::new();
     let (tx, mut rx) = mpsc::channel::<Envelope>(1024);
     let drained = tokio::spawn(async move { while rx.recv().await.is_some() {} });
@@ -219,7 +219,7 @@ async fn a_pinned_level_over_budget_never_steps_and_reports_it() {
     tokio::time::sleep(STEP_DOWN_AFTER * 3).await;
     assert!(!levels.has_changed().unwrap(), "a pinned level stepped");
     let report = control.report();
-    assert_eq!(report["level"], "medium");
+    assert_eq!(report["level"], "high");
     assert_eq!(report["pinned"], true);
     assert_eq!(report["over_budget"], true);
     let eps = report["eps"].as_u64().unwrap();

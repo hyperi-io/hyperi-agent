@@ -1613,7 +1613,9 @@ mod tests {
         let mut long = b"# a comment\n# caf\xe9\n".repeat(10_000);
         long.extend(b"forward=false\n");
         let off = "<key>forward</key><false/>";
-        let cases: [Case<'_>; 9] = [
+        let empty = "<key>forward</key><string></string>";
+        let cases: [Case<'_>; 10] = [
+            (Some(plist(empty)), Some(b"forward=false\n"), false),
             (None, Some(&long), false),
             (None, None, true),
             (None, Some(b"receiver_address=x\nforward=false\n"), false),
@@ -1656,7 +1658,9 @@ mod tests {
     async fn the_running_source_reads_as_segments_finish_and_writes_what_is_stored() {
         let h = Harness::new();
         h.write(&seg(MINUTE + 1, 0), &line("a"));
+        fs::write(h.dir.path().join("config"), "forward=false\n").unwrap();
         let clock = Arc::clone(&h.clock);
+        let registry = Arc::new(agent_core::source_stats::SourceRegistry::default());
         let source = HyperiAuditSource::new(SpoolConfig {
             name: "audit".into(),
             stream: HyperiAuditStream::Audit,
@@ -1686,7 +1690,7 @@ mod tests {
             out,
             shutdown: shutdown.clone(),
             start_no: 1,
-            registry: Arc::default(),
+            registry: Arc::clone(&registry),
         });
         let mut done = None;
         while done.is_none() {
@@ -1716,5 +1720,7 @@ mod tests {
         );
         shutdown.cancel();
         task.await.unwrap().unwrap();
+        let errors = registry.source("audit").snapshot("audit").errors;
+        assert_eq!(errors, 0, "the integration sends nothing itself");
     }
 }

@@ -1,15 +1,19 @@
 # Adding a service
 
-Service discovery reads its catalogue from YAML definitions. The built-in ones ship inside the binary, and a site adds its own the same way, with no code. A definition answers three questions: is the service installed, where is its config, and which logs does it write.
+Service discovery reads its catalogue from YAML definitions. The built-in ones ship inside the binary and a site adds its own as files. A definition says how to tell that the service is installed, where its config is and which logs it writes.
 
 The agent reads a site's definitions from:
 
 - `services.d/*.yaml` beside the agent's config: `/etc/hyperi-agent/services.d/` on Linux, `C:\ProgramData\HyperI\Agent\services.d\` on Windows.
 - Any path or glob listed under `discover.definitions` in the config.
 
-A definition decides which files the agent reads, and on Linux the agent can read every log on the host. So each one is held to the config's own trust check: one an ordinary user can change stops the config load, naming the file. A service's own config files are held to the same check, except that the Linux accounts a definition lists under `config_owners` may own them too. Name only the account the service runs as. A group of the same name as the account may write to them, where it's the account's main group. A definition with the same `id` and `os` as a built-in replaces it. For each service found that way, `validate --explain` names the file.
+A definition decides which files the agent reads. On Linux the agent can read every log on the host. So each definition file is held to the config's own trust check. One that an ordinary user can change stops the config load.
 
-Discovery runs on Linux and Windows. macOS has no catalogue, so `discover.services` finds nothing there. Discovery is off until `profiles` names a service or `discover.services` is `all`. A definition of your own goes by its `id` in `profiles` and `leave_out`, and `all` takes it in too. That `id` can't be the name of a level or an overlay. Logs from inside containers (`cri` and `docker-json` fields) wait for `discover.containers: true`. The agent logs each log it finds and can't read. The heartbeat's `discover` source counts them and has the last one, and `validate --explain` lists them all. A MySQL setting changed with `SET PERSIST` isn't read.
+A service's own config files are held to the same check, except that the Linux accounts a definition lists under `config_owners` may own them too. Name only the account the service runs as. A group of the same name as the account may write to them, where it's the account's main group. A definition with the same `id` and `os` as a built-in replaces it. `validate --explain` names the file of each of yours that is turned on.
+
+Discovery runs on Linux and Windows. It's off until `profiles` picks a service or an overlay with services, or `discover.services` is `all`. A definition of your own goes by its `id` in `profiles` and `leave_out`, and `all` takes it in too. That `id` can't be the name of a level or an overlay. Logs from inside containers (`cri` and `docker-json` fields) wait for `discover.containers: true`.
+
+The agent logs each log it finds and can't read. The heartbeat's `discover` source counts the services on the host that discovery couldn't read in full and has the last one. `validate --explain` lists them all. A file that won't open counts under its own source. A MySQL setting changed with `SET PERSIST` isn't read.
 
 ## Writing one
 
@@ -30,11 +34,11 @@ logs:
 ```
 
 - `installed`: any one check that holds. `file`, `dir`, `unit` and, on Windows, `service`, `registry_key` and `registry_value`.
-- Each part becomes a source named `<id>-<part>`, here `acme-billing-app` and `acme-billing-service`. The name stays the same across restarts, so the source picks up from its stored position. A copy's log is `<id>-<instance>-<part>`. Where two logs would still get one name, one of them gets a number.
-- `journal: true` reads the service's systemd units from the journal. Where the [`system` source](collection.md) runs, it reads them all, at any priority, and each goes out once under this name. What `system` leaves to the `auth` and `audit` sources stays with them. Where finding the services takes over 30 seconds, `system` starts without their rules, so a `mask` that must always hold goes in the top-level [`filters`](filters.md). An entry the journal has no unit for, such as one from a program that ended at once, stays under `system`.
+- Each part becomes a source named `<id>-<part>`, here `acme-billing-app` and `acme-billing-service`. What a rule sends to the journal is `<id>-journal`. The name stays the same across restarts, so the source picks up from its stored position. A copy's log is `<id>-<instance>-<part>`. Where two logs would still get one name, one of them gets a number.
+- `journal: true` reads the service's systemd units from the journal. Where the [`system` source](collection.md) runs, it reads them all at any priority and sends each under this name. What `system` leaves to the `auth` and `audit` sources stays with them. Where finding the services takes over 30 seconds, `system` starts without their rules. A `mask` that must always hold goes in the top-level [`filters`](filters.md). An entry the journal has no unit for, such as one from a program that ended at once, stays under `system` if the level reads it.
 - `include`, `exclude` and `multiline` work as they do on a `file` source, and `fields` takes what a file source's `format` takes.
 
-When the service's own config says where it logs, read it from there, so a moved log is still found:
+When the service's own config says where it logs, read it from there:
 
 ```yaml
 id: acme-proxy
@@ -56,12 +60,12 @@ logs:
       - { skip: "is not an absolute path" }
 ```
 
-- `config`: the first lookup that resolves wins. `unit_arg` reads a flag from the unit's `ExecStart`, and `unit_env` a variable its `Environment` sets. `file` takes a fixed path, and `optional_file` one the service may not have, which then holds nothing so each value takes its default. `optional_files` reads several of those as one config. On Windows `registry` reads a path from a registry value, and `registry_key` names the key that `registry` selectors read.
-- `format` picks the parser: `keyvalue` (`name = value` lines), `ini` (`[section]` files), `nginx` (block configs), `apache` (httpd's directives and includes), `lighttpd`, `xml`, `json`, `ldif` or `yaml`. `none` parses nothing.
+- `config`: the first lookup that resolves wins. `unit_arg` reads a flag from the unit's `ExecStart` and `unit_env` a variable from its `Environment` or `EnvironmentFile`. `file` takes a fixed path, and `optional_file` one the service may not have, which then holds nothing so each value takes its default. `optional_files` reads several of those as one `ini` or `keyvalue` config. On Windows `registry` reads a path from a registry value, and `registry_key` names the key that `registry` selectors read.
+- `format` picks the parser: `keyvalue` (`name = value` lines), `ini` (`[section]` files), `nginx` (block configs), `apache` (httpd's directives and includes), `lighttpd`, `xml`, `json`, `ldif` or `yaml`. `none` parses nothing. A Windows definition takes `none`, `xml`, `json` or `ldif` alone.
 - `each` reads every value of a setting, and `rules` map each value to a file, the journal, or a skip with a reason. With `split`, each item of a list is a value of its own. The first matching rule wins, and a rule with no `match` catches the rest. A rule's `extension` is added to a file name that has no `.`.
 - A `host` value reads the host's name: `name` whole, or `short` up to its first `.`, as MySQL names its default logs.
 
-On Windows the same keys read the registry. The built-in DHCP Server definition reads its log folder from a registry value, with a default:
+On Windows they read the registry, as the built-in DHCP Server definition does:
 
 ```yaml
 id: dhcp-server
@@ -72,7 +76,7 @@ installed:
 config:
   - registry_key: 'SYSTEM\CurrentControlSet\Services\DHCPServer\Parameters'
 values:
-  dir: { registry: DhcpLogFilePath, default: '%SystemRoot%\System32\dhcp', expand_env: true }
+  dir: { registry: DhcpLogFilePath, default: '%SystemRoot%\System32\dhcp', expand_env: true, empty_is_unset: true }
 logs:
   - part: audit
     when: [{ registry_dword: ActivityLogFlag, not: 0 }]
@@ -84,9 +88,9 @@ A `registry` value can name its own `registry_key`, under `HKLM` or, when it sta
 
 ## IIS
 
-Windows opens IIS's config and site logs to SYSTEM and Administrators alone, and the agent runs as neither. With `iis` in `profiles`, a default install reads the HTTP.sys error log and warns about the rest. To read the site logs, set `IISACCESS=1` on an install or upgrade of the MSI once IIS is there. It gives the agent's account read access to IIS's config and the log folders that config names, upgrades keep it and an uninstall takes it back.
+Windows opens IIS's config and site logs to SYSTEM and Administrators alone, and the agent runs as neither. With `iis` in `profiles`, a default install reads the HTTP.sys error log and warns about the rest. To read the site logs, set `IISACCESS=1` on an install or upgrade of the MSI once IIS is there. It gives the agent's account read access to IIS's config and the log folders that config names. Upgrades keep that and an uninstall takes it back.
 
-On a host where the agent is installed already, the script beside it does the same from an administrator's PowerShell:
+Where the agent is installed already, do the same from an administrator's PowerShell:
 
 ```powershell
 $agent = "$env:ProgramFiles\HyperI\Agent"
@@ -113,7 +117,7 @@ icacls "$env:SystemDrive\inetpub\logs\LogFiles" /grant "${agent}:(OI)(CI)(RX)" /
 
 ## SQL Server
 
-SQL Server opens its startup settings in the registry and its log folder to administrators and its own accounts, so the agent finds neither. Failed logins and setting changes are in the Application log, which it reads without this, and so are the records of an audit set to write there. To read each instance's `ERRORLOG` as well, put `mssql` in `profiles` and give the agent's account read access from an administrator's PowerShell. It opens the log's whole folder, so check first that a log you moved shares its folder with nothing else:
+SQL Server opens its startup settings in the registry and its log folder to administrators and its own accounts, so the agent finds neither. Failed logins and setting changes are in the Application log, which it reads without this, and so are the records of an audit set to write there. To read each instance's `ERRORLOG`, put `mssql` in `profiles` and give the agent's account read access from an administrator's PowerShell. It opens the log's whole folder, so check first that a log you moved shares its folder with nothing else:
 
 ```powershell
 $agent = 'NT SERVICE\HyperIAgent'
@@ -134,10 +138,10 @@ The log SQL Server starts at its next restart takes the access from its folder.
 
 ## Docker on Windows
 
-Docker opens the folder it makes, `%ProgramData%\docker`, to SYSTEM and Administrators alone. With `docker` in `profiles` the agent reads the daemon's events from the Application log and warns about the rest. To read the container logs as well, set `discover.containers: true` and give its account read access.
+Docker opens the folder it makes, `%ProgramData%\docker`, to SYSTEM and Administrators alone. With `docker` in `profiles` the agent reads the daemon's events from the Application log and warns that it can't read `daemon.json`. To read the logs of containers on the `json-file` driver as well, set `discover.containers: true` and give its account read access.
 
 - Beside each log Docker keeps the container's settings, with the passwords in its environment variables. This opens those to the agent's account too.
-- The agent reads the daemon's settings from `daemon.json` alone. Where the Docker service is started with `--data-root` or `--config-file`, move the settings to `%ProgramData%\docker\config\daemon.json` first.
+- The agent reads the daemon's settings from `daemon.json` alone. Where the Docker service is started with `--data-root` or `--config-file`, move the settings to `%ProgramData%\docker\config\daemon.json` and take the flag off. Either flag stops it reading container logs.
 
 From an administrator's PowerShell:
 
@@ -185,12 +189,12 @@ The built-in DNS Server definition reads `LogLevel`, `LogFilePath` and `EnableLo
 
 Dropping loopback clients or reverse (`in-addr.arpa`) lookups is not a profile, because either can hide an attacker's reconnaissance. A site that wants it adds the rule under `filters`.
 
-To check a definition:
+## Checking a definition
 
 ```bash
 hyperi-agent validate --config /etc/hyperi-agent/agent.yaml --explain
 ```
 
-Each service found prints with the sources it runs and why. Each one passed over prints the step that failed: not installed, a folder or registry key the agent can't look in, no config found, or a log rejected and the reason. While the agent can't tell whether a service is installed, where its config is or whether that names a log, it keeps reading the logs it already found. A definition that doesn't parse stops the config load, naming the file and the key.
+Each service found prints with the sources it runs and why. Each one passed over prints the step that failed, such as no config found or a log rejected. While the agent can't tell whether a service is installed, where its config is or whether that names a log, it keeps reading the logs it already found. One that doesn't parse stops the config load and names the key.
 
-Every key of a definition, with its type, is in the [service definition reference](reference/service-definition.md). `hyperi-agent services show <id>` prints one to start from: the built-in, or your own where you replaced it. `--os` picks one where Linux and Windows both have it.
+Every key is in the [service definition reference](reference/service-definition.md). `hyperi-agent services show <id>` prints one to start from (the built-in or your own). `--os` picks one where Linux and Windows both have it. `--config` names a config outside the default path.

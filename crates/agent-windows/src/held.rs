@@ -29,14 +29,15 @@ const SLACK: u64 = 2 * 65_536;
 pub fn gaps(chosen: &[&agent_core::config::SourceSection]) -> Vec<String> {
     let now = OffsetDateTime::now_utc();
     let short = |channel: &String| {
+        let file = crate::ffi::log_file(channel).ok()?;
+        let size = crate::ffi::max_size(channel).ok()?;
+        if !loses(file.oldest, file.bytes, size) {
+            return None;
+        }
         let query = crate::query::from_xpath(channel, None).xml;
         let oldest = crate::ffi::oldest(&query, 1).ok()?;
         let event = crate::event::parse(oldest.first()?).ok()?;
-        let file = crate::ffi::log_file(channel).ok()?;
-        let size = crate::ffi::max_size(channel).ok()?;
-        let is_losing = loses(file.oldest, file.bytes, size);
-        let said = is_losing.then(|| gap(channel, &event.time_created, size, now));
-        said.flatten()
+        gap(channel, &event.time_created, size, now)
     };
     channels(chosen).iter().filter_map(short).collect()
 }
@@ -76,15 +77,15 @@ fn gap(channel: &str, written: &str, size: u64, now: OffsetDateTime) -> Option<S
     if held.is_negative() || held >= LEAST {
         return None;
     }
-    let minutes = u64::try_from(held.whole_minutes()).ok()?.max(1);
-    let day = u64::try_from(LEAST.whole_minutes()).ok()?;
-    let wanted = size.saturating_mul(day).div_ceil(minutes);
+    let secs = u64::try_from(held.whole_seconds()).ok()?.max(1);
+    let day = u64::try_from(LEAST.whole_seconds()).ok()?;
+    let wanted = size.saturating_mul(day).div_ceil(secs);
     let given = wanted.min(MOST).next_multiple_of(MIB);
     let more = if size >= given {
         String::new()
     } else {
         let short = if wanted > MOST {
-            let most = MOST.saturating_mul(minutes) / size.max(1);
+            let most = MOST.saturating_mul(secs) / size.max(1);
             format!(", which holds about {}", span(most))
         } else {
             String::new()
@@ -94,14 +95,15 @@ fn gap(channel: &str, written: &str, size: u64, now: OffsetDateTime) -> Option<S
     Some(format!(
         "the {channel} log holds the last {} of events, so the agent loses some when it is \
          stopped for longer{more}",
-        span(minutes)
+        span(secs)
     ))
 }
 
-fn span(minutes: u64) -> String {
-    match minutes {
-        0..120 => format!("{minutes} min"),
-        _ => format!("{} h", minutes / 60),
+fn span(secs: u64) -> String {
+    match secs / 60 {
+        0 => format!("{secs} s"),
+        minutes @ 1..120 => format!("{minutes} min"),
+        minutes => format!("{} h", minutes / 60),
     }
 }
 
@@ -120,7 +122,7 @@ mod tests {
             (
                 "2026-12-31T11:59:59Z",
                 20,
-                Some("/ms:4294967296`, which holds about 3 h"),
+                Some("/ms:4294967296`, which holds about 3 min"),
             ),
             ("2026-12-31T06:00:00Z", 4096, Some("stopped for longer")),
             ("2026-12-30T12:00:00Z", 20, None),
@@ -129,7 +131,11 @@ mod tests {
         ] {
             let said = gap("Security", written, size * MIB, now);
             match want {
-                Some(want) => assert!(said.as_ref().is_some_and(|s| s.contains(want)), "{said:?}"),
+                Some(want) => {
+                    let said = said.unwrap();
+                    assert!(said.contains(want), "{said}");
+                    assert_eq!(said.contains("wevtutil"), size < 4096, "{said}");
+                }
                 None => assert_eq!(said, None, "{written}"),
             }
         }

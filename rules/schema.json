@@ -42,7 +42,7 @@
               "success": {"description": "The events written with success auditing on. One that has either outcome is in both lists.", "$ref": "#/$defs/auditedEvents"},
               "failure": {"description": "The events written with failure auditing on.", "$ref": "#/$defs/auditedEvents"},
               "always": {"description": "The events Windows writes whatever the setting.", "$ref": "#/$defs/auditedEvents"},
-              "providers": {"description": "Those a query selects by name and not by event id, with either outcome.", "type": "array", "items": {"$ref": "#/$defs/text"}}
+              "providers": {"description": "Those a query selects by name and not by event id, with either outcome.", "type": "array", "uniqueItems": true, "items": {"$ref": "#/$defs/text"}}
             }
           }
         }

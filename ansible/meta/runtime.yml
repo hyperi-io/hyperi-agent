@@ -1,2 +1,9 @@
 ---
+# Project:   hyperi-agent
+# File:      ansible/meta/runtime.yml
+# Purpose:   The ansible-core releases the collection runs on
+#
+# License:   Apache-2.0 - HYPERI PTY LIMITED
+# Copyright: (c) 2026 HYPERI PTY LIMITED
+
 requires_ansible: ">=2.16.0"

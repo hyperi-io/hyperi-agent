@@ -75,6 +75,9 @@ class ActionModule(ActionBase):
     def run(self, tmp=None, task_vars=None):
         given = self._task.args["parameters"]
         self._find_needle("files", self._task.args["path"])
+        # The module skips a script that has no WhatIf.
+        if self._task.check_mode:
+            return {"changed": True, "msg": "skipped, running in check mode"}
         with Path("steps").open("a") as steps:
             steps.write(json.dumps({**given, "Host": task_vars["inventory_hostname"]}) + "\\n")
         answer = self._templar.template(task_vars["answers"]).get(given["Action"], {})
@@ -216,7 +219,7 @@ OWN = [
     {
         "name": "text that YAML would read as a number",
         "os": "linux",
-        "vars": {"hyperi_agent_config": {"labels": {"site": "0892"}}},
+        "vars": {"hyperi_agent_config": {"agent": {"fields": {"site": "0892"}}}},
         "text": '"site": "0892"',
     },
     {
@@ -240,7 +243,7 @@ OWN = [
             "hyperi_attack_labels": True,
             "hyperi_containers": True,
             "hyperi_tls_check_profile": "mozilla-modern",
-            "hyperi_agent_config": {"discover": {"services": ["nginx"]}},
+            "hyperi_agent_config": {"discover": {"services": "all"}},
         },
         "config": {
             "sink": {
@@ -249,15 +252,26 @@ OWN = [
             },
             "attack_labels": True,
             "checks": {"tls": {"profile": "mozilla-modern"}},
-            "discover": {"containers": True, "services": ["nginx"]},
+            "discover": {"containers": True, "services": "all"},
             "profiles": ["low", "web"],
         },
+    },
+    {
+        "name": "a service the site defines itself",
+        "os": "linux",
+        "groups": {"all": {"hyperi_profiles_all": ["shop", "iis"]}},
+        "vars": {
+            "hyperi_agent_own_services": {"shop": ["linux"], "iis": ["linux"]},
+            "hyperi_leave_out": ["iis"],
+        },
+        "profiles": ["shop"],
+        "leave_out": ["iis"],
     },
 ]
 
 # What windows.ps1 reads on a host whose agent runs, on one it was stopped on, and on one without it.
 RUNS = {
-    "version": "0.6.4",
+    "version": "0.6.6",
     "present": True,
     "cut": False,
     "cut_stopped": False,
@@ -301,6 +315,11 @@ def sink(*urls: str, **more: Any) -> dict[str, Any]:
     return {"hyperi_agent_config": {"sink": {"endpoints": endpoints, **more}}}
 
 
+def sink_and(**more: Any) -> dict[str, Any]:
+    """Return the setting that adds these sections to the agent's config."""
+    return {"hyperi_agent_config": more}
+
+
 # The answers, the steps they lead to, and the parameters of the last one that isn't finish.
 WINDOWS = [
     {
@@ -322,16 +341,45 @@ WINDOWS = [
         },
     },
     {
+        "name": "windows: no agent, and a play that only checks",
+        "play": {"check_mode": True},
+        "answers": {"read": BARE, **WROTE},
+        "steps": ["read"],
+    },
+    {
+        "name": "windows: an agent too old for the role",
+        "answers": {"read": {**RUNS, "version": "0.6.5"}},
+        "steps": ["read"],
+        "error": "this role needs 0.6.6 or later",
+    },
+    {
+        "name": "windows: an agent whose service is gone",
+        "answers": {"read": {**RUNS, "service": "", "start_mode": ""}, **WROTE},
+        "steps": INSTALLED,
+        "given": {"Fresh": "True", "Held": "False"},
+    },
+    {
+        "name": "windows: what the check of a delivery goes by",
+        "answers": {"read": RUNS, **WROTE},
+        "vars": sink_and(
+            agent={"fields": {"level": "error"}},
+            log={"level": "WARN"},
+            pipeline={"sink_failing_secs": 60, "max_wait_ms": 90000},
+        ),
+        "steps": CONFIGURED,
+        "given": {"LogLevel": "warn", "FailingSecs": "60", "MaxWaitSecs": "90"},
+    },
+    {
         "name": "windows: another version",
         "answers": {"read": RUNS, **WROTE},
-        "vars": {"hyperi_agent_version": "0.6.5"},
+        "vars": {"hyperi_agent_version": "0.6.7"},
         "steps": INSTALLED,
-        "given": {"Version": "0.6.5", "Fresh": "True"},
+        "given": {"Version": "0.6.7", "Fresh": "True"},
     },
     {
         "name": "windows: another version that doesn't install",
         "answers": {"read": RUNS, "install": {"throws": "msiexec exited 1603"}},
-        "vars": {"hyperi_agent_version": "0.6.5"},
+        "vars": {"hyperi_agent_version": "0.6.7"},
         "steps": ["read", "install", "putback"],
         "error": "msiexec exited 1603",
     },
@@ -582,7 +630,7 @@ def run(case: dict[str, Any], core: str, *more: str) -> tuple[int, str]:
             )
             play = [{**PLAY[0], "roles": [case["play_role"]]}]
         if whole:
-            play = WHOLE_ROLE
+            play = [{**WHOLE_ROLE[0], **case.get("play", {})}]
             add_answers(folder)
             fail = {"ansible.builtin.fail": {"msg": "no event arrived"}}
             Path(folder, "arrival.yml").write_text(json.dumps([fail]))
@@ -635,6 +683,7 @@ def test_a_host_gets_its_profiles_or_stops(
     wanted = {name: case[name] for name in LISTS if name in case}
     assert {name: joined[name] for name in wanted} == wanted
     assert case.get("text", "") in joined["text"]
+    assert joined["config"].get("leave_out", []) == joined["leave_out"]
 
 
 @pytest.mark.parametrize("case", WINDOWS, ids=lambda case: case["name"])
@@ -701,17 +750,23 @@ def fleet(
 
 
 @pytest.mark.parametrize(
-    ("names", "checked", "more"),
+    ("names", "checked", "silent", "more"),
     [
-        ("web1,web2,web3,linux:db,!web5", 2, ()),
-        ("web3,linux:db", 0, ()),
-        ("web1,web2,web3,linux:db,!web5", 2, ("--limit", "!web5")),
+        ("web1,web2,web3,linux:db,!web5", 2, "web3, linux:db", ()),
+        ("web3,linux:db", 0, "web3, linux:db", ()),
+        ("web1,web2,web3,linux:db,!web5", 2, "web3, linux:db", ("--limit", "!web5")),
+        ("null", 1, "web3", ()),
     ],
-    ids=["two", "none", "limit"],
+    ids=["two", "none", "limit", "a group called null"],
 )
 @pytest.mark.parametrize("core", CORES)
 def test_the_fleet_play_checks_the_hosts_that_answer(
-    core: str, names: str, checked: int, more: tuple[str, ...], tmp_path: Path
+    core: str,
+    names: str,
+    checked: int,
+    silent: str,
+    more: tuple[str, ...],
+    tmp_path: Path,
 ) -> None:
     """A check goes over every host asked for that answers, and ends with an error that names the others.
 
@@ -728,12 +783,17 @@ def test_the_fleet_play_checks_the_hosts_that_answer(
         "linux:db": {"ansible_ssh_executable": str(ssh)},
         "web5": local,
     }
-    inventory = {"linux": {"hosts": hosts}, "control": {"hosts": {"127.0.0.1": local}}}
+    inventory = {
+        "linux": {"hosts": hosts},
+        "null": {"hosts": {"web1": {}, "web3": {}}},
+        "control": {"hosts": {"127.0.0.1": local}},
+    }
     picked = ("-e", f"hyperi_hosts={names}", *more)
     code, output = fleet(core, tmp_path, inventory, "--check", *picked)
     assert code == 2, output
     assert output.count("hyperi-agent (none) would become the newest") == checked
-    assert "These hosts didn't answer and are as they were: web3, linux:db" in output
+    assert f"These hosts didn't answer and are as they were: {silent}" in output
+    assert ("linux:db doesn't answer" in output) == ("linux:db" in silent)
 
 
 @pytest.mark.parametrize("group", ["windows", "ungrouped"])
@@ -782,8 +842,9 @@ def test_a_failed_host_stops_the_fleet_once_its_batch_is_done(
     [
         (["web1", "web2"], {"hyperi_hosts": "web1"}, "The run has web2, which isn't"),
         (["web1", "ungrouped"], {}, "ungrouped is a group's name too"),
+        (["web1", "a,b"], {}, "a,b has a comma"),
     ],
-    ids=["hyperi_hosts in the inventory", "a group's name"],
+    ids=["hyperi_hosts in the inventory", "a group's name", "a comma"],
 )
 def test_the_fleet_play_stops_before_it_picks_the_wrong_hosts(
     names: list[str], given: dict[str, Any], says: str, tmp_path: Path
@@ -808,7 +869,7 @@ class Host:
         for name, does in {**OTHERS, "systemctl": SYSTEMCTL}.items():
             script = does if name == "systemctl" else f"#!/bin/sh\n{does}\n"
             self.program(f"bin/{name}", script)
-        self.program("hyperi-agent", "#!/bin/sh\necho hyperi-agent 0.6.5\n")
+        self.program("hyperi-agent", "#!/bin/sh\necho hyperi-agent 0.6.6\n")
         self.put("active", f"{active}\n")
         self.put("enabled", "enabled\n" if enabled == "masked" else f"{enabled}\n")
         if enabled == "masked":
@@ -874,7 +935,7 @@ def test_a_run_that_fails_leaves_the_service_as_it_was(
         host.put("active", "inactive\n")
         assert "The next run installs it" in host.act("putback", held)[1]
         # As the package's own scripts leave it.
-        host.program("hyperi-agent", "#!/bin/sh\necho hyperi-agent 0.6.5\n")
+        host.program("hyperi-agent", "#!/bin/sh\necho hyperi-agent 0.6.6\n")
         host.put("enabled", "enabled\n")
         if enabled != "masked":
             host.put("active", "active\n")
@@ -899,6 +960,41 @@ def test_a_run_that_fails_leaves_the_service_as_it_was(
     assert host.state() == before
 
 
+@pytest.mark.skipif(sys.platform != "linux", reason="unix.sh asks uname for the OS")
+@pytest.mark.parametrize("has_one", [True, False], ids=["a second", "the first"])
+def test_a_config_that_works_stays(has_one: bool, tmp_path: Path) -> None:
+    """The service runs on it, and nothing of the run is left beside it."""
+    host = Host(tmp_path, "active", "enabled")
+    if not has_one:
+        (tmp_path / "etc/agent.yaml").unlink()
+    code, said = host.act("configure", "false", "false", "false", config=GOOD)
+    assert code == 0, said
+    assert "changed=true" in said
+    assert host.act("finish")[0] == 0
+    assert host.state() == ("active\n", "enabled\n", GOOD, "agent.yaml")
+
+
+@pytest.mark.skipif(sys.platform != "linux", reason="unix.sh asks uname for the OS")
+@pytest.mark.parametrize("active", ["active", "inactive"])
+def test_a_first_config_that_goes_again_leaves_the_service_to_the_next_run(
+    active: str, tmp_path: Path
+) -> None:
+    """The service isn't taken for one the site stopped, and one that ran without the config still does."""
+    host = Host(tmp_path, active, "enabled")
+    (tmp_path / "etc/agent.yaml").unlink()
+    (tmp_path / "state/last-good-config.yaml").unlink()
+    host.put("cut", "")
+    host.act("configure", "false", "false", "false", config=GOOD)
+    (tmp_path / "cut").unlink(missing_ok=True)
+    found = host.read()
+    assert (found["cut"], found["stopped"]) == ("true", "false")
+    code, said = host.act("configure", "false", "false", "false", config=BAD)
+    assert code != 0
+    assert "The first config is gone again." in said
+    assert (tmp_path / "active").read_text() == f"{active}\n"
+    assert not (tmp_path / "etc/agent.yaml").exists()
+
+
 def test_a_first_config_goes_after_the_service_has_stopped(tmp_path: Path) -> None:
     """OpenRC refuses to stop an agent up to 0.6.5 that has no config."""
     whole = (ROLE / "files/unix.sh").read_text(encoding="utf-8")
@@ -917,6 +1013,38 @@ drop_first false"""
     )  # fmt: skip
     assert done.stdout == "hyperi-agent stop\n"
     assert not (tmp_path / "agent.yaml").exists()
+
+
+@pytest.mark.parametrize(
+    ("name", "text", "is_shared"),
+    [
+        ("hyperi-agent.list", "deb https://downloads.hyperi.io/x", False),
+        ("site.list", "deb [signed-by=/k/hyperi-packages.asc] https://mirror/x", True),
+        ("site.list", "deb https://mirror/x", False),
+    ],
+)
+def test_another_repo_entry_keeps_the_packaging_key(
+    name: str, text: str, is_shared: bool, tmp_path: Path
+) -> None:
+    """The role reads only what the function prints, so a tool's own complaint breaks it."""
+    whole = (ROLE / "files/unix.sh").read_text(encoding="utf-8")
+    function = re.search(r"^key_is_shared\(\) \{.*?^\}", whole, re.M | re.S)[0]
+    entries = tmp_path / "apt/sources.list.d"
+    entries.mkdir(parents=True)
+    (entries / name).write_text(text + "\n", encoding="utf-8")
+    # BusyBox's grep takes only these.
+    (tmp_path / "grep").write_text(
+        '#!/bin/sh\ncase "$*" in *--*) echo "unrecognized option"; exit 1 ;; esac\n'
+        'PATH=${PATH#*:} exec grep "$@"\n'
+    )
+    (tmp_path / "grep").chmod(0o755)
+    function = function.replace("/etc/", f"{tmp_path}/")
+    script = f"PATH={tmp_path}:$PATH\n{function}\nkey_is_shared"
+    done = subprocess.run(
+        ["/bin/sh", "-uc", script], capture_output=True, text=True,
+        encoding="utf-8", errors="replace", timeout=60, check=False,
+    )  # fmt: skip
+    assert ((done.returncode == 0), done.stdout) == (is_shared, "")
 
 
 @pytest.mark.parametrize(

@@ -290,6 +290,10 @@ fn an_override_replaces_the_config_step_or_the_logs_step() {
         let report = discover(&catalogue(), &services, section, &taken);
         assert_eq!(names(&report), left, "{name} is a listed source");
     }
+    fs::write(root.join("b.conf"), "log_dir = /x\nlog_dir = /y\n").unwrap();
+    let report = discover(&catalogue(), &services, &listed(), &HashSet::new());
+    assert_eq!(names(&report), vec!["testsvc-a-main", "testsvc-b-main"]);
+    assert_eq!(paths(&report.found[1]), vec!["/y/*.log"]);
 }
 
 #[test]
@@ -392,7 +396,7 @@ async fn a_rescan_restarts_a_service_whose_logs_changed_and_stops_one_that_went(
     assert!(eventually(Duration::from_secs(10), || fixture.delivered().len() >= 3).await);
 
     fs::write(root.join("installed"), "").unwrap();
-    tokio::time::sleep(Duration::from_secs(1)).await;
+    looked(&root).await;
     append(&one.join("app.log"), &["after it went".into()]);
     tokio::time::sleep(Duration::from_secs(1)).await;
     running.stop().await;
@@ -812,7 +816,11 @@ fn a_site_definition_beside_the_config_or_listed_is_read_and_replaces_a_built_in
     fs::write(root.join("services.d/nginx.yaml"), site(root, "nginx")).unwrap();
     fs::write(root.join("services.d/notes.txt"), "not a definition").unwrap();
     let acme = site(root, "acme-billing") + "    dataset: acme.billing\n";
-    fs::write(root.join("extra/acme.yaml"), acme).unwrap();
+    let again = format!(
+        "  - part: again\n    file: '{}/*.log'\n",
+        root.join("logs").display()
+    );
+    fs::write(root.join("extra/acme.yaml"), acme + &again).unwrap();
     fs::write(root.join("marker"), "").unwrap();
     let config = format!(
         "sink: {{ type: file, path: '{}' }}\nsources: [{{ type: file, name: a, paths: ['/x/*.log'] }}]\n\
@@ -896,6 +904,12 @@ fn a_site_definition_beside_the_config_or_listed_is_read_and_replaces_a_built_in
         ("nginx-app", Some("custom.file")),
     ];
     assert_eq!(found, want);
+    let twice = "acme-billing: its again log is not read twice: acme-billing-app reads it";
+    assert!(
+        report.skipped.iter().any(|why| why == twice),
+        "{:?}",
+        report.skipped
+    );
     assert_eq!(
         report.defined,
         [
@@ -926,7 +940,7 @@ fn a_site_definition_that_fails_a_check_stops_the_load_naming_the_file_and_the_k
     let (cfg, more) = (config.display(), root.join("more"));
     let listed = |pattern: &str| vec![pattern.to_owned()];
     // (file written to services.d, its text, discover.definitions, the whole error)
-    let cases: [(&str, String, Vec<String>, String); 10] = [
+    let cases: [(&str, String, Vec<String>, String); 11] = [
         (
             "a.yaml",
             "id: a\n".to_owned(),
@@ -1004,6 +1018,15 @@ fn a_site_definition_that_fails_a_check_stops_the_load_naming_the_file_and_the_k
             format!(
                 "{}: id: `web` is a level or an overlay in `profiles`",
                 defs.join("web.yaml").display()
+            ),
+        ),
+        (
+            "high.yaml",
+            site(root, "high"),
+            Vec::new(),
+            format!(
+                "{}: id: `high` is a level or an overlay in `profiles`",
+                defs.join("high.yaml").display()
             ),
         ),
         (

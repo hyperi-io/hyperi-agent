@@ -75,10 +75,7 @@ snapshot >"${before}"
 as_before() {
 	after=$(mktemp)
 	snapshot >"${after}"
-	cmp -s "${before}" "${after}" || {
-		left=$(diff "${before}" "${after}" | grep '^[<>]' | grep -v -e "${before}" -e "${after}" || true)
-		[ -z "${left}" ] || fail "$1 left the host changed: ${left}"
-	}
+	left=$(diff "${before}" "${after}") || fail "$1 left the host changed: ${left}"
 	id hyperi-agent >/dev/null 2>&1 && fail "$1 left the user"
 	pidof hyperi-agent >/dev/null && fail "$1 left the agent running"
 	rm -f "${after}"
@@ -96,9 +93,9 @@ printf 'sources:\n  - type: file\n    name: test\n    paths: [%s]\n    start: ol
 chmod 0777 /etc/hyperi-agent
 chmod 0666 /etc/hyperi-agent/agent.yaml
 if [ -d /run/systemd/system ]; then
-	# A short watchdog, so the test outlasts it.
+	# A short watchdog, so the test outlasts it. Pings go at half of it, so a busy host has 5 s to spare.
 	mkdir -p /run/systemd/system/hyperi-agent.service.d
-	printf '[Service]\nWatchdogSec=4\n' >/run/systemd/system/hyperi-agent.service.d/test.conf
+	printf '[Service]\nWatchdogSec=10\n' >/run/systemd/system/hyperi-agent.service.d/test.conf
 fi
 
 # A state folder on 64 MB refuses a first install and leaves nothing behind. The tmpfs is the whole
@@ -173,9 +170,9 @@ grep '"tls.summary"' "${out}" | grep -E '"status_code":"(untrusted|error|profile
 echo "ok: the TLS checks judge the host's settings"
 
 if [ -d /run/systemd/system ]; then
-	sleep 10
+	sleep 12
 	[ "$(agent_pid)" = "${pid}" ] || fail "the watchdog restarted the agent"
-	echo "ok: the watchdog kept the agent through 10 s"
+	echo "ok: the watchdog kept the agent through 12 s"
 fi
 
 # A stand-in for a collector, which writes down what it is sent and never answers.
@@ -330,8 +327,11 @@ echo "ok: the removal stopped the agent and kept the config"
 # install.sh takes off what the package manager keeps, and names what may not have been sent.
 HYPERI_AGENT_URL="${pkgs}" sh "${pkgs}/install.sh" || fail "the install over the kept config failed"
 wait_for "${running}" "the service runs after a reinstall"
-service stop
 cp /etc/hyperi-agent/agent.yaml /etc/hyperi-agent/collector.pem /root/
+rm /etc/hyperi-agent/agent.yaml
+service stop
+[ "$(agent_pid)" = 0 ] || fail "the service didn't stop once its config was gone"
+cp /root/agent.yaml /etc/hyperi-agent/
 mkdir -p /var/lib/hyperi-agent/spool
 echo "not sent" >/var/lib/hyperi-agent/spool/0.q
 : >/var/lib/hyperi-agent/spool/1.q
@@ -360,7 +360,50 @@ id hyperi-agent >/dev/null || fail "a failed package removal took the user"
 rm -r "${stubs}"
 echo "ok: --uninstall stops with everything in place when the package manager fails"
 
-sh "${pkgs}/install.sh" --uninstall >"${removal}" 2>&1 || fail "the clean removal failed: $(cat "${removal}")"
+# A folder that can't be searched may hold records, so dpkg's purge, which takes it whole, isn't run.
+if command -v dpkg >/dev/null; then
+	stubs=$(mktemp -d)
+	# shellcheck disable=SC2016 # the stub expands it.
+	printf '#!/bin/sh\n[ "$1" != /etc/hyperi-agent ] || exit 1\nexec %s "$@"\n' "$(command -v find)" >"${stubs}/find"
+	chmod +x "${stubs}/find"
+	if PATH="${stubs}:${PATH}" sh "${pkgs}/install.sh" --uninstall >"${removal}" 2>&1; then
+		fail "the removal went on past a folder it couldn't search: $(cat "${removal}")"
+	fi
+	[ -s /var/lib/hyperi-agent/spool/0.q ] || fail "a failed search took what wasn't sent"
+	rm -r "${stubs}"
+	echo "ok: --uninstall keeps everything in a folder it can't search"
+fi
+
+# A repo entry of the site's own that uses our key.
+site="" own=""
+if [ -d /etc/apt/sources.list.d ]; then
+	site=/etc/apt/sources.list.d/site.list own=/etc/apt/sources.list.d/hyperi-agent.list key=/etc/apt/keyrings/hyperi-packages.asc
+	entry="deb [signed-by=${key}] https://mirror.example/apt stable main"
+elif [ -d /etc/zypp/repos.d ] || [ -d /etc/yum.repos.d ]; then
+	folder=/etc/yum.repos.d
+	[ ! -d /etc/zypp/repos.d ] || folder=/etc/zypp/repos.d
+	site=${folder}/site.repo own=${folder}/hyperi-agent.repo key=/etc/pki/rpm-gpg/RPM-GPG-KEY-hyperi-agent
+	entry="[site]
+baseurl=https://mirror.example/rpm
+enabled=0
+gpgkey=file://${key}"
+fi
+if [ -n "${site}" ]; then
+	mkdir -p "$(dirname "${key}")"
+	for file in "${site}" "${own}"; do echo "${entry}" >"${file}"; done
+	echo "a key" >"${key}"
+fi
+
+mirror=https://mirror.example/agent
+if [ -f /etc/apk/repositories ]; then
+	cp /etc/apk/repositories /root/repositories
+	echo "${mirror}/apk/release" >>/etc/apk/repositories
+fi
+HYPERI_AGENT_REPO="${mirror}//" sh "${pkgs}/install.sh" --uninstall >"${removal}" 2>&1 || fail "the clean removal failed: $(cat "${removal}")"
+if [ -f /etc/apk/repositories ]; then
+	cmp /root/repositories /etc/apk/repositories || fail "the removal left the entry of a mirror, or took another"
+	rm /root/repositories
+fi
 kept="/etc/hyperi-agent/spool/0.q /var/lib/hyperi-agent/site/spool/0.q /var/lib/hyperi-agent/spool/0.q ${out}"
 for file in ${kept}; do
 	grep -qxF "${file}" "${removal}" || fail "the removal doesn't name ${file}: $(cat "${removal}")"
@@ -371,6 +414,11 @@ for folder in /etc/hyperi-agent /var/lib/hyperi-agent /var/log/hyperi-agent; do
 	[ "$(stat -c '%a %u' "${folder}")" = "700 0" ] || fail "what stays in ${folder} isn't root's alone"
 done
 echo "ok: --uninstall keeps the files that may hold records and names them"
+if [ -n "${site}" ]; then
+	[ ! -e "${own}" ] || fail "the removal left our repo entry"
+	[ -f "${site}" ] && [ -f "${key}" ] || fail "the removal took the site's repo entry or the key it uses"
+	rm "${site}"
+fi
 
 mkdir -p /etc/hyperi-agent
 cp /root/agent.yaml /root/collector.pem /etc/hyperi-agent/
@@ -382,8 +430,21 @@ service stop
 sh "${pkgs}/install.sh" --uninstall --purge || fail "the purge failed"
 rm -f "${removal}" "${log}" /root/agent.yaml.new
 as_before "a purge after a package install"
+[ -z "${site}" ] || [ ! -e "${key}" ] || fail "the purge left a key no repo entry uses"
 sh "${pkgs}/install.sh" --uninstall --purge || fail "a second purge failed"
 as_before "a second purge"
+# `apt purge` has postremove.sh alone.
+if command -v dpkg >/dev/null; then
+	mkdir -p /etc/hyperi-agent
+	cp /root/agent.yaml /root/collector.pem /etc/hyperi-agent/
+	replace_with "${pkgs}" || fail "the install before dpkg's own purge failed"
+	wait_for "${running}" "the service runs before dpkg's own purge"
+	# The site's mask doesn't keep the agent running.
+	[ ! -d /run/systemd/system ] || systemctl mask hyperi-agent
+	dpkg --purge hyperi-agent || fail "dpkg's own purge failed"
+	[ ! -d /run/systemd/system ] || systemctl unmask hyperi-agent
+	as_before "dpkg's own purge"
+fi
 mkdir -p /etc/hyperi-agent
 mv /root/agent.yaml /etc/hyperi-agent/agent.yaml
 mv /root/collector.pem /etc/hyperi-agent/collector.pem
@@ -463,6 +524,7 @@ if [ -d /run/systemd/system ]; then
 fi
 service stop
 HYPERI_AGENT_URL="file://${signed}" sh "${work}/install.sh" || fail "an install over a service the site had stopped failed"
+[ "$(agent_pid)" = 0 ] || fail "the tarball's install started a service the site had stopped"
 service start
 wait_for "${running}" "an install over a stopped service leaves it for the site to start"
 for file in LICENSE THIRD-PARTY-NOTICES; do
@@ -477,7 +539,10 @@ wait_for "${running}" "the service runs after a tarball upgrade"
 [ "$(stat -c %a /etc/hyperi-agent)" = 750 ] || fail "the tarball's upgrade opened the site's config folder to everyone"
 [ ! -e /usr/bin/hyperi-agent.new ] || fail "the tarball's upgrade left its copy"
 echo "ok: a tarball upgrade restarts the service and leaves the config folder's mode"
+# The site's mask doesn't keep the agent running.
+[ ! -d /run/systemd/system ] || systemctl mask hyperi-agent
 sh "${work}/install.sh" --uninstall --purge || fail "the tarball's removal failed"
+[ ! -d /run/systemd/system ] || systemctl unmask hyperi-agent
 for file in /usr/bin/hyperi-agent /usr/lib/systemd/system/hyperi-agent.service /usr/lib/systemd/system/hyperi-agent.service.d /etc/init.d/hyperi-agent /usr/share/doc/hyperi-agent; do
 	[ ! -e "${file}" ] || fail "the tarball's removal left ${file}"
 done

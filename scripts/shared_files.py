@@ -65,12 +65,15 @@ type Fetch = Callable[[str], bytes]
 
 def fetch(url: str) -> bytes:
     """Return the body at a GitHub URL."""
-    headers = {"User-Agent": "hyperi-shared-files"}
+    request = urllib.request.Request(  # noqa: S310
+        url, headers={"User-Agent": "hyperi-shared-files"}
+    )
     # Without a token the API's hourly limit is shared by everyone on the runner's address.
     token = os.environ.get("GH_TOKEN")
     if token and url.startswith("https://api.github.com/"):
-        headers["Authorization"] = f"Bearer {token}"
-    return web.retry(urllib.request.Request(url, headers=headers))  # noqa: S310
+        # A redirect can lead to another host.
+        request.add_unredirected_header("Authorization", f"Bearer {token}")
+    return web.retry(request)
 
 
 def digest(body: bytes) -> str:

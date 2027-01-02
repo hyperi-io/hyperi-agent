@@ -210,12 +210,12 @@ fn is_open_block(block: &str) -> bool {
 /// Reads the head of OpenSSH's own form: a cipher, a key derivation and its options, the number
 /// of keys, then the first public key, which opens with its type.
 fn is_open_openssh(key: &[u8]) -> bool {
-    fn field(rest: &mut &[u8]) -> Option<Vec<u8>> {
+    fn field<'a>(rest: &mut &'a [u8]) -> Option<&'a [u8]> {
         let (size, after) = rest.split_first_chunk::<4>()?;
         let size = usize::try_from(u32::from_be_bytes(*size)).ok()?;
         let (value, after) = after.split_at_checked(size)?;
         *rest = after;
-        Some(value.to_vec())
+        Some(value)
     }
     let kind = || {
         let mut rest = key.strip_prefix(b"openssh-key-v1\0")?;
@@ -223,8 +223,8 @@ fn is_open_openssh(key: &[u8]) -> bool {
         let _derivation = field(&mut rest)?;
         let _options = field(&mut rest)?;
         let (_count, mut rest) = rest.split_first_chunk::<4>()?;
-        let public = field(&mut rest)?;
-        let kind = field(&mut public.as_slice())?;
+        let mut public = field(&mut rest)?;
+        let kind = field(&mut public)?;
         Some((cipher, kind))
     };
     kind().is_some_and(|(cipher, kind)| cipher == b"none" && !kind.starts_with(b"sk-"))

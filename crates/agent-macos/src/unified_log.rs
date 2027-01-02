@@ -1262,20 +1262,29 @@ mod tests {
         );
         let UnifiedLogConfig { host, agent, .. } = config();
         let default = default_predicate(Level::START).unwrap();
-        for (own, noise, want) in [
-            (None, noise(), Some(format!("({default}){filtered}"))),
-            (None, NoiseFilter::default(), None),
-            (Some("process == \"x\""), noise(), None),
+        let high = default_predicate(Level::High).unwrap();
+        assert_ne!(default, high);
+        for (own, level, noise, want) in [
+            (None, None, noise(), Some(format!("({default}){filtered}"))),
+            (
+                None,
+                Some(Level::High),
+                noise(),
+                Some(format!("({high}){filtered}")),
+            ),
+            (None, None, NoiseFilter::default(), None),
+            (Some("process == \"x\""), None, noise(), None),
         ] {
             let section = UnifiedLogSection {
                 name: "syslog".into(),
                 predicate: own.map(str::to_owned),
-                level: None,
+                level,
                 start: StartSection::Now,
                 filters: Vec::new(),
             };
             let config = UnifiedLogConfig::from_section(&section, &host, &agent, &noise).unwrap();
-            assert_eq!(config.predicate, own.unwrap_or(&default));
+            let built_in = if level.is_some() { &high } else { &default };
+            assert_eq!(config.predicate, own.unwrap_or(built_in));
             assert_eq!(config.info, own.is_none());
             assert_eq!(config.filtered.map(|f| f.predicate), want, "{own:?}");
         }

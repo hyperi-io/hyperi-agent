@@ -192,7 +192,7 @@ Not configured or Disabled leaves the config file's value.
 
 Registry: HKLM\Software\Policies\HyperI\Agent\sink\tls, value exception (REG_SZ). Config key: sink.tls.exception.</string>
       <string id="Profiles">Profiles</string>
-      <string id="Profiles_Help">What this host collects, by name and in any order: a level (low, medium or high), overlays such as web and dns, and services such as nginx. Every name is in docs/reference/profiles.md in the hyperi-agent repo, and the id of a service definition of your own counts too. They add up. The highest level counts, and with none named it starts at medium. With sources set, a level and a service's Event Log list do nothing. The Linux, Windows and macOS endpoint integrations take the same names.
+      <string id="Profiles_Help">What this host collects, by name and in any order: a level (low, medium or high), overlays such as web and dns, and services such as nginx. Every built-in name is in docs/reference/profiles.md in the hyperi-agent repo. The id of a service definition of your own works too. They add up and the highest level counts. With none named it starts at medium. With sources set, a level and the Event Log lists of services and developer do nothing. The Linux, Windows and macOS endpoint integrations take the same names.
 
 One per line.
 
@@ -202,7 +202,7 @@ Not configured or Disabled leaves the config file's value.
 
 Registry: HKLM\Software\Policies\HyperI\Agent, value profiles (REG_MULTI_SZ). Config key: profiles.</string>
       <string id="LeaveOut">Profiles to leave out</string>
-      <string id="LeaveOut_Help">Overlays and services to turn off, whether profiles names them or the agent found them. A name in both lists is left out. It takes no level.
+      <string id="LeaveOut_Help">Overlays and services to turn off, your own definitions included, whether profiles names them or the agent found them. A name in both lists is left out. It takes no level.
 
 One per line.
 
@@ -210,10 +210,10 @@ Not configured or Disabled leaves the config file's value.
 
 Registry: HKLM\Software\Policies\HyperI\Agent, value leave_out (REG_MULTI_SZ). Config key: leave_out.</string>
       <string id="DiscoverServices">Services to discover</string>
-      <string id="DiscoverServices_Help">all reads the log files of every service found, those of a site's own definitions with them. none reads those of the services profiles names.
+      <string id="DiscoverServices_Help">all reads the logs of every service found (files, the journal or an Event Log channel), your own definitions included, bar those in leave_out. none reads those of the services profiles names.
 
 none: None of them.
-all: Every service found on this host.
+all: Every service found on this host that leave_out doesn't name.
 
 Example: all or none
 
@@ -224,6 +224,14 @@ Not configured or Disabled leaves the config file's value.
 Registry: HKLM\Software\Policies\HyperI\Agent\discover, value services (REG_SZ). Config key: discover.services.</string>
       <string id="DiscoverServices_none">none</string>
       <string id="DiscoverServices_all">all</string>
+      <string id="DiscoverContainers">Read the logs inside containers</string>
+      <string id="DiscoverContainers_Help">Also read the container logs a service's definition names, such as Docker's containers or Traefik's pods. On Linux it also adds the container to auditd's records where the agent can tell which it was.
+
+Default: false
+
+Enabled sets it true and Disabled sets it false. Not configured leaves the config file's value.
+
+Registry: HKLM\Software\Policies\HyperI\Agent\discover, value containers (REG_SZ). Config key: discover.containers.</string>
       <string id="DiscoverDefinitions">Extra service definitions</string>
       <string id="DiscoverDefinitions_Help">Service definition files, absolute paths or globs, read beside services.d/*.yaml in the config's folder. Each is held to the config's trust check.
 

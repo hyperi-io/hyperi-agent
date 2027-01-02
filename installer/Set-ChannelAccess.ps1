@@ -29,11 +29,11 @@ earlier version changed and this one leaves alone. The MSI runs it once an upgra
 earlier version still reads that channel if it comes back.
 
 .PARAMETER Sid
-The service account's SID.
+The service account's SID. The installed service's own unless it's given.
 #>
 [CmdletBinding()]
 param(
-    [Parameter(Mandatory)] [string] $Sid,
+    [string] $Sid = ([Security.Principal.NTAccount] 'NT SERVICE\HyperIAgent').Translate([Security.Principal.SecurityIdentifier]).Value,
     [switch] $Grant,
     [switch] $Tidy,
     [switch] $Revoke
@@ -54,7 +54,8 @@ function Channels {
 }
 
 function Log([string] $name) {
-    Get-WinEvent -ListLog $name -ErrorAction SilentlyContinue
+    # Any error but a channel the host doesn't have stops this channel alone.
+    try { Get-WinEvent -ListLog $name -ErrorAction Stop } catch { if ($_.FullyQualifiedErrorId -notlike 'NoMatchingLogsFound*') { throw } }
 }
 
 # The entry goes at the end of the access list, before any audit part.
@@ -144,9 +145,10 @@ if ($Grant) {
         param($name)
         $log = Log $name
         if (-not $log -or $log.IsEnabled) { return }
+        # Recorded first, so a run that is cut short still has it turned off again.
+        New-ItemProperty -Path $Enabled -Name $name -Value 1 -PropertyType DWord -Force | Out-Null
         $log.IsEnabled = $true
         $log.SaveChanges()
-        New-ItemProperty -Path $Enabled -Name $name -Value 1 -PropertyType DWord -Force | Out-Null
         Write-Host "enabled $name"
     }
 }

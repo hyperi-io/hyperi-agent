@@ -190,6 +190,7 @@ pub struct PipelineStats {
     pub scrub: Arc<Tally>,
     /// When the sink last delivered a batch, in Unix nanoseconds. 0 until it has.
     last_delivered_nanos: AtomicI64,
+    has_delivered: AtomicBool,
     /// When the oldest record read and not yet delivered or rejected was collected, in Unix
     /// nanoseconds. 0 when none waits.
     oldest_unread_nanos: AtomicI64,
@@ -299,13 +300,19 @@ impl PipelineStats {
         })
     }
 
-    /// Counts `records` as stored, and notes when. The first is logged, so a new install shows that
-    /// records get out.
+    /// Counts `records` as stored, and notes when.
     pub fn record_delivery(&self, records: u64) {
         self.delivered.fetch_add(records, Ordering::Relaxed);
         let now = unix_nanos(OffsetDateTime::now_utc());
-        if self.last_delivered_nanos.swap(now, Ordering::Relaxed) == 0 {
-            tracing::info!(records, "the first records since the start are delivered");
+        self.last_delivered_nanos.store(now, Ordering::Relaxed);
+        self.note_first_delivery();
+    }
+
+    /// Logs the first delivery since the start, so a new install shows that records get out. The
+    /// start record is one, as a quiet host can have nothing else to send for hours.
+    fn note_first_delivery(&self) {
+        if !self.has_delivered.swap(true, Ordering::Relaxed) {
+            tracing::info!("the first records since the start are delivered");
         }
     }
 
@@ -1371,6 +1378,7 @@ impl<'p> Batcher<'p> {
                     self.confirmed = true;
                     self.backoff.reset();
                     self.sink_delivered();
+                    self.stats.note_first_delivery();
                     return Ok(());
                 }
                 Delivery::Retry { after, reason } => {
@@ -2744,6 +2752,48 @@ mod tests {
         let given: Vec<Cursor> = starts.lock().unwrap()[1].values().cloned().collect();
         assert_eq!(given, [Cursor(bytes::Bytes::from_static(b"1"))]);
 
+        shutdown.cancel();
+        task.await.unwrap().unwrap();
+    }
+
+    #[tokio::test]
+    async fn an_agent_with_nothing_to_read_logs_that_its_start_record_got_out() {
+        let logged = Logged::default();
+        let writer = logged.clone();
+        let _logging = tracing::subscriber::set_default(
+            tracing_subscriber::fmt()
+                .with_ansi(false)
+                .with_writer(move || writer.clone())
+                .finish(),
+        );
+        let dir = tempfile::tempdir().unwrap();
+        let stats = Arc::new(PipelineStats::default());
+        let pipeline = Pipeline::new(
+            Vec::new(),
+            Arc::new(Gated {
+                open: Arc::new(AtomicBool::new(false)),
+            }),
+            CursorStore::open(dir.path().join("cursors")).unwrap(),
+            NdjsonFile::new(
+                dir.path().join("rejects.ndjson"),
+                crate::file_sink::Rotation {
+                    max_bytes: u64::MAX,
+                    keep: 1,
+                },
+            ),
+            record("agent", OffsetDateTime::now_utc()),
+            PipelineConfig::default(),
+            Arc::clone(&stats),
+        );
+        let shutdown = CancellationToken::new();
+        let task = tokio::spawn(pipeline.run(shutdown.clone()));
+        let said = "the first records since the start are delivered";
+        assert!(within_five_seconds(|| logged.holds(said)).await);
+        assert_eq!(
+            stats.snapshot().delivered,
+            0,
+            "the start record isn't counted"
+        );
         shutdown.cancel();
         task.await.unwrap().unwrap();
     }

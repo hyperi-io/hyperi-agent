@@ -14,6 +14,10 @@ exec 2>&1
 # `diff` and `configure` need these set above this script: the config in base64, and its SHA-1.
 hyperi_config="${hyperi_config:-}"
 hyperi_sha1="${hyperi_sha1:-}"
+# And what the config says of these, or the agent's own defaults.
+hyperi_log_level="${hyperi_log_level:-info}"
+hyperi_failing_secs="${hyperi_failing_secs:-300}"
+hyperi_max_wait_secs="${hyperi_max_wait_secs:-5}"
 
 service=hyperi-agent
 label=io.hyperi.agent
@@ -107,6 +111,8 @@ stopped() {
 	esac
 }
 
+stopped_by_site() { there "${config}" && stopped; }
+
 # Whether the service starts at boot.
 boots() {
 	case "${init}" in
@@ -117,14 +123,19 @@ boots() {
 	esac
 }
 
-# The files install.sh keeps without a purge, as they may hold the only copy of a record.
+# The files install.sh keeps without a purge, as they may hold the only copy of a record. The agent's
+# account could name one with a newline, whose second line would be read as another path.
 unsent() {
 	for in in "${folder}" "${state}"; do
-		[ ! -d "${in}" ] || find "${in}" -type f -size +0c \( -name '*.q' -o -name '*.ndjson*' \)
+		[ ! -d "${in}" ] || find "${in}" ! -path "${newline}" -type f -size +0c \( -name '*.q' -o -name '*.ndjson*' \)
 	done | sort -u
 	# The agent's own log is elsewhere on Linux, so all that is here is a file sink's.
-	if [ "${init}" != launchd ] && [ -d /var/log/hyperi-agent ]; then find /var/log/hyperi-agent -type f -size +0c; fi
+	if [ "${init}" != launchd ] && [ -d /var/log/hyperi-agent ]; then
+		find /var/log/hyperi-agent ! -path "${newline}" -type f -size +0c
+	fi
 }
+newline='*
+*'
 
 unsent_bytes() {
 	unsent | {
@@ -139,8 +150,10 @@ unsent_bytes() {
 
 # Whether another repo entry still needs HyperI's packaging key.
 key_is_shared() {
-	grep -rqs --exclude 'hyperi-agent.*' -e hyperi-packages.asc -e downloads.hyperi.io \
-		/etc/apt/sources.list /etc/apt/sources.list.d /etc/yum.repos.d /etc/zypp/repos.d
+	# BusyBox's grep has no --exclude.
+	find -L /etc/apt/sources.list /etc/apt/sources.list.d /etc/yum.repos.d /etc/zypp/repos.d -type f \
+		! -name 'hyperi-agent.*' -exec grep -qs -e hyperi-packages.asc -e downloads.hyperi.io {} \; -print 2>/dev/null |
+		grep -q .
 }
 
 # True when an uninstall that keeps unsent records would remove something.
@@ -152,9 +165,10 @@ removable() {
 		# The account has this comment when the agent's install made it.
 		[ "$(getent passwd hyperi-agent | cut -d: -f5)" != "HyperI Agent" ] || return 0
 		set -- "${program}" /usr/lib/systemd/system/hyperi-agent.service /etc/init.d/hyperi-agent \
-			/etc/apt/sources.list.d/hyperi-agent.list /etc/yum.repos.d/hyperi-agent.repo /etc/zypp/repos.d/hyperi-agent.repo \
-			/etc/pki/rpm-gpg/RPM-GPG-KEY-hyperi-agent
+			/etc/apt/sources.list.d/hyperi-agent.list /etc/yum.repos.d/hyperi-agent.repo /etc/zypp/repos.d/hyperi-agent.repo
+		grep -rqs RPM-GPG-KEY-hyperi-agent /etc/yum.repos.d /etc/zypp/repos.d || set -- "$@" /etc/pki/rpm-gpg/RPM-GPG-KEY-hyperi-agent
 		key_is_shared || set -- "$@" /etc/apt/keyrings/hyperi-packages.asc
+		! grep -qs '/hyperi-agent/apk/release$' /etc/apk/repositories || return 0
 		grep -qs '/apk/release$' /etc/apk/repositories || set -- "$@" /etc/apk/keys/hyperi-agent.rsa.pub
 	fi
 	for one in "$@"; do
@@ -219,9 +233,25 @@ before_a_cut() {
 	if there "${marker}"; then [ "$(noted "$1")" = true ]; else "$1"; fi
 }
 
+# Waits for the script of a run whose connection was cut, which goes on until its config works or is undone.
+wait_for_last() {
+	n=0
+	while pid=$(noted pid) && [ -n "${pid}" ]; do
+		# busybox has no -p, and lists every process.
+		case "$(ps -o args= -p "${pid}" 2>/dev/null || ps -o pid,args 2>/dev/null | sed -n "s/^ *${pid} //p")" in
+		*unix.sh* | *hyperi-agent-*) ;;
+		*) break ;;
+		esac
+		n=$((n + 1))
+		[ "${n}" -le 150 ] || die "Another run has been changing this host for 5 minutes, as process ${pid}."
+		sleep 2
+	done
+}
+
 # Prints one key=value a line. $1 is the file that says an endpoint integration is here.
 read_host() {
 	command -v find >/dev/null || die "This host has no find, which the role needs. Install findutils."
+	wait_for_last
 	echo "init=${init}"
 	echo "version=$(version)"
 	echo "present=$(is there "${program}")"
@@ -256,15 +286,18 @@ begin() {
 	{
 		echo "had=$(is there "${config}")"
 		echo "due=$2"
+		echo "ran=$(is running)"
 		# A host without the agent has no service to put back as it was.
 		if there "${program}"; then
-			echo "stopped=$(is stopped)"
+			# The package doesn't start the service until there is a config, so nobody stopped it then.
+			echo "stopped=$(is stopped_by_site)"
 			echo "boots=$(is boots)"
 			echo "blocked=$(is blocked)"
 		elif [ -n "${before}" ]; then
 			echo "${before}"
 		fi
 		echo "wrote=${hyperi_sha1}"
+		echo "pid=$$"
 	} >"${marker}.new"
 	mv -f "${marker}.new" "${marker}"
 }
@@ -375,12 +408,21 @@ put_back() {
 		start_again "$1"
 		echo "The config was not changed."
 	elif there "${old}"; then
-		mv -f "${old}" "${config}"
+		if ! mv -f "${old}" "${config}"; then
+			echo "The old config is in ${old}, and couldn't be put back."
+			return 1
+		fi
 		# No run starts a service the site blocks, so one that is up has the old config.
 		"$1" || blocked || restart || echo "The service didn't restart."
 		echo "The config is back as it was."
 	elif [ "$(noted had)" = false ] && there "${config}"; then
-		drop_first "$1"
+		if [ "$(noted ran)" = true ]; then
+			# It ran on a managed profile's settings alone.
+			rm -f "${config}" "${last_good}"
+			restart || echo "The service didn't restart."
+		else
+			drop_first "$1"
+		fi
 		echo "The first config is gone again."
 	else
 		start_again "$1"
@@ -411,8 +453,7 @@ undo() {
 	code=$?
 	trap - EXIT
 	trap '' HUP PIPE
-	put_back "${held}" || true
-	echo "undone=true"
+	if put_back "${held}"; then echo "undone=true"; fi
 	exit "${code}"
 }
 
@@ -481,9 +522,9 @@ still_failing() {
 	said 40 | grep 'start record not delivered' | tail -n 1
 }
 
-# What the agent says while its receiver is down, which it repeats every 5 minutes, and nothing once that works again.
+# What the agent says while its receiver is down, and repeats every sink_failing_secs, and nothing once that works again.
 failing() {
-	said 330 | grep -e 'agent starting' -e 'the first records since the start are delivered' \
+	said "$((hyperi_failing_secs + 30))" | grep -e 'agent starting' -e 'the first records since the start are delivered' \
 		-e 'the sink works again' -e 'the sink has been failing' | tail -n 1 | grep 'the sink has been failing'
 }
 
@@ -496,13 +537,14 @@ reach() {
 	die "None of the receiver's addresses answers from this host: $(echo "$*" | tr , :)."
 }
 
-# Whether the config has a log level at which the agent logs a delivery that failed and none that worked.
-is_terse() {
-	wanted | grep -Eq '"level": *"(warn|error|off)'
-}
-
 verify() {
-	terse=$(is is_terse)
+	# At these levels the agent logs a delivery that failed and none that worked.
+	case "${hyperi_log_level}" in
+	warn* | error | off) terse=true ;;
+	*) terse=false ;;
+	esac
+	# A try every 2 s.
+	tries=$((30 + hyperi_max_wait_secs / 2))
 	n=0
 	# The agent keeps a copy of the last config it started on.
 	until [ "$(sha1 "${last_good}")" = "${hyperi_sha1}" ]; do
@@ -515,11 +557,11 @@ verify() {
 		n=$((n + 1))
 		case "$(delivered)" in
 		yes) break ;;
-		no) [ "${n}" -le 30 ] || die "The agent delivered nothing in a minute. $(reason)" ;;
+		no) [ "${n}" -le "${tries}" ] || die "The agent delivered nothing in $((tries * 2)) s. $(reason)" ;;
 		*)
-			if [ "${n}" -ge 30 ] || { [ "${n}" -ge 5 ] && ! "${terse}"; }; then
+			if [ "${n}" -ge "${tries}" ] || { [ "${n}" -ge 5 ] && ! "${terse}"; }; then
 				why=$(still_failing)
-				[ -z "${why}" ] || die "The agent delivered nothing in a minute. ${why}"
+				[ -z "${why}" ] || die "The agent delivered nothing in $((tries * 2)) s. ${why}"
 				echo "note=The agent's log doesn't say whether its deliveries work, so this run doesn't know."
 				break
 			fi

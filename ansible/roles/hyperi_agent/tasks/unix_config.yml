@@ -77,6 +77,9 @@
           rm -f "$0"
           hyperi_config={{ hyperi_agent_text | b64encode }}
           hyperi_sha1={{ hyperi_agent_sha1 }}
+          hyperi_log_level={{ hyperi_agent_log_level | quote }}
+          hyperi_failing_secs={{ hyperi_agent_failing_secs }}
+          hyperi_max_wait_secs={{ hyperi_agent_max_wait_secs }}
           {{ lookup('ansible.builtin.file', 'unix.sh') }}
         dest: "{{ hyperi_agent_script.path }}"
         mode: "0600"
@@ -94,7 +97,7 @@
       register: hyperi_agent_diff
       changed_when: false
       check_mode: false
-      # Ansible ends the play for a host it lost, and the file on this machine would stay.
+      # Ansible ends the play for a host it lost, and the file on the controller would stay.
       ignore_unreachable: true
       when: ansible_diff_mode and hyperi_agent_show_config | bool
 
@@ -177,7 +180,7 @@
 
     - name: Run the site's own arrival check
       ansible.builtin.include_tasks: "{{ hyperi_agent_arrival_check }}"
-      when: hyperi_agent_arrival_check != ''
+      when: hyperi_agent_arrival_check != '' and not hyperi_agent_held | bool
 
     - name: End the run on this host
       ansible.builtin.script:

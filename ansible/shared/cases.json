@@ -1,5 +1,5 @@
 {
-  "about": "Each case is one host. groups are the groups it is in and their variables, host its own, own the role's list. It has to give profiles, and the other lists it names, or stop with error. A role whose default is a level adds it where profiles has none.",
+  "about": "Each case is the host host1, run with ANSIBLE_TRANSFORM_INVALID_GROUP_CHARS=never so that a group keeps its name. groups are the groups it is in and their variables, host its own, own the role's list. It has to give profiles, and the other lists it names, or stop with error. A role whose default is a level adds it where profiles has none.",
   "cases": [
     {"name": "nothing set", "os": "linux", "groups": {}, "profiles": []},
     {"name": "one group", "os": "linux", "groups": {"all": {"hyperi_profiles_all": ["low"]}}, "profiles": ["low"]},
@@ -39,11 +39,14 @@
     {"name": "an empty value", "os": "linux", "groups": {"all": {"hyperi_profiles_all": null}}, "error": "hyperi_profiles_all has to be a list"},
     {"name": "an empty list", "os": "linux", "groups": {"all": {"hyperi_profiles_all": []}}, "error": "hyperi_profiles_all has to be a list"},
     {"name": "an undefined name in a list", "os": "linux", "groups": {"all": {"hyperi_profiles_all": ["low", "{{ site_profile }}"]}}, "error": "hyperi_profiles_all"},
+    {"name": "a number in a list", "os": "linux", "groups": {"all": {"hyperi_profiles_all": ["low", 5]}}, "error": "hyperi_profiles_all has to be a list of names with at least one in it"},
     {"name": "a name that is no profile", "os": "linux", "groups": {"all": {"hyperi_profiles_all": ["low", "wbe"]}}, "error": "hyperi_profiles_all names wbe, which is no profile"},
     {"name": "a name in leave_out that is no profile", "os": "linux", "groups": {"all": {"hyperi_leave_out": ["wbe"]}}, "error": "hyperi_leave_out names wbe, which is no profile"},
-    {"name": "leave_out as a string", "os": "linux", "groups": {"all": {"hyperi_leave_out": "web"}}, "error": "hyperi_leave_out has to be a list"},
+    {"name": "leave_out as a string", "os": "linux", "groups": {"all": {"hyperi_leave_out": "web"}}, "error": "hyperi_leave_out has to be a list of names, such as [web]."},
     {"name": "a level in leave_out", "os": "linux", "groups": {"all": {"hyperi_leave_out": ["low"]}}, "error": "hyperi_leave_out takes no level"},
     {"name": "a typo stops the play when the role's own list is set", "os": "linux", "groups": {"all": {"hyperi_profiles_al": ["low"]}}, "own": ["low"],
-     "error": "hyperi_profiles_al is set"}
+     "error": "hyperi_profiles_al is set"},
+    {"name": "a name in the role's own list that is no profile", "os": "linux", "groups": {}, "own": ["wbe"], "error": "_profiles names wbe, which is no profile"},
+    {"name": "the role's own list as a string", "os": "linux", "groups": {}, "own": "low", "error": "_profiles has to be a list of names, such as [web]."}
   ]
 }

@@ -212,7 +212,6 @@ fn shared_data(host: &dyn Host) -> Result<Option<PathBuf>, String> {
 ///
 /// Why a part of it wasn't read, as that may name another.
 fn named_data(host: &dyn Host, config: &Path) -> Result<Option<PathBuf>, String> {
-    let mut classify = |file: &Path, line: &str| classify(host, file, line);
     let mut reader = Reader::new(host).each_time();
     let settings = reader.settings(config, "#", &mut classify);
     let unread = [reader.passed.refused, reader.passed.notes].concat();
@@ -549,7 +548,6 @@ impl Handler for PostgreSql {
         config: &Path,
     ) -> Result<Logs, Missing> {
         let mut reader = Reader::new(host).each_time();
-        let mut classify = |file: &Path, line: &str| classify(host, file, line);
         let settings = reader.settings(config, "#", &mut classify);
         let mut values: BTreeMap<String, String> = BTreeMap::new();
         for setting in settings {
@@ -581,7 +579,7 @@ impl Handler for PostgreSql {
     }
 }
 
-fn classify(host: &dyn Host, file: &Path, line: &str) -> Item {
+fn classify(file: &Path, line: &str) -> Item {
     let Some((key, value)) = setting(line) else {
         return Item::Skip;
     };
@@ -591,14 +589,10 @@ fn classify(host: &dyn Host, file: &Path, line: &str) -> Item {
             patterns: vec![resolve(dir, &value)],
             required: key.eq_ignore_ascii_case("include"),
         },
-        "include_dir" => {
-            let folder = resolve(dir, &value);
-            Item::Include {
-                patterns: vec![folder.join("*.conf")],
-                // Debian's config includes a `conf.d` that starts empty.
-                required: !host.exists(&folder),
-            }
-        }
+        "include_dir" => Item::Include {
+            patterns: vec![resolve(dir, &value).join("*.conf")],
+            required: false,
+        },
         _ => Item::Setting(key, value),
     }
 }

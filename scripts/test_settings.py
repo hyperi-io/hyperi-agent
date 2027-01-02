@@ -328,53 +328,57 @@ def test_the_page_has_the_tables() -> None:
         settings.filled("no marks", FILES[settings.SHARED])
 
 
+# A service definition, a site's own check and Ansible's requirements.yml each have one of these.
+NOT_A_CONFIG = {"id", "read", "collections"}
+
+
 def examples() -> Iterator[Any]:
-    """Yield each YAML block of the docs that sets something at the config's top level."""
+    """Yield each YAML block of the docs that shows some of the agent's config."""
     for page in [rules.ROOT / "README.md", *sorted(rules.ROOT.glob("docs/*.md"))]:
         text = page.read_text(encoding="utf-8")
         for block in re.finditer(r"(?ms)^```yaml\n(.*?)^```", text):
-            value = yaml.safe_load(block[1])
-            if isinstance(value, dict) and value.keys() & CONFIG["properties"].keys():
+            # YAML 1.1 reads `off` as false, and the agent as a word.
+            value = yaml.safe_load(re.sub(r"(?m): (on|off)$", r": '\1'", block[1]))
+            if isinstance(value, list) or not value.keys() & NOT_A_CONFIG:
                 line = text.count("\n", 0, block.start()) + 1
                 yield pytest.param(value, id=f"{page.name}:{line}")
 
 
 @pytest.mark.parametrize("example", list(examples()))
-def test_a_yaml_example_names_settings_the_agent_has(example: dict[str, Any]) -> None:
-    """An example leaves required settings out, so its names alone are checked."""
-    assert list(unknown(example, CONFIG, "")) == []
+def test_a_yaml_example_is_part_of_a_config(example: Any) -> None:
+    """An example holds what the schema allows, with the settings it leaves out left unasked."""
+    assert rules.schema_faults("", example, partial(CONFIG)) == []
 
 
-def unknown(value: Any, node: dict[str, Any], at: str) -> Iterator[str]:
-    """Yield each name in an example that the schema doesn't have there."""
-    nodes = list(options(node))
-    if isinstance(value, list):
-        inner = [one["items"] for one in nodes if "items" in one]
-        for each in value if inner else ():
-            yield from unknown(each, {"anyOf": inner}, at)
-        return
-    if not isinstance(value, dict):
-        return
-    known: dict[str, list[dict[str, Any]]] = {}
-    for one in nodes:
-        for name, child in one.get("properties", {}).items():
-            known.setdefault(name, []).append(child)
-    is_open = any(one.get("additionalProperties") not in (None, False) for one in nodes)
-    for name, child in value.items():
-        if name in known:
-            yield from unknown(child, {"anyOf": known[name]}, f"{at}.{name}")
-        elif known and not is_open:
-            yield f"{at}.{name}"
+@pytest.mark.parametrize(
+    "example",
+    [
+        {"attack_label": True},
+        {"sink": {"type": "http", "endpoint": "https://receiver.example.com"}},
+        {"discover": {"overrides": {"nps": {"pathz": []}}}},
+    ],
+)
+def test_an_example_with_a_wrong_name_fails(example: Any) -> None:
+    """A name of another kind of sink, or inside a map of settings, is wrong as well."""
+    assert rules.schema_faults("", example, partial(CONFIG)) != []
 
 
-def options(node: dict[str, Any]) -> Iterator[dict[str, Any]]:
-    """Yield a schema node and every one it can stand for."""
-    while "$ref" in node:
-        node = CONFIG["$defs"][node["$ref"].rpartition("/")[2]]
-    yield node
-    for key in ("anyOf", "oneOf", "allOf"):
-        for one in node.get(key, ()):
-            yield from options(one)
+def partial(node: Any) -> Any:
+    """Return a schema that lets any setting be left out."""
+    if isinstance(node, list):
+        return [partial(one) for one in node]
+    if not isinstance(node, dict):
+        return node
+    found = {}
+    for key, one in node.items():
+        if key == "not":
+            found[key] = one
+        elif key == "oneOf":
+            # Without what each kind requires, a part can be more than one of them.
+            found["anyOf"] = partial(one)
+        elif key != "required" or isinstance(one, dict):
+            found[key] = partial(one)
+    return found
 
 
 if __name__ == "__main__":

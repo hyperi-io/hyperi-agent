@@ -22,7 +22,7 @@ On Unix a symbolic link in place of any of these files is rejected, so a config 
 
 Service discovery holds every service config file it reads to the same check, and on Linux every include, unit file and `envvars` file too. Where the data goes stays in the agent's own config. On Linux:
 
-- A definition's `config_owners` may own that service's files too, as stock PostgreSQL (`postgres`) and slapd (`openldap`, `ldap`) install them. That account's own group, the one with its name, may write them too, because Debian's Redis and Valkey packages ship them that way.
+- A definition's `config_owners` may own that service's files too, as stock PostgreSQL (`postgres`) and OpenLDAP (`openldap`, `ldap`) install them. The account's main group may write them too where it has the account's name, because Debian's Redis and Valkey packages ship them that way.
 - When one of those accounts is trusted to read a config, the agent reads only the log files that account owns, checked as each file is opened. So a config it owns can't point the agent at `/etc/shadow` or another account's file.
 - A link is followed only when the link and its folder pass the check too.
 - A log folder those configs name may have any owner. It's rejected only when it, or a folder above it, is writable by anyone without the sticky bit.
@@ -43,11 +43,11 @@ macOS doesn't compare the opened path, so a watched folder's fixed part there sh
 
 ## Credentials in events
 
-Every log the agent reads is [scrubbed](filters.md#scrubbing) for credentials and personal data by default. On Windows the default selection also masks passwords and tokens in process command lines and PowerShell script blocks before a record leaves the source. It masks both the event's fields and its rendered `message`, and [filters](filters.md#masks-on-the-windows-default) lists what it matches. On a Mac without the macOS endpoint integration it masks the arguments of a denied `sudo` for [a tool that takes a password](filters.md#masks-on-the-macos-default), such as `dscl`. The integration's spool gets the scrub alone. `collection.keep_credentials: true` turns those masks off and leaves the scrub on.
+Every log the agent reads is [scrubbed](filters.md#scrubbing) for credentials and personal data by default. On Windows the default selection also masks passwords and tokens in process command lines and PowerShell script blocks before a record leaves the source. It masks both the event's fields and its rendered `message` ([what it matches](filters.md#masks-on-the-windows-default)). On a Mac without the macOS endpoint integration it masks the arguments of a denied `sudo` for [a tool that takes a password](filters.md#masks-on-the-macos-default), such as `dscl`. The integration's spool gets the scrub alone. `collection.keep_credentials: true` turns those masks off and leaves the scrub on.
 
 ## Files in people's homes
 
-With `secrets.scan` on, the agent reads files that their owners can change, with the agent's own rights. [Counting files that hold tokens](secret-files.md) lists them.
+With `secrets.scan` on, the agent on Linux and macOS uses its own rights to read [files](secret-files.md) that their owners can change.
 
 - Inside a home each folder and file is opened from the one above it and never through a link. It has to be on the same disk and owned by the home's owner. In `secrets.folders` and `/Users/Shared` a file can be anybody's.
 - A home that is itself a link is followed when root or the agent's account made the link and nobody else can replace it.

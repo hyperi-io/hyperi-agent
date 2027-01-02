@@ -134,7 +134,9 @@ jobs:
           git config user.name "hypersec-ci-bot[bot]"
           git config user.email "246025198+hypersec-ci-bot[bot]@users.noreply.github.com"
           git switch -c "$branch"
-          files=(attack/attack.json attack/LICENSE-MITRE.txt attack/pin.json)
+          terms=LICENSES/mitre-attack-LicenseRef-MITRE-ATTACK.txt
+          cp attack/LICENSE-MITRE.txt "$terms"
+          files=(attack/attack.json attack/LICENSE-MITRE.txt attack/pin.json "$terms")
           git add "${files[@]}"
           git commit -m "$title"
           gh auth setup-git

@@ -537,12 +537,12 @@ fn choose_list(path: &Path, dir: &Path) -> Option<Chosen> {
     }
 }
 
-/// Says which of `channels` has an `XPath` the Event Log refuses.
+/// Says which of `channels` has an `XPath` the Event Log refuses, or is one nobody can read.
 #[cfg(windows)]
 fn refused_xpath(channels: &[query::ChannelQuery]) -> Result<(), String> {
     channels.iter().try_for_each(|q| match ffi::probe(&q.xml) {
         Err(code) if code.is_bad_query() => Err(eventlog::refused_by_the_log(q, code)),
-        _ => Ok(()),
+        _ => eventlog::undelivered(&q.channel).map_or(Ok(()), Err),
     })
 }
 

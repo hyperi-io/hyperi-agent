@@ -8,11 +8,11 @@ hyperi-agent and the endpoint integrations for Linux, Windows and macOS grew up 
 - Event rules: what to collect, the known noise to leave out and the [ATT&CK labels](attack-labels.md).
 - The [TLS check](checks.md): the profiles it compares with and the record it sends.
 - Ansible: the same inventory groups, playbook steps and removal rules in each [collection](../ansible/README.md).
-- Settings and words: each thing has one name, in code, config and docs.
+- Settings and words: each setting has one name in the integrations and the Ansible roles, and each thing one word in the docs.
 
 ## Settings and words
 
-`leave_out` is `hyperi_leave_out` in Ansible, `-LeaveOut` in PowerShell and `--leave-out` in a shell. A setting for one Ansible role has the role's name in front, such as `hyperi_agent_profiles`. A switch is `true` or `false`. CI in each repo fails on another name, type or default and on an old name.
+`leave_out` is `hyperi_leave_out` in Ansible and `-LeaveOut` in the Windows integration's PowerShell. A setting for one Ansible role has the role's name in front, such as `hyperi_agent_profiles`. A switch is `true` or `false`. In `agent.yaml` `tls_check_profile` is `checks.tls.profile`, `containers` is `discover.containers` and the receiver is under `sink`. CI in each repo fails on another name, type or default and on an old name.
 
 <!-- settings: written by scripts/settings.py -->
 <details>
@@ -39,7 +39,7 @@ hyperi-agent and the endpoint integrations for Linux, Windows and macOS grew up 
 | `receiver_tls_client_cert_file` | empty | The host's certificate, for a receiver that asks for one | Linux |
 | `receiver_tls_client_key_file` | empty | The key of that certificate | Linux |
 | `receiver_tls_server_name` | empty | The name the certificate has to have. Empty, the address | Linux |
-| `receiver_tls_verify` | `true` | `false` encrypts and checks no certificate | Linux |
+| `receiver_tls_verify` | `true` | `false`, or `relp-tls` with no client files, checks none | Linux |
 | `state` | `present` | `absent` takes the product off the host | all |
 | `uninstall` | `false` | What `state: absent` is in a script | all |
 | `purge` | `false` | Takes the unsent records off as well | all |
@@ -66,7 +66,7 @@ The integrations set up what the OS has: auditd and rsyslog, Sysmon and Windows 
 
 ## Coming from an older version
 
-No old name still works. Put everything in one `profiles` list, such as `[high, iis, tls-check]`.
+No old name still works. On Windows `dns` and `dhcp` still load, as the overlays. Put everything in one `profiles` list, such as `[high, iis, tls-check]`.
 
 | Before | Now |
 |---|---|
@@ -77,4 +77,14 @@ No old name still works. Put everything in one `profiles` list, such as `[high, 
 | `collection.overlays.add: [sql]` | `profiles: [mssql]` |
 | `collection.overlays.remove: [dc]` | `leave_out: [ad-ds]` |
 | `checks.tls.enabled: true` | `profiles: [tls-check]` |
+| `discover.services: [nginx]` | `profiles: [nginx]` |
+| `discover.exclude: [nginx]` | `leave_out: [nginx]` |
+| services `httpd`, `slapd`, `crio` | `apache`, `openldap`, `cri-o` |
+| Windows services `dns`, `dhcp` | `dns-server`, `dhcp-server` |
+| Windows services `adfs`, `adcs` | `ad-fs`, `ad-cs` |
+| `hyperi_audit_forward: false`, in the Linux integration | `hyperi_forward: false` |
 | `outputs=hyperi-agent`, in the macOS integration | `forward=false` |
+
+A service in `profiles` has its log files read where the agent has a definition of it, which `collection.overlays` never did. Its container logs need `discover.containers: true`.
+
+Rename the id in `discover.overrides` too. A renamed service's sources and datasets take the new name, such as `apache-access` and `apache.access`, so update your receiver's routes. No position is stored under the new name. Lines written while the agent was stopped for the upgrade can be missed.

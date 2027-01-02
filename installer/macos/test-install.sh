@@ -151,10 +151,11 @@ echo "ok: launchd runs the program from a folder only root can write"
 
 # A reinstall from a local folder skips the check, and replaces the running agent.
 starts=$(grep -c 'agent starting' /Library/Logs/HyperI/agent.log)
+deliveries=$(grep -c 'the first records since the start are delivered' /Library/Logs/HyperI/agent.log)
 env HYPERI_AGENT_URL="${pkgs}" sh "${installer}" >"${work}/install.out" 2>&1 || fail "the reinstall failed: $(cat "${work}/install.out")"
-delivered=$(grep -e 'agent starting' -e 'the first records since the start are delivered' /Library/Logs/HyperI/agent.log | tail -n 1)
 grep -q 'its first records are delivered' "${work}/install.out" || fail "the reinstall does not say the agent delivered: $(cat "${work}/install.out")"
-case "${delivered}" in *'are delivered'*) ;; *) fail "the reinstall took the last run's delivery as its own" ;; esac
+[ "$(grep -c 'the first records since the start are delivered' /Library/Logs/HyperI/agent.log)" -gt "${deliveries}" ] ||
+	fail "the reinstall took the last run's delivery as its own"
 wait_for "p=\$(agent_pid); [ -n \"\$p\" ] && [ \"\$p\" != ${first} ]" "a reinstall restarts the daemon"
 # The reload below needs the new agent's start line, which it logs once its SIGHUP watch runs.
 wait_for "[ \$(grep -c 'agent starting' /Library/Logs/HyperI/agent.log) -gt ${starts} ]" "the reinstalled agent has started"

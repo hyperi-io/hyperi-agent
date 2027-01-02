@@ -653,13 +653,21 @@ function Check([bool] $ok, [string] $what) { if (-not $ok) { throw $what } }
 $sid = 'S-1-5-32-546'
 $script = Join-Path $installer 'Remove-AgentData.ps1'
 function Remove-Data([string] $data, [string] $purge) {
-    (& powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File $script -Data "$data\." -State "$data\state\." -Sid $sid -Purge "$purge ") -join "`n"
+    (& powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File $script -Data "$data\." -Sid $sid -Purge "$purge ") -join "`n"
+    if ($LASTEXITCODE) { throw "the script exited $LASTEXITCODE" }
 }
 function Add-Data([string] $data) {
     foreach ($name in 'agent.yaml', 'state\agent.log', 'state\cursors\cursors.json') { Add-Text "$data\$name" 'x' }
     Add-Text "$data\state\spool\1.q" ''
     foreach ($name in $records) { Add-Text "$data\$name" 'x' }
-    & icacls.exe "$data\state" /grant "*${sid}:(OI)(CI)(M)" | Out-Null
+    foreach ($folder in $data, "$data\state") {
+        & icacls.exe $folder /grant "*${sid}:(OI)(CI)(M)" | Out-Null
+        if ($LASTEXITCODE) { throw "icacls exited $LASTEXITCODE" }
+    }
+}
+function HasAccess([string] $path) {
+    $rules = [IO.File]::GetAccessControl($path).GetAccessRules($true, $true, [Security.Principal.SecurityIdentifier])
+    [bool]($rules | Where-Object { $_.IdentityReference.Value -eq $sid })
 }
 function Add-Text([string] $path, [string] $text) {
     New-Item -ItemType Directory -Force (Split-Path $path) | Out-Null
@@ -668,16 +676,20 @@ function Add-Text([string] $path, [string] $text) {
 function Get-Files([string] $data) { (Get-ChildItem $data -Recurse -Force -File -ErrorAction SilentlyContinue | ForEach-Object { $_.FullName.Substring($data.Length + 1) } | Sort-Object) -join ' ' }
 
 # A site can put its state_dir or a file sink's output inside the agent's own folders.
-$records = @('state\out.ndjson', 'state\rejects.ndjson.1', 'state\site\spool\0.q', 'state\spool\0.q')
+$records = @('out.ndjson', 'state\out.ndjson', 'state\rejects.ndjson.1', 'state\site\spool\0.q', 'state\spool\0.q')
 $data = Join-Path $dir 'HyperI\Agent'
 Add-Data $data
+# The service's account can put a link in its own folder.
+$theirs = Join-Path $dir 'theirs'
+Add-Text "$theirs\secret.txt" 'x'
+New-Item -ItemType Junction -Path "$data\state\link" -Value $theirs | Out-Null
+foreach ($name in $records) { Check (HasAccess "$data\$name") "the account has no access to $name to lose" }
 $said = Remove-Data $data ''
+Check (Test-Path "$theirs\secret.txt") "it went through the link: $said"
+Check (-not (Test-Path "$data\state\link")) "the link stays: $said"
 Check ((Get-Files $data) -eq ($records -join ' ')) "left $(Get-Files $data): $said"
-Check ($said -like '*4 file(s) may hold records*spool\0.q*') "said $said"
-foreach ($name in $records) {
-    $rules = [IO.File]::GetAccessControl("$data\$name").GetAccessRules($true, $true, [Security.Principal.SecurityIdentifier])
-    Check (-not ($rules | Where-Object { $_.IdentityReference.Value -eq $sid })) "the account still has access to $name"
-}
+Check ($said -like '*5 file(s) may hold records*spool\0.q*') "said $said"
+foreach ($name in $records) { Check (-not (HasAccess "$data\$name")) "the account still has access to $name" }
 $said = Remove-Data $data '1'
 Check (-not (Test-Path (Split-Path $data))) "a purge left $(Get-Files $data): $said"
 
@@ -694,11 +706,47 @@ Check (Test-Path (Join-Path $dir 'link')) 'the link itself was removed'
 # The MSI runs a copy it leaves in the install folder.
 $copy = Join-Path $dir 'Programs\HyperI\Agent\uninstall.ps1'
 Add-Text $copy ([IO.File]::ReadAllText($script))
-& powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File $copy -Copy -Data "$dir\none\Agent" -State "$dir\none\Agent\state" -Sid $sid
+& powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File $copy -Copy -Data "$dir\none\Agent" -Sid $sid
+if ($LASTEXITCODE) { throw "the script exited $LASTEXITCODE" }
 Check (-not (Test-Path (Join-Path $dir 'Programs\HyperI'))) 'the copy or its folder was left'
 Check (Test-Path (Join-Path $dir 'Programs')) 'a folder that is not ours was removed'
 "#;
     powershell(script);
+}
+
+#[test]
+fn a_folder_being_emptied_cannot_be_moved_or_followed_elsewhere() {
+    let script = r#"
+$Purge = '1'
+$script:kept = @()
+$theirs = Join-Path $dir 'theirs'
+$state = Join-Path $dir 'Agent\state'
+New-Item -ItemType Directory $theirs, $state | Out-Null
+[IO.File]::WriteAllText("$theirs\secret.txt", 'x')
+[IO.File]::WriteAllText("$state\agent.log", 'x')
+
+# Each look at a link comes while the folder it is in is being emptied.
+$world = @{ moved = @(); looks = 0 }
+function IsLink($item) {
+    $world.looks++
+    foreach ($folder in $state, (Split-Path $state)) {
+        try { [IO.Directory]::Move($folder, "$folder.moved"); $world.moved += $folder } catch { Write-Verbose $_.Exception.Message }
+    }
+    $false
+}
+Clear-Folder (New-Object IO.DirectoryInfo $state)
+Check ($world.looks -eq 1 -and $world.moved.Count -eq 0) "looked $($world.looks) times and moved $($world.moved)"
+Check (@(Get-ChildItem $state -Force).Count -eq 0) 'a file was left'
+
+# The link comes after the look for one.
+function IsLink($item) { $false }
+[IO.Directory]::Delete($state)
+New-Item -ItemType Junction -Path $state -Value $theirs | Out-Null
+$said = Clear-Folder (New-Object IO.DirectoryInfo (Split-Path $state)) 6>&1
+Check ("$said" -like '*was not removed: it led to*theirs through a link*') "said $said"
+Check ((Get-ChildItem $theirs -Force).Name -eq 'secret.txt') 'it went through the link'
+"#;
+    powershell(&format!("{}{script}", functions_of("Remove-AgentData.ps1")));
 }
 
 #[test]

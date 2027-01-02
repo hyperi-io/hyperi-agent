@@ -66,14 +66,14 @@ syslog_rfc5424 = { version = ">=0.11.1, <0.12" }
 sysinfo = { version = ">=0.40.5, <0.41", default-features = false, features = ["network", "system"] }
 rusqlite = { version = ">=0.44.0, <0.45", default-features = false, features = ["bundled"] }
 roxmltree = { version = ">=0.21.3, <0.22" }
-rustix = { version = ">=1.1.6, <2", default-features = false, features = ["std", "time"] }
+rustix = { version = ">=1.1.7, <2", default-features = false, features = ["std", "time"] }
 schemars = { version = ">=1.2.3, <2", default-features = false, features = ["derive", "std"] }
 serde = { version = ">=1.0.229, <2", features = ["derive", "rc"] }
 serde_json = { version = ">=1.0.157, <2" }
 serde_ignored = { version = ">=0.1.14, <0.2" }
 sha2 = { version = ">=0.11.3, <0.12" }
 tempfile = { version = ">=3.27.0, <4" }
-thiserror = { version = ">=2.0.21, <3" }
+thiserror = { version = ">=2.0.24, <3" }
 tikv-jemallocator = { version = ">=0.8.0, <0.9" }
 time = { version = ">=0.3.55, <0.4", features = ["formatting", "local-offset", "parsing", "serde"] }
 tokio = { version = ">=1.55.0, <2", features = ["rt-multi-thread", "macros", "sync", "time", "fs"] }

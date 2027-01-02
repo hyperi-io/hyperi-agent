@@ -19,8 +19,11 @@ esac
 rm -f /usr/lib/systemd/system/hyperi-agent.service.d/old-systemd.conf
 rmdir /usr/lib/systemd/system/hyperi-agent.service.d 2>/dev/null || true
 if [ -d /run/systemd/system ]; then
-	systemctl disable --now hyperi-agent.service || true
+	systemctl stop hyperi-agent.service || true
+	systemctl disable hyperi-agent.service || true
 elif command -v rc-update >/dev/null; then
 	rc-service hyperi-agent stop || true
 	rc-update del hyperi-agent default || true
 fi
+# systemctl leaves it for a unit the site masked, and doesn't run in an image build.
+rm -f /etc/systemd/system/multi-user.target.wants/hyperi-agent.service

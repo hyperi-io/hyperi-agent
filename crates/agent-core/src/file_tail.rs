@@ -512,11 +512,20 @@ struct Head {
 
 impl Head {
     fn of(bytes: &[u8]) -> Self {
-        let digest = Sha256::digest(bytes);
+        Self::of_parts([bytes, &[]])
+    }
+
+    /// The head of two runs of bytes, one after the other.
+    fn of_parts(parts: [&[u8]; 2]) -> Self {
+        let mut digest = Sha256::new();
+        for part in parts {
+            digest.update(part);
+        }
+        let digest = digest.finalize();
         let mut hash = [0_u8; 16];
         hash.copy_from_slice(&digest[..16]);
         Self {
-            len: u16::try_from(bytes.len()).unwrap_or(u16::MAX),
+            len: u16::try_from(parts[0].len() + parts[1].len()).unwrap_or(u16::MAX),
             hash,
         }
     }
@@ -684,17 +693,15 @@ impl TailWindow {
         self.kept.extend_from_slice(tail);
     }
 
-    /// The bytes from `start` up to `end`, when the window holds them all.
-    fn bytes(&self, start: u64, end: u64) -> Option<Vec<u8>> {
+    /// The bytes from `start` up to `end`, when the window holds them all: those in `kept`, then
+    /// those in `chunk`.
+    fn bytes(&self, start: u64, end: u64) -> Option<[&[u8]; 2]> {
         let from = usize::try_from(start.checked_sub(self.start)?).ok()?;
         let to = usize::try_from(end.checked_sub(self.start)?).ok()?;
         let split = self.kept.len();
-        if from >= split {
-            return self.chunk.get(from - split..to - split).map(<[u8]>::to_vec);
-        }
-        let mut bytes = self.kept[from..to.min(split)].to_vec();
-        bytes.extend_from_slice(self.chunk.get(..to.saturating_sub(split))?);
-        Some(bytes)
+        let kept = self.kept.get(from.min(split)..to.min(split))?;
+        let chunk = from.saturating_sub(split)..to.saturating_sub(split);
+        Some([kept, self.chunk.get(chunk)?])
     }
 }
 
@@ -850,17 +857,20 @@ impl Tracked {
     }
 
     /// The bytes read just before `offset`, unless they are gone.
-    fn mark_at(&self, offset: u64) -> Option<Mark> {
+    fn before(&self, offset: u64) -> Option<[&[u8]; 2]> {
         let len = tail_len(offset, self.first);
         if len == 0 {
-            let before = Vec::new();
-            return Some(Mark { at: offset, before });
+            return Some([&[], &[]]);
         }
         let mut known = std::iter::once(&self.mark).chain(&self.held);
         if let Some(mark) = known.find(|mark| mark.at == offset) {
-            return Some(mark.clone());
+            return Some([&mark.before, &[]]);
         }
-        let before = self.tail_window.bytes(offset - len, offset)?;
+        self.tail_window.bytes(offset - len, offset)
+    }
+
+    fn mark_at(&self, offset: u64) -> Option<Mark> {
+        let before = self.before(offset)?.concat();
         Some(Mark { at: offset, before })
     }
 
@@ -885,8 +895,8 @@ impl Tracked {
     /// The check of the bytes just before `offset`. The file isn't read again for it, as they could
     /// be another filling's by now, whose lines before the offset would never be read.
     fn tail(&self, offset: u64) -> Head {
-        if let Some(mark) = self.mark_at(offset) {
-            return Head::of(&mark.before);
+        if let Some(before) = self.before(offset) {
+            return Head::of_parts(before);
         }
         debug_assert!(false, "no mark was kept for {offset}");
         // One no file passes sends its lines again, where an empty one could lose some.
@@ -1339,7 +1349,16 @@ impl Tail {
                     None if first => History::All,
                     None => History::Nothing,
                 };
-                self.track(stream, (path, real), opened, history, &mut moved)?;
+                let from_end = self.config.start == Start::Now && history != History::Nothing;
+                self.track(stream.clone(), (path, real), opened, history, &mut moved)?;
+                let is_known = self.tracked.contains_key(&stream)
+                    || self.dormant.contains_key(&stream)
+                    || self.binary.contains(&stream)
+                    || self.ctx.cursors.contains_key(&stream);
+                if from_end && !is_known {
+                    // The next listing would read what couldn't be read now from its start.
+                    note_unopened(&mut self.unopened, path, io::ErrorKind::ResourceBusy);
+                }
             }
         }
         self.keep_hidden(&mut seen);
@@ -1865,6 +1884,12 @@ impl Tail {
                 }
             },
         );
+        if let Ok((Opened { file, .. }, _)) = &opened
+            && file.is_lent()
+        {
+            note_unopened(&mut self.unopened, path, io::ErrorKind::ResourceBusy);
+            return None;
+        }
         let (Opened { file, index }, head) = match opened {
             Ok(opened) => {
                 if self.unopened.remove(path).is_some() {
@@ -2055,7 +2080,6 @@ impl Tail {
                 // A file shorter than a byte order mark may be growing into one, so it is read
                 // from the head and settled again.
                 _ if from_end && size >= MAX_BOM as u64 => {
-                    // The next listing reads a file that failed here from its start.
                     let Ok(end) = text_end(&mut file, size, bom, text) else {
                         return Ok(());
                     };
@@ -2642,6 +2666,10 @@ impl Shaper<'_> {
                 let mut sent = None;
                 for stream in Stream::ALL {
                     sent = self.take_run(tracked, stream)?.max(sent);
+                    // This may be the torn end of a line cut at the limit.
+                    if let Some(cut) = tracked.cuts[stream.slot()].last_mut() {
+                        cut.to.get_or_insert_with(|| line.end.max(line.start + 1));
+                    }
                 }
                 line.bytes = raw;
                 line.origin = Some(Origin::Unparsed(reason));

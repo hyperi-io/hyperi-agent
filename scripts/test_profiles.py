@@ -16,6 +16,7 @@
 """Tests for scripts/profiles.py, and for how scripts/wef_lists.py places a rule."""
 
 import copy
+import subprocess
 import sys
 
 import coverage_page
@@ -173,6 +174,15 @@ def test_a_source_from_a_heavier_level_says_so() -> None:
     assert said == "unified log (no integration)<br>unified log (from `high`)"
 
 
+@pytest.mark.parametrize("quote", ["'", '"'])
+def test_a_rule_of_a_provider_alone_names_it(quote: str) -> None:
+    """A query with no event ids is shown by its provider, in either quote."""
+    xpath = f"*[System[Provider[@Name={quote}AD FS Auditing{quote}]]]"
+    rule = {"select": [{"channel": "Security", "xpath": xpath}]}
+    found = list(coverage_page.from_queries(rule, [], []))
+    assert found == [(("Security, all of AD FS Auditing", ""), set())]
+
+
 def test_a_pipe_stays_in_its_cell() -> None:
     """A table's row keeps its number of cells."""
     assert coverage_page.row_of("a|b", "c") == "| a&#124;b | c |"
@@ -190,7 +200,7 @@ def test_a_pipe_stays_in_its_cell() -> None:
 )
 def test_the_event_ids_of_a_query_are_read(xpath: str, ids: list[int]) -> None:
     """A list, a range and a whole channel."""
-    assert coverage_page.event_ids(xpath) == ids
+    assert coverage_page.rules.event_ids(xpath) == ids
 
 
 def test_two_standards_with_one_id_are_refused() -> None:
@@ -233,6 +243,7 @@ def test_the_profiles_here_are_whole() -> None:
         ({"attack": ["T9999"]}, "T9999 is not in"),
         (on("linux", "low", attack=["T9999"]), "T9999 is not in"),
         ({"asks": ["hipaa 1"]}, "of no standard"),
+        (on("linux", "low", asks=["hipaa 1"]), "of no standard"),
         ({"normal_on": [{"overlay": "nginx", "tell": "x"}]}, "nginx is no overlay"),
         ({"normal_on": [{"overlay": "web", "tell": "x"}] * 2}, "web is twice"),
         ({"id": "signed-in"}, "two goals have this id"),
@@ -329,6 +340,35 @@ def test_a_logged_command_shows_each_goal_of_its_key() -> None:
 def test_a_definition_says_what_it_reads(os: str, id: str, kinds: set[str]) -> None:
     """Container logs wait for a setting, so the page has them apart."""
     assert profiles.reads(os, id) == kinds
+
+
+# A line of each service's config that starts programs, and one that doesn't.
+STARTS = {
+    "dnsmasq": ("dhcp-scriptuser = dnsmasq", "#dhcp-scriptuser=dnsmasq"),
+    "freeradius": ("\tntlm_auth = /usr/bin/ntlm_auth", "#\tntlm_auth = /bin/x"),
+    "isc-dhcpd": ('execute ("/bin/x");', '# execute("/bin/x");'),
+    "kea": (
+        '"library": "/usr/lib/libdhcp_run_script.so"',
+        '// "libdhcp_run_script.so"',
+    ),
+    "openvpn": ("route-pre-down /etc/openvpn/down.sh", "update-resolv up"),
+    "postgresql": ("archive_command = 'cp %p /x'", "archive_command = ''"),
+}
+
+
+def test_each_pattern_for_a_service_that_starts_programs_matches_its_config() -> None:
+    """The integrations give these to `grep -E`."""
+    found = {}
+    for row in profiles.rows(FILES, "services"):
+        on_linux = row["on"].get("linux", {})
+        if starts := on_linux.get("starts_programs_if"):
+            lines = "\n".join(STARTS[row["id"]])
+            command = ["grep", "-E", "--", starts["line"]]
+            ran = subprocess.run(  # noqa: S603
+                command, input=lines, capture_output=True, encoding="utf-8", check=True
+            )
+            found[row["id"]] = ran.stdout
+    assert found == {id: f"{line}\n" for id, (line, _) in STARTS.items()}
 
 
 @pytest.mark.parametrize("kind", ["goals", "schema"])

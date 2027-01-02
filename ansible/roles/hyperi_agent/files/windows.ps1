@@ -37,6 +37,10 @@ param(
     [string] $StartMode = '',
     [string] $Fresh = 'False',
     [string] $Receivers = '',
+    # What the config says, or the agent's own defaults.
+    [string] $LogLevel = 'info',
+    [int] $FailingSecs = 300,
+    [int] $MaxWaitSecs = 0,
     [string] $Purge = 'False',
     # What installer/Remove-AgentData.ps1 holds.
     [string] $Remover = '',
@@ -55,7 +59,10 @@ $ConfigFile = Join-Path $Folder 'agent.yaml'
 $NewFile = Join-Path $Folder '.agent.yaml.new'
 $OldFile = Join-Path $Folder '.agent.yaml.old'
 # There from the first change of a run to its end, so one cut short shows. Start-Run says what is in it.
-$Marker = Join-Path $Folder '.deploying'
+# Only an administrator can write here, and any user can make $Folder before the first install.
+$Marker = 'HKLM:\SOFTWARE\HyperI\AgentDeploy'
+# SYSTEM, Administrators and TrustedInstaller.
+$Admins = 'S-1-5-18', 'S-1-5-32-544', 'S-1-5-80-956008885-3418522649-1831038044-1853292631-2271478464'
 # The copy the agent keeps of the last config it started on, and starts on when it has no other.
 $LastGood = Join-Path $State 'last-good-config.yaml'
 # Where in the agent's log this run began.
@@ -93,9 +100,7 @@ function Get-ConfigHash {
     $found = Get-Item -LiteralPath $ConfigFile -Force -ErrorAction SilentlyContinue
     if (-not $found -or $found.PSIsContainer -or $found.Attributes -band [IO.FileAttributes]::ReparsePoint) { return '' }
     $owner = (Get-Acl -LiteralPath $ConfigFile).GetOwner([Security.Principal.SecurityIdentifier]).Value
-    # SYSTEM, Administrators, TrustedInstaller and the service's own account.
-    $trusted = 'S-1-5-18', 'S-1-5-32-544', 'S-1-5-80-956008885-3418522649-1831038044-1853292631-2271478464', $ServiceSid
-    if ($owner -notin $trusted) { return '' }
+    if ($owner -notin ($Admins + $ServiceSid)) { return '' }
     return Get-Sha1 $ConfigFile
 }
 
@@ -141,8 +146,33 @@ function Test-Signature([byte[]] $Data, [byte[]] $Signature) {
 
 # What the run that made the marker noted as `$Name`.
 function Get-Noted([string] $Name) {
-    if (-not (Test-Path -LiteralPath $Marker)) { return '' }
-    return [string] ([IO.File]::ReadAllLines($Marker) -match "^$Name=" -replace "^$Name=" | Select-Object -First 1)
+    $key = Get-Item -LiteralPath $Marker -ErrorAction SilentlyContinue
+    if ($key) { return [string] $key.GetValue($Name) }
+    return ''
+}
+
+# Stops where somebody else could turn what this does to the folder on another one.
+function Assert-Folder {
+    foreach ($path in (Split-Path $Folder), $Folder) {
+        $item = Get-Item -LiteralPath $path -Force -ErrorAction SilentlyContinue
+        if (-not $item) { continue }
+        if ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) { throw "$path is a link. Remove it, and run the role again." }
+        $owner = (Get-Acl -LiteralPath $path).GetOwner([Security.Principal.SecurityIdentifier])
+        if ($owner.Value -in $Admins) { continue }
+        $name = try { $owner.Translate([Security.Principal.NTAccount]).Value } catch { $owner.Value }
+        throw "$path belongs to $name and not to Windows or its administrators. Look at what is in it, remove it, and run the role again."
+    }
+}
+
+# Waits for the script of a run whose connection was cut, which goes on until its config works or is undone.
+function Wait-LastRun {
+    for ($try = 1; $id = Get-Noted 'process'; $try++) {
+        $last = Get-Process -Id $id -ErrorAction SilentlyContinue
+        # Windows gives a number out again.
+        if (-not $last -or [string] $last.StartTime.ToFileTimeUtc() -ne (Get-Noted 'began')) { return }
+        if ($try -ge 150) { throw "Another run has been changing this host for 5 minutes, as process $id." }
+        Start-Sleep -Seconds 2
+    }
 }
 
 # Undoes what a run that was cut short left, then notes that this one is changing the host.
@@ -153,20 +183,23 @@ function Start-Run {
         [void] (Restore-Config)
         $Ansible.Changed = $true
     }
-    $notes = @(
-        "had=$(Test-Path -LiteralPath $ConfigFile)"
-        "due=$($Action -eq 'install')"
-        "stopped=$Stopped"
-        "mode=$StartMode"
-        "wrote=$Sha1"
-    )
-    [IO.File]::WriteAllLines($Marker, [string[]] $notes)
+    $notes = @{
+        had = Test-Path -LiteralPath $ConfigFile
+        due = $Action -eq 'install'
+        stopped = $Stopped
+        ran = $Ran
+        mode = $StartMode
+        wrote = $Sha1
+        process = $PID
+        began = (Get-Process -Id $PID).StartTime.ToFileTimeUtc()
+    }
+    [void] (New-Item -Path $Marker -Force)
+    foreach ($name in $notes.Keys) { Set-ItemProperty -LiteralPath $Marker -Name $name -Value ([string] $notes[$name]) }
 }
 
 function Complete-Run {
-    foreach ($file in $NewFile, $OldFile, $Marker) {
-        if (Test-Path -LiteralPath $file) { [IO.File]::Delete($file) }
-    }
+    if (Test-Path -LiteralPath $Folder) { foreach ($file in $NewFile, $OldFile) { [IO.File]::Delete($file) } }
+    if (Test-Path -LiteralPath $Marker) { Remove-Item -LiteralPath $Marker -Force }
 }
 
 function Install-Agent {
@@ -183,6 +216,13 @@ function Install-Agent {
     }
     $feed = [Text.Encoding]::UTF8.GetString($bytes) | ConvertFrom-Json
     if ($Version -and $feed.version -ne $Version) { throw "$base/feed.json is for $($feed.version), not $Version" }
+    if (-not $Version) {
+        # As installer/Update-HyperIAgent.ps1 does. The feed of a version that was asked for stays as it was made.
+        if ($feed.channel -ne 'release') { throw "$base/feed.json is for the $($feed.channel) channel" }
+        $expires = [DateTimeOffset]::Parse([string] $feed.expires, [Globalization.CultureInfo]::InvariantCulture)
+        if ($expires -le [DateTimeOffset]::UtcNow) { throw "$base/feed.json expired at $($feed.expires)" }
+        if ($feed.hold) { throw "HyperI has put $($feed.version) on hold: $($feed.hold). Set hyperi_agent_version to install another." }
+    }
     if ($feed.msi -notmatch '^[A-Za-z0-9._-]+\.msi$') { throw "$base/feed.json names $($feed.msi), which is no MSI" }
     $msi = Join-Path $Ansible.Tmpdir $feed.msi
     Invoke-WebRequest -Uri "$base/$($feed.msi)" -OutFile $msi -UseBasicParsing
@@ -194,6 +234,8 @@ function Install-Agent {
         }
         $arguments = @("/i `"$msi`"")
         if ($Version) { $arguments += 'ALLOWDOWNGRADE=1' }
+        # Without it Windows Installer puts nothing back of a version that is installed, its service included.
+        if ((Get-ProductCode) -and (Get-Version) -eq $feed.version) { $arguments += 'REINSTALL=ALL' }
         $restart = Invoke-Msi $arguments
     } finally {
         $lock.Dispose()
@@ -247,7 +289,11 @@ function Write-Config {
     [IO.File]::SetAccessControl($NewFile, $owner)
     $run = Invoke-Program 'validate', '--config', $NewFile
     if ($run.Code) { throw "The agent rejects the new config: $($run.Said)" }
-    if (Test-Path -LiteralPath $ConfigFile) { [IO.File]::Move($ConfigFile, $OldFile) }
+    if (Test-Path -LiteralPath $ConfigFile) {
+        # Start-Run has put back what a run cut short left, so one that is here is nobody's.
+        [IO.File]::Delete($OldFile)
+        [IO.File]::Move($ConfigFile, $OldFile)
+    }
     [IO.File]::Move($NewFile, $ConfigFile)
     $Ansible.Changed = $true
 }
@@ -329,9 +375,9 @@ function Get-Ago([int] $Seconds) {
     [datetime]::UtcNow.AddSeconds(-$Seconds).ToString("yyyy-MM-dd'T'HH:mm:ss", [Globalization.CultureInfo]::InvariantCulture)
 }
 
-# What the agent says while its receiver is down, which it repeats every 5 minutes, and nothing once that works again.
+# What the agent says while its receiver is down, and repeats every sink_failing_secs, and nothing once that works again.
 function Get-Failing {
-    $from = Get-Ago 330
+    $from = Get-Ago ($FailingSecs + 30)
     $last = ''
     foreach ($line in Get-LogLine) {
         if ($line -match 'agent starting|the first records since the start are delivered|the sink works again') { $last = '' }
@@ -371,15 +417,17 @@ function Test-Agent([bool] $Started) {
         Start-Sleep -Seconds 2
     }
     # At these levels the agent logs a delivery that failed and none that worked.
-    $terse = $Config -match '"level": *"(warn|error|off)'
+    $terse = $LogLevel -match '^(warn|error|off)'
+    # A try every 2 s.
+    $tries = 30 + [Math]::Floor($MaxWaitSecs / 2)
     $note = ''
     for ($try = 1; $Started; $try++) {
         $delivery = Get-Delivery
         if ($delivery -eq 'yes') { break }
-        if ($delivery -eq 'no' -and $try -ge 30) { throw "The agent delivered nothing in a minute. $(Get-Reason)" }
-        if ($delivery -eq 'quiet' -and $try -ge $(if ($terse) { 30 } else { 5 })) {
+        if ($delivery -eq 'no' -and $try -ge $tries) { throw "The agent delivered nothing in $($tries * 2) s. $(Get-Reason)" }
+        if ($delivery -eq 'quiet' -and $try -ge $(if ($terse) { $tries } else { 5 })) {
             $why = Get-StillFailing
-            if ($why) { throw "The agent delivered nothing in a minute. $why" }
+            if ($why) { throw "The agent delivered nothing in $($try * 2) s. $why" }
             $note = "The agent's log doesn't say whether its deliveries work, so this run doesn't know."
             break
         }
@@ -416,23 +464,29 @@ function Restore-Config {
             [IO.File]::Delete($ConfigFile)
             $said = 'The first config is gone again.'
             $run = 'stop'
+            # The copy of that config, which the agent would start on.
+            [IO.File]::Delete($LastGood)
         }
     }
+    # One that ran with no config file has its config from Group Policy.
+    $ran = (Get-Noted 'ran') -eq 'True'
     try {
         if ((Test-Path -LiteralPath $Marker) -and (Get-AgentService)) {
             $stay = (Get-Noted 'stopped') -eq 'True'
             if ($stay -or $run) { Stop-Agent }
-            # A service that is disabled can't start.
+            if (-not $stay -and ($ran -or (Test-Path -LiteralPath $ConfigFile))) {
+                # A service that is disabled can't start, and one can have been running when it was.
+                if ((Get-AgentService).StartMode -eq 'Disabled') { Set-StartMode 'Manual' }
+                Start-Service -Name $Service
+            }
             Set-StartMode (Get-Noted 'mode')
-            if (-not $stay -and (Test-Path -LiteralPath $ConfigFile)) { Start-Service -Name $Service }
         }
     } catch {
         $said += " The service isn't as it was: $($_.Exception.Message)"
     }
-    if ($run -eq 'stop') {
-        foreach ($file in $LastGood, (Join-Path $State 'last-good-policy.json')) {
-            if (Test-Path -LiteralPath $file) { [IO.File]::Delete($file) }
-        }
+    if ($run -eq 'stop' -and -not $ran) {
+        $policy = Join-Path $State 'last-good-policy.json'
+        if (Test-Path -LiteralPath $policy) { [IO.File]::Delete($policy) }
     }
     Complete-Run
     return $said
@@ -453,12 +507,12 @@ function Remove-Found([string] $Path) {
     }
 }
 
-# The files the uninstall keeps without a purge, as they may hold the only copy of a record.
 # Windows PowerShell takes the name of a missing folder as a filter, and searches the one above it.
 function Get-Below([string] $Path) {
     if (Test-Path -LiteralPath $Path) { Get-ChildItem -LiteralPath $Path -Recurse -Force -ErrorAction SilentlyContinue }
 }
 
+# The files the uninstall keeps without a purge, as they may hold the only copy of a record.
 function Get-Record {
     @(Get-Below $Folder |
         Where-Object { -not $_.PSIsContainer -and $_.Length -and ($_.Extension -eq '.q' -or $_.Name -like '*.ndjson*') })
@@ -483,7 +537,7 @@ function Remove-EmptyParent {
 function Remove-Data {
     $script = Join-Path $Ansible.Tmpdir 'Remove-AgentData.ps1'
     [IO.File]::WriteAllText($script, $Remover)
-    $given = '-Data', $Folder, '-State', $State, '-Sid', $ServiceSid, '-Purge', $(if ($Purge -eq 'True') { '1' } else { '0' })
+    $given = '-Data', $Folder, '-Sid', $ServiceSid, '-Purge', $(if ($Purge -eq 'True') { '1' } else { '0' })
     $said = @(& "$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -NonInteractive -ExecutionPolicy Bypass -File $script @given)
     if ($LASTEXITCODE) { throw "Remove-AgentData.ps1 exited ${LASTEXITCODE}: $($said -join ' ')" }
     $said | Where-Object { $_ -match ' was not removed: | is a link$| still lets the service account in: ' }
@@ -543,6 +597,7 @@ function Remove-Agent {
         [void] $Took.Add($Folder)
         if ($Check -ne 'True') { $left += @(Remove-Data) }
     }
+    Remove-Found $Marker
     $left += @(Remove-AccountProfile)
     if ($Took.Count -and $Check -ne 'True') { Remove-EmptyParent }
     $Ansible.Changed = $Took.Count -gt 0
@@ -593,8 +648,12 @@ if ($Action -in 'install', 'remove') {
     Set-Acl -LiteralPath $Ansible.Tmpdir -AclObject $access
 }
 $Took = New-Object Collections.ArrayList
+Assert-Folder
 switch ($Action) {
-    'read' { Read-HostState }
+    'read' {
+        Wait-LastRun
+        Read-HostState
+    }
     'install' { Install-Agent }
     'configure' { Set-Config }
     'putback' { $Ansible.Result = @{ said = Restore-Config }; $Ansible.Changed = $true }

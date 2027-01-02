@@ -46,6 +46,12 @@
         quiet: true
         fail_msg: "{{ inventory_hostname }} is a group's name too, and Ansible reads it as the group."
 
+    - name: Check that the host's name has no comma
+      ansible.builtin.assert:
+        that: "',' not in inventory_hostname"
+        quiet: true
+        fail_msg: "{{ inventory_hostname }} has a comma, and Ansible reads it as more than one host."
+
     - name: Check the host's settings
       ansible.builtin.include_role:
         name: hyperi.agent.hyperi_agent
@@ -84,15 +90,16 @@
         hyperi_agent_silent: >-
           {{ ansible_play_hosts_all | zip(ansible_play_hosts_all | map('extract', hostvars, 'hyperi_agent_answers'))
              | rejectattr(1) | map('first') | list }}
-      # An inventory can name this machine 127.0.0.1.
+      # An inventory can name the controller 127.0.0.1.
       delegate_to: "{{ hostvars.localhost.inventory_hostname }}"
       delegate_facts: true
       run_once: true
 
 - name: Deploy the agent
   # The comma keeps a name with a colon whole. A syntax check has no hostvars.
+  # By default flatten drops a group called null, and exclusions alone are every other host.
   hosts: >-
-    {{ [hyperi_hosts | default('linux:linux_legacy:windows:macos')] | flatten
+    {{ [hyperi_hosts | default('linux:linux_legacy:windows:macos')] | flatten(skip_nulls=false)
        + (hostvars | default({'localhost': {}})).localhost.hyperi_agent_silent | default([])
        | map('regex_replace', '^(.*)$', '!\1,') | list }}
   gather_facts: false

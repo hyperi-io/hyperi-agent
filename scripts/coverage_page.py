@@ -53,7 +53,6 @@ SYSMON = "win-sysmon"
 WITHOUT = {"sysmon": "no Sysmon", "audit": "no integration"}
 # The one profile whose events the agent can leave to the endpoint integration.
 COMPLIANCE = "compliance"
-MAX_EVENT_ID = 0xFFFF
 SCHEMA = {
     "type": "object",
     "properties": {
@@ -71,7 +70,7 @@ SCHEMA = {
                         "items": {
                             "type": "integer",
                             "minimum": 0,
-                            "maximum": MAX_EVENT_ID,
+                            "maximum": rules.MAX_EVENT_ID,
                         },
                         "uniqueItems": True,
                     },
@@ -82,24 +81,24 @@ SCHEMA = {
     "required": ["format", "goals"],
     "additionalProperties": False,
 }
-PROVIDER = re.compile(r"Provider\[@Name='([^']+)'")
 INTRO = """\
 <!-- Written from docs/data/coverage.json and rules/ by scripts/coverage_page.py. Don't edit it here. -->
 
 # What each profile shows
 
-Each row is one thing that happens on a host, the [profiles](../profiles.md) that show it, any one of which is enough, and where the agent reads it. Most of these events are somebody doing their job, so each row has the everyday work that looks the same.
+Each row is one thing that happens on a host. It names the [profiles](../profiles.md) that show it (any one is enough unless the limits say otherwise) and where the agent reads it. Most of these events are somebody doing their job, and the everyday cause says what that work is.
 
 - The agent reads what the host records and sets no audit rules. What a row reads from auditd, Sysmon, Endpoint Security or the file check needs the [endpoint integration](../endpoint-alignment.md) for that OS. On Linux and Windows, rules of your own that record the same also do.
-- Windows writes most Security events only once auditing for them is on, and some roles need [auditing of their own](../windows-logs.md). `validate --explain` names the audit settings it finds off on a host. It can't see the audit entry a file or a directory object needs, so those rows say it.
-- On a Windows host with no Sysmon, Windows' own program starts (4688) stand in from `medium`. They have a program's arguments only with the policy "Include command line in process creation events" on.
-- The ATT&CK ids are the techniques an event is relevant to, not a finding.
-- The three endpoint integrations share this list, so a row means the same thing on each.
+- Windows writes most Security events only once auditing for them is on. Some roles need [auditing of their own](../windows-logs.md). Run `validate --explain` as an administrator to see the audit settings that are off on a host. It can't see AD FS's setting or the audit entry a file or a directory object needs. Those rows say so.
+- On a Windows host whose Sysmon log is missing or off, Windows' own program starts (4688) stand in from `medium`. They have a program's arguments only with the policy "Include command line in process creation events" on.
+- "Each service" is each one the endpoint integration's rules list a path or a tool for.
+- An ATT&CK id is a technique the event is relevant to. It doesn't mean an attack was found.
+- The three endpoint integrations share this list. A row means the same thing on each.
 """
 STANDARDS = """\
 ## What the standards ask for
 
-The controls that want one of these events. A control asks for more than the event, such as how long to keep it and who reviews it, and that part is yours. The `compliance` profile is for what the STIGs and CIS name and no level has, and the endpoint integrations set it up.
+The controls that want one of these events. A control asks for more than the event (how long to keep it, who reviews it) and that part is yours. The `compliance` profile is for what the STIGs and CIS name and no level has. The endpoint integrations set it up.
 """
 
 type Sources = Mapping[str, Sequence[int]]
@@ -152,19 +151,13 @@ def heavier(files: rules.Files, os: str, source: str, by: Iterable[str]) -> str 
     return next((one for one in rules.LEVELS if shows(files, os, source, one)), None)
 
 
-def event_ids(xpath: str) -> list[int]:
-    """Return the event ids a Windows query asks for."""
-    found = {int(id) for id in rules.ONE_EVENT.findall(xpath)}
-    for first, last in rules.SPAN.findall(xpath):
-        found.update(range(int(first), min(int(last), MAX_EVENT_ID) + 1))
-    return sorted(found)
-
-
 def rule_ids(rule: rules.Rule) -> set[int]:
     """Return the event ids a collect rule asks for, none where it takes a whole log."""
     if isinstance(rule["select"], str):
         return set()
-    return {id for query in rule["select"] for id in event_ids(query.get("xpath", ""))}
+    return {
+        id for query in rule["select"] for id in rules.event_ids(query.get("xpath", ""))
+    }
 
 
 def faults(files: rules.Files, shown: Goals) -> Iterator[str]:
@@ -223,9 +216,9 @@ def from_queries(
     for query in rule["select"]:
         xpath = query.get("xpath", "")
         channel = query["channel"].removeprefix("Microsoft-Windows-")
-        asks = set(event_ids(xpath))
-        if not ids and (provider := PROVIDER.search(xpath)):
-            channel = f"{channel}, all of {provider[1]}"
+        asks = set(rules.event_ids(xpath))
+        if not ids and (provider := rules.PROVIDER.search(xpath)):
+            channel = f"{channel}, all of {provider[2]}"
         if not asks or asks.intersection(ids):
             yield (channel, tail), asks.intersection(ids) or set(ids)
 
@@ -294,12 +287,15 @@ def asked(files: rules.Files) -> Iterator[str]:
     names = {row["id"]: row["name"] for row in profiles.rows(files, "standards")}
     wanted: dict[tuple[str, str], list[str]] = {}
     for goal in profiles.rows(files, "goals"):
-        asks = {*goal.get("asks", ())}
-        for on in goal["on"].values():
-            asks.update(on.get("asks", ()))
-        for ask in asks:
+        asks = [(ask, "") for ask in goal.get("asks", ())]
+        asks += [
+            (ask, f" ({profiles.OSES[os]})")
+            for os, on in goal["on"].items()
+            for ask in on.get("asks", ())
+        ]
+        for ask, where in asks:
             standard, _, clause = ask.partition(" ")
-            wanted.setdefault((standard, clause), []).append(goal["what"])
+            wanted.setdefault((standard, clause + where), []).append(goal["what"])
     yield from ("| Control | Events |", "|---|---|")
     for (standard, clause), events in sorted(wanted.items()):
         yield row_of(f"{names[standard]} {clause}".rstrip(), "<br>".join(events))

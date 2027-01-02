@@ -1172,12 +1172,42 @@ fn a_definition_that_breaks_a_check_is_refused_naming_its_key() {
             "copies.glob: give a glob",
         ),
         (
+            format!(
+                "os: linux\ncopies: {{ glob: [{{ pattern: '/a/*', instance: x, except: '*.old' }}] }}\n{LOG}"
+            ),
+            "copies.glob[0]: `*.old` is not an absolute path",
+        ),
+        (
+            format!(
+                "{ok}values: {{ a: {{ const: 'x,y' }} }}\nlogs: [{{ part: p, each: {{ value: a, split: ',' }} }}]"
+            ),
+            "`split` goes on an `each` that reads the setting itself",
+        ),
+        (
             format!("os: linux\ncopies: {{ glob: [{{ patern: '/a/*', instance: x }}] }}\n{LOG}"),
             "patern",
         ),
         (
             format!("{ok}config: [optional_files: []]\nformat: ini\n{LOG}"),
             "config[0]: give a file",
+        ),
+        (
+            format!("{ok}config: [unit_env: {{ unit: [], var: A }}]\nformat: ini\n{LOG}"),
+            "config[0]: give a unit and a variable",
+        ),
+        (
+            format!("{ok}config: [unit_arg: {{ unit: [], flag: -c }}]\nformat: ini\n{LOG}"),
+            "config[0]: give a unit and a flag",
+        ),
+        (
+            format!(
+                "{ok}config: [file: /a]\nformat: ini\nvalues: {{ a: {{ setting: b, section_as: '' }} }}\n{LOG}"
+            ),
+            "values.a: `section_as` is empty",
+        ),
+        (
+            format!("{ok}values: {{ a: {{ const: '/a:/b', split: ':' }} }}\n{LOG}"),
+            "values.a: `split` can make more than one value",
         ),
         (
             format!("{ok}config: [optional_files: [/a]]\nformat: xml\n{LOG}"),
@@ -1266,8 +1296,10 @@ fn a_keyvalue_config_skips_blocks_documents_defaults_and_names_other_settings() 
     let conf = "#  TAG: acc\n#Default:\n# acc daemon:/var/d.log squid\na: /v/colon.log\n\
                 b \"/v/q q.log\" extra\nblk {\n  a /v/inner.log\n}\nbase = /srv\n\
                 log = $base/x.log\nbad = $missing/x.log\nlist = /v/1.log:/v/2.log\nloop = $loop/x\n";
-    let host = Mem::default().file("/c/kv.conf", conf);
-    let cases: [(&str, Want<'_>); 9] = [
+    let long = "x".repeat(3000);
+    let conf = format!("{conf}long = {long}\ntwice = $long$long\nover = {long}{long}\n");
+    let host = Mem::default().file("/c/kv.conf", &conf);
+    let cases: [(&str, Want<'_>); 11] = [
         ("{ setting: a }", Ok(&["-/p /v/colon.log"])),
         ("{ setting: b, word: 1 }", Ok(&["-/p /v/q q.log"])),
         (
@@ -1290,6 +1322,14 @@ fn a_keyvalue_config_skips_blocks_documents_defaults_and_names_other_settings() 
         (
             "{ setting: bad, expand_settings: true }",
             Err(&["`$missing/x.log` names a variable the config does not set"]),
+        ),
+        (
+            "{ setting: twice, expand_settings: true }",
+            Err(&["a setting is over 4096 bytes with its variables filled"]),
+        ),
+        (
+            "{ setting: over, expand_settings: true }",
+            Err(&["a setting is over 4096 bytes with its variables filled"]),
         ),
         (
             "{ setting: none, default: /v/dflt.log }",
@@ -1975,6 +2015,13 @@ fn every_built_in_parses_names_its_file_and_is_compiled_in() {
             .find(|e| e.origin == Origin::BuiltIn(path))
             .unwrap();
         assert_eq!(*path, format!("catalogue/{}/{}.yaml", entry.os, entry.id));
+    }
+    for id in crate::checks::Shared::built_in().unwrap().services.keys() {
+        let defined = catalogue.entry_on(id, "linux").is_some();
+        assert!(
+            defined,
+            "the TLS check reads `{id}`, which no definition finds"
+        );
     }
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../catalogue");
     for os in std::fs::read_dir(&root).unwrap() {

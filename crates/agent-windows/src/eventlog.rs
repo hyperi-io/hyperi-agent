@@ -44,7 +44,7 @@ const WAIT: Duration = Duration::from_millis(500);
 const RETRY: Duration = Duration::from_secs(60);
 /// Events taken per `EvtNext`, at most. Above 31 the call can fail with error 1734, and large
 /// events can make it fail below that, so a stream halves its batch on 1734.
-const BATCH: usize = 31;
+pub(crate) const BATCH: usize = 31;
 /// Kinds of event whose provider's message tables are kept open, more than a host reads. An event
 /// names its own provider, so any account that can write one can name another.
 const MAX_PUBLISHERS: usize = 512;
@@ -148,11 +148,8 @@ pub fn build(
         ));
     };
     for q in &mut channels {
-        if let Ok(Some(kind)) = ffi::unsubscribable(&q.channel) {
-            return Err(invalid(format!(
-                "channel {} is of type {kind}, which the Event Log delivers to no subscriber",
-                q.channel
-            )));
+        if let Some(why) = undelivered(&q.channel) {
+            return Err(invalid(why));
         }
         let mut probed = ffi::probe(&q.xml);
         if let Err(code) = probed
@@ -191,6 +188,14 @@ pub fn build(
         optional: section.optional_channels.clone(),
         start: section.start,
     })))
+}
+
+/// Says why no subscriber gets what `channel` holds, where that is so.
+pub(crate) fn undelivered(channel: &str) -> Option<String> {
+    let kind = ffi::unsubscribable(channel).ok()??;
+    Some(format!(
+        "channel {channel} is of type {kind}, which the Event Log delivers to no subscriber"
+    ))
 }
 
 /// Says which query of a list the Event Log refused.

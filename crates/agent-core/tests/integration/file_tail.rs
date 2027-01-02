@@ -10,6 +10,7 @@ use std::fs::{self, File};
 use std::io;
 use std::num::NonZeroU32;
 use std::path::Path;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime};
 
@@ -2365,12 +2366,12 @@ async fn the_rest_of_a_cut_container_line_is_dropped_with_the_cursor_held_inside
     append(&log, &[piece(3, 'b'), piece(4, 'c'), piece(5, 'd')]);
     let running = fixture.start(tail.clone());
     assert!(eventually(WAIT, || fixture.delivered().len() == 1).await);
-    running.stop().await;
     let first = cri(1, "stdout", "P", &"a".repeat(19)).len() as u64 + 1;
-    assert_eq!(fixture.stored_offsets(), [first]);
+    assert!(eventually(WAIT, || fixture.stored_offsets() == [first]).await);
+    running.stop().await;
 
     let running = fixture.start(tail);
-    // A last piece past the line limit is cut before its newline arrives.
+    // The cut line's last piece is past the line limit too.
     append(&log, &[cri(6, "stdout", "F", &"e".repeat(90))]);
     append(
         &log,
@@ -2381,6 +2382,23 @@ async fn the_rest_of_a_cut_container_line_is_dropped_with_the_cursor_held_inside
     running.stop().await;
     let cut = format!("{}{}{}ddd", "a".repeat(19), "b".repeat(19), "c".repeat(19));
     assert_eq!(fixture.delivered(), [cut.as_str(), "next", "held back"]);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_cut_container_line_whose_end_is_torn_leaves_the_next_one_whole() {
+    let fixture = Fixture::new();
+    let log = fixture.log("a.log");
+    let mut tail = fixture.tail_config("*.log");
+    tail.format = Format::Cri;
+    tail.max_line_bytes = 60;
+    tail.piece_wait = WAIT * 10;
+    let pieces = (1..=4).map(|sec| cri(sec, "stdout", "P", &"a".repeat(19)));
+    append(&log, &pieces.collect::<Vec<_>>());
+    append(&log, &["torn".to_owned(), cri(6, "stdout", "F", "next")]);
+    let running = fixture.start(tail);
+    assert!(eventually(WAIT, || fixture.delivered().len() == 3).await);
+    running.stop().await;
+    assert_eq!(fixture.delivered(), [&*"a".repeat(60), "torn", "next"]);
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
@@ -2436,21 +2454,21 @@ async fn a_container_line_past_the_limit_is_sent_at_once_and_the_rest_of_it_drop
         "{:?}",
         fixture.delivered()
     );
-    tokio::time::sleep(Duration::from_millis(200)).await;
+    assert!(eventually(WAIT, || fixture.stored_offsets() == [size()]).await);
     running.stop().await;
     let cut = format!("{}{}{}ddd", "a".repeat(19), "b".repeat(19), "c".repeat(19));
-    let mut delivered = fixture.delivered();
-    // The cursor waited at "held", so "next" can come again.
-    delivered.dedup();
-    assert_eq!(delivered, [cut.as_str(), "next", "held back"]);
+    // The cursor waited at "held", so "next" comes again, and nothing else does.
+    let sent = [cut.as_str(), "next", "next", "held back"];
+    assert_eq!(fixture.delivered(), sent);
     assert_eq!(file_events(&fixture)[0]["truncated"], true);
 
     let running = fixture.start(tail);
-    tokio::time::sleep(Duration::from_millis(300)).await;
+    append(&log, &[cri(9, "stdout", "F", "last")]);
+    let is_last = || fixture.delivered().last().is_some_and(|m| m == "last");
+    assert!(eventually(WAIT, is_last).await, "{:?}", fixture.delivered());
     running.stop().await;
-    let mut again = fixture.delivered();
-    again.dedup();
-    assert_eq!(again, delivered, "a sent line was read again");
+    let after = &fixture.delivered()[sent.len()..];
+    assert_eq!(after, ["last"], "a sent line was read again");
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
@@ -2693,6 +2711,37 @@ fn take_all() {
     );
     for file in lent {
         *file.lock().unwrap() = None;
+    }
+}
+
+/// Whether another program has the next file the tail opens.
+static IS_BUSY: AtomicBool = AtomicBool::new(false);
+
+fn lend_when_free(path: &Path, links: Links) -> io::Result<Option<Box<dyn Lease>>> {
+    let lent = lend(path, links)?;
+    if IS_BUSY.swap(false, Ordering::Relaxed) {
+        take_all();
+    }
+    Ok(lent)
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_file_busy_at_the_first_listing_is_read_from_its_end_later() {
+    set_lender(lend_when_free);
+    for identity in [Identity::Native, Identity::Fingerprint] {
+        let fixture = Fixture::new();
+        let log = fixture.log("app.log");
+        append(&log, &lines("old", 0..200));
+        let mut config = fixture.tail_config("*.log");
+        config.start = Start::Now;
+        config.identity = identity;
+        IS_BUSY.store(true, Ordering::Relaxed);
+        let running = fixture.start(config);
+        assert!(eventually(WAIT, || !fixture.stored_offsets().is_empty()).await);
+        append(&log, &lines("new", 0..1));
+        let is_in = eventually(WAIT, || fixture.delivered() == ["new-00000"]).await;
+        running.stop().await;
+        assert!(is_in, "{identity:?}: {:?}", fixture.delivered().first());
     }
 }
 
