@@ -2,9 +2,9 @@
   "format": 1,
   "cases": [
     {"id": "program-line", "what": "A program's own log line", "os": {
-      "linux": {"by": "low", "do": "logger -p user.warning -t hyperi-arrival '{marker} said'", "has": ["{marker} said"]},
+      "linux": {"by": "low", "do": "logger -p user.warning -t hyperi-arrival '{marker} said'", "logged": true, "has": ["{marker} said"]},
       "windows": {"by": "low", "do": "eventcreate.exe /L APPLICATION /T ERROR /ID 900 /SO HyperI-WEF-Test /D \"{marker} said\"", "log": "Application", "ids": [900], "has": ["{marker} said"]},
-      "macos": {"by": "none", "do": "logger -p user.error -t hyperi-arrival '{marker} said'", "has": ["{marker} said"]}
+      "macos": {"by": "none", "do": "logger -p user.error -t hyperi-arrival '{marker} said'", "logged": true, "has": ["{marker} said"]}
     }},
     {"id": "account-added", "what": "An account is made", "goal": "account-changed", "os": {
       "linux": {"by": "low", "do": "useradd -M {marker}", "undo": "userdel {marker}", "has": ["new user: name={marker}"]},

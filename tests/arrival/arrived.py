@@ -35,7 +35,9 @@ EVENT_ID = re.compile(r"(?i)(?<![a-z_])event_?id[^\n]*=(\d+)(?:\n|$)")
 # The event a numbered line is on Windows. The start of the program that made it has the text too.
 LINE_ID = "900"
 # An argument of a program, as the start of the one that wrote a line has its text too.
-ARGUMENT = re.compile(r"(?:^|=)args=|\ba\d+=")
+ARGUMENT = re.compile(
+    r"(?:^|=)(?:args|a\d+)=|\b(?:EXECVE\b|audit\().*\ba\d+(?:\[\d+\])?="
+)
 MARKER = re.compile(r"[a-z][a-z0-9]{5,14}")
 MOST_LINES = 99_999
 
@@ -119,9 +121,16 @@ def events(all_records: Iterable[str], marker: str) -> list[list[str]]:
     return [group for group in groups.values() if any(map(ours.search, group))]
 
 
+def logged(whole: str) -> str:
+    """Return the lines of an event that aren't the arguments of a program."""
+    return "\n".join(one for one in whole.splitlines() if not ARGUMENT.search(one))
+
+
 def shows(event: Sequence[str], on: Case, marker: str) -> bool:
     """Return True when an event is the one a case makes."""
     whole = "\n".join(event)
+    if on.get("logged"):
+        whole = logged(whole)
     if "log" in on:
         has_id = set(map(str, on["ids"])) & set(EVENT_ID.findall(whole))
         in_log = re.search(rf"(?m)(?:^|=){re.escape(on['log'])}$", whole)
@@ -174,8 +183,7 @@ def faults(
         whole = "\n".join(event)
         if is_windows and LINE_ID not in EVENT_ID.findall(whole):
             continue
-        said = "\n".join(one for one in whole.splitlines() if not ARGUMENT.search(one))
-        numbers = re.findall(rf"{alone(marker)} line (\d{{5}}) end", said)
+        numbers = re.findall(rf"{alone(marker)} line (\d{{5}}) end", logged(whole))
         came.update({int(number) for number in numbers})
     asked = range(first, lines + 1)
     if lost := [number for number in asked if number not in came]:
