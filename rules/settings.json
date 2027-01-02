@@ -23,7 +23,7 @@
     {"name": "receiver_tls_verify", "type": "switch", "default": true, "what": "`false`, or `relp-tls` with no client files, checks none", "os": ["linux"]},
     {"name": "state", "type": "text", "default": "present", "choices": ["present", "absent"], "what": "`absent` takes the product off the host", "ansible": "role"},
     {"name": "uninstall", "type": "switch", "default": false, "what": "What `state: absent` is in a script"},
-    {"name": "purge", "type": "switch", "default": false, "what": "Takes the unsent records off as well", "ansible": "role", "note": "On Linux it takes /var/log/audit too, as auditd's package owns that folder on Debian."},
+    {"name": "purge", "type": "switch", "default": false, "what": "Takes the unsent records off as well", "ansible": "role", "note": "On Linux it takes /var/log/audit too where the role installed the audit package, as that package owns the folder on Debian."},
     {"name": "arrival_check", "type": "text", "default": "", "what": "A task file run last, to check that events arrived", "ansible": "role"}
   ],
   "retired": [

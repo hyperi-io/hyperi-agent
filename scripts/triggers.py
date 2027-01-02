@@ -73,12 +73,13 @@ def faults(
     if families is None:
         return
     elsewhere, named = set(proven), tried.union(untested)
-    wanted = set(families) - elsewhere
+    ruled = set(families)
+    wanted = ruled - elsewhere
     for family in sorted(wanted - named):
         yield f"{family}: no row, and no reason under untested"
     for family in sorted(elsewhere.intersection(untested)):
         yield f"{family}: proven by another test and under untested"
-    for family in sorted(named.union(elsewhere).difference(families)):
+    for family in sorted(named.union(elsewhere) - ruled):
         yield f"{family}: no rule has this family"
 
 

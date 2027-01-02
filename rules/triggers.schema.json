@@ -82,7 +82,7 @@
         "do": {"$ref": "#/$defs/commands"},
         "undo": {"description": "Run after `do`, whether it worked or not.", "$ref": "#/$defs/commands"},
         "expect": {
-          "description": "The rules or keys the log has to name between the row's two markers.",
+          "description": "The rules or keys the log has to name, between two markers or straight after the row.",
           "$ref": "#/$defs/names"
         },
         "shows": {
