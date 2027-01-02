@@ -12,7 +12,7 @@ One shared set of rules for hyperi-agent and the Linux, Windows and macOS endpoi
 | `samples/` | Records each drop is tested on |
 | `schema.json`, `fields.json` | The form of a rule, and the fields a rule may test |
 | `settings.json`, `settings.schema.json` | The settings and words all four products share |
-| `triggers.schema.json` | The form of a repo's `tests/triggers.json` |
+| `triggers.schema.json` | The form of a repo's trigger files |
 | `workflow/shared-files.yml` | The workflow an integration copies |
 | `collect/LICENSE-MICROSOFT.txt` | The licence of Microsoft's sample subscriptions |
 
@@ -68,7 +68,7 @@ Each repo has a `settings-own.json` at its top: the files that take settings, th
 
 ## Triggers
 
-A rule can look right and never log, such as one that names a path the way a person writes it and not the way the OS does. So each repo has a `tests/triggers.json`: for every family of its rules one action on a live host and the key or rule that has to show.
+A rule can look right and never log, such as one that names a path the way a person writes it and not the way the OS does. So each repo has a `tests/triggers.json`, or a file for each OS in `tests/triggers`: for every family of its rules one action on a live host and the key or rule that has to show.
 
 - A row logs at its `levels` and at no other, so a row for a rule of `low` lists `medium` and `high` too. What a row logged is read between two markers or straight after the row.
 - `shows` is text the event has to hold, such as an event id and `{marker}`. Without it, a row that deletes a task passes on the event of the task being made.
@@ -76,7 +76,7 @@ A rule can look right and never log, such as one that names a path the way a per
 - A family nobody can set off on a test host goes under `untested` with the reason.
 - Rows run on every OS release the repo supports, because the same rule can be dead on one kernel alone.
 
-`uv run scripts/triggers.py tests/triggers.json --families <file>` needs no host, so it runs on each pull request. The repo writes that file from its own rules, a family to a line, and a family with neither a row nor a reason fails. Families another test of the repo sets off go in a second file, named by `--proven`. Running the rows is each repo's own job.
+`uv run scripts/triggers.py tests/triggers.json --families <file>` needs no host, so it runs on each pull request. The repo writes that file from its own rules, a family to a line, and a family with neither a row nor a reason fails. For rules in `rules/collect`, `--collect <file>` takes its place and checks each row's levels too. Families another test of the repo sets off go in a second file, named by `--proven`. Running the rows is each repo's own job.
 
 ## A change
 

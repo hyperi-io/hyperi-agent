@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "title": "Triggers",
-  "description": "tests/triggers.json: one action on a live host for each rule family, and the key or rule it has to show. A family with no row is under `untested` with the reason.",
+  "description": "tests/triggers.json, or a file for each OS in tests/triggers: one action on a live host for each rule family, and the key or rule it has to show. A family with no row is under `untested` with the reason.",
   "type": "object",
   "additionalProperties": false,
   "required": ["format", "rows", "untested"],

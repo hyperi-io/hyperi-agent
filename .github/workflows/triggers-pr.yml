@@ -1,0 +1,47 @@
+# Project:   hyperi-agent
+# File:      .github/workflows/triggers-pr.yml
+# Purpose:   Sets off each Windows rule on a live host and looks for it in the Event Log
+#
+# License:   Apache-2.0 - HYPERI PTY LIMITED
+# Copyright: (c) 2026 HYPERI PTY LIMITED
+
+name: Triggers (pull request)
+
+"on":
+  pull_request:
+    branches: [main]
+    paths:
+      - "rules/collect/windows.json"
+      - "rules/windows-audit.json"
+      - "tests/triggers/windows.json"
+      - "tests/windows-lab/**"
+      - ".github/workflows/triggers-pr.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: triggers-pr-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  windows:
+    # GitHub gives a fork's pull request no variables, so the default names its runner.
+    runs-on: ${{ fromJSON(vars.HYPERCI_RUNNERS || '{"public":{"windows-x64":{"light":"windows-2025"} } }')[(github.event.pull_request.head.repo.fork || github.event.repository.visibility == 'public') && 'public' || 'private']['windows-x64'].light }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install uv
+        # nosemgrep: yaml.github-actions.security.github-actions-mutable-action-tag.github-actions-mutable-action-tag
+        uses: hyperi-io/hyperi-ci/.github/actions/setup-uv@main # zizmor: ignore[unpinned-uses] hyperi-ci tracks main behind an interface gate
+
+      - name: Write the script
+        shell: bash
+        run: uv run --no-project python tests/windows-lab/triggers.py > "$RUNNER_TEMP/fire.ps1"
+
+      - name: Set off each rule
+        shell: powershell
+        run: '& "$env:RUNNER_TEMP\fire.ps1"; exit $LASTEXITCODE'

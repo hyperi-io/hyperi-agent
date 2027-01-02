@@ -12,11 +12,12 @@
 # License:   Apache-2.0
 # Copyright: (c) 2026 HYPERI PTY LIMITED
 #
-# Usage: uv run scripts/triggers.py tests/triggers.json [--families FILE] [--proven FILE]
-"""Check a repo's tests/triggers.json without a host.
+# Usage: uv run scripts/triggers.py TRIGGERS [--collect FILE | --families FILE] [--proven FILE]
+"""Check a trigger file, a repo's tests/triggers.json or one of its OSes, without a host.
 
 The file has to fit rules/triggers.schema.json and name goals and levels that are in rules/profiles.
-FILE has the repo's rule families, one to a line, written by the repo from its own rules. Each needs
+With --collect the families are the rules of a file in rules/collect, and a row has to list every
+level its rules log at. Another repo writes its families to a file, one to a line. Each needs
 a row or a reason under `untested`, and a family in no list fails too. A family that another test
 of the repo sets off goes in the --proven list: it may have a row and needs none.
 """
@@ -83,6 +84,27 @@ def faults(
         yield f"{family}: no rule has this family"
 
 
+def level_faults(triggers: Any, collect: Any, files: rules.Files) -> Iterator[str]:
+    """Yield each row that expects no rule of `collect`, or lists other levels than its rules'."""
+    labels = files["rules/profiles/labels.json"]["labels"]
+    scale = [row["level"] for row in labels if "level" in row]
+    logged = {
+        rule["id"]: {
+            level
+            for name in rule["collect"]
+            for level in (scale[scale.index(name) :] if name in scale else [name])
+        }
+        for rule in collect["rules"]
+    }
+    for row in triggers["rows"]:
+        unknown = [name for name in row["expect"] if name not in logged]
+        for name in unknown:
+            yield f"{row['family']}: expects {name}, and no rule has that id"
+        wanted = {level for name in row["expect"] for level in logged.get(name, ())}
+        if not unknown and wanted != set(row["levels"]):
+            yield f"{row['family']}: its rules log at {', '.join(sorted(wanted))}"
+
+
 def names(path: Path) -> list[str]:
     """Return the names in a file, one to a line, or in stdin for -."""
     stdin = path == Path("-")
@@ -93,16 +115,20 @@ def names(path: Path) -> list[str]:
 def main() -> int:
     """Check one trigger file."""
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("triggers", type=Path, help="the repo's tests/triggers.json")
-    parser.add_argument(
+    parser.add_argument("triggers", type=Path, help="such as tests/triggers.json")
+    source = parser.add_mutually_exclusive_group()
+    source.add_argument(
+        "--collect", type=Path, metavar="FILE", help="a file of rules/collect"
+    )
+    source.add_argument(
         "--families", type=Path, metavar="FILE", help="a family to a line, - for stdin"
     )
     parser.add_argument(
         "--proven", type=Path, metavar="FILE", help="those another test sets off"
     )
     args = parser.parse_args()
-    if args.proven and not args.families:
-        parser.error("--proven needs --families")
+    if args.proven and not (args.families or args.collect):
+        parser.error("--proven needs --families or --collect")
     if args.proven and args.proven == args.families:
         parser.error("--proven and --families name one file")
     families = names(args.families) if args.families else None
@@ -110,7 +136,13 @@ def main() -> int:
     if families == []:
         parser.error(f"{args.families} names no family")
     triggers = rules.parse(args.triggers.read_text(encoding="utf-8"))
-    found = [*faults(triggers, rules.load(rules.ROOT), families, proven)]
+    files = rules.load(rules.ROOT)
+    if args.collect:
+        collect = rules.parse(args.collect.read_text(encoding="utf-8"))
+        families = [rule["id"] for rule in collect["rules"]]
+    found = [*faults(triggers, files, families, proven)]
+    if args.collect and not found:
+        found = [*level_faults(triggers, collect, files)]
     print(*found, sep="\n", end="\n" if found else "")
     if not found:
         rows, left = len(triggers["rows"]), len(triggers["untested"])
