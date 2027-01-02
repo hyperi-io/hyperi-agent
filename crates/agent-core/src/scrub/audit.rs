@@ -13,24 +13,21 @@
 //! as upper-case hex, and so does the whole command line in `proctitle=`.
 
 use std::borrow::Cow;
-use std::sync::LazyLock;
 
-use memchr::memmem::Finder;
+use memchr::memchr_iter;
 use scalo::grippo::scrub::{Report, ScrubScratch, Scrubber};
 use serde_json::{Map, Value};
 
 use crate::cursor::{from_hex, to_hex};
 
-/// A record of a program's arguments, by its name and by the kernel's number for it.
-static ARGUMENTS: LazyLock<[Finder<'_>; 2]> =
-    LazyLock::new(|| ["type=EXECVE", "type=1309"].map(Finder::new));
+/// The `type` of a record of a program's arguments, and the kernel's number for it.
+const ARGUMENTS: [&str; 2] = ["EXECVE", "1309"];
 
-/// The same as journald has it.
+/// How the same record starts where journald has it.
 const JOURNAL: &str = "EXECVE ";
 
 /// The fields that hold a command line or what was typed: of any program, sudo and a terminal.
-static COMMANDS: LazyLock<[Finder<'_>; 3]> =
-    LazyLock::new(|| ["proctitle=", "cmd=", "data="].map(Finder::new));
+const COMMANDS: [&str; 3] = ["proctitle", "cmd", "data"];
 
 /// An audit record with what its command line held masked.
 pub(super) struct Masked {
@@ -87,6 +84,19 @@ pub(super) fn joined(fields: &Map<String, Value>) -> Option<String> {
     (!arguments.is_empty()).then(|| format!("{JOURNAL}{}", line.collect::<Vec<_>>().join(" ")))
 }
 
+/// Whether `line` is a record of arguments, and whether it has a field of [`COMMANDS`]. It looks at
+/// each `=` alone, as every line of every source comes through here.
+fn holds(line: &str) -> (bool, bool) {
+    let (mut has_arguments, mut has_command) = (line.starts_with(JOURNAL), false);
+    for at in memchr_iter(b'=', line.as_bytes()) {
+        let (before, after) = (&line[..at], &line[at + 1..]);
+        has_arguments |=
+            before.ends_with("type") && ARGUMENTS.iter().any(|kind| after.starts_with(kind));
+        has_command |= COMMANDS.iter().any(|name| before.ends_with(name));
+    }
+    (has_arguments, has_command)
+}
+
 /// Scrubs the command line in `line`, or `None` with nothing to mask or no command line.
 pub(super) fn scrub(
     scrubber: &Scrubber,
@@ -94,9 +104,8 @@ pub(super) fn scrub(
     scratch: &mut ScrubScratch,
     report: &mut Report,
 ) -> Option<Masked> {
-    let has = |name: &Finder<'_>| name.find(line.as_bytes()).is_some();
-    let has_arguments = line.starts_with(JOURNAL) || ARGUMENTS.iter().any(has);
-    if !has_arguments && !COMMANDS.iter().any(has) {
+    let (has_arguments, has_command) = holds(line);
+    if !has_arguments && !has_command {
         return None;
     }
     let argument = |flag: Option<&str>, value: &[u8], scratch: &mut _, report: &mut _| {
