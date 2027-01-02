@@ -837,6 +837,18 @@ def test_a_failed_host_stops_the_fleet_once_its_batch_is_done(
     assert all("iis" in config for config in configs)
 
 
+@pytest.mark.parametrize("core", CORES)
+def test_a_check_names_every_host_that_would_fail(core: str, tmp_path: Path) -> None:
+    """A check changes nothing, so the first host's fault doesn't hide another's."""
+    fails = {"ansible_connection": "local", "answers": {"read": {"throws": "no"}}}
+    works = {"ansible_connection": "local", "answers": {"read": RUNS}}
+    hosts = {"win1": fails, "win2": works, "win3": fails}
+    code, output = fleet(core, tmp_path, {"windows": {"hosts": hosts}}, "--check")
+    assert code == 2, output
+    failed = {n: int(c) for n, c in re.findall(r"(win\d) : .*?failed=(\d)", output)}
+    assert failed == {"win1": 1, "win2": 0, "win3": 1}, output
+
+
 @pytest.mark.parametrize(
     ("names", "given", "says"),
     [

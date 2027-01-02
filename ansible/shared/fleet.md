@@ -53,7 +53,7 @@ It checks every host's settings and finds who answers. Then it deploys to one ho
 
 A host that doesn't answer holds up nobody. The run names it and exits non-zero.
 
-- `--check` says what would change. The Linux integration's stops on a host that has no auditd or rsyslog yet. `--diff` shows the config's change on Linux, and hyperi-agent's on macOS too. hyperi-agent needs `hyperi_agent_show_config: true` for that, as its config can hold secrets.
+- `--check` says what would change, on all the hosts at once. The Linux integration's stops on a host that has no auditd or rsyslog yet. `--diff` shows the config's change on Linux, and hyperi-agent's on macOS too. hyperi-agent needs `hyperi_agent_show_config: true` for that, as its config can hold secrets.
 - `-e hyperi_hosts=canary` picks the hosts, by any Ansible pattern. An integration's play needs its own OS too, such as `'linux:&canary'`. The Windows one also runs on its collectors and Group Policy hosts, whatever the pattern. Ansible doesn't take it from the inventory.
 - `-e hyperi_max_fail_percentage=5` lets the run go on while no more than 5% of a batch fail, and no more than 5% of the hosts so far failed or stopped answering. The first host still stops it. Ansible ignores this one in the inventory.
 - On a schedule, a run puts drift right. Never have two runs on one host at a time.

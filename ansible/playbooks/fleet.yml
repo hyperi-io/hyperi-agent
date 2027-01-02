@@ -104,7 +104,8 @@
        | map('regex_replace', '^(.*)$', '!\1,') | list }}
   gather_facts: false
   strategy: linear
-  serial: [1, "10%", "50%", "100%"]
+  # A check changes no host, so none has to go first.
+  serial: "{{ ['100%'] if ansible_check_mode else [1, '10%', '50%', '100%'] }}"
   # Set it with -e: Ansible ignores the inventory here.
   max_fail_percentage: "{{ hyperi_max_fail_percentage | default(0) }}"
   pre_tasks:
