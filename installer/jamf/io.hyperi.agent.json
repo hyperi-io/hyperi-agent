@@ -1234,7 +1234,7 @@
                 "type": "string"
               },
               "predicate": {
-                "description": "A log predicate picking the records read. Left out, the agent's own at medium, whatever level profiles names: sign-ins, screen sharing, account changes, screen locks, system extensions, Gatekeeper's and XProtect's findings, broken code signatures and a sudo or password request that was turned down.",
+                "description": "A log predicate picking the records read. Left out, the agent's own at medium, whatever level profiles names: sign-ins, screen sharing, account changes, screen locks, system extensions, Gatekeeper's and XProtect's findings, programs changed after they were signed and a sudo, su or password request that was turned down.",
                 "type": "string"
               },
               "start": {
@@ -1261,6 +1261,138 @@
                 "type": "string",
                 "enum": [
                   "unified_log"
+                ]
+              }
+            },
+            "required": [
+              "type",
+              "name"
+            ]
+          },
+          {
+            "description": "The packages and apps macOS has installed.",
+            "type": "object",
+            "properties": {
+              "filters": {
+                "description": "Filter rules, each dropping, masking, scrubbing or keeping a matching record.",
+                "type": "array",
+                "default": [],
+                "items": {
+                  "description": "One filter rule, in [CEL](https://cel.dev/overview/cel-overview), read against the record as it stands where the rule runs, such as event.level == \"debug\" or source.name == \"dns-server-debug\" && event.dns.question.type == \"PTR\".\n\nLabel rules read the record as its source emits it. Mask rules run next, in order, each on the record the one before left. Then drop rules run in order, and the first that matches drops the record. Keep and scrub rules each read a record that is sent as it was before any keep rule cut it. The first scrub rule that matches says how it is scrubbed. A rule that fails on a record lets it through unchanged.",
+                  "type": "object",
+                  "properties": {
+                    "action": {
+                      "description": "What a match does.",
+                      "default": "drop",
+                      "anyOf": [
+                        {
+                          "description": "The record is not sent, and its position is stored as if it had been.",
+                          "type": "string",
+                          "enum": [
+                            "drop"
+                          ]
+                        },
+                        {
+                          "description": "Each match of pattern in field is replaced, and the record goes on.",
+                          "type": "string",
+                          "enum": [
+                            "mask"
+                          ]
+                        },
+                        {
+                          "description": "The record keeps only fields under event, and goes on.",
+                          "type": "string",
+                          "enum": [
+                            "keep"
+                          ]
+                        },
+                        {
+                          "description": "The record is scrubbed in mode, and goes on.",
+                          "type": "string",
+                          "enum": [
+                            "scrub"
+                          ]
+                        },
+                        {
+                          "description": "The record gets the ATT&CK techniques under threat, and goes on. On a source or the top-level filters, never on a sink, and only with attack_labels on.",
+                          "type": "string",
+                          "enum": [
+                            "label"
+                          ]
+                        }
+                      ]
+                    },
+                    "expression": {
+                      "description": "The CEL expression. The [CEL language definition](https://github.com/cel-expr/cel-spec/blob/master/doc/langdef.md) lists its operators and functions.",
+                      "type": "string"
+                    },
+                    "field": {
+                      "description": "With mask: the field to rewrite, a dotted path under event, such as event.event_data.CommandLine.",
+                      "type": "string"
+                    },
+                    "fields": {
+                      "description": "With keep: the fields the record keeps, dotted paths under event. Any other field under event is removed.",
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    },
+                    "mode": {
+                      "description": "With scrub: enforce, the default, observe or off, in place of scrub.mode.",
+                      "anyOf": [
+                        {
+                          "description": "What is found is replaced with a token.",
+                          "type": "string",
+                          "enum": [
+                            "enforce"
+                          ]
+                        },
+                        {
+                          "description": "What is found is counted, and the record is sent as it is.",
+                          "type": "string",
+                          "enum": [
+                            "observe"
+                          ]
+                        },
+                        {
+                          "description": "Nothing is looked for.",
+                          "type": "string",
+                          "enum": [
+                            "off"
+                          ]
+                        }
+                      ]
+                    },
+                    "pattern": {
+                      "description": "With mask: a regular expression, each match of which in the field is replaced.",
+                      "type": "string"
+                    },
+                    "replace": {
+                      "description": "With mask: what replaces each match, with $1 for a group. *** when left out.",
+                      "type": "string"
+                    },
+                    "techniques": {
+                      "description": "With label: technique ids, such as T1548 or T1053.003. One that MITRE replaced is sent as its replacement.",
+                      "type": "array",
+                      "maxItems": 16,
+                      "items": {
+                        "type": "string"
+                      }
+                    }
+                  },
+                  "required": [
+                    "expression"
+                  ]
+                }
+              },
+              "name": {
+                "description": "Unique among sources.",
+                "type": "string"
+              },
+              "type": {
+                "type": "string",
+                "enum": [
+                  "install_history"
                 ]
               }
             },

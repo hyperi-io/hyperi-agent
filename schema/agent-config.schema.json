@@ -3014,7 +3014,7 @@
               "type": "string"
             },
             "predicate": {
-              "description": "A `log` predicate picking the records read. Left out, the agent's own at `medium`, whatever level `profiles` names: sign-ins, screen sharing, account changes, screen locks, system extensions, Gatekeeper's and `XProtect`'s findings, broken code signatures and a `sudo` or password request that was turned down.",
+              "description": "A `log` predicate picking the records read. Left out, the agent's own at `medium`, whatever level `profiles` names: sign-ins, screen sharing, account changes, screen locks, system extensions, Gatekeeper's and `XProtect`'s findings, programs changed after they were signed and a `sudo`, `su` or password request that was turned down.",
               "type": [
                 "string",
                 "null"
@@ -3029,6 +3029,33 @@
             "type": {
               "type": "string",
               "const": "unified_log"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "type",
+            "name"
+          ]
+        },
+        {
+          "description": "The packages and apps macOS has installed.",
+          "type": "object",
+          "properties": {
+            "filters": {
+              "description": "Filter rules, each dropping, masking, scrubbing or keeping a matching record.",
+              "type": "array",
+              "default": [],
+              "items": {
+                "$ref": "#/$defs/FilterSection"
+              }
+            },
+            "name": {
+              "description": "Unique among sources.",
+              "type": "string"
+            },
+            "type": {
+              "type": "string",
+              "const": "install_history"
             }
           },
           "additionalProperties": false,

@@ -240,7 +240,9 @@ fn run(body: &str, host: &Mem) -> Result<Vec<String>, String> {
                 SourceSection::WindowsEventLog(e) => {
                     format!("channel {}", e.channel.as_deref().unwrap_or_default())
                 }
-                SourceSection::HyperiAudit(_) | SourceSection::UnifiedLog(_) => {
+                SourceSection::HyperiAudit(_)
+                | SourceSection::UnifiedLog(_)
+                | SourceSection::InstallHistory(_) => {
                     unreachable!("invariant: no catalogue service reads a macOS source")
                 }
             };

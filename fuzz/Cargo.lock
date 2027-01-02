@@ -85,6 +85,7 @@ dependencies = [
  "objc2-core-foundation",
  "objc2-io-kit",
  "rustix",
+ "serde",
  "serde_json",
  "time",
  "tokio",

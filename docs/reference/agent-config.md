@@ -556,9 +556,14 @@ service: `sshd` is `sshd.service`. Default: `[]`.
       - <a id="-defs/SourceSection/oneOf/4/properties/filters"></a>**`filters`** *(array)*: Filter rules, each dropping, masking, scrubbing or keeping a matching record. Default: `[]`.
         - <a id="-defs/SourceSection/oneOf/4/properties/filters/items"></a>**Items**: Refer to *[#/$defs/FilterSection](#-defs/FilterSection)*.
       - <a id="-defs/SourceSection/oneOf/4/properties/name"></a>**`name`** *(string, required)*: Unique among sources.
-      - <a id="-defs/SourceSection/oneOf/4/properties/predicate"></a>**`predicate`** *(string or null)*: A `log` predicate picking the records read. Left out, the agent's own at `medium`, whatever level `profiles` names: sign-ins, screen sharing, account changes, screen locks, system extensions, Gatekeeper's and `XProtect`'s findings, broken code signatures and a `sudo` or password request that was turned down. Default: `null`.
+      - <a id="-defs/SourceSection/oneOf/4/properties/predicate"></a>**`predicate`** *(string or null)*: A `log` predicate picking the records read. Left out, the agent's own at `medium`, whatever level `profiles` names: sign-ins, screen sharing, account changes, screen locks, system extensions, Gatekeeper's and `XProtect`'s findings, programs changed after they were signed and a `sudo`, `su` or password request that was turned down. Default: `null`.
       - <a id="-defs/SourceSection/oneOf/4/properties/start"></a>**`start`**: Where the log is read from when no position is stored. Refer to *[#/$defs/StartSection](#-defs/StartSection)*. Default: `"now"`.
       - <a id="-defs/SourceSection/oneOf/4/properties/type"></a>**`type`** *(string, required)*: Must be: `"unified_log"`.
+    - <a id="-defs/SourceSection/oneOf/5"></a>**`type: install_history`** *object*: The packages and apps macOS has installed. Cannot contain additional properties.
+      - <a id="-defs/SourceSection/oneOf/5/properties/filters"></a>**`filters`** *(array)*: Filter rules, each dropping, masking, scrubbing or keeping a matching record. Default: `[]`.
+        - <a id="-defs/SourceSection/oneOf/5/properties/filters/items"></a>**Items**: Refer to *[#/$defs/FilterSection](#-defs/FilterSection)*.
+      - <a id="-defs/SourceSection/oneOf/5/properties/name"></a>**`name`** *(string, required)*: Unique among sources.
+      - <a id="-defs/SourceSection/oneOf/5/properties/type"></a>**`type`** *(string, required)*: Must be: `"install_history"`.
 - <a id="-defs/SpoolSection"></a>**`SpoolSection`** *(object)*: A queue on disk that holds batches while the sink fails, so the sources keep reading. Off, a failing sink stops the sources, and a log rotated away meanwhile loses the lines not yet read. Cannot contain additional properties.
   - <a id="-defs/SpoolSection/properties/enabled"></a>**`enabled`** *(boolean)*: Turns the queue on. It lives in `spool` under `state_dir`, and a healthy sink never writes to it. Default: `false`.
   - <a id="-defs/SpoolSection/properties/max_mb"></a>**`max_mb`** *(integer, format: uint64)*: Most MiB the queue's files take on disk. At least 64. Minimum: `64`. Default: `1024`.

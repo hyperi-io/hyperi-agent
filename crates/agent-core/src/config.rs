@@ -764,6 +764,8 @@ pub enum SourceSection {
     HyperiAudit(HyperiAuditSection),
     /// The macOS unified log.
     UnifiedLog(UnifiedLogSection),
+    /// The packages and apps macOS has installed.
+    InstallHistory(InstallHistorySection),
 }
 
 impl SourceSection {
@@ -776,6 +778,7 @@ impl SourceSection {
             Self::Journald(s) => &s.name,
             Self::HyperiAudit(s) => &s.name,
             Self::UnifiedLog(s) => &s.name,
+            Self::InstallHistory(s) => &s.name,
         }
     }
 
@@ -787,6 +790,7 @@ impl SourceSection {
             Self::Journald(s) => s.name = name,
             Self::HyperiAudit(s) => s.name = name,
             Self::UnifiedLog(s) => s.name = name,
+            Self::InstallHistory(s) => s.name = name,
         }
     }
 
@@ -799,6 +803,7 @@ impl SourceSection {
             Self::Journald(s) => &s.filters,
             Self::HyperiAudit(s) => &s.filters,
             Self::UnifiedLog(s) => &s.filters,
+            Self::InstallHistory(s) => &s.filters,
         }
     }
 
@@ -810,6 +815,7 @@ impl SourceSection {
             Self::Journald(s) => s.filters = filters,
             Self::HyperiAudit(s) => s.filters = filters,
             Self::UnifiedLog(s) => s.filters = filters,
+            Self::InstallHistory(s) => s.filters = filters,
         }
     }
 
@@ -819,7 +825,10 @@ impl SourceSection {
         match self {
             Self::File(s) => s.dataset = Some(dataset.as_str().to_owned()),
             Self::Journald(s) => s.dataset = Some(dataset),
-            Self::WindowsEventLog(_) | Self::HyperiAudit(_) | Self::UnifiedLog(_) => {}
+            Self::WindowsEventLog(_)
+            | Self::HyperiAudit(_)
+            | Self::UnifiedLog(_)
+            | Self::InstallHistory(_) => {}
         }
     }
 
@@ -837,6 +846,7 @@ impl SourceSection {
             Self::Journald(_) => "journald",
             Self::HyperiAudit(_) => "hyperi_audit",
             Self::UnifiedLog(_) => "unified_log",
+            Self::InstallHistory(_) => "install_history",
         }
     }
 
@@ -847,7 +857,7 @@ impl SourceSection {
             Self::File(_) => None,
             Self::WindowsEventLog(_) => Some("windows"),
             Self::Journald(_) => Some("linux"),
-            Self::HyperiAudit(_) | Self::UnifiedLog(_) => Some("macos"),
+            Self::HyperiAudit(_) | Self::UnifiedLog(_) | Self::InstallHistory(_) => Some("macos"),
         }
     }
 }
@@ -1792,7 +1802,7 @@ impl HyperiAuditStream {
 pub struct UnifiedLogSection {
     /// Unique among sources.
     pub name: String,
-    /// A `log` predicate picking the records read. Left out, the agent's own at `medium`, whatever level `profiles` names: sign-ins, screen sharing, account changes, screen locks, system extensions, Gatekeeper's and `XProtect`'s findings, broken code signatures and a `sudo` or password request that was turned down.
+    /// A `log` predicate picking the records read. Left out, the agent's own at `medium`, whatever level `profiles` names: sign-ins, screen sharing, account changes, screen locks, system extensions, Gatekeeper's and `XProtect`'s findings, programs changed after they were signed and a `sudo`, `su` or password request that was turned down.
     #[serde(default)]
     pub predicate: Option<String>,
     /// The level the agent's own predicate is for, [`Level::START`] where none is set.
@@ -1801,6 +1811,19 @@ pub struct UnifiedLogSection {
     /// Where the log is read from when no position is stored.
     #[serde(default)]
     pub start: StartSection,
+    /// Filter rules, each dropping, masking, scrubbing or keeping a matching record.
+    #[serde(default)]
+    pub filters: Vec<FilterSection>,
+}
+
+/// The packages and App Store apps macOS has installed, from its install history. Each is sent once it's there, and none from before the agent first ran.
+///
+/// Parsed on every OS so a config is checked the same way everywhere, built only on macOS.
+#[derive(Debug, Clone, Deserialize, Serialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct InstallHistorySection {
+    /// Unique among sources.
+    pub name: String,
     /// Filter rules, each dropping, masking, scrubbing or keeping a matching record.
     #[serde(default)]
     pub filters: Vec<FilterSection>,
@@ -3521,6 +3544,7 @@ impl AgentConfig {
                         ));
                     }
                 }
+                SourceSection::InstallHistory(_) => {}
             }
         }
         Ok(())

@@ -236,7 +236,7 @@ Each row is one thing that happens on a host. It names the [profiles](../profile
 | What happens | Profile | Read from | Everyday cause | ATT&CK | Limits |
 |---|---|---|---|---|---|
 | Somebody signs in to the host, with the account | `low` | unified log<br>unified log (no integration)<br>Endpoint Security | Every working day | T1078 | - |
-| A sign-in is rejected, with the account and the address | `low` | unified log<br>Endpoint Security | Typing mistakes, an old saved password, internet scanners | T1110 | - |
+| A sign-in is rejected, with the account and the address | `low` | unified log<br>unified log (no integration)<br>Endpoint Security | Typing mistakes, an old saved password, internet scanners | T1110 | - |
 | A remote desktop or screen sharing session starts or ends | `low` | unified log<br>Endpoint Security | Support staff and administrators | T1021.005 | - |
 | An account is made, removed, enabled or given a new password by an administrator | `low` | unified log (no integration)<br>Endpoint Security | Staff joining and leaving | T1136, T1098, T1531 | Without the integration, enabling one doesn't show |
 | An account joins or leaves a group that gives administrator rights | `low` | Endpoint Security | Staff changing roles | T1098.007 | - |
@@ -286,7 +286,7 @@ Each row is one thing that happens on a host. It names the [profiles](../profile
 | A file sync or cloud copy tool is started | `developer`, `high` | Endpoint Security | Backups and staff moving their own files | T1567.002 | - |
 | A browser is started so another program can drive it | `low` | Endpoint Security | Web tests and AI browser tools, all day on a developer's machine | T1539 | - |
 | Shadow copies or backups are deleted by command | `low` | Endpoint Security | Backup software making room | T1490 | By the tmutil command |
-| Software is installed or removed | `low` | file check<br>install.log (no integration) | Updates and software deployment | - | Installs alone |
+| Software is installed or removed | `low` | file check<br>install history (no integration) | Updates and software deployment | - | Installs alone |
 | The host's firewall is turned off or stopped | `low` | Endpoint Security | Fault finding, seldom | T1686 | By command. A change made in the Mac's own settings hasn't been tried |
 | A rule is added to the host's firewall | `low` | Endpoint Security | Installers and updates | T1686 | By command. A change made in the Mac's own settings hasn't been tried |
 | Somebody signs in over the network, with the account and the address | `low` | unified log<br>Endpoint Security | Every working day and each connection to a file server | T1078, T1021 | - |

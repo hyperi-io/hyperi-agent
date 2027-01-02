@@ -14,6 +14,7 @@ mod acl;
 pub mod audit_spool;
 #[cfg(target_os = "macos")]
 mod host;
+pub mod install_history;
 #[cfg(target_os = "macos")]
 mod net;
 #[cfg(target_os = "macos")]
@@ -31,8 +32,8 @@ use std::sync::Arc;
 
 use agent_core::checks::facts::{Fact, FactRequest};
 use agent_core::config::{
-    CollectionSection, FileSection, FilterActionSection, FilterSection, HyperiAuditSection,
-    HyperiAuditStream, Level, SourceSection, StartSection, UnifiedLogSection,
+    CollectionSection, FilterActionSection, FilterSection, HyperiAuditSection, HyperiAuditStream,
+    InstallHistorySection, Level, SourceSection, StartSection, UnifiedLogSection,
 };
 use agent_core::platform::{
     BuildError, DefaultPaths, Detected, HostFacts, Platform, UnsupportedSource, host_name,
@@ -42,6 +43,7 @@ use agent_core::rules::NoiseFilter;
 use agent_core::source::Source;
 
 use crate::audit_spool::{HyperiAuditSource, INSTALLED, STATE_DIR, SpoolConfig};
+use crate::install_history::{InstallHistoryConfig, InstallHistorySource};
 use crate::unified_log::{UnifiedLogConfig, UnifiedLogSource};
 
 /// The agent's process name, whose own records the sources drop: its TLS checks log through
@@ -207,16 +209,13 @@ impl Platform for MacosPlatform {
             SourceSection::UnifiedLog(log) => Ok(Arc::new(UnifiedLogSource::try_new(
                 UnifiedLogConfig::from_section(log, host, agent, noise)?,
             )?)),
+            SourceSection::InstallHistory(history) => Ok(Arc::new(InstallHistorySource::new(
+                InstallHistoryConfig::from_section(history, host, agent),
+            ))),
             _ => Err(UnsupportedSource::new(section).into()),
         }
     }
 }
-
-/// Where the installer daemons write each package they put on, beside every step they take.
-const INSTALL_LOG: &str = "/var/log/install.log";
-
-/// The one line of a package's install that names it, from either daemon.
-const INSTALLED_LINE: &str = r#"^\S+ \S+ \S+ (?:system_)?installd\[\d+\]: Installed ""#;
 
 /// The three streams of the macOS endpoint integration's spool where `installed` shows it is installed,
 /// else the unified log at `level`, through `filters`, and the packages installed.
@@ -235,8 +234,6 @@ fn default_sources(
             installed.display()
         ),
         Err(_) => {
-            let mut packages = FileSection::new("packages", vec![INSTALL_LOG.into()]);
-            packages.include = vec![INSTALLED_LINE.into()];
             let absent = format!(
                 "the macOS endpoint integration isn't installed ({} is absent)",
                 installed.display()
@@ -255,8 +252,13 @@ fn default_sources(
                     }),
                 },
                 Detected {
-                    reason: format!("{absent}, so each package installed, from {INSTALL_LOG}"),
-                    section: SourceSection::File(packages),
+                    reason: format!(
+                        "{absent}, so each package and App Store app installed, from macOS's history"
+                    ),
+                    section: SourceSection::InstallHistory(InstallHistorySection {
+                        name: "packages".into(),
+                        filters: Vec::new(),
+                    }),
                 },
             ];
         }
@@ -318,7 +320,6 @@ const fn platform_uuid() -> Option<String> {
 mod detect_tests {
     use agent_core::filter::RecordFilter;
     use agent_core::record::Record;
-    use agent_core::tags;
 
     use super::*;
 
@@ -457,43 +458,6 @@ mod detect_tests {
     }
 
     #[test]
-    fn of_the_install_log_only_the_line_that_names_a_package_is_read() {
-        let mut section = FileSection::new("packages", Vec::new());
-        section.include = vec![INSTALLED_LINE.into()];
-        let host = Host {
-            id: None,
-            name: "h".into(),
-            os: "macos".into(),
-            via: None,
-        };
-        let agent = AgentInfo {
-            version: "0".into(),
-            id: "a".into(),
-        };
-        let named = &section.to_tail_config(&host, &agent).include[0];
-        for (line, want) in [
-            (
-                r#"2026-12-13 17:43:55+11 mac installd[2597]: Installed "Acme VPN" (5.1)"#,
-                true,
-            ),
-            (
-                r#"2026-12-19 03:10:53+11 mac system_installd[941]: Installed "XProtect" (5380)"#,
-                true,
-            ),
-            (
-                r#"2026-12-13 17:43:55+11 mac installd[2597]: PackageKit: Installed "Acme VPN""#,
-                false,
-            ),
-            (
-                r#"2026-12-13 17:43:55+11 mac Installer[1]: Installed "Acme VPN" (5.1)"#,
-                false,
-            ),
-        ] {
-            assert_eq!(named.is_match(line), want, "{line}");
-        }
-    }
-
-    #[test]
     fn the_spool_is_read_where_the_integration_is_installed_and_the_unified_log_where_not() {
         let dir = tempfile::tempdir().unwrap();
         let installed = dir.path().join(INSTALLED);
@@ -508,15 +472,9 @@ mod detect_tests {
             picked(&found),
             [
                 ("syslog".to_owned(), "unified_log"),
-                ("packages".to_owned(), "file")
+                ("packages".to_owned(), "install_history")
             ]
         );
-        let SourceSection::File(packages) = &found[1].section else {
-            panic!("not a file")
-        };
-        let dataset = tags::files(&packages.paths, "macos");
-        assert_eq!(dataset.as_str(), "macos.packages");
-        assert_eq!(packages.include, [INSTALLED_LINE]);
         let SourceSection::UnifiedLog(log) = &found[0].section else {
             panic!("not the unified log")
         };
