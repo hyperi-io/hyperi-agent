@@ -51,8 +51,9 @@ impl Masked {
     pub(super) fn split_field(&self, key: &str, value: &str) -> Option<Cow<'_, str>> {
         let mut values = self.values.iter();
         if key == "_CMDLINE" {
-            let is_it = |one: &&Changed| one.name == "proctitle" && title_text(&one.old) == value;
-            return values.find(is_it).map(|one| title_text(&one.new).into());
+            let title = values.find(|one| one.name == "proctitle")?;
+            let is_it = !value.is_empty() && title_text(&title.old).trim_end() == value.trim_end();
+            return is_it.then(|| title_text(&title.new).into());
         }
         let key = key.strip_prefix('_').unwrap_or(key);
         let name = key.strip_prefix("AUDIT_FIELD_")?;
@@ -61,9 +62,11 @@ impl Masked {
     }
 }
 
-/// A title in hex as journald writes it out, with a space for each control character.
+/// A title in hex as journald writes it out, with a space for each control character. One cut short
+/// can end in half a byte.
 fn title_text(hex: &str) -> String {
-    let bytes = from_hex(hex).unwrap_or_default();
+    let bytes = hex.get(..hex.len() & !1).and_then(from_hex);
+    let bytes = bytes.unwrap_or_default();
     String::from_utf8_lossy(&bytes).replace(|c| c < ' ', " ")
 }
 
@@ -104,8 +107,10 @@ pub(super) fn scrub(
     };
     let (mut masked, mut values) = (String::with_capacity(line.len()), Vec::new());
     let (mut flag, mut last): (Option<String>, Option<(u32, Vec<u8>)>) = (None, None);
-    for word in line.split_inclusive(' ') {
-        let Some(mut field) = Field::read(word, has_arguments) else {
+    let mut words = line.split_inclusive(' ').peekable();
+    while let Some(word) = words.next() {
+        let is_last = words.peek().is_none();
+        let Some(mut field) = Field::read(word, has_arguments, is_last) else {
             masked.push_str(word);
             continue;
         };
@@ -200,8 +205,9 @@ struct Field<'a> {
 }
 
 impl<'a> Field<'a> {
-    /// The field `word` is, with arguments read where the record `has_arguments`.
-    fn read(word: &'a str, has_arguments: bool) -> Option<Self> {
+    /// The field `word` is, with arguments read where the record `has_arguments`. Only the last of a
+    /// line can be cut short.
+    fn read(word: &'a str, has_arguments: bool, is_last: bool) -> Option<Self> {
         // A program's own record is between single quotes.
         let named = word.strip_prefix("msg='").unwrap_or(word);
         let (name, text) = named.split_once('=')?;
@@ -215,10 +221,11 @@ impl<'a> Field<'a> {
         let (value, bytes) = if let Some(quoted) = text.strip_prefix('"') {
             // The scan of the whole line reads a quoted command.
             matches!(holds, Holds::Argument(_)).then_some(())?;
-            let end = quoted.find('"');
-            let inside =
-                quoted.get(..end.or_else(|| (!word.ends_with(' ')).then_some(quoted.len()))?)?;
-            let value = text.get(..inside.len() + 2).unwrap_or(text);
+            let (inside, quotes) = match quoted.find('"') {
+                Some(end) => (quoted.get(..end)?, 2),
+                None => (is_last.then(|| quoted.trim_end())?, 1),
+            };
+            let value = text.get(..inside.len() + quotes)?;
             (value, inside.as_bytes().to_vec())
         } else {
             let end = text.find(|c: char| !matches!(c, '0'..='9' | 'A'..='F'));
@@ -387,6 +394,11 @@ mod tests {
             ),
             (
                 "--password",
+                "a2=\"hunt \n".to_owned(),
+                format!("a2=\"{FIELD} \n"),
+            ),
+            (
+                "--password",
                 "a2_len=9000 a2[0]=\"one\" a2[1]=\"two\"".to_owned(),
                 format!("a2_len=9000 a2[0]=\"{FIELD}\" a2[1]=\"{FIELD}\""),
             ),
@@ -519,13 +531,17 @@ mod tests {
         let quoted = format!("\"{FIELD}\"");
         assert_eq!(enforce(split("\"x1y2\"", PAT)), split(&quoted, TOKEN));
         let title = |password: &str| {
-            let text = format!("mysql\0--password\0{password}\0db");
+            let text = format!("mysql\0--password\0{password}");
+            let half = if password == FIELD { "" } else { "F" };
             json!({
-                "MESSAGE": format!("PROCTITLE proctitle={}", hex(&text)),
+                "MESSAGE": format!("PROCTITLE proctitle={}{half}", hex(&text)),
                 "_CMDLINE": text.replace('\0', " "),
             })
         };
         assert_eq!(enforce(title("correct horse")), title(FIELD));
+        let mut empty = title("correct horse");
+        empty["_CMDLINE"] = "".into();
+        assert_eq!(enforce(empty)["_CMDLINE"], "");
     }
 
     #[test]
