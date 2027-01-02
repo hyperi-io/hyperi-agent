@@ -15,6 +15,7 @@
 use std::borrow::Cow;
 
 use memchr::memchr_iter;
+use scalo::grippo::scrub::field::is_credential_name;
 use scalo::grippo::scrub::{Report, ScrubScratch, Scrubber};
 use serde_json::{Map, Value};
 
@@ -28,6 +29,9 @@ const JOURNAL: &str = "EXECVE ";
 
 /// The fields that hold a command line or what was typed: of any program, sudo and a terminal.
 const COMMANDS: [&str; 3] = ["proctitle", "cmd", "data"];
+
+/// The flags curl takes `user:password` after.
+const USER_FLAGS: [&str; 4] = ["-u", "--user", "-U", "--proxy-user"];
 
 /// An audit record with what its command line held masked.
 pub(super) struct Masked {
@@ -67,21 +71,23 @@ fn title_text(hex: &str) -> String {
     String::from_utf8_lossy(&bytes).replace(|c| c < ' ', " ")
 }
 
-/// The line the arguments journald split out of one came from, or `None` with none of them.
+/// The line the fields journald split out of one came from, or `None` with none of them.
 pub(super) fn joined(fields: &Map<String, Value>) -> Option<String> {
-    let mut arguments: Vec<(u32, String)> = fields
+    let mut parts: Vec<(u32, String)> = fields
         .iter()
         .filter_map(|(key, value)| {
-            let name = key.strip_prefix("_AUDIT_FIELD_")?.to_ascii_lowercase();
-            let Holds::Argument(number) = Holds::argument(&name)? else {
-                return None;
+            let key = key.strip_prefix('_').unwrap_or(key);
+            let name = key.strip_prefix("AUDIT_FIELD_")?.to_ascii_lowercase();
+            let at = match Holds::argument(&name) {
+                Some(Holds::Argument(number)) => number,
+                _ => COMMANDS.contains(&name.as_str()).then_some(u32::MAX)?,
             };
-            Some((number, format!("{name}={}", value.as_str()?)))
+            Some((at, format!("{name}={}", value.as_str()?)))
         })
         .collect();
-    arguments.sort();
-    let line = arguments.iter().map(|(_, field)| field.as_str());
-    (!arguments.is_empty()).then(|| format!("{JOURNAL}{}", line.collect::<Vec<_>>().join(" ")))
+    parts.sort();
+    let line = parts.iter().map(|(_, field)| field.as_str());
+    (!parts.is_empty()).then(|| format!("{JOURNAL}{}", line.collect::<Vec<_>>().join(" ")))
 }
 
 /// Whether `line` is a record of arguments, and whether it has a field of [`COMMANDS`]. It looks at
@@ -90,9 +96,12 @@ fn holds(line: &str) -> (bool, bool) {
     let (mut has_arguments, mut has_command) = (line.starts_with(JOURNAL), false);
     for at in memchr_iter(b'=', line.as_bytes()) {
         let (before, after) = (&line[..at], &line[at + 1..]);
-        has_arguments |=
-            before.ends_with("type") && ARGUMENTS.iter().any(|kind| after.starts_with(kind));
-        has_command |= COMMANDS.iter().any(|name| before.ends_with(name));
+        let is_field = |name: &&str| {
+            let head = before.strip_suffix(*name);
+            head.is_some_and(|head| head.is_empty() || head.ends_with([' ', '\'']))
+        };
+        has_arguments |= is_field(&"type") && ARGUMENTS.iter().any(|kind| after.starts_with(kind));
+        has_command |= COMMANDS.iter().any(is_field);
     }
     (has_arguments, has_command)
 }
@@ -108,89 +117,162 @@ pub(super) fn scrub(
     if !has_arguments && !has_command {
         return None;
     }
-    let argument = |flag: Option<&str>, value: &[u8], scratch: &mut _, report: &mut _| {
-        let found = scrubber.scrub_argument_with(flag, value, scratch, report)?;
-        // `-u token:x` has its second half masked alone.
-        let again = scrubber.scrub_text_with(&found, scratch, report);
-        Some(again.unwrap_or(found))
+    let mut command = Command {
+        scrubber,
+        scratch,
+        report,
+        may_be_curl: true,
     };
-    let (mut masked, mut values) = (String::with_capacity(line.len()), Vec::new());
-    let (mut flag, mut last): (Option<String>, Option<(u32, Vec<u8>)>) = (None, None);
-    let mut rest = line;
+    let (mut masked, mut values, mut copied) = (String::new(), Vec::new(), 0);
+    let mut before: Option<Cow<'_, [u8]>> = None;
+    let mut last: Option<(u32, Cow<'_, [u8]>)> = None;
+    let mut end = 0;
     for word in line.split_inclusive(' ') {
-        rest = rest.get(word.len()..).unwrap_or_default();
-        let is_last = rest.trim_end().is_empty();
+        let start = end;
+        end += word.len();
+        let is_last = line[end..].trim_end().is_empty();
         let Some(mut field) = Field::read(word, has_arguments, is_last) else {
-            masked.push_str(word);
             continue;
         };
         let bytes = std::mem::take(&mut field.bytes);
         let found = match field.holds {
             Holds::Argument(number) => {
+                command.runs(number == 0, &bytes);
                 // A long one comes in parts, `a2[0]` and `a2[1]`, all after the same flag.
                 let is_part = last.as_ref().is_some_and(|(before, _)| *before == number);
                 if !is_part {
                     // None where the one before couldn't be read, or is the program's own name.
-                    let before = last.take();
-                    let before = before.filter(|(n, _)| *n > 0 && n.checked_add(1) == Some(number));
-                    flag = before.and_then(|(_, before)| names_next(&before).map(str::to_owned));
+                    let adjacent = |n: u32| n > 0 && n.checked_add(1) == Some(number);
+                    before = last.take().filter(|(n, _)| adjacent(*n)).map(|one| one.1);
                 }
-                let found = argument(flag.as_deref(), &bytes, scratch, report);
+                let found = command.argument(before.as_deref(), &bytes);
                 if !is_part {
                     last = Some((number, bytes));
                 }
                 found
             }
-            Holds::Title => title(&bytes, &mut |flag, part| {
-                argument(flag, part, scratch, report)
-            }),
-            Holds::Text => scrubber.scrub_text_with(&bytes, scratch, report),
+            Holds::Title => command.title(&bytes),
+            Holds::Text => command.text(&bytes),
         };
-        let value = found.map(|found| field.written(&found));
-        masked.extend([
-            field.before,
-            value.as_deref().unwrap_or(field.value),
-            field.after,
-        ]);
-        values.extend(value.map(|new| Changed {
-            name: field.name.to_owned(),
-            old: field.value.to_owned(),
-            new,
-        }));
+        if let Some(new) = found.map(|found| field.written(&found)) {
+            masked.extend([&line[copied..start], field.before, &new, field.after]);
+            copied = end;
+            values.push(Changed {
+                name: field.name.to_owned(),
+                old: field.value.to_owned(),
+                new,
+            });
+        }
     }
-    (!values.is_empty()).then_some(Masked {
-        line: masked,
-        values,
+    (!values.is_empty()).then(|| {
+        masked.push_str(&line[copied..]);
+        Masked {
+            line: masked,
+            values,
+        }
     })
 }
 
-/// `argument` where it can name the one after it. A bare word is most often a program or what it is
-/// to do, as in `sudo passwd alice`, but for `mysqladmin`'s `password`.
-fn names_next(argument: &[u8]) -> Option<&str> {
-    let is_flag = argument.starts_with(b"-")
-        || argument.ends_with(b"=")
-        || argument.ends_with(b":")
-        || argument == b"password";
-    str::from_utf8(argument).ok().filter(|_| is_flag)
+/// One command being scrubbed.
+struct Command<'a> {
+    scrubber: &'a Scrubber,
+    scratch: &'a mut ScrubScratch,
+    report: &'a mut Report,
+    /// Whether it runs curl, or its program's name isn't in the record.
+    may_be_curl: bool,
 }
 
-/// Scrubs a process's title, the arguments it started with, each but the last ended by a NUL.
-fn title(
-    bytes: &[u8],
-    argument: &mut impl FnMut(Option<&str>, &[u8]) -> Option<Vec<u8>>,
-) -> Option<Vec<u8>> {
-    let parts: Vec<&[u8]> = bytes.split(|byte| *byte == 0).collect();
-    let mut is_masked = false;
-    let scrubbed: Vec<Vec<u8>> = (0..)
-        .zip(&parts)
-        .map(|(n, part)| {
-            let before = parts.get(1..n).and_then(<[_]>::last);
-            let found = argument(before.and_then(|before| names_next(before)), part);
+impl Command<'_> {
+    /// Notes the program an argument names, the command's own (`is_first`) or one it starts.
+    fn runs(&mut self, is_first: bool, argument: &[u8]) {
+        let is_curl = argument.rsplit(|byte| *byte == b'/').next() == Some(b"curl");
+        self.may_be_curl = is_curl || (self.may_be_curl && !is_first);
+    }
+
+    fn text(&mut self, text: &[u8]) -> Option<Vec<u8>> {
+        self.scrubber
+            .scrub_text_with(text, self.scratch, self.report)
+    }
+
+    /// Scrubs `value`, an argument after the argument `before`.
+    fn argument(&mut self, before: Option<&[u8]>, value: &[u8]) -> Option<Vec<u8>> {
+        let flag = before.and_then(|before| self.names_next(before));
+        let found = match pair(value).filter(|_| !flag.is_some_and(is_secret)) {
+            None => self.after(flag, value)?,
+            Some((key, rest)) => {
+                let name = self.names_next(key.as_bytes());
+                let name = name.filter(|name| is_secret(name) || USER_FLAGS.contains(name));
+                let Some(found) = name.and_then(|name| self.after(Some(name), rest.as_bytes()))
+                else {
+                    return self.text(value);
+                };
+                [&value[..=key.len()], &found].concat()
+            }
+        };
+        // `-u token:x` has its second half masked alone.
+        Some(self.text(&found).unwrap_or(found))
+    }
+
+    /// Scrubs `value` by what `flag` says it is.
+    fn after(&mut self, flag: Option<&str>, value: &[u8]) -> Option<Vec<u8>> {
+        self.scrubber
+            .scrub_argument_with(flag, value, self.scratch, self.report)
+    }
+
+    /// `argument` as the name of the one after it. A bare word is most often a program or what it is
+    /// to do, as in `sudo passwd alice`, but for `mysqladmin`'s `password`. A flag is passed on with
+    /// no dashes, because grippo reads a dashed one as PowerShell does, `-connect` as
+    /// `-connectionstring`, and takes any program's `-u` for curl's.
+    fn names_next<'b>(&self, argument: &'b [u8]) -> Option<&'b str> {
+        let argument = str::from_utf8(argument).ok()?;
+        let name = argument.trim_start_matches('-');
+        if name.len() == argument.len() {
+            let is_name = argument.ends_with(['=', ':']) || argument == "password";
+            return is_name.then_some(argument);
+        }
+        let is_user = self.may_be_curl && USER_FLAGS.contains(&argument);
+        let named = if is_user || name.starts_with("pass") {
+            argument
+        } else {
+            name
+        };
+        // `docker login --password-stdin` takes no password after it.
+        (!name.ends_with("stdin")).then_some(named)
+    }
+
+    /// Scrubs a process's title, the arguments it started with, each but the last ended by a NUL.
+    fn title(&mut self, bytes: &[u8]) -> Option<Vec<u8>> {
+        let parts: Vec<&[u8]> = bytes.split(|byte| *byte == 0).collect();
+        let mut is_masked = false;
+        let mut scrubbed: Vec<Cow<'_, [u8]>> = Vec::with_capacity(parts.len());
+        for (n, part) in parts.iter().enumerate() {
+            self.runs(n == 0, part);
+            let before = parts.get(1..n).and_then(<[_]>::last).copied();
+            let found = self.argument(before, part);
             is_masked |= found.is_some();
-            found.unwrap_or_else(|| part.to_vec())
-        })
-        .collect();
-    is_masked.then(|| scrubbed.join(&0))
+            scrubbed.push(found.map_or(Cow::Borrowed(*part), Cow::Owned));
+        }
+        is_masked.then(|| scrubbed.join(&0))
+    }
+}
+
+/// Whether `flag` names a password or another secret.
+fn is_secret(flag: &str) -> bool {
+    let name = flag.trim_start_matches('-').trim_end_matches(['=', ':']);
+    name.starts_with("pass") || is_credential_name(name, "")
+}
+
+/// An argument that holds a name and its value, `-name=value`. A path such as `/secrets:/run` reads
+/// as one too, to grippo's PowerShell rules.
+fn pair(argument: &[u8]) -> Option<(&str, &str)> {
+    let argument = str::from_utf8(argument).ok()?;
+    let (key, value) = argument.split_once(['=', ':'])?;
+    let name = key.trim_start_matches(['-', '/']);
+    let is_name = name
+        .chars()
+        .all(|c| c.is_alphanumeric() || "_-.".contains(c));
+    let is_pair = name.len() < key.len() && !name.is_empty() && is_name && !value.is_empty();
+    is_pair.then_some((key, value))
 }
 
 /// What a field holds.
@@ -210,7 +292,7 @@ struct Field<'a> {
     holds: Holds,
     /// As written, the quotes too.
     value: &'a str,
-    bytes: Vec<u8>,
+    bytes: Cow<'a, [u8]>,
     after: &'a str,
 }
 
@@ -236,12 +318,13 @@ impl<'a> Field<'a> {
                 None => (is_last.then(|| quoted.trim_end())?, 1),
             };
             let value = text.get(..inside.len() + quotes)?;
-            (value, inside.as_bytes().to_vec())
+            (value, Cow::Borrowed(inside.as_bytes()))
         } else {
             let end = text.find(|c: char| !matches!(c, '0'..='9' | 'A'..='F'));
             let value = text.get(..end.unwrap_or(text.len()))?;
             let whole = value.get(..value.len() & !1)?;
-            (value, from_hex(whole).filter(|bytes| !bytes.is_empty())?)
+            let bytes = from_hex(whole).filter(|bytes| !bytes.is_empty())?;
+            (value, Cow::Owned(bytes))
         };
         let after = text.get(value.len()..)?;
         if after.starts_with(|c: char| c.is_ascii_alphanumeric()) {
@@ -417,6 +500,23 @@ mod tests {
                 "a2=\"hunter2\"".to_owned(),
                 format!("a2=\"{FIELD}\""),
             ),
+            // A password can look like a flag with a value, and one can be a flag's value.
+            (
+                "--password",
+                "a2=\"-x=y1\"".to_owned(),
+                format!("a2=\"{FIELD}\""),
+            ),
+            (
+                "-v",
+                "a2=\"-Dspring.password=x1y2\"".to_owned(),
+                format!("a2=\"-Dspring.password={FIELD}\""),
+            ),
+            // curl started by another program.
+            (
+                "/usr/bin/curl",
+                "a2=\"--user=al:x1y2\" a3=\"-U\" a4=\"al:x1y2\"".to_owned(),
+                format!("a2=\"--user=al:{FIELD}\" a3=\"-U\" a4=\"al:{FIELD}\""),
+            ),
         ] {
             let line = |fields| format!("type=EXECVE a0=\"x\" a1=\"{before}\" {fields}");
             assert_eq!(enforce(&line(fields)), line(masked));
@@ -452,6 +552,16 @@ mod tests {
             "type=EXECVE msg=audit(1.0:2): a0=\"kubectl\" a1=\"get\" a2=\"secret\" a3=\"db\"",
             "type=PROCTITLE msg=audit(1.0:2): proctitle=7375646F0070617373776400616C696365",
             "type=EXECVE msg=audit(1.0:2): argc=2 a0=\"echo\" a1=6869207468657265",
+            // Flags that only start as a secret's name does, or are curl's in curl alone.
+            "type=EXECVE a0=\"openssl\" a1=\"s_client\" a2=\"-connect\" a3=\"203.0.113.9:4444\"",
+            "type=EXECVE a0=\"git\" a1=\"log\" a2=\"--author\" a3=\"alice\" a4=\"--author=alice\"",
+            "type=EXECVE a0=\"gcc\" a1=\"-shared\" a2=\"-o\" a3=\"x.so\"",
+            "type=EXECVE a0=\"spark-submit\" a1=\"--master\" a2=\"yarn\" a3=\"--master=yarn\"",
+            "type=EXECVE a0=\"docker\" a1=\"login\" a2=\"--password-stdin\" a3=\"registry.example\"",
+            "type=EXECVE a0=\"docker\" a1=\"run\" a2=\"-u\" a3=\"0:0\" a4=\"--user=1000:1000\"",
+            "type=EXECVE a0=\"date\" a1=\"-u\" a2=\"+%H:%M:%S\"",
+            // `docker run -u 0:0`.
+            "type=PROCTITLE proctitle=646F636B65720072756E002D7500303A30",
             // Parts of a long argument, an odd length, a word that only starts as hex, no value.
             "type=EXECVE msg=audit(1.0:2): a1_len=9000 a1[0]=6869 a1[1]=\"there\"",
             "type=EXECVE msg=audit(1.0:2): argc=4 a0=686 a1=68xy a2= a3=\"open",
@@ -549,6 +659,17 @@ mod tests {
             })
         };
         assert_eq!(enforce(title("correct horse")), title(FIELD));
+        // The same with no line, and a command sudo ran.
+        let bare = |password: &str, cmd: &str| {
+            let mut event = title(password);
+            let line = event["MESSAGE"].take();
+            let value = line.as_str().unwrap().split_once('=').unwrap().1;
+            event["_AUDIT_FIELD_PROCTITLE"] = value.into();
+            event["AUDIT_FIELD_CMD"] = hex(&format!("mysql --password {cmd} db")).into();
+            event
+        };
+        let sent = bare("correct horse", "hunter2");
+        assert_eq!(enforce(sent), bare(FIELD, FIELD));
         let mut empty = title("correct horse");
         empty["_CMDLINE"] = "".into();
         assert_eq!(enforce(empty)["_CMDLINE"], "");
@@ -564,6 +685,7 @@ mod tests {
                 "MESSAGE": format!("EXECVE argc=4 {fields}"),
                 "_AUDIT_FIELD_A0": "\"x\"",
                 "_AUDIT_FIELD_A1": one,
+                "_AUDIT_FIELD_A2": "\"--password\"",
                 "_AUDIT_FIELD_A3": two,
                 "AUDIT_FIELD_CMD": cmd,
                 "other": value,

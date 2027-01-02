@@ -601,13 +601,15 @@ impl Scrubbers {
         let mut masked = Vec::new();
         let mut has_line = false;
         for name in ["message", "MESSAGE"] {
-            if let Some(line) = fields.get(name).and_then(Value::as_str) {
+            if !self.spared.contains(name)
+                && let Some(line) = fields.get(name).and_then(Value::as_str)
+            {
                 has_line = true;
                 let found = audit::scrub(scrubber, line, scratch, report);
                 masked.extend(found.map(|found| (name, found)));
             }
         }
-        // A `keep` rule can have left the arguments without their line.
+        // A `keep` rule can have left the fields without their line, or `except_fields` spares it.
         if !has_line && let Some(line) = audit::joined(fields) {
             let found = audit::scrub(scrubber, &line, scratch, report);
             masked.extend(found.map(|found| ("", found)));
