@@ -166,4 +166,4 @@
 
     - name: Say what failed
       ansible.builtin.fail:
-        msg: "{{ ansible_failed_result.msg | default('See the failed task above.') }} {{ hyperi_agent_did.result.said | default('') }}"
+        msg: "{{ hyperi_agent_why }} {{ hyperi_agent_did.result.said | default('') }}"

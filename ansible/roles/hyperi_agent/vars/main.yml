@@ -12,9 +12,12 @@ hyperi_agent_folders:
   windows: C:\ProgramData\HyperI\Agent
 hyperi_agent_folder: "{{ hyperi_agent_folders[hyperi_agent_os] }}"
 
-# What failed, for a rescue. A script says why in its output.
+# What failed, for a rescue. A script says why in its output. Ansible gives a rescue the text of a
+# task under no_log too, which the site's own arrival check can have.
 hyperi_agent_why: >-
-  {{ ([ansible_failed_result.msg | default('See the failed task above.', true)]
+  {{ 'A task failed and its no_log hides why: ' ~ (ansible_failed_task.name or ansible_failed_task.action) ~ '.'
+     if ansible_failed_task.no_log | default(false) else
+     ([ansible_failed_result.msg | default('See the failed task above.', true)]
       + (ansible_failed_result.stdout_lines | default([]))[-3:]) | join(' ') }}
 
 # The endpoint integrations' roles, and what each leaves on a host.
