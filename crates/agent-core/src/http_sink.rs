@@ -14,10 +14,8 @@
 use std::collections::BTreeMap;
 use std::error::Error as _;
 use std::fmt;
-use std::future::Future as _;
 use std::path::PathBuf;
 use std::sync::Arc;
-use std::task::{Context, Poll, Waker};
 
 use scalo::compression::{Codec, Compression};
 use scalo::framing::FramingConfig;
@@ -391,14 +389,9 @@ impl HttpSink {
         if let Some(proven) = proven {
             builder = builder.resolver(Arc::new(proven));
         }
-        // A send-only transport starts without waiting on anything, so one poll finishes it.
-        let start = std::pin::pin!(builder.start());
-        let Poll::Ready(started) = start.poll(&mut Context::from_waker(Waker::noop())) else {
-            return Err(HttpSinkError::Invalid(
-                "the HTTP transport did not start".into(),
-            ));
-        };
-        let transport = started.map_err(|e| HttpSinkError::Invalid(e.to_string()))?;
+        let transport = builder
+            .start_sender()
+            .map_err(|e| HttpSinkError::Invalid(e.to_string()))?;
         let shown = config
             .endpoints
             .iter()
