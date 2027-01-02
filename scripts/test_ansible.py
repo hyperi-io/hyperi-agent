@@ -496,6 +496,15 @@ WINDOWS = [
         "error": "no event arrived It is back.",
     },
     {
+        "name": "windows: a hidden reason why events don't arrive",
+        "answers": {"read": RUNS, **WROTE, "putback": {"said": "It is back."}},
+        "vars": ARRIVAL,
+        "arrival": {"no_log": True},
+        "steps": ["read", "configure", "putback"],
+        "error": "A task failed and its no_log hides why: Look. It is back.",
+        "hides": "no event arrived",
+    },
+    {
         "name": "windows: an integration on the host",
         "answers": {"read": BESIDE},
         "steps": ["read"],
@@ -633,7 +642,8 @@ def run(case: dict[str, Any], core: str, *more: str) -> tuple[int, str]:
             play = [{**WHOLE_ROLE[0], **case.get("play", {})}]
             add_answers(folder)
             fail = {"ansible.builtin.fail": {"msg": "no event arrived"}}
-            Path(folder, "arrival.yml").write_text(json.dumps([fail]))
+            arrival = {"name": "Look", **fail, **case.get("arrival", {})}
+            Path(folder, "arrival.yml").write_text(json.dumps([arrival]))
         Path(folder, "play.yml").write_text(json.dumps(play))
         Path(folder, "hosts.yml").write_text(json.dumps({"all": top}))
         check = ["--check"] if case.get("check", not whole) else []
@@ -697,7 +707,13 @@ def test_a_windows_host_takes_the_steps_it_needs(
         json.loads(step) for step in re.findall(r"^STEP (.+)$", output, re.MULTILINE)
     ]
     assert [step["Action"] for step in taken] == case["steps"], output
-    assert case.get("error", case.get("says", "")) in " ".join(output.split())
+    said = " ".join(output.split())
+    assert case.get("error", case.get("says", "")) in said
+    if "hides" in case:
+        # Ansible 2.22 prints a hidden reason itself as the task fails, before the rescue.
+        _, rescue, ours = said.partition("Put the old config and service back")
+        assert rescue
+        assert case["hides"] not in ours
     wanted = case.get("given", {})
     acted = [step for step in taken if step["Action"] != "finish"][-1]
     # Newer releases of ansible-core pass a boolean, which PowerShell makes text.

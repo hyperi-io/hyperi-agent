@@ -638,6 +638,13 @@ def test_a_service_or_audit_outcome_that_reaches_less_needs_a_reason() -> None:
     linux = {name: file for name, file in linux.items() if "macos" not in name}
     assert rules.report(FILES, linux)[1][-1:] == ["dnsmasq"]
     assert "nginx" not in rules.report(FILES, linux)[1]
+    # A service new to an OS loses nothing there, by name alone or not.
+    before = {
+        name: FILES[name] for name in (rules.SERVICES, "rules/collect/windows.json")
+    }
+    service(after := copy.deepcopy(before), "dnsmasq")["on"]["windows"] = shares
+    service(after, "dnsmasq").update(by_name_only=True, overlays=[])
+    assert rules.report(before, after)[1] == []
     bare = {name: f for name, f in FILES.items() if name != rules.SERVICES}
     assert rules.report(bare, FILES)[1] == []
 

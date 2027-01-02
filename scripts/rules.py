@@ -738,18 +738,16 @@ def reach(old: Files, new: Files) -> Iterator[tuple[str, str, bool, list[str]]]:
     # A copy has the files of its own OS alone, and services.json has every OS.
     oses = {Path(name).stem for name in new} & SOURCES.keys()
     for one in was | now:
-        sides = [side[one] for side in (was, now) if one in side]
-        if not any(oses & side["on"].keys() for side in sides):
-            continue
-        before, after = (
-            service_lines(side[one], oses) if one in side else [] for side in (was, now)
-        )
-        gaps, holes = (
-            left_out(side[one], oses) if one in side else {} for side in (was, now)
-        )
+        # A side without the service on one of those has nothing of it.
+        sides = [
+            side[one] if one in side and oses & side[one]["on"].keys() else None
+            for side in (was, now)
+        ]
+        before, after = (service_lines(held, oses) if held else [] for held in sides)
+        gaps, holes = (left_out(held, oses) if held else {} for held in sides)
         # An exclusion that came with what it is taken from leaves out nothing new.
         less = bool(set(before) - set(after)) or any(
-            one in was and holes[line] in ("", *before) for line in holes.keys() - gaps
+            sides[0] and holes[line] in ("", *before) for line in holes.keys() - gaps
         )
         if lines := changes([*before, *gaps], [*after, *holes]):
             yield one, "a service", less, lines
