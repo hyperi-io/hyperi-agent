@@ -3,6 +3,17 @@
 Rendered by CI and committed back at the end of a release -- do not edit by
 hand. Release notes also appear on the GitHub Releases page, one per tag.
 
+## [0.6.8](https://github.com/hyperi-io/hyperi-agent/compare/v0.6.7...v0.6.8) (2027-01-02)
+
+### Bug Fixes
+
+* **ansible:** check every host at once under --check ([bdb31f9](https://github.com/hyperi-io/hyperi-agent/commit/bdb31f969237b021624c6c4470e782e87616cbe3))
+* ask why when coverage or a setting is lost ([cc9c302](https://github.com/hyperi-io/hyperi-agent/commit/cc9c30219885001dd578b630d5e8b19b15d696af))
+* report TLS off in config when the running service has it ([fbb9817](https://github.com/hyperi-io/hyperi-agent/commit/fbb9817b3cd0f1e799d9736a6dc780826f0f461b))
+* **security:** keep what no_log hides out of the Ansible role's errors ([07ad172](https://github.com/hyperi-io/hyperi-agent/commit/07ad1720b216364d485072efac05f3f6616ab8fe))
+* **windows:** collect writes to a profile saved as Profile.ps1 ([d0a197a](https://github.com/hyperi-io/hyperi-agent/commit/d0a197a312891001a5834797e2f762dc773c2a63))
+* **windows:** let a reinstall read what an uninstall left ([15f0bcf](https://github.com/hyperi-io/hyperi-agent/commit/15f0bcf2a0024807fc026d772141940aa7c55605))
+
 ## [0.6.7](https://github.com/hyperi-io/hyperi-agent/compare/v0.6.6...v0.6.7) (2027-01-02)
 
 ### Bug Fixes
