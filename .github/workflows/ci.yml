@@ -444,6 +444,9 @@ jobs:
       - name: Test the checker of trigger files
         run: uv run scripts/test_triggers.py
 
+      - name: Check that each macOS rule has a trigger
+        run: jq -r '.rules[].id' rules/collect/macos.json | uv run scripts/triggers.py tests/triggers.json --families -
+
       - name: Test the checker of the arrival test
         run: uv run scripts/test_arrived.py
 
