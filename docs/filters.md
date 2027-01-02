@@ -91,7 +91,7 @@ The agent's own Windows and macOS selections can leave out events known to be no
 
 Every record a source reads is scrubbed before it's sent, by grippo's scrubber. It finds credentials by gitleaks' rules and grippo's own, under a field name such as `db_password`, and after `password=` or `Authorization:` in free text. The agent adds grippo's `windows-net-use-password` and `windows-net-user-password` rules, for the password `net use` and `net user` take. It finds personal data each confirmed by its own check, such as a Luhn-valid card number or an IBAN. What it finds becomes a token such as `[GITHUB_PAT_REDACTED]` or `[EMAIL_REDACTED]`. It's best effort: what no rule knows goes as written. The rules are in [scrub.md](https://github.com/hyperi-io/grippo-rs/blob/main/docs/scrub.md).
 
-The scrub doesn't read hex. auditd writes a whole command line as hex in `PROCTITLE`, and any argument with a space or a quote in `EXECVE`, so a secret there leaves the host in hex.
+auditd writes a whole command line as hex in `PROCTITLE`, and any argument with a space or a quote in `EXECVE`. The scrub reads that hex and writes it back with the secret masked. A one-letter flag such as `-p` can mean anything, so a password after it goes as written. The exception is `curl -u user:password`, which has its password masked.
 
 ```yaml
 scrub:

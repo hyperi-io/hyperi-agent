@@ -11,6 +11,9 @@
 //! The scrubber makes every decision. This module turns the `scrub` section into its build
 //! options and its report into the agent's counts, and is the only one that names its crate.
 
+mod audit;
+
+use std::borrow::Cow;
 use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
@@ -253,16 +256,27 @@ impl TokensBySource {
     }
 }
 
-/// Each token `report` has: its rule, whether it was masked, and how many.
-fn tokens_in(report: &Report) -> impl Iterator<Item = (&'static str, bool, u64)> {
-    report.entries().filter_map(|entry| {
-        let masked = match entry.kind {
+/// One kind of find in a report.
+#[derive(Clone, Copy)]
+struct Found<'a> {
+    rule: &'a str,
+    layer: &'static str,
+    kind: FindKind,
+    count: u64,
+}
+
+/// Each token in `found`: its rule, whether it was masked, and how many.
+fn tokens_in<'a>(
+    found: impl Iterator<Item = Found<'a>>,
+) -> impl Iterator<Item = (&'static str, bool, u64)> {
+    found.filter_map(|found| {
+        let masked = match found.kind {
             FindKind::Redacted => true,
             FindKind::Observed => false,
             _ => return None,
         };
-        let &rule = TOKEN_RULES.get(entry.rule)?;
-        Some((rule, masked, u64::from(entry.count)))
+        let &rule = TOKEN_RULES.get(found.rule)?;
+        Some((rule, masked, found.count))
     })
 }
 
@@ -297,29 +311,46 @@ pub struct TallyRow {
 }
 
 impl Tally {
-    /// Adds what `report` found, in the records of `source` where a source is being read.
-    fn add(&self, report: &Report, source: Option<&str>) {
-        if report.is_empty() {
+    /// Adds what a scrub found, in the records of `source` where one is being read, and what the
+    /// scrub of a command's `arguments` before it masked, as finds of `kind`.
+    fn add(&self, report: &Report, (arguments, kind): (&Report, FindKind), source: Option<&str>) {
+        if report.is_empty() && !arguments.changed() {
             return;
         }
+        let found = || {
+            // What they held and kept is in the other report too.
+            let masked = arguments
+                .entries()
+                .filter(|entry| entry.kind == FindKind::Redacted);
+            let masked = masked.map(|entry| (kind, entry));
+            let entries = report
+                .entries()
+                .map(|entry| (entry.kind, entry))
+                .chain(masked);
+            entries.map(|(kind, entry)| Found {
+                rule: entry.rule,
+                layer: entry.layer.as_str(),
+                kind,
+                count: u64::from(entry.count),
+            })
+        };
         if let Some(source) = source {
-            let mut found = tokens_in(report).peekable();
-            if found.peek().is_some() {
-                let mut tokens = self.tokens.lock().unwrap_or_else(PoisonError::into_inner);
-                tokens.add(source, found);
+            let mut tokens = tokens_in(found()).peekable();
+            if tokens.peek().is_some() {
+                let mut kept = self.tokens.lock().unwrap_or_else(PoisonError::into_inner);
+                kept.add(source, tokens);
             }
         }
-        if report.changed() {
+        if report.changed() || (kind == FindKind::Redacted && arguments.changed()) {
             self.changed.fetch_add(1, Ordering::Relaxed);
         }
         let mut rows = self.rows.lock().unwrap_or_else(PoisonError::into_inner);
-        for entry in report.entries() {
-            let key = (entry.layer.as_str(), entry.kind.as_str());
-            let count = u64::from(entry.count);
-            if let Some(row) = rows.get_mut(entry.rule) {
-                *row.entry(key).or_default() += count;
+        for found in found() {
+            let key = (found.layer, found.kind.as_str());
+            if let Some(row) = rows.get_mut(found.rule) {
+                *row.entry(key).or_default() += found.count;
             } else {
-                rows.insert(entry.rule.to_owned(), BTreeMap::from([(key, count)]));
+                rows.insert(found.rule.to_owned(), BTreeMap::from([(key, found.count)]));
             }
         }
     }
@@ -411,15 +442,22 @@ impl Tally {
     }
 }
 
-/// One config's two policies over one compile of its rules.
+/// One config's policies over one compile of its rules.
 struct Policies {
     enforce: Scrubber,
     observe: Scrubber,
+    /// `enforce` for a command's arguments, with no excepted field: `event.password` isn't what
+    /// follows `--password`.
+    arguments: Scrubber,
+    /// The same with a plain mask, which `observe` knows from a secret.
+    observed_arguments: Scrubber,
 }
 
 /// The scrubbers one config builds.
 pub struct Scrubbers {
     mode: ScrubModeSection,
+    /// The fields of an event `except_fields` leaves alone.
+    spared: BTreeSet<String>,
     /// None when neither secrets nor personal data are scrubbed.
     policies: Option<Policies>,
     tally: Arc<Tally>,
@@ -436,7 +474,15 @@ impl fmt::Debug for Scrubbers {
 
 /// One filter's scan buffers and report, reused across records and shared by both modes.
 #[derive(Debug, Default)]
-pub struct Work(Option<(ScrubScratch, Report)>);
+pub struct Work(Option<Buffers>);
+
+#[derive(Debug)]
+struct Buffers {
+    scratch: ScrubScratch,
+    report: Report,
+    /// What the arguments of a command held.
+    arguments: Report,
+}
 
 impl Scrubbers {
     /// The scrubbers `section` describes, counting into `tally`.
@@ -466,20 +512,22 @@ impl Scrubbers {
                     RedactionSection::Mask => Redaction::Mask,
                     RedactionSection::Hash => Redaction::Hash(hash_key(section, key_dir)?.0),
                 };
-                let build = |redaction| {
-                    policy(&rules, section)
-                        .redaction(redaction)
-                        .build()
-                        .map_err(|e| e.to_string())
+                let build = |except: &[String], redaction| {
+                    let policy = policy(&rules, except, section).redaction(redaction);
+                    policy.build().map_err(|e| e.to_string())
                 };
                 Some(Policies {
-                    enforce: build(enforce)?,
-                    observe: build(Redaction::Observe)?,
+                    arguments: build(&[], enforce.clone())?,
+                    observed_arguments: build(&[], Redaction::Mask)?,
+                    enforce: build(&section.except_fields, enforce)?,
+                    observe: build(&section.except_fields, Redaction::Observe)?,
                 })
             }
         };
+        let spared = section.except_fields.iter().map(String::as_str);
         Ok(Self {
             mode: section.mode,
+            spared: spared.filter_map(below_event).map(str::to_owned).collect(),
             policies,
             tally,
         })
@@ -508,23 +556,99 @@ impl Scrubbers {
         let Some(policies) = &self.policies else {
             return;
         };
-        let scrubber = match mode {
-            ScrubModeSection::Enforce => &policies.enforce,
-            ScrubModeSection::Observe => &policies.observe,
+        let (scrubber, masks) = match mode {
+            ScrubModeSection::Enforce => (&policies.enforce, &policies.arguments),
+            ScrubModeSection::Observe => (&policies.observe, &policies.observed_arguments),
             ScrubModeSection::Off => return,
         };
-        let (scratch, report) = work
-            .0
-            .get_or_insert_with(|| (scrubber.scratch(), scrubber.report()));
+        let Buffers {
+            scratch,
+            report,
+            arguments,
+        } = work.0.get_or_insert_with(|| Buffers {
+            scratch: scrubber.scratch(),
+            report: scrubber.report(),
+            arguments: scrubber.report(),
+        });
         report.clear();
+        arguments.clear();
+        let replaced = self.mask_command(masks, event, scratch, arguments);
         scrubber.scrub_in_place_with(event, scratch, report);
-        self.tally.add(report, source);
+        // The scan took them masked, so it counts no find a second time.
+        let kind = if matches!(mode, ScrubModeSection::Observe) {
+            for (field, value) in replaced {
+                event[field] = value;
+            }
+            FindKind::Observed
+        } else {
+            FindKind::Redacted
+        };
+        self.tally.add(report, (arguments, kind), source);
+    }
+
+    /// Masks the command line an audit record in `event` has, in its text and in the fields
+    /// journald splits it into. Returns each field it changed, as it was.
+    fn mask_command(
+        &self,
+        scrubber: &Scrubber,
+        event: &mut Value,
+        scratch: &mut ScrubScratch,
+        report: &mut Report,
+    ) -> Vec<(String, Value)> {
+        let Some(fields) = event.as_object_mut() else {
+            return Vec::new();
+        };
+        let mut masked = Vec::new();
+        let mut has_line = false;
+        // One pass takes fewer instructions than looking up both names, for each event.
+        for (key, value) in &*fields {
+            let name = match key.as_str() {
+                "message" => "message",
+                "MESSAGE" => "MESSAGE",
+                _ => continue,
+            };
+            if !self.spared.contains(name)
+                && let Some(line) = value.as_str()
+            {
+                has_line = true;
+                let found = audit::scrub(scrubber, line, scratch, report);
+                masked.extend(found.map(|found| (name, found)));
+            }
+        }
+        // A `keep` rule can have left the fields without their line, or `except_fields` spares it.
+        if !has_line && let Some(line) = audit::joined(fields) {
+            let found = audit::scrub(scrubber, &line, scratch, report);
+            masked.extend(found.map(|found| ("", found)));
+        }
+        if masked.is_empty() {
+            return Vec::new();
+        }
+        let mut replaced = Vec::new();
+        for (key, value) in fields {
+            if self.spared.contains(key) {
+                continue;
+            }
+            let new = masked.iter().find_map(|(name, masked)| {
+                if key == name {
+                    Some(Cow::Borrowed(masked.line.as_str()))
+                } else {
+                    masked.split_field(key, value.as_str()?)
+                }
+            });
+            if let Some(new) = new.map(Value::from) {
+                replaced.push((key.clone(), std::mem::replace(value, new)));
+            }
+        }
+        if replaced.is_empty() {
+            report.clear();
+        }
+        replaced
     }
 }
 
-/// The policy `section` sets over `rules`, before its redaction.
-fn policy(rules: &ScrubRules, section: &ScrubSection) -> PolicyBuilder {
-    let except = (section.except_fields.iter()).map(|path| below_event(path).unwrap_or(path));
+/// The policy `section` sets over `rules` with the fields `except`, before its redaction.
+fn policy(rules: &ScrubRules, except: &[String], section: &ScrubSection) -> PolicyBuilder {
+    let except = (except.iter()).map(|path| below_event(path).unwrap_or(path));
     let start = rules.policy().except_fields(except);
     section.allow_values.iter().fold(start, |policy, allow| {
         let list = allowlist(allow);
