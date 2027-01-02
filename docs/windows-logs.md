@@ -28,3 +28,7 @@ wevtutil sl Security /ms:209715200
 ```
 
 Across a fleet, Group Policy's `Specify the maximum log file size (KB)` does this for Application, Security, Setup and System. Set any other log with the command.
+
+## When Defender stops logging
+
+On some hosts Defender's log takes no event after Defender updates its platform. It still finds and removes files, and `Get-MpThreatDetection` lists them, but none of that reaches the log the agent reads. The agent warns once such a log has been silent for an hour since the update, and the heartbeat has the warning as the source's `last_error`. Restart the host, as Windows doesn't let an administrator restart Defender's service.

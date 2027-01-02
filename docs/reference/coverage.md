@@ -128,7 +128,7 @@ Each row is one thing that happens on a host. It names the [profiles](../profile
 | An account is locked out | `low` | Security 4740 | Somebody forgets a password, a service has an old one | T1110 | - |
 | An account is made, removed, enabled or given a new password by an administrator | `low` | Security 4720, 4722, 4724, 4726 | Staff joining and leaving | T1136, T1098, T1531, T1036.010, T1134.005 | - |
 | An account joins or leaves a group that gives administrator rights | `low` | Security 4728, 4729, 4732, 4733, 4756, 4757 | Staff changing roles | T1098.007 | - |
-| A key that lets somebody sign in over SSH is added | `low` | Sysmon | Setting up a machine | T1098.004 | A file that is made or replaced shows. One edited in place doesn't |
+| A key that lets somebody sign in over SSH is added | `low` | Sysmon | Setting up a machine | T1098.004 | A file that is made or replaced shows. One edited in place shows in `developer` alone, with an audit entry on it |
 | A module that decides who gets in is added or changed: PAM, an LSA package, a credential provider | `low` | Sysmon | Package updates, a new sign-in product | T1556 | - |
 | The host's own password store is read by something that isn't part of signing in | `low` | Sysmon | Backups | T1003 | - |
 | A signed-in person runs a command as an administrator | `medium` | Sysmon<br>Security 4688 (no Sysmon) | Administrators at work, automation that signs in as one | T1059 | - |
@@ -144,7 +144,7 @@ Each row is one thing that happens on a host. It names the [profiles](../profile
 | Any program looks a name up, with the name | `dns-lookups` | Sysmon | All day, every day | T1071.004 | - |
 | Any program connects out, with the address | `connections`, `high` | Sysmon | All day, every day | T1071 | - |
 | A service, scheduled task, launch item or start-up entry is added, for the host or for one person | `low` | System 106, 7045<br>Security 4697, 4698<br>TaskScheduler/Operational 106<br>Sysmon | Installs and updates | T1543.003, T1053.005, T1547.001 | - |
-| The start-up file of root's shell or of every account's is changed | `low` | Sysmon | Installers and configuration management | T1546.013 | A file that is made or replaced shows. One edited in place doesn't |
+| The start-up file of root's shell or of every account's is changed | `low` | Sysmon | Installers and configuration management | T1546.013 | A file that is made or replaced shows. One edited in place shows in `developer` alone, with an audit entry on it |
 | A person's own shell start-up file is changed | `low` | Sysmon | Dotfile tools, installers | T1546.013 | A file that is made or replaced shows. One edited in place doesn't |
 | A WMI consumer is registered that runs something by itself | `low` | WMI-Activity/Operational 5861<br>Sysmon | Some management products | T1546.003 | - |
 | A library is set to load into every program | `low` | Sysmon | Rare. A memory allocator or a tracing tool | T1546.010 | - |
@@ -152,7 +152,7 @@ Each row is one thing that happens on a host. It names the [profiles](../profile
 | One of the SSH programs is replaced | `low` | Sysmon | Package updates | T1554 | - |
 | A program or library in a system folder is added or changed | `low` | Sysmon | Updates, software installed by hand | T1554, T1036.005 | - |
 | The date of a program in a system folder is set back | `low` | Sysmon | Updates and archives that keep their own dates | T1070.006 | - |
-| The file that overrides DNS names is changed | `low` | Sysmon | Developers, VPN clients | T1565.001 | A file that is made or replaced shows. One edited in place doesn't |
+| The file that overrides DNS names is changed | `low` | Sysmon | Developers, VPN clients | T1565.001 | A file that is made or replaced shows. One edited in place shows in `developer` alone, with an audit entry on it |
 | A certificate authority is added to those the host trusts | `low` | Sysmon | A company's own authority, a debugging proxy | T1553.004 | - |
 | A command deletes a whole home folder | `low` | Sysmon | Clearing out old projects | T1485 | - |
 | What the host records is changed or turned off | `low` | Security 4715, 4719, 4912 | A new version of these rules | T1685 | - |

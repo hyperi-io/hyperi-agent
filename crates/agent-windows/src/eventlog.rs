@@ -31,6 +31,7 @@ use tokio::sync::mpsc::Sender;
 use tokio::sync::mpsc::error::TrySendError;
 use tokio::task::JoinHandle;
 
+use crate::defender::{Said, Watch};
 use crate::event;
 use crate::ffi::{self, Code, EvtHandle, Signal, StartAt};
 use crate::query::{self, ChannelQuery};
@@ -334,6 +335,7 @@ struct Reader {
     publishers: HashMap<String, Publisher>,
     /// The last event's key in `publishers`.
     key: String,
+    defender: Watch,
     stamps: event::Stamps,
 }
 
@@ -434,6 +436,7 @@ impl Reader {
             buffer: Vec::new(),
             publishers: HashMap::new(),
             key: String::new(),
+            defender: Watch::default(),
         }
     }
 
@@ -668,6 +671,16 @@ impl Reader {
         }
         stream.look_at = now + RETRY;
         let (source, channel) = (&self.config.name, &stream.query.channel);
+        match self.defender.look(channel) {
+            None => {}
+            Some(Said::Silent) => {
+                let text = "Defender has logged nothing since its last platform update, so what it \
+                            finds isn't sent: restart the host";
+                self.stats.note_error(text);
+                tracing::warn!(%source, %channel, "{text}");
+            }
+            Some(Said::LogsAgain) => tracing::info!(%source, %channel, "Defender logs again"),
+        }
         let registered = ffi::registered(channel);
         if stream.off && is_on(channel) {
             tracing::info!(%source, %channel, "channel turned on; now read");

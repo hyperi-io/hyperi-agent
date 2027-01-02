@@ -59,7 +59,7 @@ use windows_sys::core::{BOOL, HRESULT, PCWSTR};
 use crate::links::wide_path;
 
 /// 1970 in units of 100 ns since 1601, which Windows counts from.
-const UNIX_EPOCH_1601: u64 = 116_444_736_000_000_000;
+pub(crate) const UNIX_EPOCH_1601: u64 = 116_444_736_000_000_000;
 
 /// The class of `NtQuerySystemInformationEx` that gives each processor's times.
 const PROCESSOR_TIMES: i32 = 8;
