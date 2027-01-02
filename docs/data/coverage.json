@@ -7,7 +7,7 @@
     "remote-desktop-session": {"windows": {"win-rdp-sessions": [21, 22, 23, 24, 25], "win-rdp-authenticated": [1149]}, "macos": {"macos-console-and-screen-sharing": [], "endpoint-security": []}},
     "account-locked-out": {"windows": {"win-account-locked-out": [4740]}},
     "account-changed": {"linux": {"auth": [], "auditd": []}, "windows": {"win-accounts-changed": [4720, 4722, 4726], "win-account-credentials-changed": [4724]}, "macos": {"macos-accounts-changed": [], "endpoint-security": []}},
-    "admin-group-changed": {"linux": {"auth": [], "auditd": []}, "windows": {"win-local-group-member-added": [4732], "win-global-group-member-added": [4728], "win-universal-group-member-added": [4756], "win-administrators-member-removed": [4733], "win-group-member-removed": [4729, 4757]}, "macos": {"endpoint-security": []}},
+    "admin-group-changed": {"linux": {"auth": [], "auditd": []}, "windows": {"win-local-group-member-added": [4732], "win-global-group-member-added": [4728], "win-universal-group-member-added": [4756], "win-administrators-member-removed": [4733], "win-group-member-removed": [4729, 4757]}, "macos": {"macos-admin-group-changed": [], "endpoint-security": []}},
     "sudo-rule-added": {"linux": {"auditd": []}, "macos": {"file-check": []}},
     "ssh-key-added": {"linux": {"auditd": []}, "windows": {"win-sysmon": []}, "macos": {"file-check": []}},
     "sign-in-method-changed": {"linux": {"auditd": []}, "windows": {"win-sysmon": []}, "macos": {"file-check": []}},

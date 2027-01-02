@@ -9,6 +9,7 @@ After setup the ssh user can run the helper as root with no password and no key.
 - `mac-lab.sh` runs the verbs. It and `vm.sh` load the connection settings from `lab-env.sh`.
 - `host-setup.sh` and `vm.sh` install tart on a Mac and run a macOS VM on it.
 - `test-helper.sh` checks that the helper accepts only its verbs. It needs no Mac and no root.
+- `triggers.py` writes a script that sets off each macOS rule in [tests/triggers.json](../triggers.json) and looks for it in the Mac's log. Run the script as root in a VM and delete the VM after it. It exits 1 if a rule doesn't show.
 
 `mac-lab.sh` copies files over your normal ssh login and runs the root helper with the lab key. Either login can get root in the lab.
 

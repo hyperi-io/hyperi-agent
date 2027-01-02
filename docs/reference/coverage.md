@@ -45,8 +45,8 @@ Each row is one thing that happens on a host. It names the [profiles](../profile
 | A program is loaded into the kernel with bpf | `low` | auditd | Container networking, tracing tools | T1014 | - |
 | A file in the host's own configuration changes, such as its name, mounts or name service | `low` | auditd | Package updates, administrators | T1542.003, T1565 | - |
 | One of the SSH programs is replaced | `low` | auditd | Package updates | T1554 | - |
-| A program or library in a system folder is added or changed | `low` | auditd | Updates, software installed by hand | T1554, T1036.005 | A library, or a program in /usr/local/sbin, written over in place doesn't show. Nor does one in a folder below the system's own. An update shows on RHEL 8, 9 and 10 alone |
-| The date of a program in a system folder is set back | `low` | auditd | Updates and archives that keep their own dates | T1070.006 | `touch` shows, and on RHEL 8, 9 and 10 an update does. A program that sets the date alone shows at `high`, for a person |
+| A program or library in a system folder is added or changed | `low` | auditd | Updates, software installed by hand | T1554, T1036.005 | A library, or a program in /usr/local/sbin, written over in place doesn't show. Nor does one in a folder below the system's own. An update shows where the package manager is a Python script: yum, and dnf before version 5 |
+| The date of a program in a system folder is set back | `low` | auditd | Updates and archives that keep their own dates | T1070.006 | `touch` shows, and so does an update by yum or by dnf before version 5. A program that sets the date alone shows at `high`, for a person |
 | The file that overrides DNS names is changed | `low` | auditd | Developers, VPN clients | T1565.001 | - |
 | A certificate authority is added to those the host trusts | `low` | auditd | A company's own authority, a debugging proxy | T1553.004 | - |
 | A file is made to run as its owner, whoever starts it | `low` | auditd | Package installs | T1548.001, T1548 | - |
@@ -243,10 +243,10 @@ Each row is one thing that happens on a host. It names the [profiles](../profile
 | A sign-in is rejected, with the account and the address | `low` | unified log<br>unified log (no integration)<br>Endpoint Security | Typing mistakes, an old saved password, internet scanners | T1110 | - |
 | A remote desktop or screen sharing session starts or ends | `low` | unified log<br>Endpoint Security | Support staff and administrators | T1021.005 | - |
 | An account is made, removed, enabled or given a new password by an administrator | `low` | unified log (no integration)<br>Endpoint Security | Staff joining and leaving | T1136, T1098, T1531 | Without the integration, enabling one doesn't show |
-| An account joins or leaves a group that gives administrator rights | `low` | Endpoint Security | Staff changing roles | T1098.007 | - |
+| An account joins or leaves a group that gives administrator rights | `low` | unified log (no integration)<br>Endpoint Security | Staff changing roles | T1098.007 | Without the integration, it names neither the account nor who did it |
 | The rules for who can run commands as root change | `low` | file check | An administrator's setup script | T1548.003 | Found by a check every 5 minutes, without who did it. `high` records a new or replaced file as it happens |
 | A key that lets somebody sign in over SSH is added | `low` | file check | Setting up a machine | T1098.004 | Found by a check every 5 minutes, without who did it. `high` records a new or replaced file as it happens |
-| A module that decides who gets in is added or changed: PAM, an LSA package, a credential provider | `low` | file check | Package updates, a new sign-in product | T1556 | Found by a check every 5 minutes, without who did it. `high` records a new or replaced file as it happens |
+| A module that decides who gets in is added or changed: PAM, an LSA package, a credential provider | `low` | file check | Package updates, a new sign-in product | T1556 | Changes to /etc/pam.d, found by a check every 5 minutes, without who did it. `high` records a new or replaced file as it happens. A changed module or sign-in plug-in doesn't show |
 | A signed-in person runs a command as an administrator | `medium` | Endpoint Security | Administrators at work, automation that signs in as one | T1059 | - |
 | Every program a person starts, with its arguments | `developer`, `high` | Endpoint Security | All of it | T1059 | - |
 | A program runs from a temporary, shared or download folder | `low` | Endpoint Security | Installers, test runs | T1059 | - |
@@ -292,7 +292,7 @@ Each row is one thing that happens on a host. It names the [profiles](../profile
 | A file sync or cloud copy tool is started | `developer`, `high` | Endpoint Security | Backups and staff moving their own files | T1567.002 | - |
 | A browser is started so another program can drive it | `low` | Endpoint Security | Web tests and AI browser tools, all day on a developer's machine | T1539 | - |
 | Shadow copies or backups are deleted by command | `low` | Endpoint Security | Backup software making room | T1490 | By the tmutil command |
-| Software is installed or removed | `low` | file check<br>install history (no integration) | Updates and software deployment | - | Installs alone |
+| Software is installed or removed | `low` | file check<br>install history (no integration) | Updates and software deployment | - | Installs alone, and not an app dragged into Applications |
 | The host's firewall is turned off or stopped | `low` | Endpoint Security | Fault finding, seldom | T1686 | By command. A change made in the Mac's own settings hasn't been tried |
 | A rule is added to the host's firewall | `low` | Endpoint Security | Installers and updates | T1686 | By command. A change made in the Mac's own settings hasn't been tried |
 | Somebody signs in over the network, with the account and the address | `low` | unified log<br>Endpoint Security | Every working day and each connection to a file server | T1078, T1021 | - |
@@ -325,5 +325,6 @@ The controls that want one of these events. A control asks for more than the eve
 | PCI DSS 10.2.1.2 | A signed-in person runs a command as an administrator |
 | PCI DSS 10.2.1.4 | A sign-in is rejected, with the account and the address |
 | PCI DSS 10.2.1.5 | An account is made, removed, enabled or given a new password by an administrator<br>An account joins or leaves a group that gives administrator rights |
-| PCI DSS 10.2.1.6 | What the host records is changed or turned off<br>A log or a sign-in record is cleared, deleted or edited |
+| PCI DSS 10.2.1.6 | What the host records is changed or turned off |
+| PCI DSS 10.3.4 | A log or a sign-in record is cleared, deleted or edited |
 | DISA STIG | Settings, denied file opens and tools run that the DISA STIGs and CIS name and no level has |

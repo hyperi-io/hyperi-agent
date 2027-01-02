@@ -179,11 +179,7 @@ impl Row {
             "Package": clean(&self.name),
             "installed": clean(&self.installed),
         });
-        if let Some(version) = self
-            .version
-            .as_deref()
-            .filter(|version| !version.is_empty())
-        {
+        if let Some(version) = &self.version {
             event["Version"] = clean(version).into();
         }
         event
@@ -205,8 +201,13 @@ impl Known {
         let rows = std::str::from_utf8(&cursor.0)
             .ok()?
             .strip_prefix(ROWS_PREFIX)?;
+        let is_digest =
+            |row: &str| row.len() == ROW_LEN && row.bytes().all(|byte| byte.is_ascii_hexdigit());
         let rows = rows.split(',').filter(|row| !row.is_empty());
-        Some(Self(rows.map(str::to_owned).collect()))
+        let known: Option<_> = rows
+            .map(|row| is_digest(row).then(|| row.to_owned()))
+            .collect();
+        known.map(Self)
     }
 }
 
@@ -281,7 +282,11 @@ impl Run {
         let (mut rows, mut unread) = (Vec::with_capacity(history.rows.len()), None);
         for row in history.rows {
             match serde_json::from_value::<Row>(row) {
-                Ok(row) => rows.push(row),
+                // One with an empty version and one with none are alike.
+                Ok(row) => rows.push(Row {
+                    version: row.version.filter(|version| !version.is_empty()),
+                    ..row
+                }),
                 Err(e) => unread = Some(e.to_string()),
             }
         }
@@ -551,11 +556,16 @@ mod tests {
             {"install_date": AT},
             {"install_date": null, "_name": "x"},
             {"install_date": AT, "_name": "Later", "install_version": null},
+            {"install_date": AT, "_name": "Later", "install_version": ""},
         ]});
         std::fs::write(&file, rows.to_string()).unwrap();
-        assert_eq!(package(&source.next().await), "Later");
+        for _ in 0..2 {
+            let sent = source.next().await;
+            assert_eq!(package(&sent), "Later");
+            assert!(sent.record.unwrap().event.get("Version").is_none());
+        }
         let stats = source.stats.snapshot("packages");
-        assert_eq!((stats.read, stats.errors > 0), (1, true));
+        assert_eq!((stats.read, stats.errors > 0), (2, true));
         source.stop().await;
     }
 
@@ -590,8 +600,10 @@ mod tests {
         let none = Known::default().encode();
         assert!(!none.is_forget());
         assert_eq!(Known::decode(&none).unwrap().0.len(), 0);
-        let other = Cursor(Bytes::from_static(b"t=12"));
-        assert!(Known::decode(&other).is_none());
+        for other in ["t=12", "rows=damaged", "rows=0123456789abcdef,0123"] {
+            let other = Cursor(Bytes::from_static(other.as_bytes()));
+            assert!(Known::decode(&other).is_none());
+        }
         assert_eq!(read_up_to(&b"12345"[..], 5).unwrap(), b"12345");
         assert!(read_up_to(&b"123456"[..], 5).is_err());
     }

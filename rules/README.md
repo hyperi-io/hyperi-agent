@@ -70,7 +70,8 @@ Each repo has a `settings-own.json` at its top: the files that take settings, th
 
 A rule can look right and never log, such as one that names a path the way a person writes it and not the way the OS does. So each repo has a `tests/triggers.json`: for every family of its rules one action on a live host and the key or rule that has to show.
 
-- A row logs at its `levels` and at no other. Each row runs between two markers, and the log is read once at the end.
+- A row logs at its `levels` and at no other, so a row for a rule of `low` lists `medium` and `high` too. What a row logged is read between two markers or straight after the row.
+- `shows` is text the event has to hold, such as an event id and `{marker}`. Without it, a row that deletes a task passes on the event of the task being made.
 - `setup` and `cleanup` run once around all rows. `cleanup` also runs after a stop part way, so it has to do no harm on a host `setup` never reached.
 - A family nobody can set off on a test host goes under `untested` with the reason.
 - Rows run on every OS release the repo supports, because the same rule can be dead on one kernel alone.

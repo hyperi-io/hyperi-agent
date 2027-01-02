@@ -73,12 +73,13 @@ def faults(
     if families is None:
         return
     elsewhere, named = set(proven), tried.union(untested)
-    wanted = set(families) - elsewhere
+    ruled = set(families)
+    wanted = ruled - elsewhere
     for family in sorted(wanted - named):
         yield f"{family}: no row, and no reason under untested"
     for family in sorted(elsewhere.intersection(untested)):
         yield f"{family}: proven by another test and under untested"
-    for family in sorted(named - wanted - elsewhere):
+    for family in sorted(named.union(elsewhere) - ruled):
         yield f"{family}: no rule has this family"
 
 
@@ -102,6 +103,8 @@ def main() -> int:
     args = parser.parse_args()
     if args.proven and not args.families:
         parser.error("--proven needs --families")
+    if args.proven and args.proven == args.families:
+        parser.error("--proven and --families name one file")
     families = names(args.families) if args.families else None
     proven = names(args.proven) if args.proven else []
     if families == []:

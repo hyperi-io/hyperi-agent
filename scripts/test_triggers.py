@@ -42,6 +42,7 @@ def good() -> dict[str, Any]:
                 "levels": ["low"],
                 "do": [["sh", "-c", ": >/var/log/auth.log"]],
                 "expect": ["session"],
+                "shows": ["{marker}"],
             },
             {
                 "family": "sudo",
@@ -77,6 +78,7 @@ def test_a_file_that_covers_every_family_passes() -> None:
         ({"do": []}, "triggers: rows/0/do: "),
         ({"as": "root"}, "triggers: rows/0/as: "),
         ({"expect": ["a", "a"]}, "triggers: rows/0/expect: "),
+        ({"shows": []}, "triggers: rows/0/shows: "),
         ({"needs": {}}, "triggers: rows/0/needs: "),
         ({"family": "logs\n"}, "triggers: rows/0/family: "),
         ({"when": "always"}, "triggers: rows/0: "),
@@ -99,11 +101,12 @@ def test_a_family_with_no_trigger_and_a_trigger_with_no_family_both_fail() -> No
 
 def test_a_family_proven_elsewhere_may_have_a_row_and_needs_none() -> None:
     proven = ["sudo", "registry"]
-    wanted = ["logs", "kernel", "registry"]
-    assert [*triggers.faults(good(), FILES, wanted, proven)] == []
-    assert [*triggers.faults(good(), FILES, wanted, ["kernel"])] == [
+    wanted = ["logs", "kernel", "registry", "sudo"]
+    assert [*triggers.faults(good(), FILES, iter(wanted), proven)] == []
+    assert [*triggers.faults(good(), FILES, wanted[:3], ["kernel", "gone"])] == [
         "registry: no row, and no reason under untested",
         "kernel: proven by another test and under untested",
+        "gone: no rule has this family",
         "sudo: no rule has this family",
     ]
 
@@ -143,6 +146,25 @@ def test_the_command_says_what_is_missing(
         ended = stop.code
     assert ended == code
     assert capsys.readouterr().out.startswith(says)
+
+
+@pytest.mark.parametrize(
+    ("options", "says"),
+    [
+        (["--proven", "names"], "--proven needs --families"),
+        (["--families", "names", "--proven", "names"], "name one file"),
+    ],
+)
+def test_the_list_of_families_proven_elsewhere_is_a_second_file(
+    options: list[str],
+    says: str,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    monkeypatch.setattr(sys, "argv", ["", "triggers.json", *options])
+    with pytest.raises(SystemExit):
+        triggers.main()
+    assert says in capsys.readouterr().err
 
 
 if __name__ == "__main__":
