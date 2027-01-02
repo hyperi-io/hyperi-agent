@@ -80,7 +80,7 @@ A rule can look right and never log, such as one that names a path the way a per
 
 ## A change
 
-The pull request check says what the change does on a host, lost collection first. A `collect` rule that is removed or picks up less needs a line in the pull request's text: `collect <id>: <reason>`. So does a service that loses an overlay, an OS or a path, or has more left out, by its id. A Security event `windows-audit.json` no longer asks for on one outcome goes under `audit-success` or `audit-failure`.
+The pull request check says what the change does on a host, lost collection first. A `collect` rule that is removed or picks up less needs a line in the pull request's text: `collect <id>: <reason>`. So does a service that loses an overlay, an OS, a path or an account, or has more left out, by its id. A Security event `windows-audit.json` no longer asks for on one outcome goes under `audit-success` or `audit-failure`.
 
 ## Copying to another repo
 

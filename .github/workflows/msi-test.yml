@@ -92,7 +92,9 @@ jobs:
           SECOND: ${{ inputs.second }}
         run: .\installer\test-msi.ps1 -First "$env:FIRST" -Second "$env:SECOND" -Stage endpoint
 
+      # A release that is published again tests its own tag, which can lack this stage.
       - name: Events a collector takes from a host
+        if: hashFiles('installer/test-msi-collector.ps1') != ''
         shell: powershell
         timeout-minutes: 10
         env:

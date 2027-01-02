@@ -142,6 +142,7 @@ CheckEvents $markers[0]
 # The agent goes on from where it was in the collector's log, and sends nothing of it twice.
 Stop-Service $Service
 MakeEvents $markers[1]
+WaitFor { RetryWhenStopped; -not @($cases | Where-Object { -not (CollectedOf $_ $markers[1]) }) } 90 'the collector has every event before the agent starts'
 Start-Service $Service
 CheckEvents $markers[1]
 CheckEvents $markers[0]
