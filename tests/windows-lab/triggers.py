@@ -48,6 +48,11 @@ function Invoke-One([string]$Program, [string]$Line) {
 function Test-Role([string]$Role) {
     # Tamper protection, on by default on Windows 11, lets nobody turn Defender off.
     if ($Role -eq 'defender-unlocked') { return -not (Get-MpComputerStatus).IsTamperProtected }
+    # GitHub's image turns crash reports off, and this is the value that says so.
+    if ($Role -eq 'crash-reports') {
+        $wer = 'HKLM:\\SOFTWARE\\Microsoft\\Windows\\Windows Error Reporting'
+        return (Get-ItemProperty $wer).ForceQueue -ne 1
+    }
     $service = @{ defender = 'WinDefend'; sshd = 'sshd'; winrm = 'WinRM' }[$Role]
     if (-not $service) { throw "No test for the role $Role" }
     return [bool](Get-Service $service -ErrorAction SilentlyContinue | Where-Object Status -eq Running)
