@@ -3,6 +3,17 @@
 Rendered by CI and committed back at the end of a release -- do not edit by
 hand. Release notes also appear on the GitHub Releases page, one per tag.
 
+## [0.6.7](https://github.com/hyperi-io/hyperi-agent/compare/v0.6.6...v0.6.7) (2027-01-02)
+
+### Bug Fixes
+
+* **macos:** name new accounts and report administrator group changes ([2a872f2](https://github.com/hyperi-io/hyperi-agent/commit/2a872f2f93d88aea256174f924bd78bb17e81ad7))
+* **macos:** read macOS's install history and more of its log ([4adc905](https://github.com/hyperi-io/hyperi-agent/commit/4adc905833faedadad5335770e552fed785393b0))
+* **security:** mask secrets in auditd command lines ([492fe79](https://github.com/hyperi-io/hyperi-agent/commit/492fe794dda928289b79312c4ae6996c5cb89ac8))
+* share one form for tests that set each rule off ([d432b79](https://github.com/hyperi-io/hyperi-agent/commit/d432b7947eea0e9fb52aa375d43401c3723606ca))
+* update scalo and upload each release file in one piece ([91c3e18](https://github.com/hyperi-io/hyperi-agent/commit/91c3e1898a7d1b8ea2009a24129594a4d0d9125d))
+* **windows:** collect reads and writes of watched files ([1c0c0f5](https://github.com/hyperi-io/hyperi-agent/commit/1c0c0f5b1873962b45dba42138855e87fc1fd38a))
+
 ## [0.6.6](https://github.com/hyperi-io/hyperi-agent/compare/v0.6.5...v0.6.6) (2027-01-02)
 
 ### Bug Fixes
