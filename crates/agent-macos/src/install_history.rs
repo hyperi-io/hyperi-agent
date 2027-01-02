@@ -559,8 +559,11 @@ mod tests {
             {"install_date": AT, "_name": "Later", "install_version": ""},
         ]});
         std::fs::write(&file, rows.to_string()).unwrap();
-        assert_eq!(package(&source.next().await), "Later");
-        assert_eq!(package(&source.next().await), "Later");
+        for _ in 0..2 {
+            let sent = source.next().await;
+            assert_eq!(package(&sent), "Later");
+            assert!(sent.record.unwrap().event.get("Version").is_none());
+        }
         let stats = source.stats.snapshot("packages");
         assert_eq!((stats.read, stats.errors > 0), (2, true));
         source.stop().await;
