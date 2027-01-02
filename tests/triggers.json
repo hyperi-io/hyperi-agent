@@ -1,0 +1,25 @@
+{
+  "format": 1,
+  "setup": [["/usr/sbin/sysadminctl", "-addUser", "{marker}", "-password", "Tr1gger-{marker}"]],
+  "cleanup": [["/usr/sbin/sysadminctl", "-deleteUser", "{marker}"]],
+  "rows": [
+    {"family": "macos-ssh-sign-in", "goal": "sign-in-failed", "levels": ["low"], "do": [["/usr/bin/ssh", "-o", "BatchMode=yes", "-o", "StrictHostKeyChecking=no", "-o", "UserKnownHostsFile=/dev/null", "no-{marker}@127.0.0.1", "true"]], "expect": ["macos-ssh-sign-in"]},
+    {"family": "macos-directory-refused", "goal": "sign-in-failed", "levels": ["low"], "do": [["/usr/bin/dscl", ".", "-authonly", "{marker}", "wrong"]], "expect": ["macos-directory-refused"]},
+    {"family": "macos-sudo-refused", "levels": ["low"], "as": "account", "do": [["/bin/sh", "-c", "echo wrong | sudo -S -k true"]], "expect": ["macos-sudo-refused"]},
+    {"family": "macos-su-refused", "goal": "sign-in-failed", "levels": ["low"], "as": "account", "do": [["/usr/bin/expect", "-c", "spawn su root; expect assword; send wrong\\r; expect eof"]], "expect": ["macos-su-refused"]},
+    {"family": "macos-accounts-changed", "goal": "account-changed", "levels": ["low"], "do": [["/usr/bin/dscl", ".", "-create", "/Users/{marker}b"]], "undo": [["/usr/bin/dscl", ".", "-delete", "/Users/{marker}b"]], "expect": ["macos-accounts-changed"]},
+    {"family": "macos-admin-group-changed", "goal": "admin-group-changed", "levels": ["low"], "do": [["/usr/sbin/dseditgroup", "-o", "edit", "-a", "{marker}", "-t", "user", "admin"]], "undo": [["/usr/sbin/dseditgroup", "-o", "edit", "-d", "{marker}", "-t", "user", "admin"]], "expect": ["macos-admin-group-changed"]},
+    {"family": "macos-program-refused", "levels": ["low"], "do": [["/bin/cp", "/bin/echo", "/tmp/{marker}"], ["/usr/bin/codesign", "-f", "-s", "-", "/tmp/{marker}"], ["/usr/sbin/spctl", "--assess", "--type", "execute", "/tmp/{marker}"]], "undo": [["/bin/rm", "/tmp/{marker}"]], "expect": ["macos-program-refused"]},
+    {"family": "macos-screen-locked", "levels": ["low"], "do": [["/usr/bin/pmset", "displaysleepnow"]], "undo": [["/usr/bin/caffeinate", "-u", "-t", "1"]], "expect": ["macos-screen-locked"]},
+    {"family": "macos-console-and-screen-sharing", "goal": "remote-desktop-session", "levels": ["low"], "do": [["/usr/bin/expect", "-c", "spawn login {marker}; expect assword; send wrong\\r; expect ogin; close"]], "expect": ["macos-console-and-screen-sharing"]},
+    {"family": "macos-right-given", "levels": ["high"], "do": [["/usr/bin/security", "authorizationdb", "write", "io.hyperi.{marker}", "allow"]], "undo": [["/usr/bin/security", "authorizationdb", "remove", "io.hyperi.{marker}"]], "expect": ["macos-right-given"]},
+    {"family": "macos-device-management", "levels": ["high"], "do": [["/usr/bin/profiles", "show"]], "expect": ["macos-device-management"]},
+    {"family": "macos-privacy-asked", "levels": ["high"], "do": [["/usr/bin/osascript", "-e", "with timeout of 3 seconds", "-e", "tell application \"Finder\" to get name of home", "-e", "end timeout"]], "expect": ["macos-privacy-asked"]}
+  ],
+  "untested": [
+    {"family": "macos-authorisation-refused", "reason": "Needs a person at a password dialog."},
+    {"family": "macos-console-sign-in", "reason": "Needs a person at the Mac's own screen."},
+    {"family": "macos-malware-found", "reason": "macOS runs XProtect's scans when it likes, and the Mac would need malware on it."},
+    {"family": "macos-signature-broken", "reason": "The VM images have System Integrity Protection off, and macOS runs a changed program then."}
+  ]
+}
