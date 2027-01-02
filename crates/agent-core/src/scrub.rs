@@ -11,6 +11,8 @@
 //! The scrubber makes every decision. This module turns the `scrub` section into its build
 //! options and its report into the agent's counts, and is the only one that names its crate.
 
+mod audit;
+
 use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
@@ -420,6 +422,8 @@ struct Policies {
 /// The scrubbers one config builds.
 pub struct Scrubbers {
     mode: ScrubModeSection,
+    /// Whether `except_fields` leaves the message alone.
+    spares_message: bool,
     /// None when neither secrets nor personal data are scrubbed.
     policies: Option<Policies>,
     tally: Arc<Tally>,
@@ -478,8 +482,10 @@ impl Scrubbers {
                 })
             }
         };
+        let spared = |path: &String| below_event(path) == Some("message");
         Ok(Self {
             mode: section.mode,
+            spares_message: section.except_fields.iter().any(spared),
             policies,
             tally,
         })
@@ -517,7 +523,22 @@ impl Scrubbers {
             .0
             .get_or_insert_with(|| (scrubber.scratch(), scrubber.report()));
         report.clear();
+        let message = event.get_mut("message").filter(|_| !self.spares_message);
+        let line = (message.as_deref().and_then(Value::as_str))
+            .and_then(|line| audit::scrub(scrubber, line, scratch, report));
+        // What the arguments hold is counted, so one left as written isn't scanned twice.
+        let unscanned = message.zip(line).and_then(|(message, line)| {
+            if let Some(masked) = line.masked {
+                *message = masked.into();
+                return None;
+            }
+            matches!(mode, ScrubModeSection::Observe)
+                .then(|| std::mem::replace(message, line.rest.into()))
+        });
         scrubber.scrub_in_place_with(event, scratch, report);
+        if let Some(message) = unscanned {
+            event["message"] = message;
+        }
         self.tally.add(report, source);
     }
 }
