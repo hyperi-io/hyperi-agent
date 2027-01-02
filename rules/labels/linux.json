@@ -112,6 +112,7 @@
   {"id": "linux-key-privileged", "source": "audit-key", "key": "privileged", "label": ["T1548.001"], "goals": ["standard-named-rules"]},
   {"id": "linux-key-process-vm-read", "source": "audit-key", "key": "process_vm_read", "label": ["T1003.007"], "goals": ["process-memory-read"]},
   {"id": "linux-key-process-vm-write", "source": "audit-key", "key": "process_vm_write", "label": ["T1055"], "goals": ["process-memory-written"]},
+  {"id": "linux-key-program-change", "source": "audit-key", "key": "program_change", "label": ["T1554"], "goals": ["system-program-changed", "system-program-backdated"]},
   {"id": "linux-key-ptrace", "source": "audit-key", "key": "ptrace", "label": ["T1055.008"], "goals": ["process-memory-written"]},
   {"id": "linux-key-puppet", "source": "audit-key", "key": "puppet", "label": ["T1072"]},
   {"id": "linux-key-python", "source": "audit-key", "key": "python", "label": ["T1059.006"], "goals": ["person-commands"]},

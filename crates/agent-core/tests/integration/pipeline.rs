@@ -228,7 +228,11 @@ async fn the_start_record_goes_first_alone() {
         let fixture = Fixture::new();
         append(&fixture.log("app.log"), &lines("x", 0..3));
         let config = if spool {
-            fixture.spooled(4096)
+            // A write that outlives its deadline still lands, and the retry repeats the batch.
+            agent_core::pipeline::PipelineConfig {
+                attempt_timeout: WAIT,
+                ..fixture.spooled(4096)
+            }
         } else {
             crate::common::pipeline_config()
         };

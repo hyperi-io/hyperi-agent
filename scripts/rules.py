@@ -94,6 +94,8 @@ READ = {
     # scripts/settings.py reads these.
     "rules/settings.json",
     "rules/settings.schema.json",
+    # scripts/triggers.py reads this.
+    "rules/triggers.schema.json",
     "rules/schema.json",
     "rules/fields.json",
     AUDIT,
