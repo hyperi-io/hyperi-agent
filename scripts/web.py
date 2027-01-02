@@ -37,7 +37,7 @@ def wait_after(error: Exception, wait: int) -> int | None:
     if not isinstance(error, urllib.error.HTTPError) or error.code >= 500:
         return wait
     told = error.headers.get("Retry-After", "").strip()
-    # GitHub's rate limit is a 403 that says when to ask again.
+    # GitHub's rate limit is a 429, or a 403 that says when to ask again.
     is_limit = error.code == http.HTTPStatus.FORBIDDEN and told
     if error.code != http.HTTPStatus.TOO_MANY_REQUESTS and not is_limit:
         return None

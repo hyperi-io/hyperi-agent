@@ -59,7 +59,7 @@
         "family": {"$ref": "#/$defs/family"},
         "goal": {"description": "An id in rules/profiles/goals.json.", "type": "string", "pattern": "^[a-z0-9]+(-[a-z0-9]+)*$(?!\\n)"},
         "levels": {
-          "description": "The levels and overlays it logs at. It's silent at every other level.",
+          "description": "Every level and overlay it logs at, so a rule of `low` has all three levels. It's silent at every other level.",
           "type": "array",
           "minItems": 1,
           "uniqueItems": true,

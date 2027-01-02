@@ -77,7 +77,7 @@ Set `hyperi_forward: false`, so the agent alone sends. Run the integration's pla
 
 A host taken out of the inventory first keeps what it has.
 
-The removal takes the program, service, account, config, state and logs, and puts back what the install changed. The Windows integration's takes Sysmon off even where another tool installed it, unless `hyperi_windows_sysmon` is `false`. It leaves records that may not have been sent and says where they are and how many files. Move any file of your own out of the agent's folders first. `<role>_purge: true` takes those too, but not a file sink's output in `/Library/Logs/HyperI` on a Mac, a `state_dir` outside the agent's own folders or Sysmon's own event log. After the Linux integration, `/var/log/audit` also stays without a purge, and a locked kernel keeps the audit rules until a reboot.
+The removal takes the program, service, account, config, state and logs, and puts back what the install changed. The Windows integration's takes Sysmon off even where another tool installed it, unless `hyperi_windows_sysmon` is `false`. It leaves records that may not have been sent and says where they are and how many files. Move any file of your own out of the agent's folders first. `<role>_purge: true` takes those too, but not a file sink's output in `/Library/Logs/HyperI` on a Mac, a `state_dir` outside the agent's own folders or Sysmon's own event log. After the Linux integration, a purge takes `/var/log/audit` only where the role installed the audit package. A locked kernel keeps the audit rules until a reboot.
 
 ## Laptops
 
