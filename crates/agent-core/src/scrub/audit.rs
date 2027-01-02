@@ -33,6 +33,9 @@ const COMMANDS: [&str; 3] = ["proctitle", "cmd", "data"];
 /// The flags curl takes `user:password` after.
 const USER_FLAGS: [&str; 4] = ["-u", "--user", "-U", "--proxy-user"];
 
+/// The names PowerShell takes the first letters of, as `-Passw`.
+const PASSWORDS: [&str; 4] = ["password", "passphrase", "passcode", "passwd"];
+
 /// An audit record with what its command line held masked.
 pub(super) struct Masked {
     pub line: String,
@@ -98,7 +101,7 @@ fn holds(line: &str) -> (bool, bool) {
         let (before, after) = (&line[..at], &line[at + 1..]);
         let is_field = |name: &&str| {
             let head = before.strip_suffix(*name);
-            head.is_some_and(|head| head.is_empty() || head.ends_with([' ', '\'']))
+            head.is_some_and(|head| !head.ends_with(|c: char| c.is_alphanumeric() || c == '_'))
         };
         has_arguments |= is_field(&"type") && ARGUMENTS.iter().any(|kind| after.starts_with(kind));
         has_command |= COMMANDS.iter().any(is_field);
@@ -126,12 +129,11 @@ pub(super) fn scrub(
     let (mut masked, mut values, mut copied) = (String::new(), Vec::new(), 0);
     let mut before: Option<Cow<'_, [u8]>> = None;
     let mut last: Option<(u32, Cow<'_, [u8]>)> = None;
-    let mut end = 0;
+    let (mut end, written) = (0, line.trim_end().len());
     for word in line.split_inclusive(' ') {
         let start = end;
         end += word.len();
-        let is_last = line[end..].trim_end().is_empty();
-        let Some(mut field) = Field::read(word, has_arguments, is_last) else {
+        let Some(mut field) = Field::read(word, has_arguments, end >= written) else {
             continue;
         };
         let bytes = std::mem::take(&mut field.bytes);
@@ -197,11 +199,11 @@ impl Command<'_> {
     /// Scrubs `value`, an argument after the argument `before`.
     fn argument(&mut self, before: Option<&[u8]>, value: &[u8]) -> Option<Vec<u8>> {
         let flag = before.and_then(|before| self.names_next(before));
-        let found = match pair(value).filter(|_| !flag.is_some_and(is_secret)) {
+        let is_named = flag.is_some_and(|flag| is_secret(flag) || self.is_user(flag));
+        let found = match pair(value).filter(|_| !is_named) {
             None => self.after(flag, value)?,
             Some((key, rest)) => {
-                let name = self.names_next(key.as_bytes());
-                let name = name.filter(|name| is_secret(name) || USER_FLAGS.contains(name));
+                let name = Some(key).filter(|key| is_secret(key) || self.is_user(key));
                 let Some(found) = name.and_then(|name| self.after(Some(name), rest.as_bytes()))
                 else {
                     return self.text(value);
@@ -219,9 +221,14 @@ impl Command<'_> {
             .scrub_argument_with(flag, value, self.scratch, self.report)
     }
 
+    /// Whether curl takes `user:password` after `flag`, in a command that may be curl's.
+    fn is_user(&self, flag: &str) -> bool {
+        self.may_be_curl && USER_FLAGS.contains(&flag)
+    }
+
     /// `argument` as the name of the one after it. A bare word is most often a program or what it is
-    /// to do, as in `sudo passwd alice`, but for `mysqladmin`'s `password`. A flag is passed on with
-    /// no dashes, because grippo reads a dashed one as PowerShell does, `-connect` as
+    /// to do, as in `sudo passwd alice`, but for `mysqladmin`'s `password`. Only a secret's flag and
+    /// curl's keep their dashes, because grippo reads a dashed one as PowerShell does, `-connect` as
     /// `-connectionstring`, and takes any program's `-u` for curl's.
     fn names_next<'b>(&self, argument: &'b [u8]) -> Option<&'b str> {
         let argument = str::from_utf8(argument).ok()?;
@@ -230,12 +237,8 @@ impl Command<'_> {
             let is_name = argument.ends_with(['=', ':']) || argument == "password";
             return is_name.then_some(argument);
         }
-        let is_user = self.may_be_curl && USER_FLAGS.contains(&argument);
-        let named = if is_user || name.starts_with("pass") {
-            argument
-        } else {
-            name
-        };
+        let keeps_dashes = is_secret(argument) || self.is_user(argument);
+        let named = if keeps_dashes { argument } else { name };
         // `docker login --password-stdin` takes no password after it.
         (!name.ends_with("stdin")).then_some(named)
     }
@@ -256,10 +259,23 @@ impl Command<'_> {
     }
 }
 
-/// Whether `flag` names a password or another secret.
+/// Whether `flag` names a password or another secret, whole, by its first letters or as `-storepass`
+/// does.
 fn is_secret(flag: &str) -> bool {
-    let name = flag.trim_start_matches('-').trim_end_matches(['=', ':']);
-    name.starts_with("pass") || is_credential_name(name, "")
+    let name = flag.trim_start_matches(['-', '/']);
+    let name = name.trim_end_matches(['=', ':']);
+    let is_start = |term: &&str| {
+        let start = term.get(..name.len());
+        start.is_some_and(|start| start.eq_ignore_ascii_case(name))
+    };
+    let is_end = |term: &&str| {
+        let cut = name.len().checked_sub(term.len());
+        let end = cut.and_then(|cut| name.get(cut..));
+        end.is_some_and(|end| end.eq_ignore_ascii_case(term))
+    };
+    (name.len() >= "pass".len() && PASSWORDS.iter().any(is_start))
+        || ["pass", "pw"].iter().any(is_end)
+        || is_credential_name(name, "")
 }
 
 /// An argument that holds a name and its value, `-name=value`. A path such as `/secrets:/run` reads
@@ -451,6 +467,15 @@ mod tests {
                 "hunter 2",
                 FIELD,
             ),
+            // Records joined into one event, and a log that puts its own fields first.
+            (
+                "type=CWD msg=audit(1.0:2): cwd=\"/\"\ntype=EXECVE argc=4",
+                &quoted,
+                "hunter2",
+                FIELD,
+            ),
+            ("12:01:02\ttype=EXECVE argc=4", &quoted, "hunter2", FIELD),
+            ("<13>type=EXECVE argc=4", &quoted, "hunter2", FIELD),
             ("type=EXECVE msg=audit(1.0:2): argc=3", &shell, PAT, TOKEN),
             (
                 "type=EXECVE msg=audit(1.0:2): argc=3",
@@ -507,6 +532,32 @@ mod tests {
                 format!("a2=\"{FIELD}\""),
             ),
             (
+                "-storepass",
+                "a2=\"-x=y1\"".to_owned(),
+                format!("a2=\"{FIELD}\""),
+            ),
+            (
+                "-u",
+                "a2=\"-al:x1y2\"".to_owned(),
+                format!("a2=\"-al:{FIELD}\""),
+            ),
+            // PowerShell's short form, and a Windows program's.
+            (
+                "-Passw",
+                "a2=\"hunter2\"".to_owned(),
+                format!("a2=\"{FIELD}\""),
+            ),
+            (
+                "-v",
+                "a2=\"-Passw=hunter2\"".to_owned(),
+                format!("a2=\"-Passw={FIELD}\""),
+            ),
+            (
+                "-v",
+                format!("a2={}", hex("/TargetPassword:correct horse, x")),
+                format!("a2={}", hex(&format!("/TargetPassword:{FIELD}"))),
+            ),
+            (
                 "-v",
                 "a2=\"-Dspring.password=x1y2\"".to_owned(),
                 format!("a2=\"-Dspring.password={FIELD}\""),
@@ -518,7 +569,8 @@ mod tests {
                 format!("a2=\"--user=al:{FIELD}\" a3=\"-U\" a4=\"al:{FIELD}\""),
             ),
         ] {
-            let line = |fields| format!("type=EXECVE a0=\"x\" a1=\"{before}\" {fields}");
+            let program = if before == "-u" { "curl" } else { "x" };
+            let line = |fields| format!("type=EXECVE a0=\"{program}\" a1=\"{before}\" {fields}");
             assert_eq!(enforce(&line(fields)), line(masked));
         }
         // The text a program wrote itself can hold spaces and quotes, whole or cut short.
@@ -559,6 +611,7 @@ mod tests {
             "type=EXECVE a0=\"spark-submit\" a1=\"--master\" a2=\"yarn\" a3=\"--master=yarn\"",
             "type=EXECVE a0=\"docker\" a1=\"login\" a2=\"--password-stdin\" a3=\"registry.example\"",
             "type=EXECVE a0=\"docker\" a1=\"run\" a2=\"-u\" a3=\"0:0\" a4=\"--user=1000:1000\"",
+            "type=EXECVE a0=\"docker\" a1=\"--password-file\" a2=\"--user=1000:1000\"",
             "type=EXECVE a0=\"date\" a1=\"-u\" a2=\"+%H:%M:%S\"",
             // `docker run -u 0:0`.
             "type=PROCTITLE proctitle=646F636B65720072756E002D7500303A30",
@@ -578,6 +631,15 @@ mod tests {
                 assert_eq!((sent.as_str(), found), (line, 0));
             }
         }
+    }
+
+    #[test]
+    fn a_long_line_of_blanks_takes_no_longer_a_blank() {
+        let line = format!("type=EXECVE a0=\"x\"{}", " ".repeat(1 << 20));
+        let started = std::time::Instant::now();
+        let (sent, found) = scrubbed(&ScrubSection::default(), ScrubModeSection::Enforce, &line);
+        assert!(sent == line && found == 0);
+        assert!(started.elapsed().as_secs() < 30);
     }
 
     #[test]
