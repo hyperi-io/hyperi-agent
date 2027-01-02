@@ -295,9 +295,11 @@ try {
         $view = $database.OpenView($sql)
         $view.Execute()
         $view.Close()
+        # One view left holds the MSI open, and msiexec then exits 1619.
+        [void] [Runtime.InteropServices.Marshal]::FinalReleaseComObject($view)
     }
     $database.Commit()
-    foreach ($object in $view, $database, $windowsInstaller) { [void] [Runtime.InteropServices.Marshal]::FinalReleaseComObject($object) }
+    foreach ($object in $database, $windowsInstaller) { [void] [Runtime.InteropServices.Marshal]::FinalReleaseComObject($object) }
     $p = Invoke-Bounded msiexec.exe @('/i', "`"$smallMsi`"", '/qn', '/l*v', 'install-low-space.log') 600 'msiexec /i (install-low-space.log)'
     Check ($p.ExitCode -eq 1603) "an install with 100 MB free for its state fails (exit $($p.ExitCode))"
     $said = "Volume: '${smallLetter}:'; required space: 204,800 KB"
