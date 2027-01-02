@@ -1,5 +1,5 @@
-<!-- Written from rules/collect/windows.json by scripts/wef_lists.py. Don't edit it here. -->
 <QueryList>
+  <!-- Written from rules/collect/windows.json by scripts/wef_lists.py. Don't edit it here. -->
   <Query Id="21" Path="Security">
     <!-- win-share-created-deleted: Network share created (5142), changed (5143) or deleted (5144). -->
     <Select Path="Security">*[System[(EventID=5142 or EventID=5143 or EventID=5144)]]</Select>

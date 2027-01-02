@@ -44,6 +44,8 @@ Use a throwaway host, because the cases change accounts, startup entries and oth
 
 The same commands and the same `check` also cover the receiver each OS ships: an rsyslog server for Linux and macOS, and a Windows Event Collector for Windows. `check` reads JSON or plain text, one record a line. A Windows event has to be JSON, with the name of its log in one field and its id in a field named `EventID` or `event_id`.
 
+For hyperi-agent on a collector, the `collector` stage of [test-msi.ps1](../../installer/test-msi.ps1) makes the events on a host that subscribes to itself, which needs no domain.
+
 ## Add a case
 
 [cases.json](cases.json) has one entry an event, with a part for each OS that can show it:

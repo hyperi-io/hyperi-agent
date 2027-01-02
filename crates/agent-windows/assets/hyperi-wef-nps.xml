@@ -1,5 +1,5 @@
-<!-- Written from rules/collect/windows.json by scripts/wef_lists.py. Don't edit it here. -->
 <QueryList>
+  <!-- Written from rules/collect/windows.json by scripts/wef_lists.py. Don't edit it here. -->
   <Query Id="45" Path="Security">
     <!-- win-nps: Network Policy Server: access granted, rejected, quarantined or locked out (6272 to 6280). -->
     <Select Path="Security">*[System[( (EventID &gt;= 6272 and EventID &lt;= 6280) )]]</Select>

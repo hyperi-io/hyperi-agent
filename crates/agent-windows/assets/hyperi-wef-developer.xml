@@ -1,5 +1,5 @@
-<!-- Written from rules/collect/windows.json by scripts/wef_lists.py. Don't edit it here. -->
 <QueryList>
+  <!-- Written from rules/collect/windows.json by scripts/wef_lists.py. Don't edit it here. -->
   <Query Id="120" Path="Security">
     <!-- win-login-file-opened: A program read a file that has an audit entry (4663), such as a saved login. Windows writes it only for a file with such an entry. -->
     <Select Path="Security">*[System[(EventID=4663)] and EventData[Data[@Name='ObjectType']='File' and Data[@Name='AccessMask']='0x1']]</Select>

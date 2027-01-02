@@ -1,5 +1,5 @@
-<!-- Written from rules/collect/windows.json by scripts/wef_lists.py. Don't edit it here. -->
 <QueryList>
+  <!-- Written from rules/collect/windows.json by scripts/wef_lists.py. Don't edit it here. -->
   <Query Id="103" Path="Microsoft-Windows-Windows Defender/Operational">
     <!-- win-defender-settings-no-sysmon: Defender setting changed (5007), an exclusion among them, which Sysmon shows by itself in the registry. -->
     <Select Path="Microsoft-Windows-Windows Defender/Operational">*[System[(EventID=5007)]]</Select>

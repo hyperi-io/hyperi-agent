@@ -8,12 +8,12 @@
 #
 # Run as an administrator on a disposable host: it installs a service and makes a local user.
 # Usage: test-msi.ps1 -First <msi> -Second <msi of a later version> [-Stage install]
-# With no -Stage it runs all four in order, as each needs what the one before it left.
+# With no -Stage it runs all five in order, as each needs what the one before it left.
 
 param(
     [Parameter(Mandatory)] [string] $First,
     [Parameter(Mandatory)] [string] $Second,
-    [ValidateSet('install', 'update', 'endpoint', 'docker')] [string[]] $Stage = @('install', 'update', 'endpoint', 'docker')
+    [ValidateSet('install', 'update', 'endpoint', 'collector', 'docker')] [string[]] $Stage = @('install', 'update', 'endpoint', 'collector', 'docker')
 )
 
 $ErrorActionPreference = 'Stop'

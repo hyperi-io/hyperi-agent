@@ -92,6 +92,14 @@ jobs:
           SECOND: ${{ inputs.second }}
         run: .\installer\test-msi.ps1 -First "$env:FIRST" -Second "$env:SECOND" -Stage endpoint
 
+      - name: Events a collector takes from a host
+        shell: powershell
+        timeout-minutes: 10
+        env:
+          FIRST: ${{ inputs.first }}
+          SECOND: ${{ inputs.second }}
+        run: .\installer\test-msi.ps1 -First "$env:FIRST" -Second "$env:SECOND" -Stage collector
+
       - name: Container logs
         id: last
         shell: powershell
