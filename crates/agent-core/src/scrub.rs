@@ -310,9 +310,8 @@ pub struct TallyRow {
 }
 
 impl Tally {
-    /// Adds what `report` found, in the records of `source` where a source is being read.
-    /// Adds what a scrub found, and what the scrub of a command's `arguments` before it masked, as
-    /// finds of `kind`.
+    /// Adds what a scrub found, in the records of `source` where one is being read, and what the
+    /// scrub of a command's `arguments` before it masked, as finds of `kind`.
     fn add(&self, report: &Report, (arguments, kind): (&Report, FindKind), source: Option<&str>) {
         if report.is_empty() && !arguments.changed() {
             return;
@@ -449,6 +448,8 @@ struct Policies {
     /// `enforce` for a command's arguments, with no excepted field: `event.password` isn't what
     /// follows `--password`.
     arguments: Scrubber,
+    /// The same with a plain mask, which `observe` knows from a secret.
+    observed_arguments: Scrubber,
 }
 
 /// The scrubbers one config builds.
@@ -516,6 +517,7 @@ impl Scrubbers {
                 };
                 Some(Policies {
                     arguments: build(&[], enforce.clone())?,
+                    observed_arguments: build(&[], Redaction::Mask)?,
                     enforce: build(&section.except_fields, enforce)?,
                     observe: build(&section.except_fields, Redaction::Observe)?,
                 })
@@ -553,9 +555,9 @@ impl Scrubbers {
         let Some(policies) = &self.policies else {
             return;
         };
-        let scrubber = match mode {
-            ScrubModeSection::Enforce => &policies.enforce,
-            ScrubModeSection::Observe => &policies.observe,
+        let (scrubber, masks) = match mode {
+            ScrubModeSection::Enforce => (&policies.enforce, &policies.arguments),
+            ScrubModeSection::Observe => (&policies.observe, &policies.observed_arguments),
             ScrubModeSection::Off => return,
         };
         let Buffers {
@@ -569,7 +571,7 @@ impl Scrubbers {
         });
         report.clear();
         arguments.clear();
-        let replaced = self.mask_command(&policies.arguments, event, scratch, arguments);
+        let replaced = self.mask_command(masks, event, scratch, arguments);
         scrubber.scrub_in_place_with(event, scratch, report);
         // The scan took them masked, so it counts no find a second time.
         let kind = if matches!(mode, ScrubModeSection::Observe) {
@@ -597,7 +599,7 @@ impl Scrubbers {
         };
         let mut names = ["message", "MESSAGE"].into_iter();
         let masked = names.find_map(|name| {
-            let line = fields.get(name).filter(|_| !self.spared.contains(name))?;
+            let line = fields.get(name)?;
             Some((
                 name,
                 audit::scrub(scrubber, line.as_str()?, scratch, report)?,
@@ -608,19 +610,22 @@ impl Scrubbers {
         };
         let mut replaced = Vec::new();
         for (key, value) in fields {
-            let new = if key == name {
-                Some(&masked.line)
-            } else if audit::is_field(key) && !self.spared.contains(key) {
-                let mut values = masked.values.iter();
-                let same = values.find(|(old, _)| value.as_str() == Some(old));
-                same.map(|(_, new)| new)
-            } else {
-                None
-            };
-            if let Some(new) = new {
-                let old = std::mem::replace(value, new.as_str().into());
-                replaced.push((key.clone(), old));
+            if self.spared.contains(key) {
+                continue;
             }
+            let new = if key == name {
+                Some(masked.line.as_str())
+            } else {
+                value
+                    .as_str()
+                    .and_then(|value| masked.split_field(key, value))
+            };
+            if let Some(new) = new.map(Value::from) {
+                replaced.push((key.clone(), std::mem::replace(value, new)));
+            }
+        }
+        if replaced.is_empty() {
+            report.clear();
         }
         replaced
     }

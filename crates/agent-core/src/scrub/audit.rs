@@ -33,14 +33,26 @@ static COMMANDS: LazyLock<[Finder<'_>; 3]> =
 /// An audit record with what its command line held masked.
 pub(super) struct Masked {
     pub line: String,
-    /// Each value that changed, as it was written and as it is now.
-    pub values: Vec<(String, String)>,
+    values: Vec<Changed>,
 }
 
-/// Whether journald keeps one of an audit record's fields by itself under `key`.
-pub(super) fn is_field(key: &str) -> bool {
-    let key = key.strip_prefix('_').unwrap_or(key);
-    key.starts_with("AUDIT_FIELD_")
+/// A field whose value changed.
+struct Changed {
+    name: String,
+    /// The value as it was written, and as it is now.
+    old: String,
+    new: String,
+}
+
+impl Masked {
+    /// What `value` becomes where journald keeps a masked field by itself under `key`.
+    pub(super) fn split_field(&self, key: &str, value: &str) -> Option<&str> {
+        let key = key.strip_prefix('_').unwrap_or(key);
+        let name = key.strip_prefix("AUDIT_FIELD_")?;
+        let mut values = self.values.iter();
+        let found = values.find(|one| one.name.eq_ignore_ascii_case(name) && one.old == value);
+        found.map(|one| one.new.as_str())
+    }
 }
 
 /// Scrubs the command line in `line`, or `None` with nothing to mask or no command line.
@@ -55,6 +67,12 @@ pub(super) fn scrub(
     if !has_arguments && !COMMANDS.iter().any(has) {
         return None;
     }
+    let argument = |flag: Option<&str>, value: &[u8], scratch: &mut _, report: &mut _| {
+        let found = scrubber.scrub_argument_with(flag, value, scratch, report)?;
+        // `-u token:x` has its second half masked alone.
+        let again = scrubber.scrub_text_with(&found, scratch, report);
+        Some(again.unwrap_or(found))
+    };
     let (mut masked, mut values) = (String::with_capacity(line.len()), Vec::new());
     let (mut flag, mut last): (Option<String>, Option<(u32, Vec<u8>)>) = (None, None);
     for word in line.split_inclusive(' ') {
@@ -65,19 +83,22 @@ pub(super) fn scrub(
         let bytes = std::mem::take(&mut field.bytes);
         let found = match field.holds {
             Holds::Argument(number) => {
-                // A long one comes in parts, `a2[0]` and `a2[1]`, both after the same flag.
-                if last.as_ref().is_none_or(|(before, _)| *before != number) {
+                // A long one comes in parts, `a2[0]` and `a2[1]`, all after the same flag.
+                let is_part = last.as_ref().is_some_and(|(before, _)| *before == number);
+                if !is_part {
                     // None where the one before couldn't be read, or is the program's own name.
-                    let before = last.filter(|(n, _)| *n > 0 && n.checked_add(1) == Some(number));
+                    let before = last.take();
+                    let before = before.filter(|(n, _)| *n > 0 && n.checked_add(1) == Some(number));
                     flag = before.and_then(|(_, before)| names_next(&before).map(str::to_owned));
                 }
-                let flag = flag.as_deref();
-                let found = scrubber.scrub_argument_with(flag, &bytes, scratch, report);
-                last = Some((number, bytes));
+                let found = argument(flag.as_deref(), &bytes, scratch, report);
+                if !is_part {
+                    last = Some((number, bytes));
+                }
                 found
             }
             Holds::Title => title(&bytes, &mut |flag, part| {
-                scrubber.scrub_argument_with(flag, part, scratch, report)
+                argument(flag, part, scratch, report)
             }),
             Holds::Text => scrubber.scrub_text_with(&bytes, scratch, report),
         };
@@ -87,7 +108,11 @@ pub(super) fn scrub(
             value.as_deref().unwrap_or(field.value),
             field.after,
         ]);
-        values.extend(value.map(|value| (field.value.to_owned(), value)));
+        values.extend(value.map(|new| Changed {
+            name: field.name.to_owned(),
+            old: field.value.to_owned(),
+            new,
+        }));
     }
     (!values.is_empty()).then_some(Masked {
         line: masked,
@@ -135,6 +160,8 @@ enum Holds {
 
 /// One field of a record that holds a command line or part of one.
 struct Field<'a> {
+    name: &'a str,
+    /// The name too.
     before: &'a str,
     holds: Holds,
     /// As written, the quotes too.
@@ -157,9 +184,13 @@ impl<'a> Field<'a> {
         };
         // A line cut short can end before the quote, or in half a byte.
         let (value, bytes) = if let Some(quoted) = text.strip_prefix('"') {
-            let inside = quoted.split('"').next().unwrap_or(quoted);
-            let value = text.get(..inside.len() + 2).unwrap_or(text).trim_end();
-            (value, inside.trim_end().as_bytes().to_vec())
+            // The scan of the whole line reads a quoted command.
+            matches!(holds, Holds::Argument(_)).then_some(())?;
+            let end = quoted.find('"');
+            let inside =
+                quoted.get(..end.or_else(|| (!word.ends_with(' ')).then_some(quoted.len()))?)?;
+            let value = text.get(..inside.len() + 2).unwrap_or(text);
+            (value, inside.as_bytes().to_vec())
         } else {
             let end = text.find(|c: char| !matches!(c, '0'..='9' | 'A'..='F'));
             let value = text.get(..end.unwrap_or(text.len()))?;
@@ -172,6 +203,7 @@ impl<'a> Field<'a> {
         }
         let before = word.get(..word.len() - text.len())?;
         Some(Self {
+            name,
             before,
             holds,
             value,
@@ -212,7 +244,7 @@ mod tests {
 
     use super::super::{Scrubbers, Tally, Work};
     use super::*;
-    use crate::config::{ScrubModeSection, ScrubSection};
+    use crate::config::{RedactionSection, ScrubModeSection, ScrubSection};
 
     /// Split so secret scanners of this repo pass it over.
     const PAT: &str = concat!("ghp_", "R2b9Kq7LmX4vT8zW1nY6pC3sD5fG0hJ2kQ9w");
@@ -338,6 +370,23 @@ mod tests {
             let line = |fields| format!("type=EXECVE a0=\"x\" a1=\"{before}\" {fields}");
             assert_eq!(enforce(&line(fields)), line(masked));
         }
+        // The text a program wrote itself can hold spaces and quotes, whole or cut short.
+        for text in [
+            "app: cmd=\"PGPASSWORD='correct horse' psql\" done",
+            "app: data=\"auth=Bearer abcdefghij0123456789 ok\"",
+            r#"app: cmd="{\"password\":\"correct horse\"}""#,
+            "app: cmd=\"run --password 'correct horse",
+        ] {
+            let sent = enforce(text);
+            let kept = ["correct", "horse", "abcdefghij0123456789"];
+            assert!(!kept.iter().any(|part| sent.contains(part)), "{sent}");
+        }
+        // Each half of a pair is looked at.
+        let pair = format!("curl -u {PAT}:x-oauth");
+        let sent = enforce(&format!("type=USER_CMD cmd={}", hex(&pair)));
+        assert!(!sent.contains(&hex(PAT)), "{sent}");
+        let sent = enforce(&format!("type=EXECVE a1=\"-u\" a2=\"{PAT}:x-oauth\""));
+        assert!(!sent.contains(PAT), "{sent}");
         for head in ["type=PROCTITLE msg=audit(1.0:2): ", "PROCTITLE ", ""] {
             let line = |value| format!("{head}proctitle={}", title(value));
             assert_eq!(enforce(&line("hunter2")), line(FIELD));
@@ -359,6 +408,7 @@ mod tests {
             "type=PROCTITLE msg=audit(1.0:2): proctitle=\"/usr/sbin/sshd\"",
             "type=PROCTITLE msg=audit(1.0:2): proctitle=737368643A20616C696365205B707269765D",
             "type=EXECVE msg=audit(1.0:2): a0=\"x\" a1=\"--password\" a2= a3=\"db\"",
+            "type=EXECVE a0=\"x\" a1_len=9000 a1[0]=\"body\" a1[1]=\"--password\" a2=\"db\"",
             "GET /run?cmd=6869 data=\"\"  two  spaces \n",
             "app: data=70617373776f72643d68756e74657232 SYS_EXECVE a1=\"--password\" a2=\"db\"",
         ] {
@@ -376,17 +426,25 @@ mod tests {
             (format!("a1=\"{PAT}\" a2=\"--password\" a3=\"x1y2\""), 2),
             (format!("a1=\"--token\" a2=\"{PAT}\""), 1),
             (format!("a1=\"card\" a2=\"--number\" a3=\"{card}\""), 1),
+            ("a1=\"--password=x1y2\"".to_owned(), 1),
+            (format!("a1={}", hex("login --password=x1y2 now")), 1),
         ] {
             let line = format!("type=EXECVE msg=audit(1.0:2): a0=\"git\" {fields}");
-            let section = ScrubSection::default();
-            let (sent, found) = scrubbed(&section, ScrubModeSection::Enforce, &line);
-            assert!(
-                sent != line && !sent.contains(PAT) && !sent.contains(card),
-                "{sent}"
-            );
-            assert_eq!(found, count, "{line}");
-            let observed = scrubbed(&section, ScrubModeSection::Observe, &line);
-            assert_eq!(observed, (line, count));
+            for redaction in [RedactionSection::Mask, RedactionSection::Hash] {
+                let section = ScrubSection {
+                    redaction,
+                    ..ScrubSection::default()
+                };
+                let (sent, found) = scrubbed(&section, ScrubModeSection::Enforce, &line);
+                let kept = [PAT, card, "x1y2"];
+                assert!(
+                    sent != line && !kept.iter().any(|part| sent.contains(part)),
+                    "{sent}"
+                );
+                assert_eq!(found, count, "{line} as {sent}");
+                let observed = scrubbed(&section, ScrubModeSection::Observe, &line);
+                assert_eq!(observed, (line.clone(), count));
+            }
         }
     }
 
@@ -405,27 +463,36 @@ mod tests {
 
     #[test]
     fn a_journal_entry_is_masked_in_its_text_and_in_the_fields_journald_splits_it_into() {
-        let entry = |value: &str, cmd: &str| {
+        // The same value with a token in it, and then as a password.
+        let value = hex(&format!("hunter2 {PAT}"));
+        let entry = |one: &str, two: &str, cmd: &str| {
+            let fields = format!("a0=\"x\" a1={one} a2=\"--password\" a3={two} cmd={cmd}");
             json!({
-                "MESSAGE": format!("EXECVE argc=3 a0=\"mysql\" a1=\"--password\" a2={value} cmd={cmd}"),
-                "_AUDIT_FIELD_A0": "\"mysql\"",
-                "_AUDIT_FIELD_A2": value,
+                "MESSAGE": format!("EXECVE argc=4 {fields}"),
+                "_AUDIT_FIELD_A0": "\"x\"",
+                "_AUDIT_FIELD_A1": one,
+                "_AUDIT_FIELD_A3": two,
                 "AUDIT_FIELD_CMD": cmd,
                 "other": value,
             })
         };
+        let sent = entry(&value, &value, &value);
+        let token = hex(&format!("hunter2 {TOKEN}"));
+        let masked = entry(&token, &hex(FIELD), &token);
+        let spares = |path: &str| ScrubSection {
+            except_fields: vec![path.to_owned()],
+            ..ScrubSection::default()
+        };
+        let enforce = ScrubModeSection::Enforce;
         let section = ScrubSection::default();
-        for mode in [ScrubModeSection::Enforce, ScrubModeSection::Observe] {
-            let sent = entry(&hex("hunter 2"), &hex(&format!("push {PAT}")));
-            let (got, found) = event(&section, mode, sent.clone());
-            let mut want = sent;
-            if matches!(mode, ScrubModeSection::Enforce) {
-                let masked = entry(&hex(FIELD), &hex(&format!("push {TOKEN}")));
-                for key in ["MESSAGE", "_AUDIT_FIELD_A2", "AUDIT_FIELD_CMD"] {
-                    want[key] = masked[key].clone();
-                }
-            }
-            assert_eq!((got, found), (want, 2));
+        assert_eq!(event(&section, enforce, sent.clone()), (masked.clone(), 3));
+        let observed = event(&section, ScrubModeSection::Observe, sent.clone());
+        assert_eq!(observed, (sent.clone(), 3));
+        for path in ["MESSAGE", "_AUDIT_FIELD_A3"] {
+            let mut want = masked.clone();
+            want[path] = sent[path].clone();
+            let (got, _) = event(&spares(&format!("event.{path}")), enforce, sent.clone());
+            assert_eq!(got, want, "{path}");
         }
     }
 }
