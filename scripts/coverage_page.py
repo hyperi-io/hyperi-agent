@@ -43,7 +43,7 @@ OTHER = {
     "macos": {
         "endpoint-security": ("Endpoint Security", "low"),
         "file-check": ("file check", "low"),
-        "packages": ("install.log (no integration)", "low"),
+        "packages": ("install history (no integration)", "low"),
     },
 }
 SERVICES = "services"

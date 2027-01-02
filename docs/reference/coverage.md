@@ -286,7 +286,7 @@ Each row is one thing that happens on a host. It names the [profiles](../profile
 | A file sync or cloud copy tool is started | `developer`, `high` | Endpoint Security | Backups and staff moving their own files | T1567.002 | - |
 | A browser is started so another program can drive it | `low` | Endpoint Security | Web tests and AI browser tools, all day on a developer's machine | T1539 | - |
 | Shadow copies or backups are deleted by command | `low` | Endpoint Security | Backup software making room | T1490 | By the tmutil command |
-| Software is installed or removed | `low` | file check<br>install.log (no integration) | Updates and software deployment | - | Installs alone |
+| Software is installed or removed | `low` | file check<br>install history (no integration) | Updates and software deployment | - | Installs alone |
 | The host's firewall is turned off or stopped | `low` | Endpoint Security | Fault finding, seldom | T1686 | By command. A change made in the Mac's own settings hasn't been tried |
 | A rule is added to the host's firewall | `low` | Endpoint Security | Installers and updates | T1686 | By command. A change made in the Mac's own settings hasn't been tried |
 | Somebody signs in over the network, with the account and the address | `low` | unified log<br>Endpoint Security | Every working day and each connection to a file server | T1078, T1021 | - |

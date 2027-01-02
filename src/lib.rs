@@ -483,7 +483,8 @@ fn build_source(
         other @ (SourceSection::WindowsEventLog(_)
         | SourceSection::Journald(_)
         | SourceSection::HyperiAudit(_)
-        | SourceSection::UnifiedLog(_)) => platform
+        | SourceSection::UnifiedLog(_)
+        | SourceSection::InstallHistory(_)) => platform
             .build_source(other, host, agent, &filtering.noise)
             .map_err(|e| e.to_string())?,
     };

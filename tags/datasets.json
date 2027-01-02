@@ -57,6 +57,7 @@
     "journal_sysmon": "linux.sysmon",
     "macos_audit": "macos.audit",
     "macos_log": "macos.log",
+    "macos_packages": "macos.packages",
     "custom_file": "custom.file",
     "agent_status": "hyperi.status",
     "agent_checks": "hyperi.compliance",

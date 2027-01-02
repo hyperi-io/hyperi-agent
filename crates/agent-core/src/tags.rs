@@ -109,6 +109,8 @@ pub struct SourceNames {
     pub macos_audit: Interned<Dataset>,
     /// The macOS unified log.
     pub macos_log: Interned<Dataset>,
+    /// The packages macOS has installed.
+    pub macos_packages: Interned<Dataset>,
     /// A site's own file or service that names no dataset.
     pub custom_file: Interned<Dataset>,
     /// The agent's start record and heartbeats.
