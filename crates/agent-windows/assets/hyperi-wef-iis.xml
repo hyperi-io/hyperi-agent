@@ -1,5 +1,5 @@
-<!-- Written from rules/collect/windows.json by scripts/wef_lists.py. Don't edit it here. -->
 <QueryList>
+  <!-- Written from rules/collect/windows.json by scripts/wef_lists.py. Don't edit it here. -->
   <Query Id="68" Path="Application">
     <!-- win-web-viewstate: IIS: ASP.NET ViewState verification failed (1316). The reason "Viewstate was invalid" is what a signed payload made with a stolen machine key leaves. -->
     <Select Path="Application">*[System[Provider[@Name='ASP.NET 4.0.30319.0' or @Name='ASP.NET 2.0.50727.0'] and (EventID=1316)]]</Select>

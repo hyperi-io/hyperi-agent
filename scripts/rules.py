@@ -80,7 +80,7 @@ SOURCES = {
 AUDIT = "rules/windows-audit.json"
 SERVICES = "rules/profiles/services.json"
 # What a service has a host read or watch.
-WATCHED = ("catalogue", "config", "tools", "programs", "secrets", "runs_in")
+WATCHED = ("catalogue", "config", "tools", "programs", "secrets", "accounts", "runs_in")
 # The log's own service writes these whatever the audit policy.
 ALWAYS_WRITTEN = {"Microsoft-Windows-Eventlog"}
 MAX_EVENT_ID = 0xFFFF

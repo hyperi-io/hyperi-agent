@@ -1,5 +1,5 @@
-<!-- Written from rules/collect/windows.json by scripts/wef_lists.py. Don't edit it here. -->
 <QueryList>
+  <!-- Written from rules/collect/windows.json by scripts/wef_lists.py. Don't edit it here. -->
   <Query Id="0" Path="System">
     <!-- win-antimalware-detections: Microsoft Antimalware detections (1116 to 1119). -->
     <Select Path="System">*[System[Provider[@Name='Microsoft Antimalware'] and (EventID &gt;= 1116 and EventID &lt;= 1119)]]</Select>

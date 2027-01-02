@@ -1,5 +1,5 @@
-<!-- Written from rules/collect/windows.json by scripts/wef_lists.py. Don't edit it here. -->
 <QueryList>
+  <!-- Written from rules/collect/windows.json by scripts/wef_lists.py. Don't edit it here. -->
   <Query Id="53" Path="Security">
     <!-- win-dc-kerberos-logons: Domain controllers: Kerberos TGT requested (4768), pre-authentication failed (4771). -->
     <Select Path="Security">*[System[(EventID=4768 or EventID=4771)]]</Select>

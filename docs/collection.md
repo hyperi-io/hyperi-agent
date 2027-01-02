@@ -40,7 +40,7 @@ Set the integration's `forward` to `false` in its `io.hyperi.audit` managed pref
 
 The `syslog` source runs `log stream`. Every level reads sign-ins (SSH, console and screen sharing), account changes, screen locks, system extensions, Gatekeeper's and XProtect's findings, programs changed after they were signed and any sudo, su or password request that was turned down. An allowed sudo or su isn't in that log. The `packages` source names each package and App Store app, from macOS's install history. `high` adds privacy requests, rights given and what an MDM does. The predicates are in [macos.json](../rules/collect/macos.json). A `syslog` record has `time`, `host` and `key`, and the integration's other fields where the log has them: `process`, `pid`, `uid`, `subsystem`, `category`, `level` and `message`.
 
-After a restart `log show` reads from a second before the last record stored and skips what was sent. The 50 ms before that record can go out twice, or 30 seconds in a boot's first 3 minutes, and more where `log show` no longer has it. macOS keeps sshd's sign-in lines in memory alone. One from while the agent was stopped can be lost. A `lossEvent` sends a gap record ahead of it. When the live stream reports one, or more than 8 MiB of it waits to be sent, the agent reads on through `log show` from the last record sent. A `unified_log` source's `predicate` replaces the default.
+After a restart `log show` reads from a second before the last record stored and skips what was sent. The 50 ms before that record can go out twice, or 30 seconds in a boot's first 3 minutes, and more where `log show` no longer has it. macOS keeps sshd's sign-in lines in memory alone, so a stopped agent can miss one. A `lossEvent` sends a gap record ahead of it. When the live stream reports one, or more than 8 MiB of it waits to be sent, the agent reads on through `log show` from the last record sent. A `unified_log` source's `predicate` replaces the default.
 
 macOS's `log stream` leaves records out for the first seconds after a boot and reports no loss. So for a Mac's first 3 minutes the agent reads through `log show` every 10 seconds, then opens the stream.
 
@@ -48,15 +48,15 @@ The `syslog` source and the integration's spool drop the records of a root proce
 
 ## Windows levels and services
 
-The MSI installs one query list per level (each holding the level below), one for `developer` and one per service with `events` in [the profile names](reference/profiles.md#services). A service's list is read where the host has it or `profiles` names it. OpenSSH and RD Gateway need naming. A host whose Sysmon log is missing or off also reads `hyperi-wef-no-sysmon-<level>.xml`, with the events that stand in for Sysmon's. The agent looks for Sysmon as it starts, so restart it once you add or remove Sysmon. Each channel but Security, System and Application is optional: one the host lacks or loses is looked for every 60 seconds.
+The MSI installs one query list per level (each holding the level below), one for `developer` and one per service with `events` in [the profile names](reference/profiles.md#services). A service's list is read where the host has it or `profiles` names it. OpenSSH and RD Gateway need naming. A host whose Sysmon log is missing or off also reads `hyperi-wef-no-sysmon-<level>.xml`, with the events that stand in for Sysmon's. The agent looks for Sysmon as it starts, so restart it when that changes. Each channel but Security, System and Application is optional: one the host lacks or loses is looked for every 60 seconds.
 
 Each level reads `ForwardedEvents`, so a Windows Event Collector sends what other hosts forward, with the origin in `host.name` and the collector in `host.via`. To send fewer, select `ForwardedEvents` in each level's list.
 
-Once you change what a list selects, the agent sends the [known noise](filters.md#known-noise) of all of them. A list that is gone, that the Event Log rejects or that others can change is replaced by the built-in one, with a warning.
+An upgrade puts the shipped lists back, so keep a copy of one you change. Once you change what a list selects, the agent sends the [known noise](filters.md#known-noise) of all of them. A list that is gone, that the Event Log rejects or others can change is replaced by the built-in one, with a warning.
 
-The lists are written from the [event rules](../rules/README.md), which edge-integration-windows builds its WEF subscriptions from too.
+The lists come from the [event rules](../rules/README.md), as edge-integration-windows' WEF subscriptions do.
 
-Where the agent runs, keep edge-integration-windows' audit policy GPO and Sysmon. Keep its WEF client GPO off or events are collected twice: give a group of those hosts a Deny "Apply group policy" entry on the WEF client GPO (in GPMC under Delegation, Advanced).
+Where the agent runs, keep edge-integration-windows' audit policy GPO and Sysmon. Keep its WEF client GPO off or events are collected twice: give those hosts' group a Deny "Apply group policy" entry on it (in GPMC under Delegation, Advanced).
 
 The MSI turns on four logs Windows ships off. [What Windows has to log](windows-logs.md) names them and the server roles that need more.
 

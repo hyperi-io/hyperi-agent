@@ -121,10 +121,10 @@ def test_a_row_lists_every_level_its_rules_log_at() -> None:
     file = good()
     file["rows"][0]["levels"] = ["low", "medium", "high"]
     file["rows"][1]["levels"] = ["jump", "high"]
-    assert [*triggers.level_faults(file, collect, FILES)] == []
+    assert [*triggers.level_faults(file, collect)] == []
     file["rows"][0]["levels"] = ["low"]
     file["rows"][1]["expect"] = ["sudo", "gone"]
-    assert [*triggers.level_faults(file, collect, FILES)] == [
+    assert [*triggers.level_faults(file, collect)] == [
         "logs: its rules log at high, low, medium",
         "sudo: expects gone, and no rule has that id",
     ]

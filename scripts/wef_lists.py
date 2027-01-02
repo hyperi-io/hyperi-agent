@@ -31,7 +31,8 @@ from xml.sax.saxutils import escape, quoteattr
 ROOT = Path(__file__).resolve().parent.parent
 RULES = ROOT / "rules" / "collect" / "windows.json"
 ASSETS = ROOT / "crates" / "agent-windows" / "assets"
-HEADER = "<!-- Written from rules/collect/windows.json by scripts/wef_lists.py. Don't edit it here. -->"
+# WinRM rejects a subscription whose query has a comment in front of the QueryList.
+HEADER = "  <!-- Written from rules/collect/windows.json by scripts/wef_lists.py. Don't edit it here. -->"
 LEVELS = ("low", "medium", "high")
 SERVICES = ROOT / "rules" / "profiles" / "services.json"
 
@@ -87,7 +88,7 @@ def lists(rules: Sequence[Rule], services: Sequence[Rule]) -> dict[str, str]:
         queries = [query(rule) for rule in held]
         body = [line for lines in queries for line in lines]
         out[f"hyperi-wef-{name}.xml"] = "\n".join(
-            [HEADER, "<QueryList>", *body, "</QueryList>", ""]
+            ["<QueryList>", HEADER, *body, "</QueryList>", ""]
         )
     return out
 

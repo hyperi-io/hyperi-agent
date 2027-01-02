@@ -84,10 +84,9 @@ def faults(
         yield f"{family}: no rule has this family"
 
 
-def level_faults(triggers: Any, collect: Any, files: rules.Files) -> Iterator[str]:
+def level_faults(triggers: Any, collect: Any) -> Iterator[str]:
     """Yield each row that expects no rule of `collect`, or lists other levels than its rules'."""
-    labels = files["rules/profiles/labels.json"]["labels"]
-    scale = [row["level"] for row in labels if "level" in row]
+    scale = rules.LEVELS
     logged = {
         rule["id"]: {
             level
@@ -142,7 +141,7 @@ def main() -> int:
         families = [rule["id"] for rule in collect["rules"]]
     found = [*faults(triggers, files, families, proven)]
     if args.collect and not found:
-        found = [*level_faults(triggers, collect, files)]
+        found = [*level_faults(triggers, collect)]
     print(*found, sep="\n", end="\n" if found else "")
     if not found:
         rows, left = len(triggers["rows"]), len(triggers["untested"])

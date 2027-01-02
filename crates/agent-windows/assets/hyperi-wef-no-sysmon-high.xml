@@ -1,5 +1,5 @@
-<!-- Written from rules/collect/windows.json by scripts/wef_lists.py. Don't edit it here. -->
 <QueryList>
+  <!-- Written from rules/collect/windows.json by scripts/wef_lists.py. Don't edit it here. -->
   <Query Id="22" Path="Security">
     <!-- win-process-started: Process Create (4688), which Sysmon's own event 1 says more of. -->
     <Select Path="Security">*[System[EventID=4688]]</Select>

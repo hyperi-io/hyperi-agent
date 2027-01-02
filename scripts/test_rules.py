@@ -597,6 +597,7 @@ def test_a_service_or_audit_outcome_that_reaches_less_needs_a_reason() -> None:
         (lambda f: service(f, "nginx")["overlays"].remove("proxy"), "nginx", False),
         (lambda f: service(f, "nginx")["on"].pop("windows"), "nginx", False),
         (lambda f: on(f, "nginx")["config"].pop(), "nginx", False),
+        (lambda f: on(f, "nginx")["accounts"].pop(), "nginx", False),
         (lambda f: on(f, "nginx")["runs_in"].remove("container"), "nginx", False),
         (lambda f: service(f, "nginx").update(by_name_only=True), "nginx", False),
         (lambda f: on(f)["starts_programs_if"]["files"].append("/a"), "dnsmasq", False),

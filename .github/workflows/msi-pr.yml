@@ -20,6 +20,7 @@ name: MSI (pull request)
       - "rules/**"
       - "attack/**"
       - "compliance/**"
+      - "tests/arrival/cases.json"
       - ".cargo/config.toml"
       - ".hyperi-ci.yaml"
       - "rust-toolchain.toml"

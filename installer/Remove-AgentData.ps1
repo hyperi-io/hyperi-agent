@@ -14,8 +14,9 @@ Removes what the agent and its site put under the data folder, bar records that 
 
 .DESCRIPTION
 The MSI runs it on a full uninstall, once nothing can fail and bring the agent back, and never on an
-upgrade. Files that may hold the only copy of a record stay, for administrators alone: the disk
-queue, what a receiver turned down and a file sink's `.ndjson` output. The MSI log names them. A link is
+upgrade. Files that may hold the only copy of a record stay: the disk queue, what a receiver turned
+down and a file sink's `.ndjson` output. The MSI log names them. Administrators alone can open them, as
+the service's account goes with the service, and a later install has the same account. A link is
 removed and never followed, as the agent's own account can write to the state folder and this runs
 as SYSTEM.
 
@@ -53,13 +54,6 @@ function LinkAbove([IO.DirectoryInfo] $folder) {
     for (; $folder; $folder = $folder.Parent) {
         if ($folder.Exists -and (IsLink $folder)) { return $folder.FullName }
     }
-}
-
-# Takes the service account's access away, from the files inside as well.
-function Close-Folder([string] $path) {
-    $access = [IO.Directory]::GetAccessControl($path)
-    $access.PurgeAccessRules((New-Object Security.Principal.SecurityIdentifier $Sid))
-    [IO.Directory]::SetAccessControl($path, $access)
 }
 
 # The folder an open file is in, with no link in the path.
@@ -123,10 +117,6 @@ foreach ($path in $State, $Data, (Split-Path $Data)) {
     try { [IO.Directory]::Delete($path) } catch { Write-Verbose $_.Exception.Message }
 }
 if ($script:kept.Count) {
-    foreach ($path in $State, $Data) {
-        if (-not [IO.Directory]::Exists($path) -or (LinkAbove $path)) { continue }
-        try { Close-Folder $path } catch { Write-Host "$path still lets the service account in: $($_.Exception.Message)" }
-    }
     Write-Host "$($script:kept.Count) file(s) may hold records that weren't sent, so they stay: $($script:kept -join ', ')"
 }
 # Once the service has run, Windows keeps its account's profile loaded until a restart.

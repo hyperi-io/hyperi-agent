@@ -2,7 +2,7 @@
 
 The agent sends every record to one receiver at least once, within the limits below. It moves a log's cursor only after the receiver has the record or rejected it. With the [disk queue](#disk-queue) on, it also moves once the queue has synced the record to disk. Rejected records go to a bounded file. Without the queue a log that rotates while the sink is down can lose unread lines.
 
-A record can arrive twice with the same `id`: after a kill, or when a source fails and restarts while its last batch is being sent. Drop the second by `id`.
+A record can arrive twice with the same `id`: after a kill, after a reinstall over a disk queue an uninstall kept, or when a source fails and restarts while its last batch is being sent. Drop the second by `id`.
 
 ## Receivers
 
