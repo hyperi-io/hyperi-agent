@@ -628,7 +628,11 @@ def judge_axis(
             parts.append("this version has no setting that meets the profile")
         elif readable and (off or not (absent or set(outside) & set(values))):
             verdict.code = "live_differs"
-            parts.append("the config does not show it, the running service does")
+            parts.append(
+                "TLS is off in the config and on in the running service"
+                if off
+                else "the config does not show it, the running service does"
+            )
         else:
             first = "expired" if both.expired else "missing"
             verdict.code = "not_allowed" if both.refused else first

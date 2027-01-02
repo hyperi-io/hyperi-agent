@@ -311,7 +311,12 @@ pub(super) fn judge_axis(
             parts.push("this version has no setting that meets the profile".to_owned());
             "version_limit"
         } else if readable && !in_config {
-            parts.push("the config does not show it, the running service does".to_owned());
+            let why = if is_off {
+                "TLS is off in the config and on in the running service"
+            } else {
+                "the config does not show it, the running service does"
+            };
+            parts.push(why.to_owned());
             "live_differs"
         } else if !both.refused.is_empty() {
             "not_allowed"
