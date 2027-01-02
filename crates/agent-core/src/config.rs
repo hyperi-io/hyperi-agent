@@ -5774,7 +5774,7 @@ sink:
             ),
             (
                 &GOOD.replace("state_dir:", "metrics: { host: { cpu: true } }\nstate_dir:"),
-                "unknown field `cpu`, expected one of enabled, per_cpu, pressure, disks, filesystems, interfaces",
+                "unknown field `cpu`, expected one of `enabled`, `per_cpu`, `pressure`, `disks`, `filesystems`, `interfaces`",
             ),
             (
                 &GOOD.replace("'^debug']", "'^debug']\n    multiline: { start: '(unclosed' }"),
