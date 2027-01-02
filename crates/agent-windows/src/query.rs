@@ -789,7 +789,7 @@ mod tests {
             (
                 "developer",
                 include_str!("../assets/hyperi-wef-developer.xml"),
-                "73a70a7a364da97aec2eec8090529981",
+                "5be628a77cc6f73406e66b742171913b",
             ),
             (
                 "dns-server",
