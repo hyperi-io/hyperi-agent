@@ -36,6 +36,9 @@ const USER_FLAGS: [&str; 4] = ["-u", "--user", "-U", "--proxy-user"];
 /// The names PowerShell takes the first letters of, as `-Passw`.
 const PASSWORDS: [&str; 4] = ["password", "passphrase", "passcode", "passwd"];
 
+/// Words that end as a password's name can.
+const WORDS: [&str; 3] = ["bypass", "compass", "multipass"];
+
 /// An audit record with what its command line held masked.
 pub(super) struct Masked {
     pub line: String,
@@ -271,6 +274,10 @@ impl Command<'_> {
 fn is_secret(flag: &str) -> bool {
     let name = flag.trim_start_matches(['-', '/']);
     let name = name.trim_end_matches(['=', ':']);
+    // A path isn't a name, as in `-Isrc/auth`, and neither is text.
+    if !is_name(name) || name.ends_with("stdin") {
+        return false;
+    }
     let is_start = |term: &&str| {
         let start = term.get(..name.len());
         start.is_some_and(|start| start.eq_ignore_ascii_case(name))
@@ -281,8 +288,14 @@ fn is_secret(flag: &str) -> bool {
         end.is_some_and(|end| end.eq_ignore_ascii_case(term))
     };
     (name.len() >= "pass".len() && PASSWORDS.iter().any(is_start))
-        || ["pass", "pw"].iter().any(is_end)
+        || (["pass", "pw"].iter().any(is_end) && !WORDS.iter().any(is_end))
         || is_credential_name(name, "")
+}
+
+/// Whether `text` has only what a flag's name is made of.
+fn is_name(text: &str) -> bool {
+    let is_part = |c: char| c.is_alphanumeric() || "_-.".contains(c);
+    !text.is_empty() && text.chars().all(is_part)
 }
 
 /// An argument that holds a name and its value, `-name=value`. A path such as `/secrets:/run` reads
@@ -291,10 +304,7 @@ fn pair(argument: &[u8]) -> Option<(&str, &str)> {
     let argument = str::from_utf8(argument).ok()?;
     let (key, value) = argument.split_once(['=', ':'])?;
     let name = key.trim_start_matches(['-', '/']);
-    let is_name = name
-        .chars()
-        .all(|c| c.is_alphanumeric() || "_-.".contains(c));
-    let is_pair = name.len() < key.len() && !name.is_empty() && is_name && !value.is_empty();
+    let is_pair = name.len() < key.len() && is_name(name) && !value.is_empty();
     is_pair.then_some((key, value))
 }
 
@@ -539,9 +549,9 @@ mod tests {
                 format!("a2=\"{FIELD}\""),
             ),
             (
-                "-storepass",
-                "a2=\"-x=y1\"".to_owned(),
-                format!("a2=\"{FIELD}\""),
+                "-storePASS",
+                "a2=\"-x=y1\" a3=\"--rootpw=x1y2\"".to_owned(),
+                format!("a2=\"{FIELD}\" a3=\"--rootpw={FIELD}\""),
             ),
             (
                 "-u",
@@ -620,6 +630,13 @@ mod tests {
             "type=EXECVE a0=\"docker\" a1=\"run\" a2=\"-u\" a3=\"0:0\" a4=\"--user=1000:1000\"",
             "type=EXECVE a0=\"docker\" a1=\"--password-file\" a2=\"--user=1000:1000\"",
             "type=EXECVE a0=\"date\" a1=\"-u\" a2=\"+%H:%M:%S\"",
+            "type=EXECVE a0=\"gcc\" a1=\"-Isrc/auth\" a2=\"-c\" a3=\"login.c\"",
+            // `git commit -m "- rotate the API token" deploy.yml`.
+            "type=EXECVE a0=\"git\" a1=\"-m\" a2=2D20726F746174652074686520415049\
+             20746F6B656E a3=\"deploy.yml\"",
+            "type=EXECVE a0=\"docker\" a1=\"--env=API_TOKEN\" a2=\"--user=1000:1000\"",
+            "type=EXECVE a0=\"docker\" a1=\"login\" a2=\"--password-stdin=true\"",
+            "type=EXECVE a0=\"x\" a1=\"--proxy-bypass=localhost\" a2=\"--bypass\" a3=\"--author=al\"",
             // `docker run -u 0:0`.
             "type=PROCTITLE proctitle=646F636B65720072756E002D7500303A30",
             // Parts of a long argument, an odd length, a word that only starts as hex, no value.
