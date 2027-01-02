@@ -21,17 +21,29 @@ const CHANNEL: &str = "Microsoft-Windows-Windows Defender/Operational";
 #[cfg(windows)]
 const SERVICE: &str = "WinDefend";
 
-/// How long the log may stay empty after an update. One that works has an event in 2 minutes.
+/// How long the log may take no event after an update. One that works has one in 2 minutes.
 const GIVEN: Duration = Duration::from_hours(1);
+
+/// The most one look adds to that, as the host can have slept since the last.
+const A_LOOK: Duration = Duration::from_mins(2);
 
 /// What is known of Defender's log.
 #[derive(Debug, Default)]
 pub struct Watch {
     /// The update after which it was seen to log.
     logged: Option<u64>,
-    /// The update with no event after it, and when that was first seen.
-    silent: Option<(u64, Instant)>,
-    is_told: bool,
+    silent: Option<Silence>,
+    /// The update whose silence was told.
+    told: Option<u64>,
+}
+
+/// An update with no event after it.
+#[derive(Debug, Clone, Copy)]
+struct Silence {
+    update: u64,
+    looked: Instant,
+    /// How long it was seen to be silent, with the host awake and the service running.
+    lasted: Duration,
 }
 
 /// What there is to say of it.
@@ -56,7 +68,7 @@ impl Watch {
     }
 
     /// What changed by `now`, with the last update at `updated`. `has_logged` says whether an event
-    /// came after it, or `None` where that can't be told.
+    /// came after it, or `None` where that can't be told, which starts the wait again.
     fn judge(
         &mut self,
         updated: u64,
@@ -66,36 +78,38 @@ impl Watch {
         if self.logged == Some(updated) {
             return None;
         }
+        let silent = self.silent.take().filter(|one| one.update == updated);
         if has_logged()? {
-            (self.logged, self.silent) = (Some(updated), None);
-            return std::mem::take(&mut self.is_told).then_some(Said::LogsAgain);
+            self.logged = Some(updated);
+            return self.told.take().map(|_| Said::LogsAgain);
         }
-        let since = match self.silent {
-            Some((of, since)) if of == updated => since,
-            _ => now,
-        };
-        self.silent = Some((updated, since));
-        if self.is_told || now.saturating_duration_since(since) < GIVEN {
+        let lasted = silent.map_or(Duration::ZERO, |one| {
+            one.lasted + now.saturating_duration_since(one.looked).min(A_LOOK)
+        });
+        self.silent = Some(Silence {
+            update: updated,
+            looked: now,
+            lasted,
+        });
+        if self.told == Some(updated) || lasted < GIVEN {
             return None;
         }
-        self.is_told = true;
+        self.told = Some(updated);
         Some(Said::Silent)
     }
 }
 
-/// Whether the newest event of Defender's log is from after `updated`, or `None` where the service
-/// doesn't run or the log can't be read.
+/// Whether the newest event of Defender's log is from after `updated`. `None` where the service
+/// doesn't run, or the log is off, empty or can't be read.
 #[cfg(windows)]
 fn has_logged_since(updated: u64) -> Option<bool> {
     use time::format_description::well_known::Rfc3339;
 
-    if !is_running()? {
+    if !is_running()? || crate::ffi::is_off(CHANNEL).ok()? {
         return None;
     }
     let query = crate::query::from_xpath(CHANNEL, None).xml;
-    let Some(newest) = crate::ffi::newest(&query).ok()? else {
-        return Some(false);
-    };
+    let newest = crate::ffi::newest(&query).ok()??;
     let written = crate::event::parse(&newest).ok()?.time_created;
     let written = time::OffsetDateTime::parse(&written, &Rfc3339).ok()?;
     let ticks = u64::try_from(written.unix_timestamp_nanos() / 100).ok()?;
@@ -120,28 +134,42 @@ mod tests {
 
     #[test]
     fn a_log_with_no_event_since_an_update_is_named_once_after_an_hour() {
-        let start = Instant::now();
+        let mut now = Instant::now();
         let mut watch = Watch::default();
-        // (minutes in, the update, whether it logged since, what is said)
-        for (minutes, updated, has_logged, want) in [
-            (0, 1, Some(true), None),
-            (1, 2, Some(false), None),
-            (30, 2, None, None),
+        // (looks a minute apart, the update, whether it logged since, what the last look says)
+        for (looks, updated, has_logged, want) in [
+            (5, 1, Some(true), None),
             (60, 2, Some(false), None),
-            (61, 2, Some(false), Some(Said::Silent)),
-            (62, 2, Some(false), None),
-            (200, 2, Some(true), Some(Said::LogsAgain)),
-            (201, 3, Some(false), None),
-            // Another update starts the hour again.
-            (240, 4, Some(false), None),
-            (262, 4, Some(false), None),
-            (300, 4, Some(false), Some(Said::Silent)),
-            (301, 5, Some(false), None),
-            (302, 5, Some(true), Some(Said::LogsAgain)),
+            (1, 2, Some(false), Some(Said::Silent)),
+            (90, 2, Some(false), None),
+            (1, 2, Some(true), Some(Said::LogsAgain)),
+            // The service stopped, or the log turned off, for a while.
+            (40, 3, Some(false), None),
+            (1, 3, None, None),
+            (60, 3, Some(false), None),
+            (1, 3, Some(false), Some(Said::Silent)),
+            // Another update that leaves it silent is told as well.
+            (60, 4, Some(false), None),
+            (1, 4, Some(false), Some(Said::Silent)),
+            (1, 4, Some(true), Some(Said::LogsAgain)),
+            (70, 4, Some(false), None),
         ] {
-            let now = start + Duration::from_mins(minutes);
-            let said = watch.judge(updated, now, || has_logged);
-            assert_eq!(said, want, "after {minutes} minutes");
+            for look in 1..=looks {
+                now += Duration::from_mins(1);
+                let said = watch.judge(updated, now, || has_logged);
+                let want = want.filter(|_| look == looks);
+                assert_eq!(said, want, "update {updated}, look {look}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_night_asleep_is_not_an_hour_of_silence() {
+        let mut watch = Watch::default();
+        let now = Instant::now();
+        let wake = now + Duration::from_hours(8);
+        for now in [now, wake, wake + Duration::from_mins(1)] {
+            assert_eq!(watch.judge(1, now, || Some(false)), None);
         }
     }
 

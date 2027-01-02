@@ -437,19 +437,21 @@ pub fn unsubscribable(channel: &str) -> Result<Option<&'static str>, Code> {
 ///
 /// Returns the Win32 error from the query or a read.
 pub fn oldest(query: &str, max: usize) -> Result<Vec<String>, Code> {
-    from_end(query, max, 0)
+    from_end(query, max, 0, NEWEST_WAIT_MS)
 }
 
-/// The newest event a structured query returns from this host's logs, as XML.
+/// The newest event a structured query returns from this host's logs, as XML. It waits for
+/// little, as the thread that reads every channel calls it.
 ///
 /// # Errors
 ///
 /// Returns the Win32 error from the query or the read.
 pub fn newest(query: &str) -> Result<Option<String>, Code> {
-    from_end(query, 1, EvtQueryReverseDirection).map(|events| events.into_iter().next())
+    let events = from_end(query, 1, EvtQueryReverseDirection, 500)?;
+    Ok(events.into_iter().next())
 }
 
-fn from_end(query: &str, max: usize, direction: u32) -> Result<Vec<String>, Code> {
+fn from_end(query: &str, max: usize, direction: u32, wait_ms: u32) -> Result<Vec<String>, Code> {
     let query = wide(query);
     let handle = trust_me!(
         "query is NUL-terminated and outlives the call, and a structured query takes a null path",
@@ -463,7 +465,7 @@ fn from_end(query: &str, max: usize, direction: u32) -> Result<Vec<String>, Code
     );
     // Closing the query closes its events, so it stays open until each one is read.
     let results = owned(handle)?;
-    match take(&results, max, NEWEST_WAIT_MS) {
+    match take(&results, max, wait_ms) {
         Err(code) if code.0 == ERROR_NO_MORE_ITEMS => Ok(Vec::new()),
         events => (events?.iter())
             .map(|event| render_event(event, &mut Vec::new()))
