@@ -201,6 +201,8 @@ jobs:
           else
             echo "::warning::$newest is out, so $VERSION goes to its own folder alone."
           fi
+          # In one piece: R2 now and then loses a part of a split upload, which the CLI doesn't try again.
+          aws configure set default.s3.multipart_threshold 1GB
           for dir in $dirs; do
             aws s3 cp dist "s3://bin-repo/$prefix/$dir/" --recursive --endpoint-url "$R2_ENDPOINT" --only-show-errors
           done
