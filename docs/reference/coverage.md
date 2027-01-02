@@ -236,7 +236,7 @@ Each row is one thing that happens on a host. It names the [profiles](../profile
 | What happens | Profile | Read from | Everyday cause | ATT&CK | Limits |
 |---|---|---|---|---|---|
 | Somebody signs in to the host, with the account | `low` | unified log<br>unified log (no integration)<br>Endpoint Security | Every working day | T1078 | - |
-| A sign-in is rejected, with the account and the address | `low` | unified log<br>Endpoint Security | Typing mistakes, an old saved password, internet scanners | T1110 | - |
+| A sign-in is rejected, with the account and the address | `low` | unified log<br>unified log (no integration)<br>Endpoint Security | Typing mistakes, an old saved password, internet scanners | T1110 | - |
 | A remote desktop or screen sharing session starts or ends | `low` | unified log<br>Endpoint Security | Support staff and administrators | T1021.005 | - |
 | An account is made, removed, enabled or given a new password by an administrator | `low` | unified log (no integration)<br>Endpoint Security | Staff joining and leaving | T1136, T1098, T1531 | Without the integration, enabling one doesn't show |
 | An account joins or leaves a group that gives administrator rights | `low` | Endpoint Security | Staff changing roles | T1098.007 | - |
