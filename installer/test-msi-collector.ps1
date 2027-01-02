@@ -42,6 +42,7 @@ Msiexec 'i' $First 'install-collector.log'
 WaitFor { (Test-Path $Out) -and (Get-Item $Out).Length -gt 0 } 60 'the agent runs on a collector'
 
 # Push delivery needs a domain, so the collector pulls. Pulling uses port 80 unless it's named.
+# With RenderedText, Windows' forwarding stops more often, as it calls some of its own XML invalid.
 $id = 'hyperi-test'
 $subscription = Join-Path $env:TEMP 'hyperi-test-subscription.xml'
 @"
@@ -56,7 +57,7 @@ $subscription = Join-Path $env:TEMP 'hyperi-test-subscription.xml'
 <ReadExistingEvents>false</ReadExistingEvents>
 <TransportName>HTTP</TransportName>
 <TransportPort>5985</TransportPort>
-<ContentFormat>RenderedText</ContentFormat>
+<ContentFormat>Events</ContentFormat>
 <Locale Language="en-US"/>
 <LogFile>ForwardedEvents</LogFile>
 <CredentialsType>Default</CredentialsType>
@@ -66,8 +67,17 @@ $subscription = Join-Path $env:TEMP 'hyperi-test-subscription.xml'
 & wecutil.exe cs $subscription "/cun:$env:COMPUTERNAME\$user" "/cup:$password"
 Check ($LASTEXITCODE -eq 0) 'the installed low list makes a subscription'
 function SourceState { (& wecutil.exe gr $id) -join ' ' }
+# Windows tries a subscription that stopped again after 5 minutes and sends what it missed then.
+function RetryWhenStopped {
+    $state = SourceState
+    if ($state -match 'RunTimeStatus: (Trying|Inactive)\s+LastError: (?!0\b)') {
+        Write-Host "forwarding stopped, and is asked to go on: $state"
+        & wecutil.exe rs $id | Out-Null
+        Start-Sleep -Seconds 5
+    }
+}
 try {
-    WaitFor { ([regex]::Matches((SourceState), 'RunTimeStatus: Active')).Count -eq 2 } 90 'the host forwards to the collector'
+    WaitFor { RetryWhenStopped; ([regex]::Matches((SourceState), 'RunTimeStatus: Active')).Count -eq 2 } 90 'the host forwards to the collector'
 } catch {
     Write-Host (SourceState)
     throw
@@ -80,14 +90,30 @@ Check ($cases.Count -ge 4) "the arrival test has events for a Windows host at lo
 # What the agent sent with a marker: the host's own records, or those that came through the collector.
 function Sent([string] $marker, [bool] $isForwarded) {
     # The last line can be half written.
-    @(Select-String -LiteralPath $Out -SimpleMatch -Pattern $marker | Where-Object { $_.Line.EndsWith('}') } |
-        ForEach-Object { $_.Line | ConvertFrom-Json } | Where-Object { [bool]$_.host.via -eq $isForwarded })
+    @(Select-String -LiteralPath $Out -SimpleMatch -Pattern $marker |
+            ForEach-Object { try { $_.Line | ConvertFrom-Json } catch { Write-Verbose 'not whole yet' } } |
+            Where-Object { [bool]$_.host.via -eq $isForwarded })
 }
 function CountOf($case, [string] $marker, [bool] $isForwarded) {
     $on = $case.os.windows
     @(Sent $marker $isForwarded | Where-Object { $_.event.system.channel -eq $on.log -and $on.ids -contains $_.event.system.event_id }).Count
 }
-# Makes each event, and waits until the agent has sent it from the host's log and the collector's.
+# How often the collector's own log has it. Windows can forward an event again after a stop.
+function CollectedOf($case, [string] $marker) {
+    $on = $case.os.windows
+    @(Get-WinEvent -LogName ForwardedEvents -ErrorAction SilentlyContinue |
+            Where-Object { $_.LogName -eq $on.log -and $on.ids -contains $_.Id -and $_.ToXml().Contains($marker) }).Count
+}
+# The records from the collector that don't match the host's own.
+function OddOf([string] $marker) {
+    $direct = @{}
+    foreach ($record in @(Sent $marker $false)) { $direct[$record.id] = $record }
+    @(Sent $marker $true | Where-Object {
+            $same = $direct[$_.id]
+            -not $same -or $_._tags.hyperi.dataset -ne $same._tags.hyperi.dataset -or $_.host.id -or
+            $_.host.name -ne $_.event.system.computer -or $_.host.via -ne [Net.Dns]::GetHostName()
+        })
+}
 function MakeEvents([string] $marker) {
     foreach ($step in 'do', 'undo') {
         foreach ($case in $cases) {
@@ -95,37 +121,30 @@ function MakeEvents([string] $marker) {
             if ($command) { & ([scriptblock]::Create($command.Replace('{marker}', $marker))) | Out-Null }
         }
     }
+}
+function CheckEvents([string] $marker) {
     try {
         foreach ($case in $cases) {
-            WaitFor { (CountOf $case $marker $true) -and (CountOf $case $marker $false) } 60 "$($case.id) came from the host and through the collector"
+            WaitFor { RetryWhenStopped; (CountOf $case $marker $true) -and (CountOf $case $marker $false) } 90 "$($case.id) came from the host and through the collector"
+            WaitFor { (CountOf $case $marker $true) -eq (CollectedOf $case $marker) } 30 "$($case.id) was sent as often as the collector has it"
         }
+        WaitFor { (OddOf $marker).Count -eq 0 } 30 "each forwarded record has the id and dataset of the host's own and names the collector"
     } catch {
         Write-Host (SourceState)
-        Get-WinEvent -LogName ForwardedEvents -MaxEvents 20 -ErrorAction SilentlyContinue | ForEach-Object { Write-Host "$($_.LogName) $($_.Id)" }
+        foreach ($case in $cases) { Write-Host "$($case.id): sent $(CountOf $case $marker $true), and the collector has $(CollectedOf $case $marker)" }
+        OddOf $marker | ForEach-Object { Write-Host "odd: $($_ | ConvertTo-Json -Compress -Depth 5)" }
         throw
     }
 }
 $markers = 1..2 | ForEach-Object { 'run' + [guid]::NewGuid().ToString('N').Substring(0, 8) }
 MakeEvents $markers[0]
-# A restart goes on from where the agent was in the collector's log.
-Restart-Service $Service
+CheckEvents $markers[0]
+# The agent goes on from where it was in the collector's log, and sends nothing of it twice.
+Stop-Service $Service
 MakeEvents $markers[1]
-Start-Sleep -Seconds 5
-foreach ($marker in $markers) {
-    foreach ($case in $cases) {
-        $count = CountOf $case $marker $true
-        Check ($count -eq 1) "$($case.id) came through the collector once (found $count)"
-    }
-    $direct = @{}
-    foreach ($record in @(Sent $marker $false)) { $direct[$record.id] = $record }
-    $forwarded = @(Sent $marker $true)
-    $odd = @($forwarded | Where-Object {
-            $same = $direct[$_.id]
-            -not $same -or $_._tags.hyperi.dataset -ne $same._tags.hyperi.dataset -or $_.host.id -or
-            $_.host.name -ne $_.event.system.computer -or $_.host.via -ne [Net.Dns]::GetHostName()
-        })
-    Check ($odd.Count -eq 0) "each forwarded record has the id and dataset of the host's own and names the collector ($($odd.Count) of $($forwarded.Count) don't)"
-}
+Start-Service $Service
+CheckEvents $markers[1]
+CheckEvents $markers[0]
 
 & wecutil.exe ds $id
 Check ($LASTEXITCODE -eq 0) 'the subscription is gone'

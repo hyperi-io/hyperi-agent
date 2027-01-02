@@ -660,14 +660,16 @@ function Add-Data([string] $data) {
     foreach ($name in 'agent.yaml', 'state\agent.log', 'state\cursors\cursors.json') { Add-Text "$data\$name" 'x' }
     Add-Text "$data\state\spool\1.q" ''
     foreach ($name in $records) { Add-Text "$data\$name" 'x' }
+    # As the MSI sets them: neither folder takes the access of the one above.
     foreach ($folder in $data, "$data\state") {
-        & icacls.exe $folder /grant "*${sid}:(OI)(CI)(M)" | Out-Null
+        & icacls.exe $folder /inheritance:r /grant '*S-1-5-18:(OI)(CI)(F)' '*S-1-5-32-544:(OI)(CI)(F)' "*${sid}:(OI)(CI)(M)" | Out-Null
         if ($LASTEXITCODE) { throw "icacls exited $LASTEXITCODE" }
     }
 }
 function HasAccess([string] $path) {
     $rules = [IO.File]::GetAccessControl($path).GetAccessRules($true, $true, [Security.Principal.SecurityIdentifier])
-    [bool]($rules | Where-Object { $_.IdentityReference.Value -eq $sid })
+    $rules = @($rules | Where-Object { $_.IdentityReference.Value -eq $sid })
+    $rules.Count -eq 1 -and $rules[0].AccessControlType -eq 'Allow' -and $rules[0].FileSystemRights.HasFlag([Security.AccessControl.FileSystemRights]::Modify)
 }
 function Add-Text([string] $path, [string] $text) {
     New-Item -ItemType Directory -Force (Split-Path $path) | Out-Null
@@ -683,13 +685,14 @@ Add-Data $data
 $theirs = Join-Path $dir 'theirs'
 Add-Text "$theirs\secret.txt" 'x'
 New-Item -ItemType Junction -Path "$data\state\link" -Value $theirs | Out-Null
-foreach ($name in $records) { Check (HasAccess "$data\$name") "the account has no access to $name to lose" }
 $said = Remove-Data $data ''
 Check (Test-Path "$theirs\secret.txt") "it went through the link: $said"
 Check (-not (Test-Path "$data\state\link")) "the link stays: $said"
 Check ((Get-Files $data) -eq ($records -join ' ')) "left $(Get-Files $data): $said"
 Check ($said -like '*5 file(s) may hold records*spool\0.q*') "said $said"
-foreach ($name in $records) { Check (-not (HasAccess "$data\$name")) "the account still has access to $name" }
+# A later install's service has the same account, and reads a config put there before it.
+Add-Text "$data\agent.yaml" 'x'
+foreach ($name in $records + 'agent.yaml') { Check (HasAccess "$data\$name") "the account lost its access to $name" }
 $said = Remove-Data $data '1'
 Check (-not (Test-Path (Split-Path $data))) "a purge left $(Get-Files $data): $said"
 

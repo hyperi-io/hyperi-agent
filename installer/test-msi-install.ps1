@@ -249,7 +249,6 @@ Check (-not (Get-Service $Service -ErrorAction SilentlyContinue)) 'the uninstall
 Check (-not (Test-Path (Split-Path $Bin))) 'the uninstall removed the install folder'
 $left = @(Get-ChildItem $Data -Recurse -Force -File | ForEach-Object { $_.FullName })
 Check ((($left | Sort-Object) -join '|') -eq ($kept -join '|')) "the uninstall left the unsent records alone (found $($left -join ', '))"
-Check (-not (RuleFor $kept[0] $ServiceSid)) 'the account has no access to what stayed'
 Check (Test-Path (Join-Path $outside 'keep.txt')) 'the uninstall followed no link'
 Remove-Item -LiteralPath (Join-Path $outside 'keep.txt')
 Remove-Item -LiteralPath $outside
@@ -265,7 +264,10 @@ foreach ($name in $ShippedOff) {
 }
 Check (-not (ChannelOn $gone) -and (ChannelAccess $gone) -eq $goneAccess) "the uninstall put $gone back"
 Check (-not (Test-Path 'HKLM:\SOFTWARE\HyperI')) 'the uninstall removed its record of the channels it changed'
+$size = (Get-Item $Out).Length
+Write-SiteConfig
 Msiexec 'i' $First 'install-to-purge.log'
+WaitFor { (Get-Service $Service).Status -eq 'Running' -and (Get-Item $Out).Length -gt $size } 60 'a later install runs on a new config and goes on with the records that stayed'
 Msiexec 'x' $First 'purge.log' @('PURGE=1')
 Check-NoTrace 'a purge'
 Check (Select-String -Path 'purge.log' -SimpleMatch -Pattern "Windows uses the service account's profile until it restarts" -Quiet) 'its log says the profile stays until a restart'
