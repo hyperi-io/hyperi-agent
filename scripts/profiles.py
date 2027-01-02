@@ -27,7 +27,6 @@ from collections.abc import Iterable, Iterator, Mapping
 from pathlib import Path
 from typing import Any
 
-import jsonschema
 import wef_lists
 
 import rules
@@ -48,7 +47,7 @@ READS = (
 )
 FOR_INTEGRATIONS = (
     "The OSes where the agent or an endpoint integration uses the name. "
-    "`connections`, `dns-lookups` and `compliance` add nothing to the agent. "
+    "`connections`, `dns-lookups` and `compliance` add nothing to the agent, nor does one whose services all have `-` below. "
     "`developer` adds one Event Log list to it on Windows."
 )
 PART = re.compile(r"^ +(?:- )?part:", re.MULTILINE)
@@ -95,10 +94,7 @@ def form_faults(files: rules.Files) -> Iterator[str]:
             continue
         # The file's own part of the schema, as `oneOf` says nothing of what is wrong.
         own = {"$ref": f"#/$defs/{kind}File", "$defs": files[SCHEMA]["$defs"]}
-        for error in rules.Validator(own).iter_errors(files[name]):
-            cause = jsonschema.exceptions.best_match([error]) or error
-            at = "/".join(map(str, error.absolute_path))
-            yield f"{name}: {at}: {cause.message[:300]}"
+        yield from rules.schema_faults(name, files[name], own)
 
 
 def label_faults(files: rules.Files) -> Iterator[str]:
@@ -149,6 +145,13 @@ def path_faults(where: str, on: Mapping[str, Any]) -> Iterator[str]:
             yield f"{where}: {path} has readers and is no secret"
 
 
+def asked(goal: Mapping[str, Any]) -> set[str]:
+    """Return the controls that want a goal, on any OS."""
+    return {
+        ask for each in (goal, *goal["on"].values()) for ask in each.get("asks", ())
+    }
+
+
 def goal_faults(files: rules.Files) -> Iterator[str]:
     """Yield each goal that names something no other file has."""
     goals = rows(files, "goals")
@@ -170,7 +173,7 @@ def goal_faults(files: rules.Files) -> Iterator[str]:
                 yield f"{row['id']}: a level holds those below it, so {os} names one"
             yield from attack_faults(row["id"], on.get("attack", ()), files)
         yield from attack_faults(row["id"], row.get("attack", ()), files)
-        for ask in row.get("asks", ()):
+        for ask in asked(row):
             if ask.partition(" ")[0] not in standards:
                 yield f"{row['id']}: {ask} is of no standard in standards.json"
         normal = row.get("normal_on", ())
@@ -254,7 +257,7 @@ def page(files: rules.Files, listed: Iterable[str]) -> str:
         HEADER,
         "# Profile names",
         "",
-        "Every name `profiles` takes. `leave_out` takes the overlays and services. How they add up is in [profiles](../profiles.md).",
+        "Every built-in name `profiles` takes. The `id` of a service definition of your own works too. `leave_out` takes all of them but the levels. [Profiles](../profiles.md) says how they add up.",
         "",
         "## Levels",
         "",

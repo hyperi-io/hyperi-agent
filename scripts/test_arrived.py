@@ -293,6 +293,7 @@ def test_a_check_of_nothing_is_an_error(
         ("--first", "0"),
         ("--first", "3"),
         ("--marker", "Mark0001"),
+        ("--os", "macos"),
     ],
 )
 def test_the_command_refuses_a_number_or_marker_it_cannot_use(

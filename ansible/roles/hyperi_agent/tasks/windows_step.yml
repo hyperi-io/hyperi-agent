@@ -16,7 +16,8 @@
         error_action: stop
         parameters: "{{ {'Folder': hyperi_agent_folder} | combine(hyperi_agent_step) }}"
       register: hyperi_agent_did
-      check_mode: false
+      # ansible_check_mode is true for --check alone, so under a play's own check_mode the module skips the script.
+      check_mode: "{{ false if ansible_check_mode or hyperi_agent_step.Action == 'read' else omit }}"
       no_log: "{{ hyperi_agent_step.Action == 'configure' }}"
   rescue:
     # The module gives what the script threw in error, with no msg.

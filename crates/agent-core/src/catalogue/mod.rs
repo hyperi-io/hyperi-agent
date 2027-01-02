@@ -92,6 +92,10 @@ const BUILT_IN: &[(&str, &str)] = &[
         include_str!("../../../../catalogue/linux/samba.yaml"),
     ),
     (
+        "catalogue/linux/samba-ad.yaml",
+        include_str!("../../../../catalogue/linux/samba-ad.yaml"),
+    ),
+    (
         "catalogue/linux/tomcat.yaml",
         include_str!("../../../../catalogue/linux/tomcat.yaml"),
     ),
@@ -779,7 +783,16 @@ fn check(def: &Definition) -> Result<(), (String, String)> {
                 }
                 continue;
             }
-            ConfigLookup::UnitEnv { unit, .. } => unit,
+            ConfigLookup::UnitEnv { unit, var, .. } => {
+                for text in unit.all() {
+                    names_only(text, copy).map_err(|m| (format!("config[{i}]"), m))?;
+                }
+                if unit.all().is_empty() || var.all().is_empty() {
+                    let why = "give a unit and a variable";
+                    return Err((format!("config[{i}]"), why.into()));
+                }
+                continue;
+            }
             ConfigLookup::Registry { key, .. } => key,
             ConfigLookup::UnitArg {
                 unit,
@@ -790,8 +803,8 @@ fn check(def: &Definition) -> Result<(), (String, String)> {
                 for text in unit.all().iter().chain(file) {
                     names_only(text, copy).map_err(|m| (format!("config[{i}]"), m))?;
                 }
-                if flag.all().is_empty() {
-                    return Err((format!("config[{i}]"), "give a flag".into()));
+                if unit.all().is_empty() || flag.all().is_empty() {
+                    return Err((format!("config[{i}]"), "give a unit and a flag".into()));
                 }
                 if let Some(glob) = every {
                     let wrong = if def.format != ConfigFormat::Keyvalue {
@@ -816,6 +829,10 @@ fn check(def: &Definition) -> Result<(), (String, String)> {
         }
         for (i, glob) in globs.iter().enumerate() {
             for pattern in std::iter::once(&glob.pattern).chain(&glob.except) {
+                if !pattern.starts_with('/') {
+                    let why = format!("`{pattern}` is not an absolute path");
+                    return Err((format!("copies.glob[{i}]"), why));
+                }
                 glob::Pattern::new(pattern)
                     .map_err(|e| (format!("copies.glob[{i}]"), format!("`{pattern}`: {e}")))?;
             }
@@ -827,6 +844,10 @@ fn check(def: &Definition) -> Result<(), (String, String)> {
         known.extend(["config", "config_dir"]);
     }
     for (name, lookup) in &def.values {
+        if lookup.split.is_some() {
+            let why = "`split` can make more than one value, and a name has one: use it in `each`";
+            return Err((format!("values.{name}"), why.into()));
+        }
         check_lookup(def.format, lookup, &known, Use::Value)
             .map_err(|m| (format!("values.{name}"), m))?;
     }
@@ -929,6 +950,9 @@ fn check_lookup(
     used: Use,
 ) -> Result<(), String> {
     let selector = lookup.selector()?;
+    if lookup.section_as.as_deref() == Some("") {
+        return Err("`section_as` is empty".into());
+    }
     match (selector, format, used) {
         (Selector::Directive(..), ConfigFormat::Nginx, _)
         | (
@@ -1023,6 +1047,9 @@ fn check_lookup(
     }
     if lookup.expand_settings && !matches!(format, ConfigFormat::Keyvalue | ConfigFormat::Ini) {
         return Err("`expand_settings` reads `format: keyvalue` or `ini`".into());
+    }
+    if lookup.split.is_some() && (used != Use::Each || matches!(selector, Selector::Value(_))) {
+        return Err("`split` goes on an `each` that reads the setting itself".into());
     }
     if lookup.word == Some(0) {
         return Err("`word` counts from 1".into());

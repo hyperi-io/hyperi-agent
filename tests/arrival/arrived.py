@@ -71,7 +71,7 @@ def commands(
         if os == "windows":
             yield (
                 "eventcreate.exe /L APPLICATION /T ERROR /ID 900 "
-                f'/SO HyperI-Arrival /D "{text}"'
+                f'/SO HyperI-WEF-Test /D "{text}"'
             )
         else:
             yield f"logger -p user.warning -t hyperi-arrival '{text}'"
@@ -216,6 +216,8 @@ def main() -> int:
         parser.error(f"--lines takes 0 to {MOST_LINES}")
     if not 1 <= args.first <= max(args.lines, 1):
         parser.error("--first takes one of the numbered lines")
+    if args.what == "plan" and args.os == "macos" and args.lines:
+        parser.error("no level on a Mac reads what logger writes: make your own lines")
     picked = cases(args.cases, args.os, args.level, args.have)
     if args.what == "plan":
         print("\n".join(commands(picked, args.marker, args.os, args.lines)))

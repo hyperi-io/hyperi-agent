@@ -1172,12 +1172,42 @@ fn a_definition_that_breaks_a_check_is_refused_naming_its_key() {
             "copies.glob: give a glob",
         ),
         (
+            format!(
+                "os: linux\ncopies: {{ glob: [{{ pattern: '/a/*', instance: x, except: '*.old' }}] }}\n{LOG}"
+            ),
+            "copies.glob[0]: `*.old` is not an absolute path",
+        ),
+        (
+            format!(
+                "{ok}values: {{ a: {{ const: 'x,y' }} }}\nlogs: [{{ part: p, each: {{ value: a, split: ',' }} }}]"
+            ),
+            "`split` goes on an `each` that reads the setting itself",
+        ),
+        (
             format!("os: linux\ncopies: {{ glob: [{{ patern: '/a/*', instance: x }}] }}\n{LOG}"),
             "patern",
         ),
         (
             format!("{ok}config: [optional_files: []]\nformat: ini\n{LOG}"),
             "config[0]: give a file",
+        ),
+        (
+            format!("{ok}config: [unit_env: {{ unit: [], var: A }}]\nformat: ini\n{LOG}"),
+            "config[0]: give a unit and a variable",
+        ),
+        (
+            format!("{ok}config: [unit_arg: {{ unit: [], flag: -c }}]\nformat: ini\n{LOG}"),
+            "config[0]: give a unit and a flag",
+        ),
+        (
+            format!(
+                "{ok}config: [file: /a]\nformat: ini\nvalues: {{ a: {{ setting: b, section_as: '' }} }}\n{LOG}"
+            ),
+            "values.a: `section_as` is empty",
+        ),
+        (
+            format!("{ok}values: {{ a: {{ const: '/a:/b', split: ':' }} }}\n{LOG}"),
+            "values.a: `split` can make more than one value",
         ),
         (
             format!("{ok}config: [optional_files: [/a]]\nformat: xml\n{LOG}"),
@@ -1985,6 +2015,13 @@ fn every_built_in_parses_names_its_file_and_is_compiled_in() {
             .find(|e| e.origin == Origin::BuiltIn(path))
             .unwrap();
         assert_eq!(*path, format!("catalogue/{}/{}.yaml", entry.os, entry.id));
+    }
+    for id in crate::checks::Shared::built_in().unwrap().services.keys() {
+        let defined = catalogue.entry_on(id, "linux").is_some();
+        assert!(
+            defined,
+            "the TLS check reads `{id}`, which no definition finds"
+        );
     }
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../catalogue");
     for os in std::fs::read_dir(&root).unwrap() {

@@ -32,7 +32,7 @@ logs:
     when: [{ setting: nsslapd-auditlog-logging-enabled, is: on }]
     each: { setting: nsslapd-auditlog }
     rules: *file
-    multiline: &changes { start: '^time: \d{14}' }
+    multiline: &changes { start: '^(time: \d{14}|\{)' }
   - part: audit
     when: [{ setting: nsslapd-auditfaillog-logging-enabled, is: on }]
     each: { setting: nsslapd-auditfaillog }

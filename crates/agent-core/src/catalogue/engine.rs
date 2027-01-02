@@ -17,7 +17,8 @@ use super::Handler;
 use super::conf::{
     Apache, Includes, Item, Lighttpd, MAX_DEFINE, MAX_DEPTH, Passed, Reader, SEGMENT, Setting,
     Unset, closing, dir_of, documented_default, fold, has_extension, json_settings, ldif_settings,
-    name_value, natural_key, resolve, substitute, walk_blocks, words, xml_settings, yaml_settings,
+    name_value, natural_key, resolve, substitute, unquote, walk_blocks, words, xml_settings,
+    yaml_settings,
 };
 use super::definition::{
     ConfigFormat, ConfigLookup, Copies, CopyGlob, Definition, EventLog, HostName, InstallCheck, Is,
@@ -320,27 +321,32 @@ impl DefinedService {
                 })
             }
             ConfigLookup::UnitEnv { unit, var, file } => {
-                let read = Unit::read_with_env(probe, &fill(unit));
-                if let Some(read) = read.as_ref().filter(|_| self.is_strict) {
+                let units = enabled(probe, unit.all().iter().map(|u| fill(u)).collect());
+                let mut refused: Vec<String> = Vec::new();
+                for name in &units {
+                    let Some(read) = Unit::read_with_env(probe, name) else {
+                        continue;
+                    };
                     let unread = [read.refused.clone(), read.all_env_unread()].concat();
-                    if !unread.is_empty() {
+                    if self.is_strict && !unread.is_empty() {
                         return Step::Stop(unread.join("; "));
                     }
+                    let set = var.all().iter().find_map(|var| Some((var, read.var(var)?)));
+                    if let Some((var, dir)) = set {
+                        let dir = Path::new(dir);
+                        let path = file.as_ref().map_or_else(|| dir.into(), |f| dir.join(f));
+                        return named(path, format!("{var} in unit {name}"));
+                    }
+                    refused.extend(read.all_refused());
                 }
-                let Some(dir) = read
-                    .as_ref()
-                    .and_then(|read| read.var(var).map(str::to_owned))
-                else {
-                    let refused = read.map_or_default(|read| read.all_refused());
-                    return Step::Missed(with_refused(
-                        format!("unit {unit} sets no {var}"),
-                        &refused,
-                    ));
-                };
-                let path = file
-                    .as_ref()
-                    .map_or_else(|| PathBuf::from(&dir), |f| Path::new(&dir).join(f));
-                named(path, format!("{var} in unit {unit}"))
+                Step::Missed(with_refused(
+                    format!(
+                        "unit {} sets no {}",
+                        units.join(", "),
+                        var.all().join(" or ")
+                    ),
+                    &refused,
+                ))
             }
             ConfigLookup::Registry {
                 key,
@@ -400,7 +406,8 @@ impl DefinedService {
             match lookup {
                 ConfigLookup::UnitArg { unit, .. } => names.extend_from_slice(unit.all()),
                 ConfigLookup::UnitEnv { unit, .. } => {
-                    units.extend(Unit::read_with_env(probe, &fill_copy(unit, copy)));
+                    let all = unit.all().iter().map(|name| fill_copy(name, copy));
+                    units.extend(all.filter_map(|name| Unit::read_with_env(probe, &name)));
                 }
                 _ => {}
             }
@@ -1113,6 +1120,13 @@ impl Scope<'_> {
             };
             raw.push((usize::MAX, text));
         }
+        if let Some(variable) = &lookup.section_as {
+            for (at, text) in &mut raw {
+                if let Some(section) = self.entries.get(*at).and_then(|e| e.context.first()) {
+                    *text = text.replace(variable.as_str(), section);
+                }
+            }
+        }
         if let Some(separator) = lookup.split {
             let items = raw.iter().flat_map(|(at, text)| {
                 let items = text.split(separator);
@@ -1647,7 +1661,7 @@ fn eventlog(channel: &EventLog) -> SourceSection {
 /// `{ }` blocks a `keyvalue` line is inside, and what is inside one is not read.
 fn classify(dir: &Path, line: &str, ini: bool, depth: &mut usize) -> Item {
     let include = |rest: &str, required: bool| Item::Include {
-        patterns: vec![resolve(dir, rest.trim())],
+        patterns: vec![resolve(dir, &unquote(rest.trim()))],
         required,
     };
     if ini {

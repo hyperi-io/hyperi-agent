@@ -203,33 +203,71 @@ fn each_answer_has_the_counts_of_its_own_home_and_stage() {
     );
 }
 
+/// What a count says that runs out of time once it starts `stage` of the home at `last`.
+fn cut_at(system: &System, last: usize, stage: Stage) -> super::super::Summary {
+    let mut time = Duration::from_millis(500);
+    loop {
+        let mut scan = scan(system);
+        let until = Instant::now() + time;
+        scan.until = Some(until);
+        let mut counts = Counts::new();
+        let mut summary = super::super::Summary::default();
+        let mut is_there = false;
+        let homes = Homes::find(system, &[]);
+        scan.run(homes, &Order::default(), &mut |seen| {
+            if matches!(seen, Seen::Started(at, started) if (at, started) == (last, stage)) {
+                is_there = Instant::now() < until;
+                std::thread::sleep(until.saturating_duration_since(Instant::now()));
+            }
+            if let Some(told) = told(seen, &mut counts) {
+                summary.add(told);
+            }
+            Ok(())
+        })
+        .unwrap();
+        if is_there {
+            return summary;
+        }
+        // A busy host ran out of time on the way.
+        time *= 2;
+    }
+}
+
 #[test]
 fn a_count_that_ends_in_a_home_says_so_and_the_next_starts_with_another() {
     let (_dir, system) = two_homes();
-    let homes = Homes::find(&system, &[]);
-    let second = homes.all[1].place.display().to_string();
-    let mut scan = scan(&system);
-    let until = Instant::now() + Duration::from_secs(2);
-    scan.until = Some(until);
-    let mut counts = Counts::new();
-    let mut summary = super::super::Summary::default();
-    scan.run(homes, &Order::default(), &mut |seen| {
-        if matches!(seen, Seen::Started(_, Stage::Known)) {
-            std::thread::sleep(until.saturating_duration_since(Instant::now()));
-        }
-        if let Some(told) = told(seen, &mut counts) {
-            summary.add(told);
-        }
-        Ok(())
-    })
-    .unwrap();
-    let mut order = Order::default();
-    summary.close(&mut order);
-    assert!(!summary.is_whole());
-    let covered = summary.homes[0].covered();
-    assert_eq!(covered, ("part", Some(OUT_OF_TIME)));
-    let next = scanned(self::scan(&system), &[], &order);
-    assert_eq!(next[0], format!("Open {second}"));
+    let second = Homes::find(&system, &[]).all[1].place.display().to_string();
+    for (last, stage) in [(0, Stage::Known), (1, Stage::Projects)] {
+        let mut summary = cut_at(&system, last, stage);
+        let mut order = Order::default();
+        summary.close(&mut order);
+        assert!(!summary.is_whole(), "{stage:?}");
+        let covered = summary.homes[last].covered();
+        assert_eq!(covered, ("part", Some(OUT_OF_TIME)), "{stage:?}");
+        let next = scanned(scan(&system), &[], &order);
+        assert_eq!(next[0], format!("Open {second}"), "{stage:?}");
+    }
+}
+
+#[test]
+fn a_file_two_scans_come_to_counts_once_for_each_rule() {
+    let (_dir, system) = two_homes();
+    let is_mac = cfg!(target_os = "macos");
+    let ssh = Path::new(if is_mac { "/Users" } else { "/home" }).join("ann/.ssh");
+    let file = system
+        .root
+        .join(ssh.strip_prefix("/").unwrap())
+        .join(".env");
+    std::fs::create_dir(file.parent().unwrap()).unwrap();
+    let key = "-----BEGIN PRIVATE KEY-----\nMAMCAQA=\n-----END PRIVATE KEY-----\n";
+    std::fs::write(&file, format!("{key}T={PAT}\n")).unwrap();
+    let mut lines = scanned(scan(&system), &[ssh], &Order::default());
+    lines.retain(|line| line.starts_with("found"));
+    // The login file, the key, the token in the other home, then what else the key's file has.
+    let token = "found github-pat";
+    let [key, cut] = ["ssh-key-no-passphrase", "grippo-private-key-unterminated"];
+    let [key, cut] = [key, cut].map(|rule| format!("found {rule}"));
+    assert_eq!(lines, [token, &key, token, token, &cut]);
 }
 
 #[test]

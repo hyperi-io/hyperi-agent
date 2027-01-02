@@ -53,8 +53,18 @@ const LABELS_FILE: &str = "/Library/Application Support/HyperI/audit/labels.json
 
 /// A refused sudo's command from the name of an Apple tool that takes a password as an argument,
 /// some of them, such as `dscl`, with no flag before it. The first such name counts, in any case as
-/// most Macs' disks take either.
-const PASSWORD_TOOL: &str = r#"(?is)(COMMAND=(?:.*?[\s/"'`;|&({\\])??(?:bputil|diskutil|dscl|dsconfigad|dseditgroup|dsenableroot|dsimport|networksetup|pwpolicy|security|sysadminctl))[\s"'`\\<>].*"#;
+/// most Macs' disks take either. `/etc/security` is a folder, so a path counts below `bin` or
+/// `sbin` alone, or where it starts with `./` or `../`.
+const PASSWORD_TOOL: &str = r#"(?is)(COMMAND=(?:(?:s?bin|\.{1,2})/+|.*?(?:[\s"'`;|&(){}\\!]|[\s"'`;|&(){}\\!=/](?:s?bin|\.{1,2})/+))??(?:bputil|diskutil|dscl|dsconfigad|dseditgroup|dsenableroot|dsimport|networksetup|pwpolicy|security|sysadminctl))[\s"'`\\<>$].*"#;
+
+/// The masks of the default source, which `keep_credentials` turns off.
+fn masks(collection: &CollectionSection) -> Vec<FilterSection> {
+    if collection.keep_credentials {
+        Vec::new()
+    } else {
+        vec![password_tools()]
+    }
+}
 
 /// The mask that leaves out what follows a [`PASSWORD_TOOL`]'s name.
 fn password_tools() -> FilterSection {
@@ -171,12 +181,8 @@ impl Platform for MacosPlatform {
 
     fn detect_sources(&self, _host: &HostFacts, collection: &CollectionSection) -> Vec<Detected> {
         let installed = Path::new(STATE_DIR).join(INSTALLED);
-        let filters = if collection.keep_credentials {
-            Vec::new()
-        } else {
-            vec![password_tools()]
-        };
-        default_sources(&installed, collection.current(), collection.why(), filters)
+        let (level, why) = (collection.current(), collection.why());
+        default_sources(&installed, level, why, masks(collection))
     }
 
     /// The integration's own level picks what is in its spool. The budget steps between `low` and
@@ -212,7 +218,7 @@ const INSTALL_LOG: &str = "/var/log/install.log";
 /// The one line of a package's install that names it, from either daemon.
 const INSTALLED_LINE: &str = r#"^\S+ \S+ \S+ (?:system_)?installd\[\d+\]: Installed ""#;
 
-/// Both streams of the macOS endpoint integration's spool where `installed` shows it is installed,
+/// The three streams of the macOS endpoint integration's spool where `installed` shows it is installed,
 /// else the unified log at `level`, through `filters`, and the packages installed.
 fn default_sources(
     installed: &Path,
@@ -258,6 +264,10 @@ fn default_sources(
     [
         (HyperiAuditStream::Audit, "Endpoint Security events"),
         (HyperiAuditStream::Syslog, "unified log records"),
+        (
+            HyperiAuditStream::Files,
+            "changed files and installed packages",
+        ),
     ]
     .into_iter()
     .map(|(stream, what)| Detected {
@@ -372,6 +382,51 @@ mod detect_tests {
                 "/bin/cat /etc/security/audit_control",
                 "/bin/cat /etc/security/audit_control".into(),
             ),
+            (
+                "sudo",
+                "/bin/rm -rf /etc/security /var/audit",
+                "/bin/rm -rf /etc/security /var/audit".into(),
+            ),
+            (
+                "sudo",
+                "/bin/sh -c 'case x in x)./dscl . -passwd /Users/a x;; esac'",
+                format!("/bin/sh -c 'case x in x)./dscl {cut}"),
+            ),
+            (
+                "sudo",
+                "/bin/sh -c 'security${IFS}unlock-keychain${IFS}-p${IFS}x;/usr/bin/dscl . -list'",
+                format!("/bin/sh -c 'security {cut}"),
+            ),
+            (
+                "sudo",
+                "../sbin/dsconfigad -password x",
+                format!("../sbin/dsconfigad {cut}"),
+            ),
+            (
+                "sudo",
+                "/bin/rm -rf /Users/robin/security /var/audit",
+                "/bin/rm -rf /Users/robin/security /var/audit".into(),
+            ),
+            (
+                "sudo",
+                "/bin/cat /tmp/v1./security /etc/hosts",
+                "/bin/cat /tmp/v1./security /etc/hosts".into(),
+            ),
+            (
+                "sudo",
+                "/usr/sbin/sysadminctl -addUser a -password x",
+                format!("/usr/sbin/sysadminctl {cut}"),
+            ),
+            (
+                "sudo",
+                "/bin/sh -c 'cd /usr/bin;.././bin//dscl . -passwd /Users/a x'",
+                format!("/bin/sh -c 'cd /usr/bin;.././bin//dscl {cut}"),
+            ),
+            (
+                "sudo",
+                "/bin/sh -c '!./dscl${IFS}. -passwd /Users/a hunter2'",
+                format!("/bin/sh -c '!./dscl {cut}"),
+            ),
             ("sudo", "/usr/bin/dscl", "/usr/bin/dscl".into()),
             (
                 "login",
@@ -391,6 +446,14 @@ mod detect_tests {
             filter.apply(&mut record);
             assert_eq!(record.event["message"], line(&want), "{process} {command}");
         }
+    }
+
+    #[test]
+    fn keeping_credentials_turns_the_mask_off() {
+        let mut collection = CollectionSection::default();
+        assert_eq!(masks(&collection), [password_tools()]);
+        collection.keep_credentials = true;
+        assert_eq!(masks(&collection), []);
     }
 
     #[test]
@@ -451,7 +514,8 @@ mod detect_tests {
         let SourceSection::File(packages) = &found[1].section else {
             panic!("not a file")
         };
-        assert_eq!(tags::files(&packages.paths).as_str(), "macos.packages");
+        let dataset = tags::files(&packages.paths, "macos");
+        assert_eq!(dataset.as_str(), "macos.packages");
         assert_eq!(packages.include, [INSTALLED_LINE]);
         let SourceSection::UnifiedLog(log) = &found[0].section else {
             panic!("not the unified log")
@@ -472,7 +536,8 @@ mod detect_tests {
             picked(&found),
             [
                 ("audit".to_owned(), "hyperi_audit"),
-                ("syslog".to_owned(), "hyperi_audit")
+                ("syslog".to_owned(), "hyperi_audit"),
+                ("files".to_owned(), "hyperi_audit")
             ]
         );
         let streams: Vec<HyperiAuditStream> = found
@@ -484,7 +549,11 @@ mod detect_tests {
             .collect();
         assert_eq!(
             streams,
-            [HyperiAuditStream::Audit, HyperiAuditStream::Syslog]
+            [
+                HyperiAuditStream::Audit,
+                HyperiAuditStream::Syslog,
+                HyperiAuditStream::Files
+            ]
         );
         assert!(found.iter().all(|d| d.reason.contains("exists")));
     }

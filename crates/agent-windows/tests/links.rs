@@ -54,7 +54,7 @@ fn remove_folder(at: &Path) {
     let since = Instant::now();
     while let Err(e) = fs::remove_dir(at) {
         assert!(since.elapsed() < Duration::from_secs(30), "{e}");
-        std::thread::yield_now();
+        std::thread::sleep(Duration::from_millis(1));
     }
 }
 
@@ -253,7 +253,8 @@ async fn a_folder_that_turns_into_a_junction_while_it_is_looked_up_is_never_read
         "nothing read"
     );
     let (logs, outside) = (at("logs"), at("outside"));
-    fs::remove_dir_all(&logs).unwrap();
+    remove_folder(&logs.join("sub"));
+    remove_folder(&logs);
     let swaps = std::thread::spawn(move || {
         for _ in 0..100 {
             // mklink makes a plain folder and then turns it into the junction.
@@ -279,7 +280,8 @@ fn swap(link: &File) -> io::Result<bool> {
     let trusted = (CHECK.trusted_owner)(link);
     let swap = SWAP.lock().unwrap().take();
     if let Some((at, to)) = swap {
-        fs::remove_dir(&at)?;
+        assert!(trusted.as_ref().is_ok_and(|ours| *ours), "{trusted:?}");
+        fs::remove_dir(&at).unwrap();
         junction(&at, &to);
         set_link_owner(&at, "*S-1-5-32-545");
     }
@@ -334,6 +336,8 @@ async fn a_link_that_was_a_plain_folder_for_a_while_is_followed_again() {
     junction(&logs, &at("target"));
     write_log(&at("target").join("later.log"), "later");
     read("later").await;
+    let got = tail.stop_after(Duration::from_millis(300)).await;
+    assert_eq!(got, ["linked", "plain", "later"]);
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

@@ -146,25 +146,36 @@ pub fn channel(name: &str) -> Interned<Dataset> {
 }
 
 /// The dataset of a file source that names none: the one of its paths, when each is a file the
-/// agent reads by default and all have the same.
+/// agent reads by default on `os` and all have the same.
 #[must_use]
-pub fn files(paths: &[String]) -> Interned<Dataset> {
-    let mut named = paths.iter().map(|path| NAMES.files.get(path).copied());
+pub fn files(paths: &[String], os: &str) -> Interned<Dataset> {
+    let named = |path| NAMES.files.get(path).filter(|dataset| is_of(dataset, os));
+    let mut named = paths.iter().map(|path| named(path).copied());
     let first = named.next().flatten();
     first
         .filter(|_| named.all(|other| other == first))
         .unwrap_or(NAMES.sources.custom_file)
 }
 
-/// The files the agent reads by default that `pattern` takes in.
-pub fn default_files(pattern: &glob::Pattern) -> impl Iterator<Item = &'static str> {
+/// Whether `dataset` is for a file of `os`, whose name it starts with.
+fn is_of(dataset: &Dataset, os: &str) -> bool {
+    let rest = dataset.as_str().strip_prefix(os);
+    rest.is_some_and(|rest| rest.starts_with('.'))
+}
+
+/// The files the agent reads by default on `os` that `pattern` takes in.
+#[must_use]
+pub fn default_files(pattern: &glob::Pattern, os: &str) -> Vec<&'static str> {
     // A `*` stays in one folder, as it does where the paths are read.
     let options = glob::MatchOptions {
         require_literal_separator: true,
         ..glob::MatchOptions::new()
     };
-    let known = NAMES.files.keys().map(String::as_str);
-    known.filter(move |path| pattern.matches_with(path, options))
+    let known = NAMES.files.iter().filter(|(_, dataset)| is_of(dataset, os));
+    let known = known.map(|(path, _)| path.as_str());
+    known
+        .filter(|path| pattern.matches_with(path, options))
+        .collect()
 }
 
 /// The dataset of the log labelled `part` of the built-in service `id`.
@@ -518,8 +529,9 @@ mod tests {
 
     #[test]
     fn a_file_source_has_the_name_of_a_default_file_only_when_every_path_is_one() {
-        let cases: [(&[&str], &str); 6] = [
+        let cases: [(&[&str], &str); 7] = [
             (&["/var/log/secure"], "linux.auth"),
+            (&["/var/log/install.log"], "custom.file"),
             (&["/var/log/audit/audit.log"], "linux.auditd"),
             (&["/var/log/dpkg.log", "/var/log/yum.log"], "linux.packages"),
             (&["/var/log/secure", "/var/log/messages"], "custom.file"),
@@ -528,10 +540,14 @@ mod tests {
         ];
         for (paths, want) in cases {
             let paths: Vec<String> = paths.iter().map(|p| (*p).to_owned()).collect();
-            assert_eq!(files(&paths).as_str(), want, "{paths:?}");
+            assert_eq!(files(&paths, "linux").as_str(), want, "{paths:?}");
         }
         let pattern = glob::Pattern::new("/var/log/*.log").unwrap();
-        assert!(default_files(&pattern).any(|path| path == "/var/log/auth.log"));
+        assert!(default_files(&pattern, "linux").contains(&"/var/log/auth.log"));
+        assert_eq!(default_files(&pattern, "macos"), ["/var/log/install.log"]);
+        assert_eq!(default_files(&pattern, "windows"), [""; 0]);
+        let secure = ["/var/log/secure".to_owned()];
+        assert_eq!(files(&secure, "windows").as_str(), "custom.file");
     }
 
     #[test]

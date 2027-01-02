@@ -90,6 +90,7 @@ jobs:
         if: matrix.arch == 'x86_64'
         run: |
           ${{ env.HYPERCI_INSTALL }} licenses notices -o dist/THIRD-PARTY-NOTICES
+          if [ -e NOTICE ]; then { echo; cat NOTICE; echo; } >> dist/THIRD-PARTY-NOTICES; fi
           if [ -e attack/attack.json ]; then cat attack/LICENSE-MITRE.txt >> dist/THIRD-PARTY-NOTICES; fi
 
       # The CycloneDX SBOM of the crates in this binary, installed from the release by its digest.

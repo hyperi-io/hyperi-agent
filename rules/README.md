@@ -5,12 +5,13 @@ One shared set of rules for hyperi-agent and the Linux, Windows and macOS endpoi
 | File | Holds |
 |---|---|
 | `collect/windows.json`, `collect/macos.json` | Events to pick up, as Event Log queries and `log` predicates |
-| `windows-audit.json` | The audit subcategory behind each Security event |
+| `windows-audit.json` | The audit subcategory of each Security event picked |
 | `noise/windows.json`, `noise/macos.json` | Events to leave out of that selection |
 | `labels/windows.json`, `labels/linux.json` | Events that get a technique |
 | `profiles/` | Levels, overlays, services, goals and standards |
 | `samples/` | Records each drop is tested on |
 | `schema.json`, `fields.json` | The form of a rule, and the fields a rule may test |
+| `settings.json`, `settings.schema.json` | The settings and words all four products share |
 | `workflow/shared-files.yml` | The workflow an integration copies |
 | `collect/LICENSE-MICROSOFT.txt` | The licence of Microsoft's sample subscriptions |
 
@@ -20,8 +21,8 @@ The labels of the macOS endpoint integration's audit keys are in its own repo. `
 
 Each file is `{"format": 1, "rules": [...]}`, a rule to a line. The schema rejects an action or a key it doesn't know.
 
-- An `id` is for life and no two rules share one. A `query_id` is the Id of a Windows Query element, for life too. New ones start at 75.
-- `collect` lists the profiles that pick a rule up: at most one level (every level above has it too), and any services or overlays of services. A macOS rule takes one level and nothing else.
+- An `id` is for life and no two rules share one. A `query_id` is the Id of a Windows Query element, for life too. A new one takes the number after the highest.
+- `collect` lists the profiles that pick a rule up: at most one level (every level above has it too), and any services, overlays of services or `developer`. A macOS rule takes one level and nothing else.
 - `without` goes with a level alone. It picks the rule up only where a better source is missing: `sysmon` on Windows and `audit` (the endpoint integration's audit stream) on macOS.
 - `goals` on a label lists what the event helps to show, by the ids in `profiles/goals.json`.
 - `suppress` inside a `collect` is part of what it picks up, and no setting turns it off.
@@ -32,7 +33,7 @@ Each file is `{"format": 1, "rules": [...]}`, a rule to a line. The schema rejec
 
 A label needs a match no other event of its source meets, so it starts at the front of a message, or names the provider where any program can write to the channel.
 
-`uv run scripts/rules.py` checks the rules, and lists retired techniques and drops on a labelled event. With `--base <ref>` it also checks each `rev` and names what is no longer collected. `uv run scripts/profiles.py` checks `collect`, `without` and `goals`. `uv run scripts/wef_lists.py` writes the agent's Windows query lists, which are committed.
+`uv run scripts/rules.py` checks the rules and lists retired techniques and drops on a labelled event. With `--base <ref>` it also checks each `rev`, and `--report <file>` writes what a host would collect or lose. `uv run scripts/profiles.py` checks `collect`, `without` and `goals`. `uv run scripts/wef_lists.py` writes the agent's Windows query lists, which are committed.
 
 ## Profiles
 
@@ -84,13 +85,12 @@ A copy is a folder, `shared/`, with the same paths inside and a pin beside them:
 ```
 
 1. Copy `scripts/rules.py`, `scripts/settings.py`, `scripts/shared_files.py` and `scripts/web.py` to `shared/scripts/`.
-2. Write `shared/pin.json` with the version and commit to start from, and under `files` an empty hash for each file to copy: those four, `rules/schema.json`, `rules/fields.json`, `rules/settings.json`, `rules/settings.schema.json`, `docs/endpoint-alignment.md`, `rules/workflow/shared-files.yml`, `attack/attack.json`, `attack/LICENSE-MITRE.txt`, the `rules/` files the repo uses, `rules/windows-audit.json` and `rules/collect/LICENSE-MICROSOFT.txt` with `collect/windows.json`, `rules/samples/` with any `noise/` file, and any `compliance/` file. A folder in `folders` is copied whole, so a file added or removed there comes with an update. Its files need no line in `files`.
+2. Write `shared/pin.json` with the version and commit to start from, and under `files` an empty hash for each file to copy: those four, `rules/schema.json`, `rules/fields.json`, `rules/settings.json`, `rules/settings.schema.json`, `rules/workflow/shared-files.yml`, `attack/attack.json`, `attack/LICENSE-MITRE.txt`, the `rules/` files the repo uses, `rules/windows-audit.json` and `rules/collect/LICENSE-MICROSOFT.txt` with `collect/windows.json`, `rules/samples/` with any `noise/` file, and any `compliance/` file. A folder in `folders` is copied whole, so a file added or removed there comes with an update. Its files need no line in `files`.
 3. Fetch them all with `uv run shared/scripts/shared_files.py update shared/pin.json --commit <sha> --report report.md`.
 4. Copy `shared/rules/workflow/shared-files.yml` to `.github/workflows/`, and again when a pull request changes it. The check fails while the two differ.
 5. Keep Renovate off the copies, or it changes an action in one and the check fails: `{"matchFileNames": [".github/workflows/shared-files.yml", "shared/**"], "enabled": false}` in `packageRules`.
 6. gitleaks reads a hash in the pin as a key where the file's name has `key` or `secret` in it. Allow `shared/pin.json` in the allowlist of that one gitleaks rule.
-
-7. Write `settings-own.json` at the top of the repo, as this one's: the files a person sets the product up with, and the settings only it has. With it there, the workflow also fails a pull request on a setting under another name, type or default.
+7. Write `settings-own.json` at the top of the repo, as this one's: the files a person sets the product up with, and the settings only it has. With it there, the workflow also fails a pull request on a setting under another name, and on another type or default where the file gives one.
 
 On a pull request the workflow holds every copy to its hash, and reads the pin's commit and files in this repo to prove them: the commit has to be the one the release tag points at, or that many past it on main. A file in `shared/` that no pin lists fails, though a page may stay outside the folders copied whole. A file missing from one of those folders fails too, and so does one the pin names that isn't there at its commit.
 

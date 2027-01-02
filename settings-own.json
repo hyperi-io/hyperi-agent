@@ -17,6 +17,7 @@
     {"name": "config", "why": "The agent's whole config, for the Ansible role"},
     {"name": "downloads", "why": "Where the Ansible role gets the packages, for a site's mirror"},
     {"name": "os", "why": "The OS of a host in none of the inventory's OS groups"},
+    {"name": "own_services", "why": "The services a site describes itself, so profiles can name them"},
     {"name": "service_state", "why": "Whether the Ansible role starts or stops the service"},
     {"name": "show_config", "why": "Whether Ansible's --diff shows the config, secrets included"},
     {"name": "version", "why": "The version the Ansible role installs"},

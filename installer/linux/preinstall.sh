@@ -18,7 +18,7 @@ upgrade | 2) exit 0 ;;
 esac
 
 # deb gives an install over the config of a removed package its old version, as it does an upgrade.
-if [ "${1:-}" = install ] && [ -n "${2:-}" ]; then : >/run/hyperi-agent.reinstall || true; fi
+if [ "${1:-}" = install ] && [ -n "${2:-}" ]; then (: >/run/hyperi-agent.reinstall) || true; fi
 
 min_mb=200
 dir=/var/lib/hyperi-agent

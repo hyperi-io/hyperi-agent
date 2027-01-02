@@ -101,8 +101,9 @@ pub struct Looker<'a> {
     pub limits: Limits,
     /// When every look is over, whatever its limits.
     pub until: Option<Instant>,
-    /// The device and inode of each file told of, as two looks may come to one file.
-    pub counted: &'a mut BTreeSet<(u64, u64)>,
+    /// The device and inode of each file told of, and by which rule, as two looks may come to one
+    /// file.
+    pub counted: &'a mut BTreeSet<(u64, u64, &'static str)>,
 }
 
 /// Whether an account gets as far as a folder or a file.
@@ -186,7 +187,9 @@ impl Looker<'_> {
         match part {
             Part::Known => {
                 look.known(&top)?;
-                look.keys(&top)?;
+                if !look.left.is_cut {
+                    look.keys(&top)?;
+                }
             }
             Part::Projects => look.walk(&top, 0)?,
         }
@@ -453,10 +456,12 @@ impl Look<'_, '_> {
         look: names::Look,
         place: Place,
     ) -> io::Result<()> {
-        let Some((file, stat, rules)) = self.search(at, name, look) else {
+        let Some((file, stat, mut rules)) = self.search(at, name, look) else {
             return Ok(());
         };
-        if rules.is_empty() || !self.looker.counted.insert((device(&stat), stat.st_ino)) {
+        let counted = &mut *self.looker.counted;
+        rules.retain(|rule| counted.insert((device(&stat), stat.st_ino, rule)));
+        if rules.is_empty() {
             return Ok(());
         }
         let path = at.path.join(OsStr::from_bytes(name.to_bytes()));

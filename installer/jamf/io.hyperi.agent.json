@@ -351,7 +351,7 @@
     },
     "profiles": {
       "title": "Profiles",
-      "description": "What this host collects, by name and in any order: a level (low, medium or high), overlays such as web and dns, and services such as nginx. Every name is in docs/reference/profiles.md in the hyperi-agent repo, and the id of a service definition of your own counts too. They add up. The highest level counts, and with none named it starts at medium. With sources set, a level and a service's Event Log list do nothing. The Linux, Windows and macOS endpoint integrations take the same names.",
+      "description": "What this host collects, by name and in any order: a level (low, medium or high), overlays such as web and dns, and services such as nginx. Every built-in name is in docs/reference/profiles.md in the hyperi-agent repo. The id of a service definition of your own works too. They add up and the highest level counts. With none named it starts at medium. With sources set, a level and the Event Log lists of services and developer do nothing. The Linux, Windows and macOS endpoint integrations take the same names.",
       "property_order": 14,
       "type": "array",
       "items": {
@@ -363,7 +363,7 @@
     },
     "leave_out": {
       "title": "Profiles to leave out",
-      "description": "Overlays and services to turn off, whether profiles names them or the agent found them. A name in both lists is left out. It takes no level.",
+      "description": "Overlays and services to turn off, your own definitions included, whether profiles names them or the agent found them. A name in both lists is left out. It takes no level.",
       "property_order": 15,
       "type": "array",
       "items": {
@@ -379,7 +379,7 @@
       "properties": {
         "services": {
           "title": "Services to discover",
-          "description": "all reads the log files of every service found, those of a site's own definitions with them. none reads those of the services profiles names. none: None of them. all: Every service found on this host. Default: none",
+          "description": "all reads the logs of every service found (files, the journal or an Event Log channel), your own definitions included, bar those in leave_out. none reads those of the services profiles names. none: None of them. all: Every service found on this host that leave_out doesn't name. Default: none",
           "property_order": 16,
           "type": "string",
           "enum": [
@@ -1075,7 +1075,7 @@
                 "type": "string"
               },
               "stream": {
-                "description": "audit for the Endpoint Security events the integration's rules match, syslog for the unified log records its predicate picks. Each stream is read by one source.",
+                "description": "audit for the Endpoint Security events the integration's rules match, syslog for the unified log records its predicate picks and files for its check of watched files and installed packages. Each stream is read by one source.",
                 "anyOf": [
                   {
                     "description": "Endpoint Security events the integration's rules match, each keyed by its rule, such as T1548.003_sudo.",
@@ -1089,6 +1089,13 @@
                     "type": "string",
                     "enum": [
                       "syslog"
+                    ]
+                  },
+                  {
+                    "description": "The files its check found changed since the last one, and the packages installed.",
+                    "type": "string",
+                    "enum": [
+                      "files"
                     ]
                   }
                 ]
@@ -1227,7 +1234,7 @@
                 "type": "string"
               },
               "predicate": {
-                "description": "A log predicate picking the records read. Left out, the agent's own at medium, whatever level profiles names: sign-ins, account changes, screen locks, system extensions, Gatekeeper's and XProtect's findings, broken code signatures and any sudo, password or privacy request that was turned down.",
+                "description": "A log predicate picking the records read. Left out, the agent's own at medium, whatever level profiles names: sign-ins, screen sharing, account changes, screen locks, system extensions, Gatekeeper's and XProtect's findings, broken code signatures and a sudo or password request that was turned down.",
                 "type": "string"
               },
               "start": {

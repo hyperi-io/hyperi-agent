@@ -194,8 +194,10 @@ impl Wanted {
             self.ids.push(from..=u32::MAX);
         }
         let tests = xpath.split("Provider[").skip(1);
+        let tests = tests.filter_map(|test| test.split(']').next());
         let named: Vec<&str> = tests
-            .filter_map(|test| test.split_once("@Name")?.1.split(['\'', '"']).nth(1))
+            .flat_map(|test| test.split("@Name").skip(1))
+            .filter_map(|name| name.split(['\'', '"']).nth(1))
             .collect();
         let is_all = named.is_empty() || named.contains(&AUDITING);
         let is_unlimited = self.ids.len() == before;
@@ -613,6 +615,14 @@ mod tests {
                 &[4624, 4720],
             ),
             ("*[System[Provider[@Name=\"AD FS Auditing\"]]]", &[]),
+            (
+                "*[System[Provider[@Name='Other' or @Name='AD FS Auditing']]]",
+                &[],
+            ),
+            (
+                "*[System[Provider[@Name='Other' or @Name='Microsoft-Windows-Security-Auditing']]]",
+                &everything,
+            ),
             (
                 "*[System[Provider[@Name='Microsoft-Windows-Security-Auditing']]]",
                 &everything,

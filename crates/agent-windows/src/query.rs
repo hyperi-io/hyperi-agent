@@ -370,7 +370,11 @@ pub fn filtered_query_list(
 pub fn merge(lists: &[&str]) -> Result<(String, usize), QueryError> {
     let mut xml = String::from("<QueryList>\n");
     let mut seen = HashSet::new();
-    for text in lists {
+    // An editor can have changed the line ends of one list, and its queries are still the same.
+    let lists: Vec<String> = (lists.iter())
+        .map(|text| text.replace("\r\n", "\n"))
+        .collect();
+    for text in &lists {
         let doc = parse(text)?;
         for query in doc
             .root_element()
@@ -627,7 +631,7 @@ mod tests {
     #[test]
     fn merging_keeps_every_query_of_each_list_and_refuses_a_bad_one() {
         let one =
-            "<QueryList><Query Id=\"1\" Path=\"System\"><Select>*</Select></Query></QueryList>";
+            "<QueryList><Query Id=\"1\" Path=\"System\">\n<Select>*</Select></Query></QueryList>";
         let two = "<!-- c --><QueryList>\n  <Query Id=\"2\" Path=\"Security\"><Select>*</Select></Query>\n</QueryList>";
         let (merged, count) = merge(&[one, two]).unwrap();
         assert_eq!(
@@ -636,7 +640,7 @@ mod tests {
         );
         assert_eq!(from_query_list(&merged).unwrap().len(), 2);
         assert_eq!(
-            merge(&[one, two, one]).unwrap(),
+            merge(&[one, two, one, &one.replace('\n', "\r\n")]).unwrap(),
             (merged, 2),
             "a query two lists have"
         );
@@ -680,18 +684,8 @@ mod tests {
     #[cfg(windows)]
     #[test]
     fn windows_returns_only_the_events_each_shipped_query_names() {
-        let lists = [
-            include_str!("../assets/hyperi-wef-high.xml"),
-            include_str!("../assets/hyperi-wef-no-sysmon-high.xml"),
-            include_str!("../assets/hyperi-wef-ad-ds.xml"),
-            include_str!("../assets/hyperi-wef-file-server.xml"),
-        ];
-        let (mut read, mut wrong) = (0, Vec::new());
-        for text in lists {
-            let (count, strays) = strays(text);
-            read += count;
-            wrong.extend(strays);
-        }
+        let lists = crate::SHIPPED.map(|(_, text)| text);
+        let (read, wrong) = strays(&merge(&lists).unwrap().0);
         assert!(read > 50, "only {read} queries ran");
         assert_eq!(wrong, Vec::<String>::new());
     }
@@ -705,11 +699,13 @@ mod tests {
         for query in doc.descendants().filter(|n| n.has_tag_name("Query")) {
             let selects = query.children().filter(|n| n.has_tag_name("Select"));
             let named: Vec<_> = selects.map(|n| named_ids(n.text().unwrap())).collect();
-            if named.iter().any(Vec::is_empty) {
-                continue;
-            }
             let text = &list[query.range()];
-            let events = match crate::ffi::oldest(&format!("<QueryList>{text}</QueryList>"), 64) {
+            let only = format!("<QueryList>{text}</QueryList>");
+            let mut events = crate::ffi::oldest(&only, crate::eventlog::BATCH);
+            if matches!(&events, Err(code) if code.is_too_many()) {
+                events = crate::ffi::oldest(&only, 1);
+            }
+            let events = match events {
                 Ok(events) => events,
                 Err(code) if code.is_missing_channel() || code.is_denied() => continue,
                 Err(code) => {
@@ -718,6 +714,9 @@ mod tests {
                 }
             };
             read += 1;
+            if named.iter().any(Vec::is_empty) {
+                continue;
+            }
             let strange = events.iter().find_map(|event| {
                 let event = roxmltree::Document::parse(event).unwrap();
                 let id = event.descendants().find(|n| n.has_tag_name("EventID"));

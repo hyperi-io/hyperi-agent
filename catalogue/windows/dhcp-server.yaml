@@ -16,7 +16,7 @@ installed:
 config:
   - registry_key: 'SYSTEM\CurrentControlSet\Services\DHCPServer\Parameters'
 values:
-  dir: { registry: DhcpLogFilePath, default: '%SystemRoot%\System32\dhcp', expand_env: true }
+  dir: { registry: DhcpLogFilePath, default: '%SystemRoot%\System32\dhcp', expand_env: true, empty_is_unset: true }
 logs:
   - part: audit
     when: [{ registry_dword: ActivityLogFlag, not: 0 }]

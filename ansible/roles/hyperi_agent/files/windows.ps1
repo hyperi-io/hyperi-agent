@@ -164,6 +164,17 @@ function Assert-Folder {
     }
 }
 
+# Waits for the script of a run whose connection was cut, which goes on until its config works or is undone.
+function Wait-LastRun {
+    for ($try = 1; $id = Get-Noted 'process'; $try++) {
+        $last = Get-Process -Id $id -ErrorAction SilentlyContinue
+        # Windows gives a number out again.
+        if (-not $last -or [string] $last.StartTime.ToFileTimeUtc() -ne (Get-Noted 'began')) { return }
+        if ($try -ge 150) { throw "Another run has been changing this host for 5 minutes, as process $id." }
+        Start-Sleep -Seconds 2
+    }
+}
+
 # Undoes what a run that was cut short left, then notes that this one is changing the host.
 function Start-Run {
     # A first install makes the folder.
@@ -179,6 +190,8 @@ function Start-Run {
         ran = $Ran
         mode = $StartMode
         wrote = $Sha1
+        process = $PID
+        began = (Get-Process -Id $PID).StartTime.ToFileTimeUtc()
     }
     [void] (New-Item -Path $Marker -Force)
     foreach ($name in $notes.Keys) { Set-ItemProperty -LiteralPath $Marker -Name $name -Value ([string] $notes[$name]) }
@@ -221,6 +234,8 @@ function Install-Agent {
         }
         $arguments = @("/i `"$msi`"")
         if ($Version) { $arguments += 'ALLOWDOWNGRADE=1' }
+        # Without it Windows Installer puts nothing back of a version that is installed, its service included.
+        if ((Get-ProductCode) -and (Get-Version) -eq $feed.version) { $arguments += 'REINSTALL=ALL' }
         $restart = Invoke-Msi $arguments
     } finally {
         $lock.Dispose()
@@ -492,12 +507,12 @@ function Remove-Found([string] $Path) {
     }
 }
 
-# The files the uninstall keeps without a purge, as they may hold the only copy of a record.
 # Windows PowerShell takes the name of a missing folder as a filter, and searches the one above it.
 function Get-Below([string] $Path) {
     if (Test-Path -LiteralPath $Path) { Get-ChildItem -LiteralPath $Path -Recurse -Force -ErrorAction SilentlyContinue }
 }
 
+# The files the uninstall keeps without a purge, as they may hold the only copy of a record.
 function Get-Record {
     @(Get-Below $Folder |
         Where-Object { -not $_.PSIsContainer -and $_.Length -and ($_.Extension -eq '.q' -or $_.Name -like '*.ndjson*') })
@@ -522,7 +537,7 @@ function Remove-EmptyParent {
 function Remove-Data {
     $script = Join-Path $Ansible.Tmpdir 'Remove-AgentData.ps1'
     [IO.File]::WriteAllText($script, $Remover)
-    $given = '-Data', $Folder, '-State', $State, '-Sid', $ServiceSid, '-Purge', $(if ($Purge -eq 'True') { '1' } else { '0' })
+    $given = '-Data', $Folder, '-Sid', $ServiceSid, '-Purge', $(if ($Purge -eq 'True') { '1' } else { '0' })
     $said = @(& "$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -NonInteractive -ExecutionPolicy Bypass -File $script @given)
     if ($LASTEXITCODE) { throw "Remove-AgentData.ps1 exited ${LASTEXITCODE}: $($said -join ' ')" }
     $said | Where-Object { $_ -match ' was not removed: | is a link$| still lets the service account in: ' }
@@ -635,7 +650,10 @@ if ($Action -in 'install', 'remove') {
 $Took = New-Object Collections.ArrayList
 Assert-Folder
 switch ($Action) {
-    'read' { Read-HostState }
+    'read' {
+        Wait-LastRun
+        Read-HostState
+    }
     'install' { Install-Agent }
     'configure' { Set-Config }
     'putback' { $Ansible.Result = @{ said = Restore-Config }; $Ansible.Changed = $true }

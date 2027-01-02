@@ -42,7 +42,7 @@ pub fn gaps(host: &dyn Machine, chosen: &[&SourceSection]) -> Vec<String> {
 }
 
 fn authority(host: &dyn Machine) -> Option<String> {
-    let name = host.string(CA, "Active")?;
+    let name = host.string(CA, "Active").filter(|name| !name.is_empty())?;
     let key = format!(r"{CA}\{name}");
     // With no such value, nothing is written. A key that can't be opened says nothing.
     if !host.key_exists(&key) {
@@ -88,6 +88,9 @@ fn sql_server(host: &dyn Machine, application: &Wanted) -> Vec<String> {
 fn iis(host: &dyn Machine) -> Option<String> {
     let log = format!(r"{CHANNELS}\{IIS_LOG}");
     let is_off = host.key_exists(&log) && host.dword(&log, "Enabled").unwrap_or(0) == 0;
-    is_off
-        .then(|| format!("IIS: its configuration log is off: run `wevtutil sl {IIS_LOG} /e:true`"))
+    is_off.then(|| {
+        "IIS: its configuration log is off: run `Set-ChannelAccess.ps1 -Grant` in the agent's \
+         folder as an administrator, and restart the agent"
+            .to_owned()
+    })
 }

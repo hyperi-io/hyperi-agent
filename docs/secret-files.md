@@ -1,6 +1,6 @@
 # Counting files that hold tokens
 
-Once a day the agent can count the files on a host that hold a token: a tool's login file, a shell history or a project's `.env`. It's off by default and works on Linux and macOS.
+Once a day the agent can count the files on a host that hold a token: a tool's login file (counted by its name), a shell history or a project's `.env`. It's off by default and works on Linux and macOS.
 
 ## What a count means
 
@@ -10,7 +10,7 @@ A token in a file is normal. It's how `aws`, `gh` and `npm` stay signed in and h
 - A count doesn't show that anybody read or used a token.
 - Don't page anyone on it, score a person by it or have a tool revoke tokens from it. An AI agent reading your logs needs telling this too.
 - Use it to see where tokens pile up, then move the ones that matter to a secrets manager when somebody next has that project open.
-- `others_can_read` is the figure to act on first. It counts the files whose permissions let another account on that host open them. Unless they are shared on purpose, the fix is `chmod 600`.
+- `others_can_read` is the figure to act on first. It counts the files whose permissions let another account on that host open them. Unless they are shared on purpose, the fix is `chmod 600 <file>` and, where the file has an access list, `setfacl -b <file>` (`chmod -N <file>` on a Mac).
 
 ## Turn it on
 
@@ -26,7 +26,7 @@ secrets:
 
 ## The record
 
-The first count starts 2 minutes after the agent does. The next is due 24 hours after that one ended, over a restart too. Each count is one record, with the dataset `hyperi.secrets`. No token, part of a token, file name or path is in it, a home's included.
+The first count starts 2 minutes after the agent does. The next is due 24 hours after that one ended, over a restart too once its record is delivered or queued. Each count is one record, with the dataset `hyperi.secrets`. No token, part of a token, file name or path is in it, a home's included.
 
 ```json
 {
@@ -50,10 +50,10 @@ The first count starts 2 minutes after the agent does. The next is due 24 hours 
 - `place` is `login` for a tool's own login file, where that tool keeps it, and `shell` for history and start-up files. A project file is `repo` with a `.git` above it, and `folder` anywhere else.
 - `files` counts a file once for each rule that knew a token in it, so one file can be in two rows.
 - `rule` is the [scrubbing](filters.md#scrubbing) rule that knew the token. A login file has a name of its own, such as `aws-login` for `.aws/credentials`, and an SSH key is `ssh-key-no-passphrase`.
-- `unknown` counts files where an access list may let another account in, or a group that `/etc/group` doesn't list.
+- `unknown` counts files where an access list may let another account in, or a group that `/etc/group` doesn't list. Every group counts that way when `/etc/passwd` can't be read whole.
 - `homes` counts the homes and folders looked through in whole, in part and not at all, and `homes_left` says why not in whole, whatever the `status`. `sudo hyperi-agent secrets list` looks again and names them.
 - `passed_over` counts the files and folders left out, by reason. Sample files and folders such as `node_modules` aren't in it. A reason such as `accounts_too_large` is about `/etc/passwd` or `/etc/group`, so homes may be missing.
-- `status` is `done`, or `partial` when it stopped before the end, mostly as the time ran out. The next count starts with the homes it didn't get to, and ends with those that held it up. With `untrusted`, `busy` or `failed` nothing was counted, and the agent's log says why. A Windows host says `unsupported`.
+- `status` is `done`, or `partial` when it stopped before the end, such as when the time ran out. The next count starts with the homes it didn't get to, and ends with those that held it up. With `untrusted`, `busy` or `failed` nothing was counted, and the agent's log says why. A Windows host says `unsupported`.
 
 It lists up to 500 rows of counts, and `counts_omitted` is how many more there were.
 
@@ -71,7 +71,7 @@ It looks again, twice as far down, so it can show files the count didn't reach. 
 
 ## What it looks at
 
-The homes are the folders in `/home` and `/root`, or `/Users` and `/var/root` on a Mac, and those of the accounts in `/etc/passwd` that can log in. A home on a network share is passed over. So is one right under `/`, other than `/root`.
+The homes are the folders in `/home` and `/root`, or `/Users` and `/var/root` on a Mac, and those of the accounts in `/etc/passwd` that can log in. A home on a network share is passed over. So is one right under `/`, other than `/root` and any you list in `secrets.folders`.
 
 These are where a tool keeps its login, so one that is there and not empty counts. What is in it isn't read:
 

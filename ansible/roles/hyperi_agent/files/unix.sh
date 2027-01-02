@@ -150,8 +150,10 @@ unsent_bytes() {
 
 # Whether another repo entry still needs HyperI's packaging key.
 key_is_shared() {
-	grep -rqs --exclude 'hyperi-agent.*' -e hyperi-packages.asc -e downloads.hyperi.io \
-		/etc/apt/sources.list /etc/apt/sources.list.d /etc/yum.repos.d /etc/zypp/repos.d
+	# BusyBox's grep has no --exclude.
+	find -L /etc/apt/sources.list /etc/apt/sources.list.d /etc/yum.repos.d /etc/zypp/repos.d -type f \
+		! -name 'hyperi-agent.*' -exec grep -qs -e hyperi-packages.asc -e downloads.hyperi.io {} \; -print 2>/dev/null |
+		grep -q .
 }
 
 # True when an uninstall that keeps unsent records would remove something.
@@ -163,8 +165,8 @@ removable() {
 		# The account has this comment when the agent's install made it.
 		[ "$(getent passwd hyperi-agent | cut -d: -f5)" != "HyperI Agent" ] || return 0
 		set -- "${program}" /usr/lib/systemd/system/hyperi-agent.service /etc/init.d/hyperi-agent \
-			/etc/apt/sources.list.d/hyperi-agent.list /etc/yum.repos.d/hyperi-agent.repo /etc/zypp/repos.d/hyperi-agent.repo \
-			/etc/pki/rpm-gpg/RPM-GPG-KEY-hyperi-agent
+			/etc/apt/sources.list.d/hyperi-agent.list /etc/yum.repos.d/hyperi-agent.repo /etc/zypp/repos.d/hyperi-agent.repo
+		grep -rqs RPM-GPG-KEY-hyperi-agent /etc/yum.repos.d /etc/zypp/repos.d || set -- "$@" /etc/pki/rpm-gpg/RPM-GPG-KEY-hyperi-agent
 		key_is_shared || set -- "$@" /etc/apt/keyrings/hyperi-packages.asc
 		! grep -qs '/hyperi-agent/apk/release$' /etc/apk/repositories || return 0
 		grep -qs '/apk/release$' /etc/apk/repositories || set -- "$@" /etc/apk/keys/hyperi-agent.rsa.pub
@@ -231,9 +233,25 @@ before_a_cut() {
 	if there "${marker}"; then [ "$(noted "$1")" = true ]; else "$1"; fi
 }
 
+# Waits for the script of a run whose connection was cut, which goes on until its config works or is undone.
+wait_for_last() {
+	n=0
+	while pid=$(noted pid) && [ -n "${pid}" ]; do
+		# busybox has no -p, and lists every process.
+		case "$(ps -o args= -p "${pid}" 2>/dev/null || ps -o pid,args 2>/dev/null | sed -n "s/^ *${pid} //p")" in
+		*unix.sh* | *hyperi-agent-*) ;;
+		*) break ;;
+		esac
+		n=$((n + 1))
+		[ "${n}" -le 150 ] || die "Another run has been changing this host for 5 minutes, as process ${pid}."
+		sleep 2
+	done
+}
+
 # Prints one key=value a line. $1 is the file that says an endpoint integration is here.
 read_host() {
 	command -v find >/dev/null || die "This host has no find, which the role needs. Install findutils."
+	wait_for_last
 	echo "init=${init}"
 	echo "version=$(version)"
 	echo "present=$(is there "${program}")"
@@ -279,6 +297,7 @@ begin() {
 			echo "${before}"
 		fi
 		echo "wrote=${hyperi_sha1}"
+		echo "pid=$$"
 	} >"${marker}.new"
 	mv -f "${marker}.new" "${marker}"
 }

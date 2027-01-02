@@ -18,38 +18,40 @@ installed:
   - unit: php8.3-fpm.service
   - unit: php8.2-fpm.service
   - unit: php8.1-fpm.service
+  - unit: php8.0-fpm.service
   - unit: php7.4-fpm.service
   - dir: /etc/php-fpm.d
 config:
-  - unit_arg: { unit: [php8.5-fpm.service, php8.4-fpm.service, php8.3-fpm.service, php8.2-fpm.service, php8.1-fpm.service, php7.4-fpm.service], flag: [--fpm-config, -y] }
+  - unit_arg: { unit: [php8.5-fpm.service, php8.4-fpm.service, php8.3-fpm.service, php8.2-fpm.service, php8.1-fpm.service, php8.0-fpm.service, php7.4-fpm.service, php-fpm.service], flag: [--fpm-config, -y] }
   - file: /etc/php-fpm.conf
   - file: /etc/php/8.5/fpm/php-fpm.conf
   - file: /etc/php/8.4/fpm/php-fpm.conf
   - file: /etc/php/8.3/fpm/php-fpm.conf
   - file: /etc/php/8.2/fpm/php-fpm.conf
   - file: /etc/php/8.1/fpm/php-fpm.conf
+  - file: /etc/php/8.0/fpm/php-fpm.conf
   - file: /etc/php/7.4/fpm/php-fpm.conf
 format: ini
 logs:
   - part: error
-    each: { setting: error_log, section: global }
+    each: { setting: error_log, section: global, word: 1 }
     rules: &targets
       - { match: [syslog, "/proc/self/fd/*", "/dev/std*"], journal: true }
       - { match: "/*", file: "{value}" }
       - { skip: "is not an absolute path" }
     multiline: &dated { start: '^\[\d{2}-\w{3}-\d{4} ' }
   - part: php
-    each: { setting: "php_admin_value[error_log]", variables: dollar }
+    each: { setting: "php_admin_value[error_log]", word: 1, section_as: "$pool", variables: dollar }
     rules: *targets
     multiline: *dated
   - part: php
-    each: { setting: "php_value[error_log]", variables: dollar }
+    each: { setting: "php_value[error_log]", word: 1, section_as: "$pool", variables: dollar }
     rules: *targets
     multiline: *dated
   - part: access
-    each: { setting: access.log, variables: dollar }
+    each: { setting: access.log, word: 1, section_as: "$pool", variables: dollar }
     rules: *targets
   - part: slow
-    each: { setting: slowlog, variables: dollar }
+    each: { setting: slowlog, word: 1, section_as: "$pool", variables: dollar }
     rules: *targets
     multiline: *dated

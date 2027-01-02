@@ -1396,7 +1396,7 @@ fn a_stop_with_the_sink_hung_ends_inside_the_stop_wait() {
     let heard = || {
         let log = fs::read(service_log()).unwrap_or_default();
         let log = String::from_utf8_lossy(&log);
-        log.matches("(global shutdown)").count()
+        log.matches("Drain task shutting down").count()
     };
     let before = heard();
     let stopping = Instant::now();

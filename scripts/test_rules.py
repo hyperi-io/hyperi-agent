@@ -374,16 +374,17 @@ def test_a_missing_field_matches_no_line() -> None:
 @pytest.mark.parametrize(
     ("how", "taken"),
     [
-        ("prefix", ["one two"]),
-        ("suffix", ["two one"]),
-        ("contains", ["one two", "two one", "two one two"]),
+        ("equals", ["one"]),
+        ("prefix", ["one", "one two"]),
+        ("suffix", ["one", "two one"]),
+        ("contains", ["one", "one two", "two one", "two one two"]),
     ],
 )
 def test_part_of_a_field_matches_where_it_should(how: str, taken: list[str]) -> None:
     """Each comparison takes its own place in the text and no other."""
     fields = FILES["rules/fields.json"]["windows-event"]
     drop = {"match": [{"field": "ServiceName", how: "one"}]}
-    texts = ("one two", "two one", "two one two")
+    texts = ("one", "one two", "two one", "two one two", "two", "")
     held = [text for text in texts if rules.holds(drop, {"ServiceName": text}, fields)]
     assert held == taken
 
@@ -455,8 +456,8 @@ def test_a_query_with_too_many_ands_fails(part: str) -> None:
         files = with_collect()
         rule = files["rules/collect/windows.json"]["rules"][-1]
         rule[part][0]["xpath"] = " and ".join(["*[a]"] * (ands + 1))
-        told = any("`and`s in one query" in one for one in rules.faults(files))
-        assert told == is_told, ands
+        found = rules.faults(files)
+        assert ["`and`s in one query" in one for one in found] == [True] * is_told, ands
 
 
 def test_each_security_event_has_one_audit_subcategory() -> None:
@@ -523,7 +524,10 @@ def test_the_report_puts_lost_collection_first_and_asks_why() -> None:
         (narrower, True),
         (lambda rule: rule.pop("suppress"), False),
         (lambda rule: rule.pop("urgent"), False),
+        (lambda rule: rule.update(collect=["high", "web"]), True),
+        (lambda rule: rule.update(without="sysmon"), True),
         (lambda rule: rule.update(collect="low"), False),
+        (lambda rule: rule.update(collect=["web", "medium"]), False),
         (lambda rule: rule["select"].append(extra), False),
         (lambda rule: rule.update(why="Other words."), None),
     )

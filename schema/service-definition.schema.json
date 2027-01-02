@@ -138,7 +138,7 @@
           "const": "apache"
         },
         {
-          "description": "lighttpd: `name = value`, `+=` and `:=`, a value joined with `+` from strings and the names\nset before it, and `include`. What is inside a condition is read too. A value built from\nanything else stays as written, and `include_shell` is not run. Read by `setting`.",
+          "description": "lighttpd: `name = value`, `+=` and `:=`, a value joined with `+` from strings and the names\nset before it, and `include`. What is inside a condition is read too. A value built from\nanything else stays as written, and `include_shell` isn't run. Read by `setting`.",
           "type": "string",
           "const": "lighttpd"
         },
@@ -211,7 +211,7 @@
           ]
         },
         {
-          "description": "The path after `flag` in the `ExecStart` of the first of `unit` this host has that names\none, joined with `file` when given.",
+          "description": "The absolute path after `flag` in the `ExecStart` of the first of `unit` that names one,\njoined with `file` when given. Where a boot starts any of the units, only those are tried.",
           "type": "object",
           "properties": {
             "unit_arg": {
@@ -255,7 +255,7 @@
           ]
         },
         {
-          "description": "A variable a systemd unit's `Environment` sets, joined with `file` when given.",
+          "description": "The first variable of `var` set in the `Environment` or an `EnvironmentFile` of the first\nof `unit` that sets one, joined with `file` when given. The file wins over `Environment`.\nWhere a boot starts any of the units, only those are tried.",
           "type": "object",
           "properties": {
             "unit_env": {
@@ -270,12 +270,12 @@
                   "default": null
                 },
                 "unit": {
-                  "description": "The unit.",
-                  "type": "string"
+                  "description": "The unit, or the units to try in order.",
+                  "$ref": "#/$defs/OneOrMany"
                 },
                 "var": {
-                  "description": "The variable.",
-                  "type": "string"
+                  "description": "The variable, or those to try in order in each unit.",
+                  "$ref": "#/$defs/OneOrMany"
                 }
               },
               "additionalProperties": false,
@@ -381,7 +381,7 @@
       "type": "object",
       "properties": {
         "except": {
-          "description": "An absolute glob of paths that are no copy, such as the config a removed one leaves.",
+          "description": "An absolute glob of paths `pattern` matches that are no copy, such as the config a\nremoved one leaves.",
           "type": [
             "string",
             "null"
@@ -389,7 +389,7 @@
           "default": null
         },
         "instance": {
-          "description": "The copy's name: `{1}`, `{2}` are what the first and second wildcard folder matched.",
+          "description": "The copy's name: `{1}`, `{2}` are what the first and second part of the path with a\nwildcard matched.",
           "type": "string"
         },
         "pattern": {
@@ -1175,7 +1175,7 @@
           "default": false
         },
         "expand_settings": {
-          "description": "Fill in `$name` and `${name}` from the config's own settings, and those in what they hold.",
+          "description": "With `format: keyvalue` or `ini`: fill in `$name` and `${name}` from the config's own\nsettings, and then those in what they hold.",
           "type": "boolean",
           "default": false
         },
@@ -1285,6 +1285,13 @@
             }
           ]
         },
+        "section_as": {
+          "description": "With `setting`: this text in the value stands for the name of the section it's in, such as\n`$pool`.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "setting": {
           "description": "A `keyvalue`, `ini`, `apache`, `lighttpd`, `xml`, `json`, `ldif` or `yaml` setting.",
           "type": [
@@ -1293,7 +1300,7 @@
           ]
         },
         "split": {
-          "description": "The value is a list with this between its items, and each item is a value of its own.",
+          "description": "In an `each` that reads the setting itself (not `value`): the character between the items\nof a list, each of which is a value.",
           "type": [
             "string",
             "null"

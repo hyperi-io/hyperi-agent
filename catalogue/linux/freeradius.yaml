@@ -10,7 +10,7 @@
 id: freeradius
 name: FreeRADIUS
 os: linux
-config_owners: [freerad]
+config_owners: [freerad, radiusd]
 installed:
   - unit: freeradius.service
   - unit: radiusd.service

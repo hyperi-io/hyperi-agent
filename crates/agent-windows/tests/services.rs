@@ -120,12 +120,15 @@ fn a_role_set_not_to_write_what_is_read_of_it_is_named() {
     let named = || Host::new().text(CA, "Active", "Site CA");
     let ca = || named().key(&format!(r"{CA}\Site CA"));
     let filter = |value| ca().number(&format!(r"{CA}\Site CA"), "AuditFilter", value);
-    let sql = || {
+    let instance = |name: &str| {
         let instances = format!(r"{SQL}\Instance Names\SQL");
-        Host::new().text(&instances, "PAYROLL", "MSSQL16.PAYROLL")
+        Host::new().text(&instances, name, &format!("MSSQL16.{name}"))
     };
-    let server = format!(r"{SQL}\MSSQL16.PAYROLL\MSSQLServer");
-    let level = |value| sql().number(&server, "AuditLevel", value);
+    let set = |name: &str, value| {
+        let server = format!(r"{SQL}\MSSQL16.{name}\MSSQLServer");
+        instance(name).number(&server, "AuditLevel", value)
+    };
+    let level = |value| set("PAYROLL", value);
     // (the host, what is read, what is said of it)
     for (host, read, want) in [
         (ca(), issued, Some("writes none of its audit events")),
@@ -133,21 +136,34 @@ fn a_role_set_not_to_write_what_is_read_of_it_is_named() {
         (filter(0), issued, Some("writes none of its audit events")),
         (filter(4), issued, Some("some (AuditFilter is 4)")),
         (filter(127), issued, None),
+        (filter(255), issued, None),
+        (
+            Host::new().text(CA, "Active", "").key(&format!(r"{CA}\")),
+            issued,
+            None,
+        ),
+        (ca(), ("Security", "*[System[(EventID=4624)]]"), None),
         (ca(), logins, None),
         (Host::new(), issued, None),
         (level(0), logins, Some("PAYROLL writes no failed login")),
         (level(1), logins, Some("PAYROLL writes no failed login")),
         (level(1), payroll, Some("PAYROLL writes no failed login")),
         (level(1), default, None),
+        (
+            set("MSSQLSERVER", 1),
+            default,
+            Some("MSSQLSERVER writes no failed login"),
+        ),
         (level(1), settings, None),
         (level(2), logins, None),
         (level(3), logins, None),
-        (sql(), logins, None),
+        (instance("PAYROLL"), logins, None),
         (
             Host::new().key(LOG),
             changes,
             Some("configuration log is off"),
         ),
+        (Host::new().key(LOG), logins, None),
         (Host::new().number(LOG, "Enabled", 1), changes, None),
         (Host::new(), changes, None),
     ] {
@@ -706,6 +722,14 @@ fn dhcp_audit_log_follows_the_registry_path_or_the_default() {
             ]),
         ),
         (
+            "left blank",
+            base().text(DHCP_PARAMS, "DhcpLogFilePath", ""),
+            Ok(vec![
+                r"C:\Windows\System32\dhcp\DhcpSrvLog-*.log",
+                r"C:\Windows\System32\dhcp\DhcpV6SrvLog-*.log",
+            ]),
+        ),
+        (
             "moved",
             base().text(DHCP_PARAMS, "DhcpLogFilePath", r"E:\dhcp audit\"),
             Ok(vec![
@@ -1176,6 +1200,11 @@ fn dns_debug_log_follows_the_level_the_rollover_and_the_path() {
         ),
         ("default path", on(), Ok(default.to_owned())),
         (
+            "path left blank",
+            on().text(DNS_PARAMS, "LogFilePath", ""),
+            Ok(default.to_owned()),
+        ),
+        (
             "moved",
             on().text(DNS_PARAMS, "LogFilePath", r"E:\dns logs\dns.log"),
             Ok(r"E:\dns logs\dns.log".to_owned()),
@@ -1242,7 +1271,7 @@ fn dns_record(direction: &str, kind: &str) -> Record {
         "collected": "2026-11-23T00:00:00Z",
         "host": {"name": "h", "os": "windows"},
         "agent": {"version": "0", "id": "a"},
-        "source": {"type": "file", "name": "dns-debug"},
+        "source": {"type": "file", "name": "dns-server-debug"},
         "event": {"dns": {"type": kind}, "network": {"direction": direction}},
     }))
     .unwrap()

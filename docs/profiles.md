@@ -7,9 +7,9 @@ profiles: [high, web, tls-check]
 leave_out: [iis]
 ```
 
-That host collects at `high`, reads every web server it has but IIS and checks its TLS settings. The names are in [the reference](reference/profiles.md).
+That host collects at `high`, reads the web servers the agent has a definition for (less IIS) and checks its TLS settings. The names are in [the reference](reference/profiles.md).
 
-With neither set, the agent starts at `medium`. On Windows it also reads the Event Log list of each service it finds (except OpenSSH and RD Gateway, which need naming - `jump` names both). A service's log files are read only where `profiles` picks it or `discover.services` is `all`. Name `file-server` where an image build or `dism` put the role in, as Windows notes that only once Server Manager or `Get-WindowsFeature` has run.
+With neither set, the agent starts at `medium`. On Windows it also reads the Event Log list of each service it finds (except OpenSSH and RD Gateway, which need naming - `jump` names both). A service's own logs are read only where `profiles` picks it or `discover.services` is `all`. Metrics and the TLS check look at each service they know unless `leave_out` names it. Name `file-server` where an image build or `dism` put the role in, as Windows notes that only once Server Manager or `Get-WindowsFeature` has run.
 
 ## Three kinds
 
@@ -43,9 +43,9 @@ One graphics driver wrote 36,050 of the hypervisor's lines. auditd's records com
 
 ## What a name does
 
-- A level sizes the [default collection](collection.md). The agent reads what the host logs so what a person ran shows only where auditd's rules, Sysmon, Windows' audit policy or the macOS endpoint integration records it.
-- A service adds its Event Log list on Windows where there is one and its log files where the agent has a [definition](services.md) of it. The logs it has inside containers wait for `discover.containers: true`.
+- A level sizes the [default collection](collection.md). The agent reads what the host logs. Past `sudo` what a person ran shows only where auditd's rules, Sysmon, Windows' audit policy or the macOS endpoint integration records it.
+- A service adds its Event Log list on Windows where there is one and its logs where the agent has a [definition](services.md) of it. The logs it has inside containers wait for `discover.containers: true`.
 - `tls-check` turns on the [TLS check](checks.md).
 - A name with nothing for this OS is fine and `validate --explain` lists it. One inventory group can then hold hosts of several OSes.
 
-The endpoint integrations set the host's audit rules and use `developer`, `connections`, `dns-lookups` and `compliance`. With `developer` on Windows the agent reads opened files that have an audit entry (4663).
+The endpoint integrations set the host's audit rules and use `developer`, `connections`, `dns-lookups` and `compliance`. With `developer` on Windows the agent reads event 4663, which Windows writes when a file with an audit entry is opened.

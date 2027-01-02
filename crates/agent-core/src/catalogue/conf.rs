@@ -1341,6 +1341,8 @@ impl<'a> Lighttpd<'a> {
         }
         if text.len() <= MAX_DEFINE {
             self.set.insert(variable(name), text.clone());
+        } else {
+            self.set.remove(&variable(name));
         }
         Item::Setting(name.to_owned(), text)
     }

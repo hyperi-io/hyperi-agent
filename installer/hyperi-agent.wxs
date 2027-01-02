@@ -90,8 +90,10 @@
     </StandardDirectory>
     <StandardDirectory Id="CommonAppDataFolder">
       <Directory Id="DataHyperI" Name="HyperI">
-        <Directory Id="DATAFOLDER" Name="Agent">
-          <Directory Id="STATEFOLDER" Name="state" />
+        <!-- Lower case keeps both off the command line: the agent reads no other folder, and an
+             uninstall empties them. -->
+        <Directory Id="DataAgent" Name="Agent">
+          <Directory Id="DataState" Name="state" />
         </Directory>
       </Directory>
     </StandardDirectory>
@@ -174,62 +176,62 @@
         </CreateFolder>
       </Component>
 
-      <Component Id="DataFolder" Directory="DATAFOLDER">
+      <Component Id="DataFolder" Directory="DataAgent">
         <File Id="LevelLow" Source="crates\agent-windows\assets\hyperi-wef-low.xml" KeyPath="yes" />
         <CreateFolder>
           <PermissionEx Sddl="O:SYG:SYD:PAI(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)(A;OICI;0x1200a9;;;$(ServiceSid))" />
         </CreateFolder>
       </Component>
-      <Component Id="LevelMediumFile" Directory="DATAFOLDER">
+      <Component Id="LevelMediumFile" Directory="DataAgent">
         <File Id="LevelMedium" Source="crates\agent-windows\assets\hyperi-wef-medium.xml" KeyPath="yes" />
       </Component>
-      <Component Id="LevelHighFile" Directory="DATAFOLDER">
+      <Component Id="LevelHighFile" Directory="DataAgent">
         <File Id="LevelHigh" Source="crates\agent-windows\assets\hyperi-wef-high.xml" KeyPath="yes" />
       </Component>
-      <Component Id="ListNoSysmonLowFile" Directory="DATAFOLDER">
+      <Component Id="ListNoSysmonLowFile" Directory="DataAgent">
         <File Id="ListNoSysmonLow" Source="crates\agent-windows\assets\hyperi-wef-no-sysmon-low.xml" KeyPath="yes" />
       </Component>
-      <Component Id="ListNoSysmonMediumFile" Directory="DATAFOLDER">
+      <Component Id="ListNoSysmonMediumFile" Directory="DataAgent">
         <File Id="ListNoSysmonMedium" Source="crates\agent-windows\assets\hyperi-wef-no-sysmon-medium.xml" KeyPath="yes" />
       </Component>
-      <Component Id="ListNoSysmonHighFile" Directory="DATAFOLDER">
+      <Component Id="ListNoSysmonHighFile" Directory="DataAgent">
         <File Id="ListNoSysmonHigh" Source="crates\agent-windows\assets\hyperi-wef-no-sysmon-high.xml" KeyPath="yes" />
       </Component>
-      <Component Id="ListAdDsFile" Directory="DATAFOLDER">
+      <Component Id="ListAdDsFile" Directory="DataAgent">
         <File Id="ListAdDs" Source="crates\agent-windows\assets\hyperi-wef-ad-ds.xml" KeyPath="yes" />
       </Component>
-      <Component Id="ListAdFsFile" Directory="DATAFOLDER">
+      <Component Id="ListAdFsFile" Directory="DataAgent">
         <File Id="ListAdFs" Source="crates\agent-windows\assets\hyperi-wef-ad-fs.xml" KeyPath="yes" />
       </Component>
-      <Component Id="ListDeveloperFile" Directory="DATAFOLDER">
+      <Component Id="ListDeveloperFile" Directory="DataAgent">
         <File Id="ListDeveloper" Source="crates\agent-windows\assets\hyperi-wef-developer.xml" KeyPath="yes" />
       </Component>
-      <Component Id="ListDnsServerFile" Directory="DATAFOLDER">
+      <Component Id="ListDnsServerFile" Directory="DataAgent">
         <File Id="ListDnsServer" Source="crates\agent-windows\assets\hyperi-wef-dns-server.xml" KeyPath="yes" />
       </Component>
-      <Component Id="ListFileServerFile" Directory="DATAFOLDER">
+      <Component Id="ListFileServerFile" Directory="DataAgent">
         <File Id="ListFileServer" Source="crates\agent-windows\assets\hyperi-wef-file-server.xml" KeyPath="yes" />
       </Component>
-      <Component Id="ListIisFile" Directory="DATAFOLDER">
+      <Component Id="ListIisFile" Directory="DataAgent">
         <File Id="ListIis" Source="crates\agent-windows\assets\hyperi-wef-iis.xml" KeyPath="yes" />
       </Component>
-      <Component Id="ListMssqlFile" Directory="DATAFOLDER">
+      <Component Id="ListMssqlFile" Directory="DataAgent">
         <File Id="ListMssql" Source="crates\agent-windows\assets\hyperi-wef-mssql.xml" KeyPath="yes" />
       </Component>
-      <Component Id="ListNpsFile" Directory="DATAFOLDER">
+      <Component Id="ListNpsFile" Directory="DataAgent">
         <File Id="ListNps" Source="crates\agent-windows\assets\hyperi-wef-nps.xml" KeyPath="yes" />
       </Component>
-      <Component Id="ListRdGatewayFile" Directory="DATAFOLDER">
+      <Component Id="ListRdGatewayFile" Directory="DataAgent">
         <File Id="ListRdGateway" Source="crates\agent-windows\assets\hyperi-wef-rd-gateway.xml" KeyPath="yes" />
       </Component>
-      <Component Id="ListRrasFile" Directory="DATAFOLDER">
+      <Component Id="ListRrasFile" Directory="DataAgent">
         <File Id="ListRras" Source="crates\agent-windows\assets\hyperi-wef-rras.xml" KeyPath="yes" />
       </Component>
-      <Component Id="ListSshdFile" Directory="DATAFOLDER">
+      <Component Id="ListSshdFile" Directory="DataAgent">
         <File Id="ListSshd" Source="crates\agent-windows\assets\hyperi-wef-sshd.xml" KeyPath="yes" />
       </Component>
 
-      <Component Id="StateFolder" Directory="STATEFOLDER" Guid="EF49F168-C1BF-42AA-A3E4-BDF1F8D3E345">
+      <Component Id="StateFolder" Directory="DataState" Guid="EF49F168-C1BF-42AA-A3E4-BDF1F8D3E345">
         <CreateFolder>
           <PermissionEx Sddl="O:SYG:SYD:PAI(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)(A;OICI;0x1301bf;;;$(ServiceSid))" />
         </CreateFolder>
@@ -272,11 +274,11 @@
          what is inside them. So the first install refuses a link in their place, and sets aside
          what an untrusted account left in the state folder. -->
     <SetProperty Id="CheckDataFolders" Sequence="execute" Before="CheckDataFolders"
-                 Value="&quot;[System64Folder]WindowsPowerShell\v1.0\powershell.exe&quot; -NoProfile -NonInteractive -Command &quot;$folders = '[DataHyperI]', '[DATAFOLDER]', '[STATEFOLDER]'; foreach ($folder in $folders) { $item = Get-Item -LiteralPath $folder.TrimEnd('\') -Force -ErrorAction SilentlyContinue; if ($item -and $item.LinkType) { Write-Host ($folder + ' is a link or junction, so the agent is not installed through it.'); exit 1 } }; exit 0&quot;" />
+                 Value="&quot;[System64Folder]WindowsPowerShell\v1.0\powershell.exe&quot; -NoProfile -NonInteractive -Command &quot;$folders = '[DataHyperI]', '[DataAgent]', '[DataState]'; foreach ($folder in $folders) { $item = Get-Item -LiteralPath $folder.TrimEnd('\') -Force -ErrorAction SilentlyContinue; if ($item -and $item.LinkType) { Write-Host ($folder + ' is a link or junction, so the agent is not installed through it.'); exit 1 } }; exit 0&quot;" />
     <CustomAction Id="CheckDataFolders" BinaryRef="Wix4UtilCA_$(sys.BUILDARCHSHORT)"
                   DllEntry="WixQuietExec" Execute="deferred" Return="check" Impersonate="no" />
     <SetProperty Id="SetAsideState" Sequence="execute" Before="SetAsideState"
-                 Value="&quot;[System64Folder]WindowsPowerShell\v1.0\powershell.exe&quot; -NoProfile -NonInteractive -Command &quot;$ErrorActionPreference = 'Stop'; $state = '[STATEFOLDER]'; try { foreach ($item in @(Get-ChildItem -LiteralPath $state -Force)) { if ($item.LinkType -or (Get-Acl -LiteralPath $item.FullName).Sddl -notmatch '^O:(SY|BA|$(ServiceSid))G') { $name = $item.Name + '.' + (Get-Random) + '.untrusted'; Rename-Item -LiteralPath $item.FullName -NewName $name; Write-Host ('set aside as ' + $name + ', as an untrusted account owns it') } } } catch { Write-Host $_.Exception.Message; exit 1 }; exit 0&quot;" />
+                 Value="&quot;[System64Folder]WindowsPowerShell\v1.0\powershell.exe&quot; -NoProfile -NonInteractive -Command &quot;$ErrorActionPreference = 'Stop'; $state = '[DataState]'; try { foreach ($item in @(Get-ChildItem -LiteralPath $state -Force)) { if ($item.LinkType -or (Get-Acl -LiteralPath $item.FullName).Sddl -notmatch '^O:(SY|BA|$(ServiceSid))G') { $name = $item.Name + '.' + (Get-Random) + '.untrusted'; Rename-Item -LiteralPath $item.FullName -NewName $name; Write-Host ('set aside as ' + $name + ', as an untrusted account owns it') } } } catch { Write-Host $_.Exception.Message; exit 1 }; exit 0&quot;" />
     <CustomAction Id="SetAsideState" BinaryRef="Wix4UtilCA_$(sys.BUILDARCHSHORT)"
                   DllEntry="WixQuietExec" Execute="deferred" Return="check" Impersonate="no" />
 
@@ -353,23 +355,23 @@
     <CustomAction Id="UndoCopyDataScript" BinaryRef="Wix4UtilCA_$(sys.BUILDARCHSHORT)"
                   DllEntry="WixQuietExec" Execute="rollback" Return="ignore" Impersonate="no" />
     <SetProperty Id="RemoveAgentData" Sequence="execute" Before="RemoveAgentData"
-                 Value="&quot;[System64Folder]WindowsPowerShell\v1.0\powershell.exe&quot; -NoProfile -NonInteractive -ExecutionPolicy Bypass -File &quot;[INSTALLFOLDER]$(DataScriptCopy)&quot; -Copy -Data &quot;[DATAFOLDER].&quot; -State &quot;[STATEFOLDER].&quot; -Sid $(ServiceSid) -Purge &quot;[PURGE] &quot;" />
+                 Value="&quot;[System64Folder]WindowsPowerShell\v1.0\powershell.exe&quot; -NoProfile -NonInteractive -ExecutionPolicy Bypass -File &quot;[INSTALLFOLDER]$(DataScriptCopy)&quot; -Copy -Data &quot;[DataAgent].&quot; -Sid $(ServiceSid) -Purge &quot;[PURGE] &quot;" />
     <CustomAction Id="RemoveAgentData" BinaryRef="Wix4UtilCA_$(sys.BUILDARCHSHORT)"
                   DllEntry="WixQuietExec" Execute="commit" Return="ignore" Impersonate="no" />
 
     <!-- A failed write fails the install, rather than leave a service with no config. -->
     <SetProperty Id="WriteAgentConfig" Sequence="execute" Before="WriteAgentConfig"
-                 Value="&quot;[System64Folder]WindowsPowerShell\v1.0\powershell.exe&quot; -NoProfile -NonInteractive -ExecutionPolicy Bypass -File &quot;[INSTALLFOLDER]Write-AgentConfig.ps1&quot; -Path &quot;[DATAFOLDER]agent.yaml&quot; -Endpoint &quot;[ENDPOINT]&quot; -TokenFile &quot;[TOKENFILE]&quot;" />
+                 Value="&quot;[System64Folder]WindowsPowerShell\v1.0\powershell.exe&quot; -NoProfile -NonInteractive -ExecutionPolicy Bypass -File &quot;[INSTALLFOLDER]Write-AgentConfig.ps1&quot; -Path &quot;[DataAgent]agent.yaml&quot; -Endpoint &quot;[ENDPOINT]&quot; -TokenFile &quot;[TOKENFILE]&quot;" />
     <CustomAction Id="WriteAgentConfig" BinaryRef="Wix4UtilCA_$(sys.BUILDARCHSHORT)"
                   DllEntry="WixQuietExec" Execute="deferred" Return="check" Impersonate="no" />
 
     <!-- The script registers and removes its own task and its settings file. Every install and
          upgrade rewrites the settings, so a key this package ships reaches a task that is
          running the upgrade. The old product's removal in an upgrade keeps both. A backslash at
-         the end of a value would escape the closing quote, so STATEFOLDER goes with a dot and
+         the end of a value would escape the closing quote, so the state folder goes with a dot and
          UPDATEFEED with a space, which the script trims. -->
     <SetProperty Id="RegisterUpdateTask" Sequence="execute" Before="RegisterUpdateTask"
-                 Value="&quot;[System64Folder]WindowsPowerShell\v1.0\powershell.exe&quot; -NoProfile -NonInteractive -ExecutionPolicy Bypass -File &quot;[INSTALLFOLDER]Update-HyperIAgent.ps1&quot; -Register -Feed &quot;[UPDATEFEED] &quot; -UpdateKey &quot;[UPDATEKEY]&quot; -DefaultFeed &quot;$(FeedUrl)&quot; -DefaultUpdateKey &quot;$(UpdateKey)&quot; -Channel &quot;$(Channel)&quot; -Ring &quot;[UPDATERING]&quot; -StateFolder &quot;[STATEFOLDER].&quot;" />
+                 Value="&quot;[System64Folder]WindowsPowerShell\v1.0\powershell.exe&quot; -NoProfile -NonInteractive -ExecutionPolicy Bypass -File &quot;[INSTALLFOLDER]Update-HyperIAgent.ps1&quot; -Register -Feed &quot;[UPDATEFEED] &quot; -UpdateKey &quot;[UPDATEKEY]&quot; -DefaultFeed &quot;$(FeedUrl)&quot; -DefaultUpdateKey &quot;$(UpdateKey)&quot; -Channel &quot;$(Channel)&quot; -Ring &quot;[UPDATERING]&quot; -StateFolder &quot;[DataState].&quot;" />
     <CustomAction Id="RegisterUpdateTask" BinaryRef="Wix4UtilCA_$(sys.BUILDARCHSHORT)"
                   DllEntry="WixQuietExec" Execute="deferred" Return="check" Impersonate="no" />
     <SetProperty Id="UnregisterUpdateTask" Sequence="execute" Before="UnregisterUpdateTask"

@@ -253,6 +253,10 @@
       "journal": "samba.journal",
       "log": "samba.log"
     },
+    "samba-ad": {
+      "journal": "samba-ad.journal",
+      "log": "samba-ad.log"
+    },
     "squid": {
       "access": "squid.access",
       "cache": "squid.cache",

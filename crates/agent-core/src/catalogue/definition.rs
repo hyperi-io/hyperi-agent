@@ -161,9 +161,11 @@ pub enum Copies {
 pub struct CopyGlob {
     /// An absolute glob.
     pub pattern: String,
-    /// The copy's name: `{1}`, `{2}` are what the first and second wildcard folder matched.
+    /// The copy's name: `{1}`, `{2}` are what the first and second part of the path with a
+    /// wildcard matched.
     pub instance: String,
-    /// An absolute glob of paths that are no copy, such as the config a removed one leaves.
+    /// An absolute glob of paths `pattern` matches that are no copy, such as the config a
+    /// removed one leaves.
     #[serde(default)]
     pub except: Option<String>,
 }
@@ -181,8 +183,8 @@ pub enum ConfigLookup {
     /// With `format: ini` or `keyvalue`: files read in this order as one config, any of which the
     /// service may not have.
     OptionalFiles(#[schemars(length(min = 1))] Vec<String>),
-    /// The path after `flag` in the `ExecStart` of the first of `unit` this host has that names
-    /// one, joined with `file` when given.
+    /// The absolute path after `flag` in the `ExecStart` of the first of `unit` that names one,
+    /// joined with `file` when given. Where a boot starts any of the units, only those are tried.
     UnitArg {
         /// The unit, or the units to try in order.
         unit: OneOrMany,
@@ -196,12 +198,14 @@ pub enum ConfigLookup {
         #[serde(default)]
         every: Option<String>,
     },
-    /// A variable a systemd unit's `Environment` sets, joined with `file` when given.
+    /// The first variable of `var` set in the `Environment` or an `EnvironmentFile` of the first
+    /// of `unit` that sets one, joined with `file` when given. The file wins over `Environment`.
+    /// Where a boot starts any of the units, only those are tried.
     UnitEnv {
-        /// The unit.
-        unit: String,
-        /// The variable.
-        var: String,
+        /// The unit, or the units to try in order.
+        unit: OneOrMany,
+        /// The variable, or those to try in order in each unit.
+        var: OneOrMany,
         /// A file name under the folder the variable names.
         #[serde(default)]
         file: Option<String>,
@@ -245,7 +249,7 @@ pub enum ConfigFormat {
     Apache,
     /// lighttpd: `name = value`, `+=` and `:=`, a value joined with `+` from strings and the names
     /// set before it, and `include`. What is inside a condition is read too. A value built from
-    /// anything else stays as written, and `include_shell` is not run. Read by `setting`.
+    /// anything else stays as written, and `include_shell` isn't run. Read by `setting`.
     Lighttpd,
     /// XML: each element is a setting named by its `name` attribute or else its tag, valued by
     /// its `value` attribute, its own text or its `Value` child's text. An element with no value
@@ -321,7 +325,8 @@ pub struct Lookup {
     /// name and its value, as `squid.conf` writes them.
     #[serde(default)]
     pub documented: bool,
-    /// The value is a list with this between its items, and each item is a value of its own.
+    /// In an `each` that reads the setting itself (not `value`): the character between the items
+    /// of a list, each of which is a value.
     pub split: Option<char>,
     /// Keep only this word of the value, counting from 1 and honouring quotes. A value with
     /// fewer words becomes empty.
@@ -341,11 +346,15 @@ pub struct Lookup {
     /// Fill in `%VAR%` on Windows and `$VAR` on Linux from the agent's environment.
     #[serde(default)]
     pub expand_env: bool,
-    /// Fill in `$name` and `${name}` from the config's own settings, and those in what they hold.
+    /// With `format: keyvalue` or `ini`: fill in `$name` and `${name}` from the config's own
+    /// settings, and then those in what they hold.
     #[serde(default)]
     pub expand_settings: bool,
     /// Variables the service fills in at run time, which become `*` where the value is used.
     pub variables: Option<Variables>,
+    /// With `setting`: this text in the value stands for the name of the section it's in, such as
+    /// `$pool`.
+    pub section_as: Option<String>,
     /// In a `when`: the value is `on` (on, yes, true or 1), `off`, `enabled`, `set`, `unset` or
     /// `existing` (a file or folder this host has).
     pub is: Option<Is>,

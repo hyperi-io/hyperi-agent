@@ -75,7 +75,7 @@ The same masks cover each of these events' rendered `message`, which repeats the
 
 ## Masks on the macOS default
 
-macOS logs a `sudo` that was turned down with its whole command. The masks are for that log, and the macOS endpoint integration's spool, read in its place, gets the scrub alone. Where that runs an Apple tool that takes a password as an argument, everything after the tool's name becomes `[CREDENTIAL_FIELD_REDACTED]`. The tools are `bputil`, `diskutil`, `dscl`, `dsconfigad`, `dseditgroup`, `dsenableroot`, `dsimport`, `networksetup`, `pwpolicy`, `security` and `sysadminctl`. `collection.keep_credentials: true` turns this off too.
+macOS logs a `sudo` that was turned down with its whole command. Where that command runs an Apple tool that takes a password as an argument, everything after the tool's name becomes `[CREDENTIAL_FIELD_REDACTED]`. The mask is on the default `unified_log` source. One you list yourself and the macOS endpoint integration's spool get the scrub alone. The tools are `bputil`, `diskutil`, `dscl`, `dsconfigad`, `dseditgroup`, `dsenableroot`, `dsimport`, `networksetup`, `pwpolicy`, `security` and `sysadminctl`. `collection.keep_credentials: true` turns this off too.
 
 ## Known noise
 
@@ -90,6 +90,8 @@ The agent's own Windows and macOS selections can leave out events known to be no
 ## Scrubbing
 
 Every record a source reads is scrubbed before it's sent, by grippo's scrubber. It finds credentials by gitleaks' rules and grippo's own, under a field name such as `db_password`, and after `password=` or `Authorization:` in free text. The agent adds grippo's `windows-net-use-password` and `windows-net-user-password` rules, for the password `net use` and `net user` take. It finds personal data each confirmed by its own check, such as a Luhn-valid card number or an IBAN. What it finds becomes a token such as `[GITHUB_PAT_REDACTED]` or `[EMAIL_REDACTED]`. It's best effort: what no rule knows goes as written. The rules are in [scrub.md](https://github.com/hyperi-io/grippo-rs/blob/main/docs/scrub.md).
+
+The scrub doesn't read hex. auditd writes a whole command line as hex in `PROCTITLE`, and any argument with a space or a quote in `EXECVE`, so a secret there leaves the host in hex.
 
 ```yaml
 scrub:

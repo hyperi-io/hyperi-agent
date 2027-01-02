@@ -333,7 +333,7 @@ fn tls_on(profile: impl Into<Value>) -> ChecksSection {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_service_that_runs_where_discovery_cant_place_it_is_told_of_unless_left_out() {
-    for (left_out, wanted) in [(None, 5), (Some("nginx"), 0)] {
+    for (left_out, wanted) in [(None, 5), (Some("apache"), 5), (Some("nginx"), 0)] {
         let mut rig = Rig::new(vec![good("postfix")]);
         rig.left_out = left_out.map(str::to_owned).into_iter().collect();
         rig.host.runs.store(true, Ordering::SeqCst);

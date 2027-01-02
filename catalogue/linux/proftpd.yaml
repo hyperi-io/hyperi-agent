@@ -16,6 +16,7 @@ installed:
   - file: /etc/proftpd/proftpd.conf
   - file: /etc/proftpd.conf
 config:
+  - unit_arg: { unit: proftpd.service, flag: [-c, --config] }
   - file: /etc/proftpd/proftpd.conf
   - file: /etc/proftpd.conf
 format: apache
@@ -24,6 +25,7 @@ logs:
     each: { setting: SystemLog, word: 1 }
     rules: &targets
       - { match: [NONE, none], skip: true }
+      - { match: "syslog:*", journal: true }
       - { match: "/*", file: "{value}" }
       - { skip: "is not an absolute path" }
   - part: journal

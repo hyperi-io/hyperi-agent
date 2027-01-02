@@ -31,6 +31,13 @@
       "uniqueItems": true,
       "items": {"$ref": "#/$defs/text", "pattern": "^/"}
     },
+    "asks": {
+      "description": "The controls that ask for it, each a standard's id and the control's number, or the id alone for the whole of it.",
+      "type": "array",
+      "minItems": 1,
+      "uniqueItems": true,
+      "items": {"$ref": "#/$defs/text", "pattern": "^[a-z0-9-]+( [^ ].*)?$"}
+    },
     "attack": {
       "description": "ATT&CK techniques. A technique covers its sub-techniques.",
       "type": "array",
@@ -187,18 +194,13 @@
             "properties": {
               "by": {"description": "Levels, overlays and services, any one of which shows it. A level stands for those above it.", "$ref": "#/$defs/names"},
               "attack": {"description": "In place of the goal's own.", "$ref": "#/$defs/attack"},
+              "asks": {"description": "Those for this OS alone.", "$ref": "#/$defs/asks"},
               "note": {"description": "What it misses here, or needs.", "$ref": "#/$defs/text"}
             }
           }
         },
         "attack": {"$ref": "#/$defs/attack"},
-        "asks": {
-          "description": "The controls that ask for it, each a standard's id and the control's number, or the id alone for the whole of it.",
-          "type": "array",
-          "minItems": 1,
-          "uniqueItems": true,
-          "items": {"$ref": "#/$defs/text", "pattern": "^[a-z0-9-]+( [^ ].*)?$"}
-        },
+        "asks": {"$ref": "#/$defs/asks"},
         "seen": {
           "description": "Reports of it being used.",
           "type": "array",

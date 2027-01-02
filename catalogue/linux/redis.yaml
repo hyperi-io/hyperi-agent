@@ -15,6 +15,7 @@ installed:
   - unit: redis-server.service
   - unit: redis.service
   - file: /etc/redis/redis.conf
+  - file: /etc/redis.conf
 config:
   - file: /etc/redis/redis.conf
   - file: /etc/redis.conf

@@ -66,11 +66,15 @@ fn drop_in_names(name: &str) -> Vec<String> {
     names
 }
 
-/// The units of `names` a boot starts, or all of them when it starts none. A package can install
-/// a unit the host doesn't run, as RKE2's does its agent on a server.
+/// The units of `names` a boot starts, or all of them when it starts none.
+///
+/// A package can install a unit the host doesn't run, as RKE2's does its agent on a server.
+/// `systemctl` leaves the boot link of a unit it masks.
 #[must_use]
 pub fn enabled(host: &dyn Probe, names: Vec<String>) -> Vec<String> {
-    let starts = |name: &String| host.exists(&Path::new(WANTS).join(name));
+    let starts = |name: &String| {
+        host.exists(&Path::new(WANTS).join(name)) && unit_file(host, name).is_some()
+    };
     if names.iter().any(starts) {
         names.into_iter().filter(starts).collect()
     } else {

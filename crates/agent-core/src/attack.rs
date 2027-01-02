@@ -940,6 +940,9 @@ mod tests {
             assert_eq!(ids(&own, &from(kind, json!({ "key": key }))), want, "{key}");
         }
         let good = rule("made-up", "made_up", r#""T1059""#);
+        let goals = good.replace("{\"id\"", r#"{"goals": ["new-service"], "id""#);
+        let named = Tables::builtin().add_macos(&file(&goals));
+        assert!(goals != good && named.is_ok(), "{named:?}");
         for (text, want) in [
             (String::new(), "EOF"),
             (two.replace("\"format\": 1", "\"format\": 2"), "format 2"),

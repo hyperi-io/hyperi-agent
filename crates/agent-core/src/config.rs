@@ -144,10 +144,10 @@ pub struct AgentConfig {
     /// Catalogue services to find and read, beside `sources`. Off unless named.
     #[serde(default)]
     pub discover: DiscoverSection,
-    /// What this host collects, by name and in any order: a level (`low`, `medium` or `high`), overlays such as `web` and `dns`, and services such as `nginx`. Every name is in `docs/reference/profiles.md` in the hyperi-agent repo, and the id of a service definition of your own counts too. They add up. The highest level counts, and with none named it starts at `medium`. With `sources` set, a level and a service's Event Log list do nothing. The Linux, Windows and macOS endpoint integrations take the same names.
+    /// What this host collects, by name and in any order: a level (`low`, `medium` or `high`), overlays such as `web` and `dns`, and services such as `nginx`. Every built-in name is in `docs/reference/profiles.md` in the hyperi-agent repo. The id of a service definition of your own works too. They add up and the highest level counts. With none named it starts at `medium`. With `sources` set, a level and the Event Log lists of services and `developer` do nothing. The Linux, Windows and macOS endpoint integrations take the same names.
     #[serde(default)]
     pub profiles: Vec<String>,
-    /// Overlays and services to turn off, whether `profiles` names them or the agent found them. A name in both lists is left out. It takes no level.
+    /// Overlays and services to turn off, your own definitions included, whether `profiles` names them or the agent found them. A name in both lists is left out. It takes no level.
     #[serde(default)]
     pub leave_out: Vec<String>,
     /// The load budget and the masks of the platform's default selection, when `sources` is left out.
@@ -582,7 +582,7 @@ impl ChecksSection {
 #[derive(Debug, Clone, Default, Deserialize, Serialize, JsonSchema)]
 #[serde(default, deny_unknown_fields)]
 pub struct SecretsSection {
-    /// Once a day counts the files that hold a token in the homes on this host's disks: a tool's login file, a shell file or a project file such as `.env`. The record has counts by owner, sort of place and rule, and of the homes it skipped or didn't finish, by reason. No token, file name or path is sent. `hyperi-agent secrets list` looks again and prints the paths on the host itself.
+    /// Once a day counts the files that hold a token in the homes on this host's disks: a tool's login file (counted by its name), an SSH key with no passphrase, a shell file or a project file such as `.env`. The record has counts by owner, sort of place and rule, and of the homes it skipped or didn't finish, by reason. No token, file name or path is sent. `hyperi-agent secrets list` looks again and prints the paths on the host itself.
     pub scan: bool,
     /// Folders of the site's own to look through beside the homes, such as `/projects`. Each is an absolute path with no `..` in it. `/` and system folders are rejected.
     pub folders: Vec<PathBuf>,
@@ -592,7 +592,7 @@ pub struct SecretsSection {
 #[derive(Debug, Clone, Deserialize, Serialize, JsonSchema)]
 #[serde(default, deny_unknown_fields)]
 pub struct TlsChecksSection {
-    /// Whether `profiles` names `tls-check`.
+    /// Whether `profiles` names `tls-check` and `leave_out` doesn't.
     #[serde(skip)]
     pub enabled: bool,
     /// What `tls-check` in `profiles` compares TLS versions, cipher suites, key exchange groups, signature algorithms and certificate keys with: `cnsa2`, `cnsa2-strict` or a whole profile, as in `compliance/schema/profile.schema.json`. It never changes what the agent's own connections accept. A mistake in it stops the TLS checks and is reported. The config still loads.
@@ -856,7 +856,7 @@ impl SourceSection {
 #[derive(Debug, Clone, Deserialize, Serialize, JsonSchema)]
 #[serde(default, deny_unknown_fields)]
 pub struct DiscoverSection {
-    /// `all` reads the log files of every service found, those of a site's own definitions with them. `none` reads those of the services `profiles` names.
+    /// `all` reads the logs of every service found (files, the journal or an Event Log channel), your own definitions included, bar those in `leave_out`. `none` reads those of the services `profiles` names.
     pub services: ServiceSelection,
     /// Also read the container logs a service's definition names, such as Docker's containers or Traefik's pods. On Linux it also adds the container to auditd's records where the agent can tell which it was.
     pub containers: bool,
@@ -918,7 +918,7 @@ pub struct CollectionSection {
     leave_out: Vec<String>,
     /// A load budget that steps the level down and back up on Linux and Windows while `profiles` names none. Off unless set.
     pub budget: BudgetSection,
-    /// `true` turns off the default selection's own credential masks. On Windows they cover passwords and tokens in process command lines (Security 4688, Sysmon 1), PowerShell script blocks and pipeline output (4104, 4103) and Windows PowerShell's 400, 403, 600 and 800, in the event's fields and its message text alike. On a Mac without the macOS endpoint integration they cover the arguments of a denied `sudo` for a tool that takes a password. The masks run whatever `scrub.mode` says, and `scrub` goes on as it is set.
+    /// `true` turns off the default selection's own credential masks. On Windows they cover the passwords and tokens they know in process command lines (Security 4688, Sysmon 1), PowerShell script blocks and pipeline output (4104, 4103) and Windows PowerShell's 400, 403, 600 and 800, in the event's fields and its message text alike. On a Mac without the macOS endpoint integration they cover the arguments of a denied `sudo` for a tool that takes a password. The masks run whatever `scrub.mode` says and don't change `scrub`.
     pub keep_credentials: bool,
     /// The level the budget stepped to, which detection uses in place of the one it starts at.
     #[serde(skip)]
@@ -929,7 +929,7 @@ pub struct CollectionSection {
 #[derive(Debug, Clone, Default, Deserialize, Serialize, JsonSchema)]
 #[serde(default, deny_unknown_fields)]
 pub struct BudgetSection {
-    /// Events per second the default selection may send, over 5 minutes. Over it for 10 minutes, the level steps down one, never below `low`. It steps back up after an hour under half of it, never above `medium`. A level `profiles` names never steps, nor does one on macOS. The heartbeat reports the volume either way. At least 1. Left out, nothing steps.
+    /// Events per second of the default selection, over 5 minutes, past which the level steps down. It caps nothing. Over it for 10 minutes, the level steps down one, never below `low`. It steps back up after an hour under half of it, never above `medium`. A level `profiles` names never steps, nor does one on macOS. The heartbeat reports the volume either way. At least 1. Left out, nothing steps.
     #[schemars(range(min = 1))]
     pub eps: Option<u64>,
 }
@@ -1099,14 +1099,14 @@ impl fmt::Display for Level {
     }
 }
 
-/// The services whose log files are read without `profiles` naming them.
+/// The services whose logs are read without `profiles` naming them.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize, Serialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum ServiceSelection {
     /// None of them.
     #[default]
     None,
-    /// Every service found on this host.
+    /// Every service found on this host that `leave_out` doesn't name.
     All,
 }
 
@@ -1753,7 +1753,7 @@ impl JournaldSection {
 pub struct HyperiAuditSection {
     /// Unique among sources.
     pub name: String,
-    /// `audit` for the Endpoint Security events the integration's rules match, `syslog` for the unified log records its predicate picks. Each stream is read by one source.
+    /// `audit` for the Endpoint Security events the integration's rules match, `syslog` for the unified log records its predicate picks and `files` for its check of watched files and installed packages. Each stream is read by one source.
     pub stream: HyperiAuditStream,
     /// Filter rules, each dropping, masking, scrubbing or keeping a matching record.
     #[serde(default)]
@@ -1768,6 +1768,8 @@ pub enum HyperiAuditStream {
     Audit,
     /// The unified log records its predicate picks.
     Syslog,
+    /// The files its check found changed since the last one, and the packages installed.
+    Files,
 }
 
 impl HyperiAuditStream {
@@ -1777,6 +1779,7 @@ impl HyperiAuditStream {
         match self {
             Self::Audit => "audit",
             Self::Syslog => "syslog",
+            Self::Files => "files",
         }
     }
 }
@@ -1789,7 +1792,7 @@ impl HyperiAuditStream {
 pub struct UnifiedLogSection {
     /// Unique among sources.
     pub name: String,
-    /// A `log` predicate picking the records read. Left out, the agent's own at `medium`, whatever level `profiles` names: sign-ins, account changes, screen locks, system extensions, Gatekeeper's and `XProtect`'s findings, broken code signatures and any sudo, password or privacy request that was turned down.
+    /// A `log` predicate picking the records read. Left out, the agent's own at `medium`, whatever level `profiles` names: sign-ins, screen sharing, account changes, screen locks, system extensions, Gatekeeper's and `XProtect`'s findings, broken code signatures and a `sudo` or password request that was turned down.
     #[serde(default)]
     pub predicate: Option<String>,
     /// The level the agent's own predicate is for, [`Level::START`] where none is set.
@@ -3258,8 +3261,8 @@ impl AgentConfig {
                 }
             }
         }
-        // The default files are Linux's.
-        if cfg!(target_os = "linux") {
+        // Windows has no default files.
+        if cfg!(unix) {
             let listed = self.sources.iter().flatten().enumerate();
             let files = listed.filter_map(|(i, source)| match source {
                 SourceSection::File(file) if file.dataset.is_none() => {
@@ -4256,19 +4259,20 @@ impl AgentConfig {
 
 /// A file the agent reads by default that `paths` take in under no name of its own.
 fn hidden_dataset(paths: &[String]) -> Option<&'static str> {
-    if tags::files(paths) != tags::sources().custom_file {
+    let os = std::env::consts::OS;
+    if tags::files(paths, os) != tags::sources().custom_file {
         return None;
     }
     let mut patterns = paths.iter().filter_map(|p| glob::Pattern::new(p).ok());
-    patterns.find_map(|pattern| tags::default_files(&pattern).next())
+    patterns.find_map(|pattern| tags::default_files(&pattern, os).first().copied())
 }
 
 impl FileSection {
-    /// Whether one of its globs matches `path`.
+    /// Whether one of its globs reads `path`.
     #[must_use]
     pub fn takes(&self, path: &str) -> bool {
         let mut globs = self.paths.iter().filter_map(|p| glob::Pattern::new(p).ok());
-        globs.any(|glob| glob.matches(path))
+        globs.any(|glob| glob.matches_with(path, AS_TAILED))
     }
 
     /// A source reading `paths` with every other setting at its default.
@@ -4330,7 +4334,7 @@ impl FileSection {
             dataset: self
                 .dataset
                 .as_deref()
-                .map_or_else(|| tags::files(&self.paths), Dataset::named),
+                .map_or_else(|| tags::files(&self.paths, &host.os), Dataset::named),
             ignore_older: self.ignore_older_secs.map(Duration::from_secs),
             clean_removed: Duration::from_secs(self.clean_removed_secs),
             encoding: match self.encoding {
@@ -4561,18 +4565,20 @@ fn unknown_metrics_otlp_keys(metrics: &serde_json::Value) -> Vec<String> {
 const RETIRED_TLS: &str =
     "retired: a sink that needs TLS 1.2 sets `tls.exception` with `versions: tls12`";
 
+/// How a file source matches: a `*` stays in one folder.
+const AS_TAILED: glob::MatchOptions = glob::MatchOptions {
+    case_sensitive: !cfg!(windows),
+    require_literal_separator: true,
+    require_literal_leading_dot: false,
+};
+
 /// Whether a source reading `pattern` reads what `sink` writes, its rotated files included.
 fn reads_back(pattern: &str, sink: &FileSinkSection) -> bool {
-    let options = glob::MatchOptions {
-        case_sensitive: !cfg!(windows),
-        require_literal_separator: true,
-        ..glob::MatchOptions::new()
-    };
     let mut rotated = sink.path.clone().into_os_string();
     rotated.push(".1");
     glob::Pattern::new(pattern).is_ok_and(|pattern| {
-        pattern.matches_path_with(&sink.path, options)
-            || (sink.keep > 0 && pattern.matches_path_with(Path::new(&rotated), options))
+        pattern.matches_path_with(&sink.path, AS_TAILED)
+            || (sink.keep > 0 && pattern.matches_path_with(Path::new(&rotated), AS_TAILED))
     })
 }
 
@@ -6036,9 +6042,11 @@ sink:
     #[test]
     fn a_setting_that_loads_but_cannot_work_is_named_in_a_warning() {
         let source = |paths: &str| GOOD.replace("'/srv/log/*.log'", paths);
-        let hides = |on_linux: &'static [&'static str]| -> &'static [&'static str] {
+        let hides = |on_linux: &'static [&'static str], on_macos: &'static [&'static str]| {
             if cfg!(target_os = "linux") {
                 on_linux
+            } else if cfg!(target_os = "macos") {
+                on_macos
             } else {
                 &[]
             }
@@ -6161,11 +6169,17 @@ sink:
             (source("'C:\\logs\\*.log'"), &[]),
             (
                 source("'/srv/a.log', '/var/log/*.log'"),
-                hides(&["sources[0].paths: /var/log/auth.log goes out as `custom.file`"]),
+                hides(
+                    &["sources[0].paths: /var/log/auth.log goes out as `custom.file`"],
+                    &["sources[0].paths: /var/log/install.log goes out as `custom.file`"],
+                ),
             ),
             (
                 format!("{GOOD}\ndiscover: {{ overrides: {{ nginx: {{ paths: ['/var/log/*.log'] }} }} }}\n"),
-                hides(&["discover.overrides.nginx.paths: /var/log/auth.log goes out as"]),
+                hides(
+                    &["discover.overrides.nginx.paths: /var/log/auth.log goes out as"],
+                    &["discover.overrides.nginx.paths: /var/log/install.log goes out as"],
+                ),
             ),
             (
                 source("'/var/log/*.log']\n    dataset: acme.logs\n    exclude: ['x'")

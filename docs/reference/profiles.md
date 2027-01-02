@@ -2,7 +2,7 @@
 
 # Profile names
 
-Every name `profiles` takes. `leave_out` takes the overlays and services. How they add up is in [profiles](../profiles.md).
+Every built-in name `profiles` takes. The `id` of a service definition of your own works too. `leave_out` takes all of them but the levels. [Profiles](../profiles.md) says how they add up.
 
 ## Levels
 
@@ -12,11 +12,11 @@ Each has all of the one before it.
 |---|---|
 | `low` | Every host. The security changes made on it |
 | `medium` | The default. Adds what people did as an administrator |
-| `high` | Sensitive hosts. Adds what each person ran |
+| `high` | Sensitive hosts. Adds what people ran (medium on Windows) |
 
 ## Overlays
 
-The OSes where the agent or an endpoint integration uses the name. `connections`, `dns-lookups` and `compliance` add nothing to the agent. `developer` adds one Event Log list to it on Windows.
+The OSes where the agent or an endpoint integration uses the name. `connections`, `dns-lookups` and `compliance` add nothing to the agent, nor does one whose services all have `-` below. `developer` adds one Event Log list to it on Windows.
 
 | Overlay | For | OS |
 |---|---|---|
@@ -144,7 +144,7 @@ What the agent reads of each. `events` is an Event Log list in the default colle
 | `rras` | vpn | - | events |
 | `salt` | automation | - | - |
 | `samba` | file | logs | - |
-| `samba-ad` | directory | - | - |
+| `samba-ad` | directory | logs | - |
 | `squid` | proxy | logs | - |
 | `sshd` | jump | - | events |
 | `strongswan` | vpn | - | - |

@@ -1,0 +1,44 @@
+# Project:   hyperi-agent
+# File:      catalogue/linux/samba-ad.yaml
+# Purpose:   Samba as a domain controller: log file and logging from the [global] section of smb.conf
+#
+# License:   Apache-2.0 - HYPERI PTY LIMITED
+# Copyright: (c) 2026 HYPERI PTY LIMITED
+#
+# samba.yaml says how the config is read. The units are Debian's and Fedora's.
+
+id: samba-ad
+name: Samba AD
+os: linux
+installed:
+  - unit: samba-ad-dc.service
+  - unit: samba.service
+config:
+  - unit_arg:
+      unit: [samba-ad-dc.service, samba.service]
+      flag: [-s, --configfile]
+  - file: /etc/samba/smb.conf
+format: ini
+values:
+  log_file: { setting: log file, section: global, variables: percent }
+logs:
+  - part: log
+    each: { value: log_file }
+    rules:
+      - { match: "", skip: true }
+      - { match: "/*", file: "{value}" }
+      - { skip: "is not an absolute path" }
+  - part: log
+    when:
+      - { setting: log file, section: global, is: unset }
+    when_any:
+      - { setting: logging, section: global, is: unset }
+      - { setting: logging, section: global, contains: file }
+    file: /var/log/samba/log.*
+  - part: journal
+    when_any:
+      - { setting: syslog only, section: global, is: on }
+      - { setting: logging, section: global, contains: syslog }
+      - { setting: logging, section: global, contains: systemd }
+      - { setting: log file, section: global, is: unset }
+    journal: true

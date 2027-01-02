@@ -161,6 +161,10 @@ impl People {
                 self.groups.entry(name.to_owned()).or_default().push(gid);
             }
         }
+        // A group may be the main one of an account that isn't known.
+        if unlisted.iter().any(|(path, _)| path.ends_with("passwd")) {
+            self.listed.clear();
+        }
         for one in &listed {
             self.add(one.uid, one.gid, &one.name);
         }
@@ -400,10 +404,14 @@ mod tests {
         std::fs::remove_file(&etc).unwrap();
         std::fs::create_dir(system.root.join("conf")).unwrap();
         std::fs::write(system.root.join("conf/passwd"), line).unwrap();
+        std::fs::write(system.root.join("conf/group"), "dev:x:50:\n").unwrap();
         std::os::unix::fs::symlink("/conf", &etc).unwrap();
-        assert_eq!(Homes::find(&system, &[]).unlisted, []);
+        let found = Homes::find(&system, &[]);
+        assert_eq!(found.unlisted, []);
+        assert!(found.people.listed.contains(&50));
         system.mounts.push(mount("/conf/passwd", "nfs4"));
-        let lost = Homes::find(&system, &[]).unlisted;
-        assert_eq!(lost, [("/etc/passwd".into(), "not_a_local_disk")]);
+        let found = Homes::find(&system, &[]);
+        assert_eq!(found.unlisted, [("/etc/passwd".into(), "not_a_local_disk")]);
+        assert!(found.people.listed.is_empty());
     }
 }

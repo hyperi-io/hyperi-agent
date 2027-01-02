@@ -35,7 +35,6 @@ from typing import Any
 # A compiled module beside the copies would be a file no pin lists.
 sys.dont_write_bytecode = True
 
-import jsonschema  # noqa: E402
 import yaml  # noqa: E402
 
 import rules  # noqa: E402
@@ -80,6 +79,13 @@ AGENT = {
     "text": {"string"},
     "number": {"integer"},
     "text or mapping": {"string", "object"},
+}
+DEFAULTS = {
+    "list": (list,),
+    "switch": (bool,),
+    "text": (str,),
+    "number": (int,),
+    "text or mapping": (str, dict),
 }
 # A file that says nothing of a default isn't held to one. One this can't read is a fault.
 UNSAID, UNREAD = object(), object()
@@ -150,7 +156,7 @@ def powershell(path: Path, _: Row) -> Iterator[Taken]:
             elif inner.lower().startswith("validateset"):
                 choices = tuple(strings(inner))
             elif inner.lower().startswith("alias"):
-                names = strings(inner)
+                names += strings(inner)
             else:
                 # The outline has no text, which can say mandatory too.
                 is_asked = is_asked or bool(MANDATORY.search(outline[start:end]))
@@ -164,7 +170,7 @@ def powershell(path: Path, _: Row) -> Iterator[Taken]:
             # `powershell.exe -File` passes text alone, so this is how a script takes a switch.
             kind, choices = "bool", ()
             default = {"true": True, "false": False}.get(str(default).lower(), default)
-        elif kind in ("switch", "bool") and default is UNSAID and not is_asked:
+        if kind in ("switch", "bool") and default is UNSAID and not is_asked:
             default = False
         for one in (name, *names):
             if "_" in one:
@@ -261,13 +267,10 @@ READERS: dict[str, Callable[[Path, Row], Iterator[Taken]]] = {
 }
 
 
-def form_faults(name: str, file: Any, schema: Any, part: str) -> Iterator[str]:
-    """Yield what a file breaks of its own part of the schema."""
+def form_faults(name: str, file: Any, schema: Any, part: str) -> list[str]:
+    """Return what a file breaks of its own part of the schema."""
     own = {"$ref": f"#/$defs/{part}", "$defs": schema["$defs"]}
-    for error in rules.Validator(own).iter_errors(file):
-        cause = jsonschema.exceptions.best_match([error]) or error
-        at = "/".join(map(str, error.absolute_path))
-        yield f"{name}: {at}: {cause.message[:300]}"
+    return rules.schema_faults(name, file, own)
 
 
 def list_faults(shared: Row, own: Row) -> Iterator[str]:
@@ -276,8 +279,7 @@ def list_faults(shared: Row, own: Row) -> Iterator[str]:
     for one in rules.twice([*names, *(row["name"] for row in own["own"])]):
         yield f"{one}: two settings have this name"
     for row in shared["settings"]:
-        fits = {"list": list, "switch": bool, "number": int}.get(row["type"], str)
-        if type(row["default"]) is not fits:
+        if type(row["default"]) not in DEFAULTS[row["type"]]:
             yield f"{row['name']}: its default is not a {row['type']}"
         elif row.get("choices", [row["default"]]).count(row["default"]) != 1:
             yield f"{row['name']}: its default is not one of its choices"
@@ -359,7 +361,7 @@ def tracked(repo: Path, own: Row) -> list[str]:
     env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
     done = subprocess.run(
         ["git", "-C", str(repo), "ls-files", "-z"],  # noqa: S607
-        check=True, capture_output=True, env=env,
+        check=True, stdout=subprocess.PIPE, env=env,
     )  # fmt: skip
     skipped = {*own["history"], SHARED, PAGE}
     if (repo / PIN).is_file():

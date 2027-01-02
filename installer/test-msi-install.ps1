@@ -271,8 +271,9 @@ Check-NoTrace 'a purge'
 Check (Select-String -Path 'purge.log' -SimpleMatch -Pattern "Windows uses the service account's profile until it restarts" -Quiet) 'its log says the profile stays until a restart'
 
 # A drive with less than the 200 MB of headroom the state folder needs refuses the install and
-# says how much it wants. STATEFOLDER puts the state folder on a 100 MB drive made for the test.
+# says how much it wants. A copy of the MSI puts the state folder on a 100 MB drive made for the test.
 $smallDisk = Join-Path $env:SystemDrive 'hyperi-agent-small.vhd'
+$smallMsi = Join-Path $env:SystemDrive 'hyperi-agent-small.msi'
 $smallLetter = [char[]](68..90) | Where-Object { -not (Test-Path ('{0}:\' -f $_)) } | Select-Object -Last 1
 function Invoke-Diskpart([string[]] $commands) {
     $script = Join-Path $env:SystemDrive 'hyperi-agent-diskpart.txt'
@@ -285,12 +286,24 @@ function Invoke-Diskpart([string[]] $commands) {
 Invoke-Diskpart @("create vdisk file=`"$smallDisk`" maximum=100 type=expandable", 'attach vdisk', 'create partition primary', 'format fs=ntfs quick label=HyperISmall', "assign letter=$smallLetter")
 try {
     WaitFor { Test-Path ('{0}:\' -f $smallLetter) } 30 "the 100 MB drive $smallLetter is mounted"
-    $p = Invoke-Bounded msiexec.exe @('/i', "`"$First`"", '/qn', '/l*v', 'install-low-space.log', ('STATEFOLDER={0}:\state\' -f $smallLetter)) 600 'msiexec /i (install-low-space.log)'
+    Copy-Item -LiteralPath $First -Destination $smallMsi -Force
+    $windowsInstaller = New-Object -ComObject WindowsInstaller.Installer
+    $database = $windowsInstaller.OpenDatabase($smallMsi, 1)
+    # Type 51 sets a property, before CostFinalize at 1000 works out the folders.
+    foreach ($sql in "INSERT INTO ``CustomAction`` (``Action``, ``Type``, ``Source``, ``Target``) VALUES ('SmallState', 51, 'DataState', '${smallLetter}:\state\')",
+        'INSERT INTO `InstallExecuteSequence` (`Action`, `Sequence`) VALUES (''SmallState'', 999)') {
+        $view = $database.OpenView($sql)
+        $view.Execute()
+        $view.Close()
+    }
+    $database.Commit()
+    foreach ($object in $view, $database, $windowsInstaller) { [void] [Runtime.InteropServices.Marshal]::FinalReleaseComObject($object) }
+    $p = Invoke-Bounded msiexec.exe @('/i', "`"$smallMsi`"", '/qn', '/l*v', 'install-low-space.log') 600 'msiexec /i (install-low-space.log)'
     Check ($p.ExitCode -eq 1603) "an install with 100 MB free for its state fails (exit $($p.ExitCode))"
     $said = "Volume: '${smallLetter}:'; required space: 204,800 KB"
     Check (Select-String -Path 'install-low-space.log' -SimpleMatch -Pattern $said -Quiet) "the log names the drive and the 200 MB it needs ($said)"
     Check (-not (Get-Service $Service -ErrorAction SilentlyContinue)) 'the refused install left no service'
 } finally {
     Invoke-Diskpart @("select vdisk file=`"$smallDisk`"", 'detach vdisk')
-    Remove-Item -LiteralPath $smallDisk -Force -ErrorAction SilentlyContinue
+    Remove-Item -LiteralPath $smallDisk, $smallMsi -Force -ErrorAction SilentlyContinue
 }

@@ -134,7 +134,11 @@ impl HyperiAuditSource {
     /// A source for `config`.
     #[must_use]
     pub fn new(config: SpoolConfig) -> Self {
-        let stream = StreamId(format!("hyperi_audit:{}", config.name));
+        let stream = StreamId(format!(
+            "hyperi_audit:{}:{}",
+            config.stream.as_str(),
+            config.name
+        ));
         Self {
             config: Arc::new(config),
             stream,
@@ -319,7 +323,7 @@ struct Run {
 /// The dataset of `stream`, the same as where the agent reads those records itself.
 fn dataset_of(stream: HyperiAuditStream) -> Interned<Dataset> {
     match stream {
-        HyperiAuditStream::Audit => tags::sources().macos_audit,
+        HyperiAuditStream::Audit | HyperiAuditStream::Files => tags::sources().macos_audit,
         HyperiAuditStream::Syslog => tags::sources().macos_log,
     }
 }
@@ -438,7 +442,10 @@ impl Run {
                     self.failing.folder = true;
                     let text = format!("{} is missing: nothing to read yet", dir.display());
                     tracing::warn!(source = %self.config.name, "{text}");
-                    self.emit.stats.note_error(&text);
+                    // An integration older than this stream never makes its folder.
+                    if self.config.stream != HyperiAuditStream::Files {
+                        self.emit.stats.note_error(&text);
+                    }
                 }
                 return Ok(());
             }
@@ -724,10 +731,13 @@ impl Run {
             return;
         }
         // Lines a clock step appended after it was read whole wait until they are stored too.
-        if stored.segment == done
-            && fs::metadata(self.spool_dir().join(&done)).is_ok_and(|m| m.len() > stored.offset)
-        {
-            return;
+        if stored.segment == done {
+            match fs::metadata(self.spool_dir().join(&done)) {
+                Ok(meta) if meta.len() > stored.offset => return,
+                // The integration deletes what it's told is done, so a size not known waits too.
+                Err(e) if e.kind() != io::ErrorKind::NotFound => return,
+                _ => {}
+            }
         }
         let dir = self.config.dir.join("cursor");
         let name = format!("{OUTPUT}.{}", self.config.stream.as_str());
@@ -854,7 +864,7 @@ mod tests {
     }
 
     fn stream() -> StreamId {
-        StreamId("hyperi_audit:audit".into())
+        StreamId("hyperi_audit:audit:audit".into())
     }
 
     struct Harness {
@@ -1196,6 +1206,13 @@ mod tests {
         run.poll().unwrap();
         assert_eq!(keys(&sent(&mut rx)), Vec::<String>::new());
         assert_eq!(run.emit.stats.snapshot("audit").errors, 1);
+
+        // An integration older than the stream isn't a fault.
+        let (mut run, _rx) = h.run(Cursors::new());
+        Arc::get_mut(&mut run.config).unwrap().stream = HyperiAuditStream::Files;
+        run.poll().unwrap();
+        assert!(run.failing.folder);
+        assert_eq!(run.emit.stats.snapshot("files").errors, 0);
     }
 
     #[test]
@@ -1559,6 +1576,15 @@ mod tests {
         );
         run.sync_cursor_file();
         assert_eq!(h.cursor_file(), None, "`late` is not stored yet");
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt as _;
+            let spool = h.dir.path().join("spool/audit");
+            fs::set_permissions(&spool, fs::Permissions::from_mode(0o000)).unwrap();
+            run.sync_cursor_file();
+            fs::set_permissions(&spool, fs::Permissions::from_mode(0o700)).unwrap();
+            assert_eq!(h.cursor_file(), None, "nor is it known with no size");
+        }
         h.store(&run.position.encode());
         run.sync_cursor_file();
         assert_eq!(h.cursor_file(), Some(format!("{}\n", seg(MINUTE, 0))));
@@ -1587,7 +1613,9 @@ mod tests {
         let mut long = b"# a comment\n# caf\xe9\n".repeat(10_000);
         long.extend(b"forward=false\n");
         let off = "<key>forward</key><false/>";
-        let cases: [Case<'_>; 9] = [
+        let empty = "<key>forward</key><string></string>";
+        let cases: [Case<'_>; 10] = [
+            (Some(plist(empty)), Some(b"forward=false\n"), false),
             (None, Some(&long), false),
             (None, None, true),
             (None, Some(b"receiver_address=x\nforward=false\n"), false),
@@ -1622,6 +1650,7 @@ mod tests {
     #[test]
     fn each_spool_has_the_dataset_of_its_kind_of_log() {
         assert_eq!(dataset_of(HyperiAuditStream::Audit).as_str(), "macos.audit");
+        assert_eq!(dataset_of(HyperiAuditStream::Files).as_str(), "macos.audit");
         assert_eq!(dataset_of(HyperiAuditStream::Syslog).as_str(), "macos.log");
     }
 
@@ -1629,7 +1658,9 @@ mod tests {
     async fn the_running_source_reads_as_segments_finish_and_writes_what_is_stored() {
         let h = Harness::new();
         h.write(&seg(MINUTE + 1, 0), &line("a"));
+        fs::write(h.dir.path().join("config"), "forward=false\n").unwrap();
         let clock = Arc::clone(&h.clock);
+        let registry = Arc::new(agent_core::source_stats::SourceRegistry::default());
         let source = HyperiAuditSource::new(SpoolConfig {
             name: "audit".into(),
             stream: HyperiAuditStream::Audit,
@@ -1659,7 +1690,7 @@ mod tests {
             out,
             shutdown: shutdown.clone(),
             start_no: 1,
-            registry: Arc::default(),
+            registry: Arc::clone(&registry),
         });
         let mut done = None;
         while done.is_none() {
@@ -1689,5 +1720,7 @@ mod tests {
         );
         shutdown.cancel();
         task.await.unwrap().unwrap();
+        let errors = registry.source("audit").snapshot("audit").errors;
+        assert_eq!(errors, 0, "the integration sends nothing itself");
     }
 }

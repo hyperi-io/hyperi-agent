@@ -17,7 +17,7 @@ from collections.abc import Callable
 
 # Seconds before each new try, for when a CDN is out of connections.
 WAITS = (2, 5, 15)
-# The longest wait each 429 may ask for.
+# The longest wait a 429 or 403 may ask for, so that a build isn't held up.
 MOST_WAIT = 120
 TIMEOUT = 120
 
@@ -30,21 +30,23 @@ def read(request: urllib.request.Request) -> bytes:
 
 
 def wait_after(error: Exception, wait: int) -> int | None:
-    """Return the seconds until the next try, `wait` or what a 429 asks for.
+    """Return the seconds until the next try, `wait` or what a 429 or 403 asks for.
 
     None where the answer won't change, or not within `MOST_WAIT`.
     """
     if not isinstance(error, urllib.error.HTTPError) or error.code >= 500:
         return wait
-    if error.code != http.HTTPStatus.TOO_MANY_REQUESTS:
-        return None
     told = error.headers.get("Retry-After", "").strip()
+    # GitHub's rate limit is a 403 that says when to ask again.
+    is_limit = error.code == http.HTTPStatus.FORBIDDEN and told
+    if error.code != http.HTTPStatus.TOO_MANY_REQUESTS and not is_limit:
+        return None
     wait = max(wait, int(told)) if told.isdecimal() else wait
     return wait if wait <= MOST_WAIT else None
 
 
 def retry(request: urllib.request.Request) -> bytes:
-    """Return the body, asking again after a 429, a 5xx or a lost connection."""
+    """Return the body, asking again after a rate limit, a 5xx or a lost connection."""
     for least in WAITS:
         try:
             return read(request)

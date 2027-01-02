@@ -97,7 +97,7 @@
       register: hyperi_agent_diff
       changed_when: false
       check_mode: false
-      # Ansible ends the play for a host it lost, and the file on this machine would stay.
+      # Ansible ends the play for a host it lost, and the file on the controller would stay.
       ignore_unreachable: true
       when: ansible_diff_mode and hyperi_agent_show_config | bool
 

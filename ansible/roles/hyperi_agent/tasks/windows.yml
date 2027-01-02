@@ -120,7 +120,7 @@
     - name: Say that Windows has to restart to finish the install
       ansible.builtin.debug:
         msg: Windows has to restart to finish the install. This role doesn't restart it.
-      when: hyperi_agent_due | bool and hyperi_agent_did.result.restart
+      when: hyperi_agent_due | bool and hyperi_agent_did.result.restart | default(false)
 
     - name: Write the config, run the service and verify the agent
       ansible.builtin.include_tasks: windows_step.yml

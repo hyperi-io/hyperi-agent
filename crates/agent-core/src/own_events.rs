@@ -426,7 +426,7 @@ impl Visit for Seen {
 }
 
 /// `text` with the values of credential-named keys in it hidden, as the log's own output has.
-fn mask(text: &str) -> String {
+pub(crate) fn mask(text: &str) -> String {
     static PATTERNS: OnceLock<Vec<String>> = OnceLock::new();
     let patterns = PATTERNS.get_or_init(scalo::logger::default_sensitive_fields);
     let patterns: Vec<&str> = patterns.iter().map(String::as_str).collect();

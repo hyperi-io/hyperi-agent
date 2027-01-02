@@ -588,9 +588,6 @@ impl Setup {
             Read::File(file) => config.origin.file.is_some().then(|| file.to_owned()),
             Read::Kept { policy, .. } => Some(policy.to_owned()),
         };
-        for line in idle_profiles(platform, &config) {
-            tracing::info!("{line}");
-        }
         let state_dir = config.state_dir.clone().unwrap_or(defaults.state);
         let facts = platform.host();
         let host = Host {
@@ -755,18 +752,22 @@ impl Setup {
             .collect()
     }
 
-    /// Warns of what the host is set not to write or keep of what the sources read, those of the
-    /// services it finds with them.
+    /// Logs the profiles that do nothing, and warns of what the host is set not to write or keep
+    /// of what the sources read, those of the services it finds with them.
     fn audit_look(&self, platform: &Arc<dyn Platform>) -> impl FnOnce() + Send + use<> {
-        let (platform, config) = (Arc::clone(platform), self.config.clone());
+        let platform = Arc::clone(platform);
+        let idle = idle_profiles(platform.as_ref(), &self.config);
+        let (discover, catalogue) = (self.config.discover.clone(), self.config.catalogue.clone());
         let mut sections: Vec<SourceSection> = self.sections().into_iter().cloned().collect();
         let taken = self.taken();
         move || {
-            if config.discover.is_on()
-                && let Ok(services) = platform.services(&config.catalogue)
+            for line in idle {
+                tracing::info!("{line}");
+            }
+            if discover.is_on()
+                && let Ok(services) = platform.services(&catalogue)
             {
-                let report =
-                    discover::discover(&config.catalogue, &services, &config.discover, &taken);
+                let report = discover::discover(&catalogue, &services, &discover, &taken);
                 sections.extend(report.found.into_iter().map(|one| one.section));
             }
             for gap in platform.audit_gaps(&sections.iter().collect::<Vec<_>>()) {
@@ -812,16 +813,20 @@ impl Setup {
 /// A line for each name in `profiles` the agent has nothing for on this OS.
 fn idle_profiles(platform: &dyn Platform, config: &AgentConfig) -> Vec<String> {
     let os = std::env::consts::OS;
-    let selected = match config.sources {
-        None => platform.profiles(),
-        Some(_) => &[],
-    };
-    let idle = (config.collection.idle(os, selected, &config.catalogue)).into_iter();
-    let mut lines: Vec<String> = idle
+    let idle = |selected| config.collection.idle(os, selected, &config.catalogue);
+    let anywhere = idle(platform.profiles());
+    let here = anywhere.iter();
+    let mut lines: Vec<String> = here
         .map(|name| format!("`{name}` in profiles adds nothing to the agent on {os}"))
         .collect();
-    if config.sources.is_some() && config.collection.named_level().is_some() {
-        lines.push("the level in profiles has no effect: the config lists its sources".into());
+    if config.sources.is_some() {
+        let mut names = idle(&[]);
+        names.retain(|name| !anywhere.contains(name));
+        let why = "in profiles has no effect, as the config lists its sources";
+        lines.extend(names.iter().map(|name| format!("`{name}` {why}")));
+        if config.collection.named_level().is_some() {
+            lines.push(format!("the level {why}"));
+        }
     }
     lines
 }
@@ -1460,11 +1465,13 @@ fn reload_config(
     }
     let next = Current::of_built(&built);
     let origin = built.setup.config.origin.clone();
+    let audit = built.setup.audit_look(platform);
     // The checks look at who controls the config as it is loaded, so theirs is loaded again.
     let is_untrusted = shared.is_untrusted.load(Ordering::Relaxed);
     if running.only_the_log_differs(&next) && !is_untrusted {
         tracing::info!(level = ?next.log, "config reloaded; only the log level changed, so the pipeline keeps running");
         logging::apply(next.log);
+        tokio::task::spawn_blocking(audit);
         running.log = next.log;
         keep_origin(state, &origin);
         return None;
@@ -1472,6 +1479,7 @@ fn reload_config(
     match assemble(built, shared, Start::Reload, None) {
         Ok(pipeline) => {
             logging::apply(next.log);
+            tokio::task::spawn_blocking(audit);
             keep_origin(state, &origin);
             Some((pipeline, next))
         }
@@ -1522,7 +1530,7 @@ async fn run_pipelines(
     let kept = kept_folder(&paths, &path);
     let (built, refused) =
         with_last_good(&kept, &path, |read| build(platform, &path, read, counts))?;
-    tokio::task::spawn_blocking(built.setup.audit_look(platform));
+    let audit = built.setup.audit_look(platform);
     if built.setup.config.state_dir.is_none()
         && kept != paths.state
         && paths.config.try_exists().unwrap_or(false)
@@ -1562,6 +1570,7 @@ async fn run_pipelines(
     };
     let mut running = Current::of_built(&built);
     logging::apply(running.log);
+    tokio::task::spawn_blocking(audit);
     let config = built.setup.path.display().to_string();
     let origin = built.setup.config.origin.clone();
     let (mut pipeline, mut level) = assemble(built, &shared, Start::Boot, refused.as_deref())?;
@@ -2556,6 +2565,8 @@ mod tests {
             Restarts,
             KeepsRunning,
         }
+        let runtime = tokio::runtime::Runtime::new().unwrap();
+        let _inside = runtime.enter();
         let dir = tempfile::tempdir().unwrap();
         let (state_dir, config) = (dir.path().join("state"), dir.path().join("agent.yaml"));
         let platform = platform();
@@ -2961,6 +2972,8 @@ mod tests {
 
     #[test]
     fn a_reload_that_changes_tap_enabled_warns_and_keeps_the_boot_tap() {
+        let runtime = tokio::runtime::Runtime::new().unwrap();
+        let _inside = runtime.enter();
         let dir = tempfile::tempdir().unwrap();
         let (state_dir, config) = (dir.path().join("state"), dir.path().join("agent.yaml"));
         let platform = platform();

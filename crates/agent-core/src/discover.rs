@@ -21,7 +21,7 @@ use serde::{Deserialize, Serialize};
 use tokio::task::JoinHandle;
 use tokio_util::sync::CancellationToken;
 
-use crate::catalogue::{Catalogue, Entry, Origin};
+use crate::catalogue::{Catalogue, Origin};
 use crate::config::{
     DiscoverSection, FileSection, FilterActionSection, FilterSection, JournaldSection,
     SourceSection,
@@ -293,14 +293,10 @@ pub fn discover(
         left_out: look.left_out,
         defined: Vec::new(),
     };
-    let is_ours = |entry: &Entry| entry.os == std::env::consts::OS;
     for entry in catalogue.entries() {
-        // One id can have a definition for each OS.
-        let is_other_ones = !is_ours(entry)
-            && (catalogue.entries().iter()).any(|other| other.id == entry.id && is_ours(other));
         if let Origin::Site(path) = &entry.origin
             && section.selects(&entry.id)
-            && !is_other_ones
+            && entry.os == std::env::consts::OS
         {
             let replaces = entry
                 .replaces
@@ -502,10 +498,9 @@ fn find(
         look.wanted.push(Wanted { found, owner });
         return;
     }
-    // Two copies may name one log, as OpenVPN's instances can.
+    // Two copies may name one log, as OpenVPN's instances can, and so may two parts of one.
     let first = look.wanted.len();
     for copy in copies {
-        let earlier = first..look.wanted.len();
         let base = copy
             .instance
             .as_ref()
@@ -568,7 +563,7 @@ fn find(
                     } else {
                         format!("{} log", log.part)
                     };
-                    if let Some(by) = read_before(&mut section, &look.wanted[earlier.clone()]) {
+                    if let Some(by) = read_before(&mut section, &look.wanted[first..]) {
                         look.skipped.push(format!(
                             "{base}: its {what} is not read twice: {by} reads it"
                         ));

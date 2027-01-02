@@ -1716,7 +1716,7 @@ impl Reader<'_> {
                 let mut on: Vec<String> = Vec::new();
                 for word in &words {
                     let name = word.strip_prefix(['+', '-']).unwrap_or(word);
-                    if name.starts_with(['+', '-']) {
+                    if name.is_empty() || name.starts_with(['+', '-']) {
                         return Piece::fault(Unreadable::Error, true);
                     }
                     let is_all = name.eq_ignore_ascii_case("all");

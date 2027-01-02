@@ -56,6 +56,7 @@ WORDS = re.compile(r"[A-Za-z]{3,}")
 MAX_COMPARISONS = 20
 # From the 8th `and` between tests it can return the whole channel, with no error.
 MAX_ANDS = 7
+PROVIDER = re.compile(r"""Provider\[@Name=(['"])(.+?)\1""")
 # The most Suppress elements one Query takes, and the most Query elements one list does.
 MAX_QUERY_PARTS = 400
 # The Event Log takes 1,048,576 characters in a query, and macOS as many bytes on a command line.
@@ -79,6 +80,7 @@ SOURCES = {
 AUDIT = "rules/windows-audit.json"
 # The log's own service writes these whatever the audit policy.
 ALWAYS_WRITTEN = {"Microsoft-Windows-Eventlog"}
+MAX_EVENT_ID = 0xFFFF
 SPAN = re.compile(r"EventID\s*>=\s*(\d+)\s+and\s+EventID\s*<=\s*(\d+)")
 ONE_EVENT = re.compile(r"EventID\s*=\s*(\d+)")
 
@@ -302,6 +304,10 @@ def windows_faults(rule: Rule, fields: Mapping[str, Rule]) -> Iterator[str]:
     comparisons = sum(len(values(line)) + bool(line.get("not")) for line in lines)
     if comparisons + len(rule["event_ids"]) > MAX_COMPARISONS:
         yield f"it has over {MAX_COMPARISONS} values and event ids"
+    # As the agent writes it: one before each line, and one between a `not` line's comparisons.
+    joined = [1 + (len(values(line)) if line.get("not") else 0) for line in lines]
+    if sum(joined) + ("provider" in rule) > MAX_ANDS:
+        yield f"its query has over {MAX_ANDS} `and`s"
     # No list here says which programs can run others, so each one is taken to.
     programs = [
         line["field"]
@@ -459,6 +465,14 @@ def form_faults(name: str, file: Any, schema: Rule) -> Iterator[str]:
             )
 
 
+def event_ids(xpath: str) -> list[int]:
+    """Return the event ids a Windows query asks for."""
+    found = {int(id) for id in ONE_EVENT.findall(xpath)}
+    for first, last in SPAN.findall(xpath):
+        found.update(range(int(first), min(int(last), MAX_EVENT_ID) + 1))
+    return sorted(found)
+
+
 def audit_faults(rules: Iterable[Rule], table: Rule) -> Iterator[str]:
     """Yield each Security event a query selects with no subcategory, or the other way round.
 
@@ -472,9 +486,7 @@ def audit_faults(rules: Iterable[Rule], table: Rule) -> Iterator[str]:
         if part["channel"].lower() == "security"
     ]
     text = " ".join(path for _, path in paths)
-    selected = {int(one) for one in ONE_EVENT.findall(text)}
-    for low, high in SPAN.findall(text):
-        selected |= set(range(int(low), int(high) + 1))
+    selected = set(event_ids(text))
     rows = table["subcategories"]
     kinds = ("success", "failure", "always")
     listed = {event for row in rows for kind in kinds for event in row.get(kind, ())}
@@ -486,13 +498,12 @@ def audit_faults(rules: Iterable[Rule], table: Rule) -> Iterator[str]:
     for event in sorted(listed - selected):
         yield f"{AUDIT}: no query selects event {event}"
     names = {name for row in rows for name in row.get("providers", ())}
-    for name in sorted(names):
-        if f"@Name='{name}'" not in text:
-            yield f"{AUDIT}: no query selects {name}"
+    for name in sorted(names - {name for _, name in PROVIDER.findall(text)}):
+        yield f"{AUDIT}: no query selects {name}"
     for rule, path in paths:
         if "EventID" in ONE_EVENT.sub("", SPAN.sub("", path)):
             yield f"{AUDIT}: {rule} tests an event id by more than `=` and a closed range"
-        named = set(re.findall(r"@Name='([^']+)'", path))
+        named = {name for _, name in PROVIDER.findall(path)}
         if "EventID" not in path and not (named and named <= names | ALWAYS_WRITTEN):
             yield f"{AUDIT}: no subcategory has what {rule} selects without an event id"
 
