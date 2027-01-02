@@ -112,6 +112,19 @@
             }
           }
         },
+        "not_taken": {
+          "description": "The shared settings no file here takes, and why.",
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["name", "why"],
+            "properties": {
+              "name": {"$ref": "#/$defs/name"},
+              "why": {"$ref": "#/$defs/text"}
+            }
+          }
+        },
         "history": {
           "description": "Files and folders that keep old names on purpose.",
           "type": "array",

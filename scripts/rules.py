@@ -78,6 +78,9 @@ SOURCES = {
 
 # The audit subcategory that writes each event of Windows' Security log.
 AUDIT = "rules/windows-audit.json"
+SERVICES = "rules/profiles/services.json"
+# What a service has a host read or watch.
+WATCHED = ("catalogue", "config", "tools", "programs", "secrets", "runs_in")
 # The log's own service writes these whatever the audit policy.
 ALWAYS_WRITTEN = {"Microsoft-Windows-Eventlog"}
 MAX_EVENT_ID = 0xFFFF
@@ -682,6 +685,85 @@ def drop_told(rule: Rule) -> str:
     return f"{rule['why']} Hides: {rule['hides']} Share: {shares}."
 
 
+def service_lines(service: Rule, oses: set[str]) -> list[str]:
+    """Return what brings a service in, and what is read or watched of it."""
+    found = [f"overlay {one}" for one in service["overlays"]]
+    for system, held in service["on"].items():
+        if system in oses:
+            found.append(f"on {system}")
+            found += [
+                f"{system} {key} {one}" for key in WATCHED for one in held.get(key, ())
+            ]
+    return found
+
+
+def left_out(service: Rule, oses: set[str]) -> dict[str, str]:
+    """Return what is left out of a service, each with the line it is taken from."""
+    found = {}
+    if service.get("by_name_only"):
+        found["leaves out a host that doesn't name it"] = ""
+    for system, held in service["on"].items():
+        if system not in oses:
+            continue
+        for secret, programs in held.get("readers", {}).items():
+            for program in programs:
+                line = f"leaves out {system} reads of {secret} by {program}"
+                found[line] = f"{system} secrets {secret}"
+        starts = held.get("starts_programs_if", {"files": ()})
+        for file in starts["files"]:
+            line = f"leaves out {system} programs it starts where {file} has {starts['line']}"
+            found[line] = f"on {system}"
+    return found
+
+
+def audited(files: Files, outcome: str) -> dict[str, int | str]:
+    """Return each event or provider a subcategory is asked for, by a line that says so."""
+    rows = files.get(AUDIT, {"subcategories": []})["subcategories"]
+    return {
+        f"{row['name']} ({row['id']}): {one}": one
+        for row in rows
+        for one in (*row[outcome], *row.get("providers", ()))
+    }
+
+
+def reach(old: Files, new: Files) -> Iterator[tuple[str, str, bool, list[str]]]:
+    """Yield each service and audit outcome that changed.
+
+    Each has its id, what it is, whether it picks up less, and its changes.
+    """
+    was, now = (
+        {one["id"]: one for one in files.get(SERVICES, {"services": []})["services"]}
+        for files in (old, new)
+    )
+    # A copy has the files of its own OS alone, and services.json has every OS.
+    oses = {Path(name).stem for name in new} & SOURCES.keys()
+    for one in was | now:
+        sides = [side[one] for side in (was, now) if one in side]
+        if not any(oses & side["on"].keys() for side in sides):
+            continue
+        before, after = (
+            service_lines(side[one], oses) if one in side else [] for side in (was, now)
+        )
+        gaps, holes = (
+            left_out(side[one], oses) if one in side else {} for side in (was, now)
+        )
+        # An exclusion that came with what it is taken from leaves out nothing new.
+        less = bool(set(before) - set(after)) or any(
+            one in was and holes[line] in ("", *before) for line in holes.keys() - gaps
+        )
+        if lines := changes([*before, *gaps], [*after, *holes]):
+            yield one, "a service", less, lines
+    rows = new.get(AUDIT, {"subcategories": []})["subcategories"]
+    kinds = ("success", "failure", "always", "providers")
+    kept = {one for row in rows for kind in kinds for one in row.get(kind, ())}
+    for outcome in ("success", "failure"):
+        # An event in no row any more went with the rule that selected it.
+        before = [line for line, of in audited(old, outcome).items() if of in kept]
+        after = list(audited(new, outcome))
+        if lines := changes(before, after):
+            yield f"audit-{outcome}", AUDIT, not set(before) <= set(after), lines
+
+
 def report(old: Files, new: Files) -> tuple[str, list[str]]:
     """Return what changes on a host as Markdown, worst first, and the collections cut."""
     cut, dropped, wider, undropped, labels, ids = [], [], [], [], [], []
@@ -702,6 +784,9 @@ def report(old: Files, new: Files) -> tuple[str, list[str]]:
         if one not in ids and not same:
             wider.append(f"- {code(one)} ({placed(rule)}): {rule['why']}")
             wider += changes(collected(before), collected(rule))
+    for one, what, less, lines in reach(old, new):
+        (cut if less else wider).extend([f"- {code(one)} ({what})", *lines])
+        ids += [one] if less else []
     was, now = rules_of(old, "noise"), rules_of(new, "noise")
     for one, rule in now.items():
         if lines := changes(drop_lines(was.get(one)), drop_lines(rule)):
