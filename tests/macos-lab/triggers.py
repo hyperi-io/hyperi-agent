@@ -7,7 +7,7 @@
 # License:   Apache-2.0
 # Copyright: (c) 2026 HYPERI PTY LIMITED
 
-"""Write a shell script of the macOS rows in tests/triggers.json, for root on a throwaway Mac.
+"""Write a shell script of the rows in tests/triggers/macos.json, for root on a throwaway Mac.
 
     triggers.py > fire.sh
 
@@ -68,7 +68,7 @@ def script(
     """Return the script's lines, for the rows whose family is in `rules`.
 
     Args:
-        triggers: What tests/triggers.json holds.
+        triggers: What tests/triggers/macos.json holds.
         rules: The predicate of each rule by its id.
         marker: The run's own text, which is the name of its account too.
     """
@@ -98,7 +98,7 @@ def main() -> None:
     found = load("rules/collect/macos.json")["rules"]
     rules = {rule["id"]: rule["select"] for rule in found}
     marker = f"hp{secrets.token_hex(4)}"
-    print(*script(load("tests/triggers.json"), rules, marker), sep="\n")
+    print(*script(load("tests/triggers/macos.json"), rules, marker), sep="\n")
 
 
 if __name__ == "__main__":

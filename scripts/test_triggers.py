@@ -111,6 +111,25 @@ def test_a_family_proven_elsewhere_may_have_a_row_and_needs_none() -> None:
     ]
 
 
+def test_a_row_lists_every_level_its_rules_log_at() -> None:
+    collect = {
+        "rules": [
+            {"id": "session", "collect": ["low"]},
+            {"id": "sudo", "collect": ["high", "jump"]},
+        ]
+    }
+    file = good()
+    file["rows"][0]["levels"] = ["low", "medium", "high"]
+    file["rows"][1]["levels"] = ["jump", "high"]
+    assert [*triggers.level_faults(file, collect, FILES)] == []
+    file["rows"][0]["levels"] = ["low"]
+    file["rows"][1]["expect"] = ["sudo", "gone"]
+    assert [*triggers.level_faults(file, collect, FILES)] == [
+        "logs: its rules log at high, low, medium",
+        "sudo: expects gone, and no rule has that id",
+    ]
+
+
 def test_a_repo_without_the_list_of_levels_takes_any_name() -> None:
     files = {
         name: file for name, file in FILES.items() if not name.endswith("labels.json")
@@ -151,7 +170,7 @@ def test_the_command_says_what_is_missing(
 @pytest.mark.parametrize(
     ("options", "says"),
     [
-        (["--proven", "names"], "--proven needs --families"),
+        (["--proven", "names"], "--proven needs --families or --collect"),
         (["--families", "names", "--proven", "names"], "name one file"),
     ],
 )
