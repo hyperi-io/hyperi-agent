@@ -118,7 +118,7 @@ Each row is one thing that happens on a host. It names the [profiles](../profile
 ## Windows
 
 <details>
-<summary>The 107 things a Windows host can show</summary>
+<summary>The 105 things a Windows host can show</summary>
 
 | What happens | Profile | Read from | Everyday cause | ATT&CK | Limits |
 |---|---|---|---|---|---|
@@ -150,8 +150,6 @@ Each row is one thing that happens on a host. It names the [profiles](../profile
 | A library is set to load into every program | `low` | Sysmon | Rare. A memory allocator or a tracing tool | T1546.010 | - |
 | A kernel module or driver is loaded or removed | `low` | Sysmon | Start-up, hardware plugged in | T1543.003 | - |
 | One of the SSH programs is replaced | `low` | Sysmon | Package updates | T1554 | - |
-| A program or library in a system folder is added or changed | `low` | Sysmon | Updates, software installed by hand | T1554, T1036.005 | - |
-| The date of a program in a system folder is set back | `low` | Sysmon | Updates and archives that keep their own dates | T1070.006 | - |
 | The file that overrides DNS names is changed | `low` | Sysmon | Developers, VPN clients | T1565.001 | A file that is made or replaced shows. One edited in place shows in `developer` alone (Security 4663), with an audit entry on it |
 | A certificate authority is added to those the host trusts | `low` | Sysmon | A company's own authority, a debugging proxy | T1553.004 | - |
 | A command deletes a whole home folder | `low` | Sysmon | Clearing out old projects | T1485 | - |
