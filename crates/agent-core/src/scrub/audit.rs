@@ -107,9 +107,10 @@ pub(super) fn scrub(
     };
     let (mut masked, mut values) = (String::with_capacity(line.len()), Vec::new());
     let (mut flag, mut last): (Option<String>, Option<(u32, Vec<u8>)>) = (None, None);
-    let mut words = line.split_inclusive(' ').peekable();
-    while let Some(word) = words.next() {
-        let is_last = words.peek().is_none();
+    let mut rest = line;
+    for word in line.split_inclusive(' ') {
+        rest = rest.get(word.len()..).unwrap_or_default();
+        let is_last = rest.trim_end().is_empty();
         let Some(mut field) = Field::read(word, has_arguments, is_last) else {
             masked.push_str(word);
             continue;
