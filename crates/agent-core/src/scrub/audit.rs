@@ -96,14 +96,21 @@ pub(super) fn joined(fields: &Map<String, Value>) -> Option<String> {
 /// Whether `line` is a record of arguments, and whether it has a field of [`COMMANDS`]. It looks at
 /// each `=` alone, as every line of every source comes through here.
 fn holds(line: &str) -> (bool, bool) {
-    let (mut has_arguments, mut has_command) = (line.starts_with(JOURNAL), false);
-    for at in memchr_iter(b'=', line.as_bytes()) {
-        let (before, after) = (&line[..at], &line[at + 1..]);
+    let line = line.as_bytes();
+    let (mut has_arguments, mut has_command) = (line.starts_with(JOURNAL.as_bytes()), false);
+    for at in memchr_iter(b'=', line) {
+        let (before, after) = line.split_at(at);
+        // `type` and each of `COMMANDS` end in one of these, and most other names don't.
+        if !matches!(before.last(), Some(b'a' | b'd' | b'e')) {
+            continue;
+        }
         let is_field = |name: &&str| {
-            let head = before.strip_suffix(*name);
-            head.is_some_and(|head| !head.ends_with(|c: char| c.is_alphanumeric() || c == '_'))
+            let head = before.strip_suffix(name.as_bytes());
+            let in_word = |b: &u8| b.is_ascii_alphanumeric() || *b == b'_' || !b.is_ascii();
+            head.is_some_and(|head| !head.last().is_some_and(in_word))
         };
-        has_arguments |= is_field(&"type") && ARGUMENTS.iter().any(|kind| after.starts_with(kind));
+        let is_kind = |kind: &&str| after[1..].starts_with(kind.as_bytes());
+        has_arguments |= is_field(&"type") && ARGUMENTS.iter().any(is_kind);
         has_command |= COMMANDS.iter().any(is_field);
     }
     (has_arguments, has_command)
