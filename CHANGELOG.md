@@ -3,6 +3,29 @@
 Rendered by CI and committed back at the end of a release -- do not edit by
 hand. Release notes also appear on the GitHub Releases page, one per tag.
 
+## [0.6.6](https://github.com/hyperi-io/hyperi-agent/compare/v0.6.5...v0.6.6) (2027-01-02)
+
+### Bug Fixes
+
+* add a launchd job in the Mac arrival test ([d4a71eb](https://github.com/hyperi-io/hyperi-agent/commit/d4a71eb34a7b09d7c84c58d2f95b63fb242306c9))
+* align service names with endpoint integrations ([c6e97e4](https://github.com/hyperi-io/hyperi-agent/commit/c6e97e42e858875da2520ae32d88d33c68eb55e0))
+* **ansible:** deploy to hosts that are in no group ([55b620a](https://github.com/hyperi-io/hyperi-agent/commit/55b620af2f908f71797bab1dd9f9b31dcd2d43fe))
+* check that settings have one name in all four projects ([cc17cc3](https://github.com/hyperi-io/hyperi-agent/commit/cc17cc328d8a0e8ac65566cfa9a82f7f32a06ca6))
+* check the settings in each integration's CI ([ce119f1](https://github.com/hyperi-io/hyperi-agent/commit/ce119f19118a5452978085d367a7564770b8f3af))
+* clean up the host after an uninstall ([8d72703](https://github.com/hyperi-io/hyperi-agent/commit/8d72703895fbf233e268c8cb8e8836a9b7a594a9))
+* close gaps in how the file reader resumes ([907797f](https://github.com/hyperi-io/hyperi-agent/commit/907797fd27d97b3e9a90e8a9efc344a324e80e69))
+* deduplicate audit events and read more logs ([64def3e](https://github.com/hyperi-io/hyperi-agent/commit/64def3eee5138b96737269982572acd6055e8e8b))
+* deploy the agent to a fleet with Ansible ([476f278](https://github.com/hyperi-io/hyperi-agent/commit/476f2784905a59cc9a62ab319cfc7fe0b00177d6))
+* find the logs of twelve more Linux services ([da44875](https://github.com/hyperi-io/hyperi-agent/commit/da4487577f3c9c947791f211855f25b65abbcbfd))
+* hold the shared checks to the event they name ([e0934cf](https://github.com/hyperi-io/hyperi-agent/commit/e0934cff3c1b7c78ca5f74f72fbb1c2cf70edef5))
+* **macos:** read file changes from the endpoint integration ([c5a6ead](https://github.com/hyperi-io/hyperi-agent/commit/c5a6eadb951cb42c09a76c38490a31120b0c222a))
+* name the third-party files in NOTICE ([1c86d55](https://github.com/hyperi-io/hyperi-agent/commit/1c86d55c7963106ab7495e17f4d9b989e228a49e))
+* name what a Windows host doesn't log ([2269fac](https://github.com/hyperi-io/hyperi-agent/commit/2269fac9ad67f4130ee80ad69ebbcb86e36b6608))
+* read package installs on a Mac without the integration ([dc9a08a](https://github.com/hyperi-io/hyperi-agent/commit/dc9a08a63d14669ec850203988b8459944166a8b))
+* say which events a host's audit settings cost ([b1e5d40](https://github.com/hyperi-io/hyperi-agent/commit/b1e5d40a8dbeaafc60c3b29408a2bfe527325c8c))
+* **security:** stop junction swaps affecting path lookup ([f6866b0](https://github.com/hyperi-io/hyperi-agent/commit/f6866b028f760ac96bd516891be7ac488c6bdfd7))
+* **windows:** stop the disk buffer with the service ([8ecd54d](https://github.com/hyperi-io/hyperi-agent/commit/8ecd54d97b855551d66960ab53b4c9641c8dfb0b))
+
 ## [0.6.5](https://github.com/hyperi-io/hyperi-agent/compare/v0.6.4...v0.6.5) (2026-12-31)
 
 ### Bug Fixes
